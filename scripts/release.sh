@@ -27,7 +27,7 @@ if ! npx tauri build --runner cargo-xwin --target x86_64-pc-windows-msvc --no-bu
 fi
 grep "Built application" "$log" || true
 exe=src-tauri/target/x86_64-pc-windows-msvc/release/clipper.exe
-git add -A
+git add -u   # only tracked files (the version bump): untracked work in progress stays out
 git commit -qm "Release $ver" || true
 git branch -f test HEAD
 git push -q origin main test
