@@ -12,6 +12,14 @@ pub enum Action {
     Exit,
 }
 
+/// The folder Clipper installs itself into (Windows only).
+pub fn install_folder() -> Option<std::path::PathBuf> {
+    #[cfg(windows)]
+    return win::install_dir();
+    #[cfg(not(windows))]
+    None
+}
+
 #[cfg(not(windows))]
 pub fn handle_start() -> Action {
     Action::Run
@@ -73,7 +81,7 @@ mod win {
         install_dir().map(|d| d.join("clipper.exe"))
     }
 
-    fn install_dir() -> Option<PathBuf> {
+    pub fn install_dir() -> Option<PathBuf> {
         std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("Programs").join("Clipper"))
     }
 
@@ -141,7 +149,12 @@ mod win {
             let old = target.with_extension("exe.old");
             let _ = std::fs::remove_file(&old);
             std::fs::rename(&target, &old)?;
-            std::fs::copy(&me, &target)?;
+            if let Err(e) = std::fs::copy(&me, &target) {
+                // Put the old exe back so the shortcuts keep working.
+                let _ = std::fs::remove_file(&target);
+                let _ = std::fs::rename(&old, &target);
+                return Err(e);
+            }
         }
         for lnk in shortcut_paths() {
             make_shortcut(&lnk, &target);
@@ -176,9 +189,16 @@ mod win {
             "Also remove Clipper's settings and its downloaded OBS and ffmpeg (about 500 MB)?",
             true,
         );
-        // Stop a running Clipper (and with it, its OBS).
-        let _ = Command::new("taskkill").args(["/IM", "clipper.exe", "/F", "/FI", &format!("PID ne {}", std::process::id())])
-            .creation_flags(NO_WINDOW).status();
+        // Stop the installed Clipper (and with it, its OBS), not a portable copy elsewhere.
+        if let Some(dir) = install_dir() {
+            let exe = dir.join("clipper.exe").to_string_lossy().replace('\'', "''");
+            powershell(&format!(
+                "Get-Process clipper -ErrorAction SilentlyContinue | \
+                 Where-Object {{ $_.Id -ne {} -and $_.Path -eq '{}' }} | Stop-Process -Force",
+                std::process::id(),
+                exe
+            ));
+        }
         for lnk in shortcut_paths() {
             let _ = std::fs::remove_file(lnk);
         }
@@ -198,10 +218,11 @@ mod win {
         }
         // This exe is in the install folder: delete it after we've exited.
         let rm: Vec<String> = dirs.iter().map(|d| format!("rmdir /s /q \"{}\"", d.display())).collect();
+        // Show the message first: while it is open this exe still runs from the install folder.
+        message("Clipper has been removed.", false);
         let _ = Command::new("cmd")
             .raw_arg(format!("/c ping 127.0.0.1 -n 3 > nul & {}", rm.join(" & ")))
             .creation_flags(NO_WINDOW)
             .spawn();
-        message("Clipper has been removed.", false);
     }
 }

@@ -4,6 +4,10 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.5.6
+- Installing an update can no longer leave the Start menu and desktop shortcuts pointing at a missing Clipper when the copy fails (for example a full disk).
+- Uninstalling no longer closes a separate portable copy of Clipper, and also removes the program folder when you leave the "removed" message open.
+
 ## 0.5.5
 - Editor: ◀ and ▶ next to the clip name (or Ctrl+← / Ctrl+→) go to the previous or next clip in time, within the folder you picked. With unsaved changes, press twice.
 
