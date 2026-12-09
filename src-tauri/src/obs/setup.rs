@@ -299,9 +299,18 @@ pub async fn ensure_scene(obs: &ObsClient, specs: &[InputSpec], w: u32, h: u32) 
             Some(kind) if kind == spec.kind => {
                 // Keep the window the game detector chose: "" would unhook the
                 // running game (black frames, no sound) until the next retarget.
+                // An app slot does take its window from the settings (removing
+                // an app moves the next one into its slot), but only when it
+                // changed: setting the same window again restarts the capture.
                 let mut settings = spec.settings.clone();
-                if let Some(m) = settings.as_object_mut() {
-                    m.remove("window");
+                let changed = APP_INPUTS.contains(&spec.name) && {
+                    let cur = obs.call("GetInputSettings", json!({ "inputName": spec.name })).await?;
+                    cur["inputSettings"]["window"] != spec.settings["window"]
+                };
+                if !changed {
+                    if let Some(m) = settings.as_object_mut() {
+                        m.remove("window");
+                    }
                 }
                 obs.call("SetInputSettings",
                     json!({ "inputName": spec.name, "inputSettings": settings, "overlay": true }))

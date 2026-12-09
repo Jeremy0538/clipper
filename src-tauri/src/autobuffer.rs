@@ -17,6 +17,10 @@ pub async fn run(app: AppHandle) {
     let mut misses = 0u32;
     let mut targeted: Option<(u32, u64, String)> = None; // (pid, OBS session, window)
     let mut auto_started = false;
+    // A stop after the game closed that OBS refused: tried again on later scans.
+    let mut pending_stop = false;
+    // The target that last failed, so a failure that repeats every scan is reported once.
+    let mut failed_target: Option<(u32, u64, String)> = None;
 
     loop {
         tokio::time::sleep(TICK).await;
@@ -42,6 +46,7 @@ pub async fn run(app: AppHandle) {
         match found {
             Some(g) => {
                 misses = 0;
+                pending_stop = false;
                 if current.as_ref().is_some_and(|c| c.name == g.name && c.pid != g.pid) {
                     // Same game, other process (launcher → game window): follow it
                     // without treating it as a new game (that would undo a stop by
@@ -77,9 +82,21 @@ pub async fn run(app: AppHandle) {
                     if (auto_started || !screen) && st.status.lock().await.buffer {
                         if let Err(e) = st.obs.client.call("StopReplayBuffer", json!({})).await {
                             report_error(&app, format!("Could not stop the buffer: {e:#}"));
+                            pending_stop = true;
                         }
                     }
                     auto_started = false;
+                } else if pending_stop && current.is_none() {
+                    // Only while it is still the game buffer: a screen buffer started
+                    // since (or an OBS restart) takes over.
+                    if st.screen.load(Ordering::SeqCst) || !st.status.lock().await.buffer {
+                        pending_stop = false;
+                    } else if !st.buffer_changing.load(Ordering::SeqCst)
+                        && st.obs.client.call("StopReplayBuffer", json!({})).await.is_ok()
+                    {
+                        clog!("buffer stopped (retry after the game closed)");
+                        pending_stop = false;
+                    }
                 }
             }
         }
@@ -97,6 +114,7 @@ pub async fn run(app: AppHandle) {
         let want = (game.pid, session, game.obs_window.clone());
         // Only retarget when we know a window; never point OBS at "" mid-game.
         if targeted.as_ref() != Some(&want) && !(cfg!(windows) && game.obs_window.is_empty()) {
+            let mut ok = true;
             if cfg!(windows) {
                 let audio = st.obs.settings.lock().unwrap().audio.clone();
                 let app_audio = audio.game_mode == crate::settings::GameAudioMode::Game;
@@ -104,12 +122,17 @@ pub async fn run(app: AppHandle) {
                 // Games are hooked (Game Capture); added apps are captured as a window.
                 let (video, other) = if game.custom { (WINDOW_CAPTURE, GAME_CAPTURE) } else { (GAME_CAPTURE, WINDOW_CAPTURE) };
                 for (input, on) in [(video, true), (other, false)] {
-                    if let Ok(v) = st.obs.client.call("GetSceneItemId",
+                    let r = match st.obs.client.call("GetSceneItemId",
                         json!({ "sceneName": crate::obs::config::SCENE, "sourceName": input })).await
                     {
-                        let _ = st.obs.client.call("SetSceneItemEnabled", json!({
+                        Ok(v) => st.obs.client.call("SetSceneItemEnabled", json!({
                             "sceneName": crate::obs::config::SCENE, "sceneItemId": v["sceneItemId"], "sceneItemEnabled": on,
-                        })).await;
+                        })).await.map(|_| ()),
+                        Err(e) => Err(e),
+                    };
+                    if let Err(e) = r {
+                        clog!("ERROR {} {input}: {e:#}", if on { "show" } else { "hide" });
+                        ok = false;
                     }
                 }
                 let inputs: &[&str] = if app_audio { &[video, GAME_AUDIO] } else { &[video] };
@@ -124,14 +147,36 @@ pub async fn run(app: AppHandle) {
                     match r {
                         Ok(_) if window.is_empty() => clog!("{input} → nothing ({} already has its own audio source)", game.name),
                         Ok(_) => clog!("{input} → {window}"),
-                        Err(e) => report_error(&app, format!("Could not target {}: {e:#}", game.name)),
+                        Err(e) => {
+                            ok = false;
+                            if failed_target.as_ref() != Some(&want) {
+                                report_error(&app, format!("Could not target {}: {e:#}", game.name));
+                            } else {
+                                clog!("ERROR could not target {} (again): {e:#}", game.name);
+                            }
+                        }
                     }
                 }
             }
-            targeted = Some(want);
+            // Only a target OBS took is remembered; a failed one is tried again next scan.
+            if ok {
+                targeted = Some(want);
+                failed_target = None;
+            } else {
+                failed_target = Some(want);
+            }
+        }
+        // Windows: not before the capture points at this game in this OBS session
+        // (a game seen before its window has nothing to capture yet). A pid change
+        // (launcher → game) keeps clipping with the target it had.
+        if cfg!(windows) && !targeted.as_ref().is_some_and(|t| t.1 == session) {
+            continue;
         }
 
-        if !buffer && !st.user_stopped.load(Ordering::SeqCst) && !st.buffer_changing.load(Ordering::SeqCst) {
+        // A screen buffer started before the game: hand over to the game
+        // (game_started keeps a running screen recording).
+        let screen = st.screen.load(Ordering::SeqCst);
+        if (!buffer || screen) && !st.user_stopped.load(Ordering::SeqCst) && !st.buffer_changing.load(Ordering::SeqCst) {
             if !crate::modes::game_started(&app).await {
                 continue; // a screen recording is running: leave it alone
             }

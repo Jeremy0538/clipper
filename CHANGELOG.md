@@ -14,6 +14,11 @@ them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 - Screen recording: if the screen picked in Settings is unplugged, Clipper now says so instead of recording another screen. "Main screen" also finds the right screen on non-English Windows.
 - Screen recording and screen clipping no longer start without your mic or other sound when OBS could not add them; you get an error instead.
 - Pressing Record while a game has just started and Clipper still shows the screen now records the game, not the screen.
+- Starting a game while screen clipping is on now switches clipping over to the game, instead of clipping the screen under the game's name.
+- Clipping waits until it can see the game's window, so the first clip of a game is no longer black at the start.
+- If Clipper could not stop clipping after a game closed, it keeps trying.
+- A game you also added as a clip application is now clipped as a game, so a big Discord window can't win from it.
+- Removing an extra audio app now really moves the next app into its slot, without restarting.
 
 ## 0.5.5
 - Editor: ◀ and ▶ next to the clip name (or Ctrl+← / Ctrl+→) go to the previous or next clip in time, within the folder you picked. With unsaved changes, press twice.

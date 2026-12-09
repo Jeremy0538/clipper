@@ -160,14 +160,9 @@ impl Detector {
             let exe = p.exe().map(|e| norm(&e.to_string_lossy())).unwrap_or_default();
             let cmd = norm(&p.cmd().iter().map(|a| a.to_string_lossy()).collect::<Vec<_>>().join(" "));
 
-            let custom_name = custom.iter().find(|c| {
-                let e = c.exe.to_lowercase();
-                pname == e || pname == e.trim_end_matches(".exe")
-            });
-            let is_custom = custom_name.is_some();
-            let name = if let Some(c) = custom_name {
-                Some(c.name.as_str())
-            } else if matches!(pname.as_str(), "java" | "javaw" | "java.exe" | "javaw.exe")
+            // Real games first: one the user also added as an app still counts
+            // as a game (a game always wins over added apps).
+            let game = if matches!(pname.as_str(), "java" | "javaw" | "java.exe" | "javaw.exe")
                 && cmd.contains("minecraft")
                 && !is_minecraft_server(&cmd)
             {
@@ -179,6 +174,12 @@ impl Detector {
                 // path is on the command line of the wine process.
                 if cfg!(windows) { self.steam_name(&[exe]) } else { self.steam_name(&[exe, cmd]) }
             };
+            let custom_name = || custom.iter().find(|c| {
+                let e = c.exe.to_lowercase();
+                pname == e || pname == e.trim_end_matches(".exe")
+            });
+            let is_custom = game.is_none() && custom_name().is_some();
+            let name = game.or_else(|| custom_name().map(|c| c.name.as_str()));
             if let Some(n) = name {
                 if !disabled.iter().any(|d| d.eq_ignore_ascii_case(n)) {
                     candidates.push((n.to_string(), pid.as_u32(), is_custom));
