@@ -205,13 +205,21 @@ function clipCard(c) {
     + ` · ${(c.size / 1e6).toFixed(c.size < 1e7 ? 1 : 0)} MB`;
   sub.title = c.edited ? `Recorded ${when(c.recorded)}\nEdited ${when(c.modified)}` : `Recorded ${when(c.modified)}`;
   el.dataset.path = c.path;
-  el.querySelector(".thumb").onclick = () => {
+  const thumb = el.querySelector(".thumb");
+  thumb.onclick = () => {
     if (selecting) {
       const i = selected.indexOf(c.path);
       if (i >= 0) selected.splice(i, 1); else selected.push(c.path);
       return syncSelection();
     }
     isImg ? invoke("reveal_clip", { path: c.path }).catch(say) : openEditor(c, true);
+  };
+  // Reachable with Tab, opened with Enter or Space, like a button.
+  thumb.tabIndex = 0;
+  thumb.setAttribute("role", "button");
+  thumb.setAttribute("aria-label", `${isImg ? "Show in folder" : "Play and edit"}: ${c.name}`);
+  thumb.onkeydown = (e) => {
+    if (e.target === thumb && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); thumb.click(); }
   };
   el.querySelector('[data-a="share"]').onclick = (e) => { e.stopPropagation(); openShare(e.currentTarget, c, isImg); };
   el.querySelector('[data-a="reveal"]').onclick = () => invoke("reveal_clip", { path: c.path }).catch(say);

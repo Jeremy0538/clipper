@@ -24,6 +24,7 @@ them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 - Editor: videos from other programs whose first sound track is not a mix now show all their tracks.
 - Saving two frames in the same second no longer loses one.
 - The first ffmpeg download gives up after 20 minutes on a very slow line instead of waiting for hours.
+- Clips can be opened with the keyboard: Tab to a clip and press Enter or Space.
 
 ## 0.5.5
 - Editor: ◀ and ▶ next to the clip name (or Ctrl+← / Ctrl+→) go to the previous or next clip in time, within the folder you picked. With unsaved changes, press twice.
