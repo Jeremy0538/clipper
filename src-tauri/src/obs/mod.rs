@@ -149,11 +149,17 @@ impl ObsManager {
         let specs = setup::specs(&self.data_dir, &settings.audio);
         let t0 = Instant::now();
         loop {
-            match setup::ensure_scene(&self.client, &specs, settings.width, settings.height).await {
+            let r = async {
+                setup::ensure_scene(&self.client, &specs, settings.width, settings.height).await?;
+                // Always come up in game mode (OBS may remember the Screen scene):
+                // part of the retried setup, never "ready" while still on Screen.
+                self.client.call("SetCurrentProgramScene", serde_json::json!({ "sceneName": config::SCENE })).await?;
+                anyhow::Ok(())
+            }
+            .await;
+            match r {
                 Ok(()) => {
                     let _ = setup::set_track_names(&self.client, &settings.audio).await;
-                    // Always come up in game mode (OBS may remember the Screen scene).
-                    let _ = self.client.call("SetCurrentProgramScene", serde_json::json!({ "sceneName": config::SCENE })).await;
                     break;
                 }
                 Err(e) if t0.elapsed() < Duration::from_secs(60) => {
@@ -215,7 +221,9 @@ impl ObsManager {
         setup::ensure_scene(&self.client, &specs, s.width, s.height).await?;
         // New or recreated audio inputs are only in the game scene: put them in
         // the Screen scene too, or screen clips miss them.
-        crate::screen::mirror_audio(&self.client).await;
+        if let Err(e) = crate::screen::mirror_audio(&self.client).await {
+            crate::clog!("ERROR screen scene audio: {e:#}");
+        }
         setup::set_track_names(&self.client, &s.audio).await
     }
 

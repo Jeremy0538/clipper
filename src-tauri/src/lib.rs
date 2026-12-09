@@ -508,7 +508,7 @@ async fn set_hotkey(state: tauri::State<'_, AppState>, hotkey: hotkey::Hotkey, w
 
 /// Changing the length restarts a running buffer (OBS reads it on start).
 #[tauri::command]
-async fn set_buffer(state: tauri::State<'_, AppState>, secs: u32) -> Result<u32, String> {
+async fn set_buffer(app: AppHandle, state: tauri::State<'_, AppState>, secs: u32) -> Result<u32, String> {
     let secs = secs.clamp(MIN_BUFFER_SECS, MAX_BUFFER_SECS);
     {
         let mut u = state.user.lock().await;
@@ -551,6 +551,10 @@ async fn set_buffer(state: tauri::State<'_, AppState>, secs: u32) -> Result<u32,
     }
     .await;
     state.buffer_changing.store(false, Ordering::SeqCst);
+    if r.is_err() {
+        // The buffer may not have come back: a restart that waited for this can run now.
+        restart_if_pending(&app).await;
+    }
     r?;
     Ok(secs)
 }
@@ -1374,6 +1378,10 @@ async fn watch_events(app: AppHandle) {
 /// Apply a setting that needed an OBS restart, now that nothing records.
 async fn restart_if_pending(app: &AppHandle) {
     let st = app.state::<AppState>();
+    // set_buffer stops the buffer only to start it again: not a moment to restart.
+    if st.buffer_changing.load(Ordering::SeqCst) {
+        return;
+    }
     let s = st.status.lock().await.clone();
     if !s.buffer && !s.recording && st.restart_pending.swap(false, Ordering::SeqCst) {
         clog!("restarting OBS for changed settings");
