@@ -1,0 +1,44 @@
+# CodeRabbit settings for Clipper. The rules for everyone working on this repo are in CLAUDE.md.
+# Public repo with few stars: after the trial, start a review by commenting "@coderabbitai review" in the PR.
+language: en-US
+reviews:
+  profile: chill
+  poem: false
+  high_level_summary: true
+  auto_review:
+    enabled: true
+    drafts: false
+  path_filters:
+    - "!node_modules/**"
+    - "!dev-data/**"
+    - "!src-tauri/target/**"
+    - "!src-tauri/gen/**"
+    - "!**/package-lock.json"
+    - "!**/Cargo.lock"
+    - "!**/*.png"
+    - "!**/*.ico"
+    - "!**/*.icns"
+  path_instructions:
+    - path: "**"
+      instructions: |
+        Clipper is a Windows desktop app (Tauri 2 + Rust, hidden OBS for recording) for a friend; the
+        owner tests every change from a GitHub pre-release on a real Windows machine, so a bug found here
+        saves a whole test round. Give a concrete scenario for each finding (what goes wrong, when).
+        Findings are checked against the code by a person or an agent before anything is fixed.
+        Version rule: X.Y.0 is a stable release, X.Y.N (N > 0) a test build; scripts/release.sh enforces it.
+    - path: "src-tauri/**"
+      instructions: |
+        Windows only at runtime. Watch for blocking work on the main/UI thread, OBS process and
+        websocket handling that can hang or leak, file paths with spaces or non-ASCII characters,
+        and anything that could lose or corrupt a recorded clip.
+    - path: "ui/**"
+      instructions: |
+        UI text is short, plain English for a non-technical user.
+    - path: "server/**"
+      instructions: |
+        Share-link server. Check abuse cases: unauthenticated access, unbounded uploads or storage,
+        path traversal, and links that leak other users' clips.
+knowledge_base:
+  code_guidelines:
+    enabled: true
+    filePatterns: ["CLAUDE.md"]
