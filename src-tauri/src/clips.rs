@@ -1,0 +1,725 @@
+//! The clips folder: moving fresh replays in with a readable name, listing.
+
+use anyhow::Result;
+use serde::Serialize;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    time::UNIX_EPOCH,
+};
+
+#[derive(Serialize, Clone)]
+pub struct ClipInfo {
+    pub path: String,
+    pub name: String,
+    pub size: u64,
+    /// Seconds since epoch.
+    pub modified: u64,
+    /// Game folder the clip lives in ("" = directly in the clips folder).
+    pub folder: String,
+    /// "video" or "image" (screenshot).
+    pub kind: String,
+    /// Starred: kept by the storage limit.
+    pub favorite: bool,
+    /// When the footage was recorded (seconds since epoch). Equals `modified`
+    /// for an original clip; for an edit/combine/frame it is the original's
+    /// time, kept in <data>/recorded.json, and `modified` is when it was edited.
+    pub recorded: u64,
+    /// Made in Clipper's editor (or by combining): `modified` is the edit date.
+    pub edited: bool,
+}
+
+/// Characters Windows forbids in file names.
+pub fn sanitize(s: &str) -> String {
+    let cleaned: String = s
+        .chars()
+        .filter(|c| !"™®©".contains(*c))
+        .map(|c| if "<>:\"/\\|?*".contains(c) || c.is_control() { ' ' } else { c })
+        .collect();
+    let trimmed = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    if trimmed.is_empty() { "Clip".into() } else { trimmed }
+}
+
+/// Move a replay from OBS's incoming folder into the game's own folder:
+/// "<clips>/<Game>/<Game> YYYY-MM-DD HH-MM-SS.mp4".
+pub fn adopt(src: &Path, clips_dir: &Path, game: Option<&str>) -> Result<PathBuf> {
+    let name = sanitize(game.unwrap_or("Clip"));
+    let clips_dir = &clips_dir.join(&name);
+    let _lock = FOLDERS.lock().unwrap_or_else(|e| e.into_inner());
+    fs::create_dir_all(clips_dir)?;
+    let stamp = chrono::Local::now().format("%Y-%m-%d %H-%M-%S");
+    let base = format!("{name} {stamp}");
+    let ext = src.extension().and_then(|e| e.to_str()).unwrap_or("mp4");
+    let dst = free_name(clips_dir, &base, Some(ext));
+    // Across drives (a buffer started before the clips folder moved) this is
+    // copy + delete, without leaving half or double files.
+    move_file(src, &dst)?;
+    Ok(dst)
+}
+
+/// "<dir>/<base>.<ext>", or "<base> (2).<ext>", (3)… when that is taken.
+pub fn free_name(dir: &Path, base: &str, ext: Option<&str>) -> PathBuf {
+    let name = |suffix: String| match ext {
+        Some(e) => dir.join(format!("{base}{suffix}.{e}")),
+        None => dir.join(format!("{base}{suffix}")),
+    };
+    let mut dst = name(String::new());
+    let mut n = 2;
+    while dst.exists() {
+        dst = name(format!(" ({n})"));
+        n += 1;
+    }
+    dst
+}
+
+/// OBS's folder for fresh replays when the clips folder is a chosen one (same
+/// drive). Folders starting with "." are not listed as games.
+pub const INCOMING: &str = ".incoming";
+
+/// Marks a folder as Clipper's own clips folder. Moving clips out of a folder
+/// and the storage limit only touch folders that have it, so a folder full of
+/// other files (a whole drive, the user's Videos) is never cleaned or emptied.
+pub const MARKER: &str = ".clipper-clips";
+
+pub fn is_ours(dir: &Path) -> bool {
+    dir.join(MARKER).is_file()
+}
+
+pub fn mark(dir: &Path) -> std::io::Result<()> {
+    let f = dir.join(MARKER);
+    if f.is_file() {
+        return Ok(());
+    }
+    fs::write(&f, "This folder is used by Clipper for clips. Don't delete this file.\r\n")?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        let wide: Vec<u16> = f.as_os_str().encode_wide().chain(Some(0)).collect();
+        unsafe {
+            let _ = windows::Win32::Storage::FileSystem::SetFileAttributesW(
+                windows::core::PCWSTR(wide.as_ptr()),
+                windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_HIDDEN,
+            );
+        }
+    }
+    Ok(())
+}
+
+fn is_media(p: &Path) -> bool {
+    p.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+        ["mp4", "mkv", "mov", "png", "jpg"].contains(&e.to_ascii_lowercase().as_str())
+    })
+}
+
+/// Only what Clipper puts in a clips folder: clips and screenshots, directly
+/// or one folder deep, plus its own "." folders. Used to mark a folder that
+/// was chosen before markers existed (0.4.2/0.4.3).
+pub fn looks_like_clips(dir: &Path) -> bool {
+    let ok_file = |p: &Path| is_media(p) || p.file_name().is_some_and(|n| n == "desktop.ini");
+    fs::read_dir(dir).is_ok_and(|r| {
+        r.flatten().all(|e| {
+            let p = e.path();
+            if e.file_name().to_string_lossy().starts_with('.') {
+                return true;
+            }
+            if p.is_dir() {
+                fs::read_dir(&p).is_ok_and(|r| r.flatten().all(|f| f.path().is_file() && ok_file(&f.path())))
+            } else {
+                ok_file(&p)
+            }
+        })
+    })
+}
+
+/// Nothing in it yet (Windows' own desktop.ini doesn't count).
+pub fn is_empty(dir: &Path) -> bool {
+    fs::read_dir(dir).map(|mut r| r.all(|e| e.is_ok_and(|e| e.file_name() == "desktop.ini"))).unwrap_or(true)
+}
+
+/// The folder clips really go into when the user picks `picked`: the folder
+/// itself when it is empty or already Clipper's, else a "Clipper" folder in it
+/// (picking D:\ gives D:\Clipper, not the whole drive).
+pub fn target_for(picked: &Path) -> PathBuf {
+    if !picked.exists() || is_ours(picked) || is_empty(picked) {
+        picked.to_path_buf()
+    } else {
+        picked.join("Clipper")
+    }
+}
+
+/// Move one file; across drives that is copy + delete.
+fn move_file(src: &Path, dst: &Path) -> std::io::Result<()> {
+    if fs::rename(src, dst).is_ok() {
+        return Ok(());
+    }
+    if let Err(e) = fs::copy(src, dst) {
+        let _ = fs::remove_file(dst); // no half copy (disk full, file in use)
+        return Err(e);
+    }
+    fs::remove_file(src).inspect_err(|_| {
+        let _ = fs::remove_file(dst); // keep one copy, the original
+    })
+}
+
+/// Move everything in the clips folder (files and game folders, not ".…"
+/// folders) into `to`, keeping stars. Existing names get " (2)". Returns
+/// (moved, failed).
+pub fn move_all(from: &Path, to: &Path, favs: &Favorites, rec: &Recorded) -> (usize, usize) {
+    let (mut moved, mut failed) = (0, 0);
+    let mut renamed: Vec<(String, PathBuf)> = vec![];
+    if !is_ours(from) {
+        crate::clog!("not moving clips out of {}: not a Clipper folder", from.display());
+        return (0, 0);
+    }
+    let mut one = |src: &Path, dir: &Path| {
+        let _ = fs::create_dir_all(dir);
+        let Some(stem) = src.file_stem() else { return };
+        let ext = src.extension().map(|e| e.to_string_lossy().into_owned());
+        let dst = free_name(dir, &stem.to_string_lossy(), ext.as_deref());
+        let key = fav_key(&src.to_string_lossy());
+        match move_file(src, &dst) {
+            Ok(()) => {
+                renamed.push((key, dst));
+                moved += 1;
+            }
+            Err(e) => {
+                crate::clog!("ERROR could not move {}: {e}", src.display());
+                failed += 1;
+            }
+        }
+    };
+    for e in fs::read_dir(from).into_iter().flatten().flatten() {
+        let p = e.path();
+        let name = e.file_name().to_string_lossy().into_owned();
+        if p.is_dir() {
+            if name.starts_with('.') {
+                continue;
+            }
+            for f in fs::read_dir(&p).into_iter().flatten().flatten() {
+                let skip = f.file_name() == MARKER || f.file_name() == "desktop.ini";
+                if f.path().is_file() && !skip {
+                    one(&f.path(), &to.join(&name));
+                }
+            }
+            let _lock = FOLDERS.lock().unwrap_or_else(|e| e.into_inner());
+            remove_if_empty(&p);
+        } else if p.is_file() && name != "desktop.ini" && name != MARKER {
+            one(&p, to);
+        }
+    }
+    favs.moved_many(&renamed); // one read and one write, not one per clip
+    rec.moved_many(&renamed);
+    (moved, failed)
+}
+
+fn videos_in(dir: &Path, folder: &str) -> Vec<ClipInfo> {
+    fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let p = e.path();
+            let ext = p.extension()?.to_str()?.to_ascii_lowercase();
+            // "<name>.part.<ext>" is a file that is still being written.
+            if p.file_stem()?.to_string_lossy().ends_with(".part") {
+                return None;
+            }
+            let kind = match ext.as_str() {
+                "mp4" | "mkv" | "mov" => "video",
+                "png" | "jpg" => "image",
+                _ => return None,
+            };
+            let md = e.metadata().ok()?;
+            Some(ClipInfo {
+                name: p.file_stem()?.to_string_lossy().into_owned(),
+                path: p.to_string_lossy().into_owned(),
+                size: md.len(),
+                modified: md.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_secs(),
+                folder: folder.to_string(),
+                kind: kind.to_string(),
+                favorite: false,
+                recorded: 0,
+                edited: false,
+            })
+        })
+        .collect()
+}
+
+/// All clips: directly in the clips folder and one level of game folders.
+pub fn list(clips_dir: &Path) -> Vec<ClipInfo> {
+    let mut out = videos_in(clips_dir, "");
+    for e in fs::read_dir(clips_dir).into_iter().flatten().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            let folder = e.file_name().to_string_lossy().into_owned();
+            if !folder.starts_with('.') {
+                out.extend(videos_in(&p, &folder));
+            }
+        }
+    }
+    out.sort_by(|a, b| b.modified.cmp(&a.modified));
+    out
+}
+
+/// One-time tidy-up: clips saved before game folders existed move into the
+/// folder of their game ("<Game> 2026-11-01 14-17-58.mp4" → "<Game>/").
+pub fn sort_into_folders(clips_dir: &Path) {
+    for c in videos_in(clips_dir, "").into_iter().filter(|c| c.kind == "video") {
+        let game = crate::editor::base_name(&c.name);
+        let dir = clips_dir.join(sanitize(&game));
+        let src = PathBuf::from(&c.path);
+        let Some(fname) = src.file_name() else { continue };
+        let dst = dir.join(fname);
+        if dst.exists() || fs::create_dir_all(&dir).is_err() {
+            continue;
+        }
+        if fs::rename(&src, &dst).is_ok() {
+            crate::clog!("moved {} into {}", c.name, dir.display());
+        }
+    }
+}
+
+/// Windows `canonicalize` returns "\\\\?\\C:\\..." paths, while the clip list uses
+/// "C:\\...". Everything that stores or compares clip paths uses the plain form.
+fn plain(p: &str) -> String {
+    match p.strip_prefix(r"\\?\") {
+        Some(rest) if !rest.starts_with("UNC\\") => rest.to_string(),
+        _ => p.to_string(),
+    }
+}
+
+/// One spelling per file for comparing clip paths: the real location (through
+/// junctions/links), plain form, and on Windows case-insensitive. Starred clips
+/// are stored and looked up by this key, so a clips folder behind a junction or
+/// a differently cased path still finds them. Falls back to the plain path for
+/// a file that no longer exists.
+pub fn fav_key(p: &str) -> String {
+    let k = fs::canonicalize(p).map(|c| plain(&c.to_string_lossy())).unwrap_or_else(|_| plain(p));
+    if cfg!(windows) { k.to_lowercase() } else { k }
+}
+
+/// A clip path from the UI, only if it really is a file inside the clips folder.
+pub fn checked(clips_dir: &Path, path: &str) -> Result<PathBuf, String> {
+    let dir = fs::canonicalize(clips_dir).map_err(|e| e.to_string())?;
+    let p = fs::canonicalize(path).map_err(|_| "That clip no longer exists".to_string())?;
+    let inside = p.parent() == Some(dir.as_path()) || p.parent().and_then(|d| d.parent()) == Some(dir.as_path());
+    if !inside || !p.is_file() {
+        return Err("Not a clip in the clips folder".into());
+    }
+    Ok(PathBuf::from(plain(&p.to_string_lossy())))
+}
+
+/// Like `checked`, for a clip in any of Clipper's folders.
+pub fn checked_in(dirs: &[PathBuf], path: &str) -> Result<PathBuf, String> {
+    let mut err = "Not a clip in the clips folder".to_string();
+    for d in dirs {
+        match checked(d, path) {
+            Ok(p) => return Ok(p),
+            Err(e) => err = e,
+        }
+    }
+    Err(err)
+}
+
+/// The clips of several folders together.
+pub fn list_all(dirs: &[PathBuf]) -> Vec<ClipInfo> {
+    dirs.iter().flat_map(|d| list(d)).collect()
+}
+
+pub fn trash(p: &Path) -> Result<(), String> {
+    trash::delete(p).map_err(|e| e.to_string())
+}
+
+/// Held while a game folder is created and filled, and while an empty one is
+/// removed: a new clip never lands in a folder that is being deleted.
+static FOLDERS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Comparable spelling of a folder: real location, plain form, case-insensitive on Windows.
+fn dir_key(d: &Path) -> Option<String> {
+    let k = plain(&fs::canonicalize(d).ok()?.to_string_lossy());
+    Some(if cfg!(windows) { k.to_lowercase() } else { k })
+}
+
+/// The clips folders as `dir_key`s, worked out once for many removals.
+pub fn root_keys(dirs: &[PathBuf]) -> Vec<String> {
+    dirs.iter().filter_map(|d| dir_key(d)).collect()
+}
+
+/// Remove `dir` when nothing is left in it (a lone desktop.ini counts as nothing).
+fn remove_if_empty(dir: &Path) -> bool {
+    let left: Vec<_> = match fs::read_dir(dir) {
+        Ok(r) => r.flatten().map(|e| e.file_name()).collect(),
+        Err(e) => {
+            crate::clog!("could not look into {}: {e}", dir.display());
+            return false;
+        }
+    };
+    if left.len() == 1 && left[0] == "desktop.ini" {
+        // Explorer marks a folder with a desktop.ini read-only, which can block removing it.
+        if let Ok(m) = fs::metadata(dir) {
+            let mut perm = m.permissions();
+            #[allow(clippy::permissions_set_readonly_false)]
+            perm.set_readonly(false);
+            let _ = fs::set_permissions(dir, perm);
+        }
+        let _ = fs::remove_file(dir.join("desktop.ini"));
+    } else if !left.is_empty() {
+        return false;
+    }
+    match fs::remove_dir(dir) {
+        Ok(()) => {
+            crate::clog!("removed empty folder: {}", dir.display());
+            true
+        }
+        Err(e) => {
+            crate::clog!("could not remove empty folder {}: {e}", dir.display());
+            false
+        }
+    }
+}
+
+/// After a clip is gone: remove its game folder when that is now empty, so
+/// Explorer doesn't keep showing empty "Chrome"/"Obsidian" folders. Only a
+/// folder directly inside one of `roots` (Clipper's own clips folders, see
+/// `root_keys`), never a root itself.
+pub fn remove_empty_folder(clip: &Path, roots: &[String]) {
+    let Some(parent) = clip.parent() else { return };
+    let _lock = FOLDERS.lock().unwrap_or_else(|e| e.into_inner());
+    let (Some(folder), Some(up)) = (dir_key(parent), parent.parent().and_then(dir_key)) else { return };
+    if roots.contains(&folder) || !roots.contains(&up) {
+        return;
+    }
+    remove_if_empty(parent);
+}
+
+/// Put the file itself on the clipboard (paste into Discord / Explorer).
+pub fn copy_file(p: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        use crate::NO_WINDOW;
+        let lit = p.to_string_lossy().replace('\'', "''");
+        let ok = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &format!("Set-Clipboard -LiteralPath '{lit}'")])
+            .creation_flags(NO_WINDOW)
+            .status()
+            .map_err(|e| e.to_string())?
+            .success();
+        if ok { Ok(()) } else { Err("Copy failed".into()) }
+    }
+    #[cfg(not(windows))]
+    {
+        let uri = format!("file://{}", p.display());
+        let ok = std::process::Command::new("wl-copy")
+            .args(["--type", "text/uri-list", &uri])
+            .status()
+            .map_err(|e| e.to_string())?
+            .success();
+        if ok { Ok(()) } else { Err("Copy failed".into()) }
+    }
+}
+
+pub fn reveal(p: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        // explorer parses its own command line: /select,"C:\path with spaces.mp4"
+        // must not be wrapped in quotes as a whole (that opens Documents).
+        use std::os::windows::process::CommandExt;
+        std::process::Command::new("explorer")
+            .raw_arg(format!("/select,\"{}\"", p.display()))
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(not(windows))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(p.parent().unwrap_or(p))
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// Rename a clip in place (same folder, same extension). Returns the new path.
+pub fn rename(p: &Path, new_name: &str) -> Result<PathBuf, String> {
+    let name = sanitize(new_name);
+    let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("mp4");
+    let dst = p.with_file_name(format!("{name}.{ext}"));
+    if dst == p {
+        return Ok(dst);
+    }
+    // Only the case changes: fine where that is the same file (Windows), but on a
+    // case-sensitive drive "Goal.mp4" can be another clip that rename would replace.
+    let same_file = |a: &Path, b: &Path| matches!((fs::canonicalize(a), fs::canonicalize(b)), (Ok(x), Ok(y)) if x == y);
+    if dst.exists() && !same_file(p, &dst) {
+        return Err("A clip with that name already exists".into());
+    }
+    fs::rename(p, &dst).map_err(|e| e.to_string())?;
+    Ok(dst)
+}
+
+/// Starred clips, stored as paths in <data>/favorites.json.
+pub struct Favorites(PathBuf);
+
+/// Serializes favorites.json read-modify-writes (stars and renames run on
+/// different blocking threads; two at once would lose one change).
+static FAV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+impl Favorites {
+    pub fn new(data_dir: &Path) -> Self {
+        Self(data_dir.join("favorites.json"))
+    }
+    pub fn load(&self) -> Vec<String> {
+        let v: Vec<String> = fs::read_to_string(&self.0).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+        // Keys (see fav_key); older files hold paths in other spellings.
+        v.iter().map(|p| fav_key(p)).collect()
+    }
+    /// Written to a temp file and renamed: a crash mid-write can't empty the list.
+    fn save(&self, v: &[String]) -> Result<(), String> {
+        let tmp = self.0.with_extension("json.tmp");
+        fs::write(&tmp, serde_json::to_string(v).unwrap_or_default()).map_err(|e| e.to_string())?;
+        fs::rename(&tmp, &self.0).map_err(|e| e.to_string())
+    }
+    pub fn set(&self, path: &str, on: bool) -> Result<(), String> {
+        let _g = FAV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let key = fav_key(path);
+        let mut v = self.load();
+        v.retain(|p| *p != key);
+        if on {
+            v.push(key);
+        }
+        self.save(&v)
+    }
+    /// After a rename: `from_key` is fav_key of the old path, taken before the rename.
+    pub fn moved(&self, from_key: &str, to: &str) {
+        let _g = FAV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut v = self.load();
+        if let Some(p) = v.iter_mut().find(|p| *p == from_key) {
+            *p = fav_key(to);
+            let _ = self.save(&v);
+        }
+    }
+    /// After moving many files: (fav_key of the old path, new path).
+    pub fn moved_many(&self, moves: &[(String, PathBuf)]) {
+        let _g = FAV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut v = self.load();
+        let mut changed = false;
+        for (from_key, to) in moves {
+            if let Some(p) = v.iter_mut().find(|p| *p == from_key) {
+                *p = fav_key(&to.to_string_lossy());
+                changed = true;
+            }
+        }
+        if changed {
+            let _ = self.save(&v);
+        }
+    }
+    /// Is this clip (path as listed) starred? `favs` comes from load().
+    pub fn has(favs: &[String], path: &str) -> bool {
+        favs.contains(&fav_key(path))
+    }
+}
+
+/// Original recording times of edited clips (edits, combined clips, saved
+/// frames), by fav_key, in <data>/recorded.json. Originals aren't listed:
+/// their own file time is the recording time.
+pub struct Recorded(PathBuf);
+
+static REC_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+impl Recorded {
+    pub fn new(data_dir: &Path) -> Self {
+        Self(data_dir.join("recorded.json"))
+    }
+    pub fn load(&self) -> std::collections::HashMap<String, u64> {
+        fs::read_to_string(&self.0).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+    }
+    fn save(&self, m: &std::collections::HashMap<String, u64>) {
+        let tmp = self.0.with_extension("json.tmp");
+        if fs::write(&tmp, serde_json::to_string(m).unwrap_or_default()).is_ok() {
+            let _ = fs::rename(&tmp, &self.0);
+        }
+    }
+    /// Recording time of an existing clip: stored for edits, else its file time.
+    pub fn of(&self, path: &Path) -> u64 {
+        let key = fav_key(&path.to_string_lossy());
+        self.load().get(&key).copied().unwrap_or_else(|| {
+            fs::metadata(path).and_then(|m| m.modified()).ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0)
+        })
+    }
+    /// A new file made from footage recorded at `when`.
+    pub fn set(&self, path: &Path, when: u64) {
+        let _g = REC_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut m = self.load();
+        // Drop entries of files that are gone (deleted clips).
+        m.retain(|k, _| Path::new(k).exists());
+        m.insert(fav_key(&path.to_string_lossy()), when);
+        self.save(&m);
+    }
+    /// After moving files: (fav_key of the old path, new path).
+    pub fn moved_many(&self, moves: &[(String, PathBuf)]) {
+        let _g = REC_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut m = self.load();
+        let mut changed = false;
+        for (from_key, to) in moves {
+            if let Some(t) = m.remove(from_key) {
+                m.insert(fav_key(&to.to_string_lossy()), t);
+                changed = true;
+            }
+        }
+        if changed {
+            self.save(&m);
+        }
+    }
+    /// Fill `recorded`/`edited` of listed clips.
+    pub fn apply(&self, clips: &mut [ClipInfo]) {
+        let m = self.load();
+        for c in clips {
+            match m.get(&fav_key(&c.path)) {
+                Some(&t) => { c.recorded = t; c.edited = true; }
+                None => c.recorded = c.modified,
+            }
+        }
+    }
+}
+
+/// Storage limit: delete the oldest clips (never starred ones) until
+/// Clipper's folders together are under `limit_gb`. Returns how many were deleted.
+pub fn enforce_limit(dirs: &[PathBuf], limit_gb: f64, favorites: &[String]) -> usize {
+    // Only folders that are Clipper's own: never delete someone's other videos.
+    let ours: Vec<PathBuf> = dirs.iter().filter(|d| is_ours(d)).cloned().collect();
+    if limit_gb <= 0.0 || ours.is_empty() {
+        return 0;
+    }
+    let limit = (limit_gb * 1e9) as u64;
+    let mut all = list_all(&ours);
+    let mut total: u64 = all.iter().map(|c| c.size).sum();
+    all.sort_by_key(|c| c.modified); // oldest first
+    let roots = root_keys(&ours);
+    // Never a clip that was just made: when starred clips alone are over the
+    // limit, the new clip would otherwise be deleted the moment it is saved.
+    let recent = std::time::SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0).saturating_sub(600);
+    let mut n = 0;
+    for c in all {
+        if total <= limit {
+            break;
+        }
+        if Favorites::has(favorites, &c.path) || c.modified >= recent {
+            continue;
+        }
+        if fs::remove_file(&c.path).is_ok() {
+            remove_empty_folder(Path::new(&c.path), &roots);
+            total = total.saturating_sub(c.size);
+            n += 1;
+            crate::clog!("storage limit: deleted {}", c.path);
+        }
+    }
+    n
+}
+
+#[cfg(test)]
+mod plain_tests {
+    #[test]
+    fn strips_verbatim_prefix() {
+        assert_eq!(super::plain(r"\\?\C:\Users\a\Videos\Clipper\x.mp4"), r"C:\Users\a\Videos\Clipper\x.mp4");
+        assert_eq!(super::plain(r"C:\x.mp4"), r"C:\x.mp4");
+        assert_eq!(super::plain(r"\\?\UNC\server\x.mp4"), r"\\?\UNC\server\x.mp4");
+        assert_eq!(super::plain("/home/a/x.mp4"), "/home/a/x.mp4");
+    }
+}
+
+#[cfg(test)]
+mod fav_tests {
+    #[cfg(unix)]
+    #[test]
+    fn star_found_through_a_link() {
+        let base = std::env::temp_dir().join(format!("clipper-fav-{}", std::process::id()));
+        let real = base.join("real");
+        std::fs::create_dir_all(&real).unwrap();
+        std::fs::write(real.join("a.mp4"), b"x").unwrap();
+        let link = base.join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let favs = super::Favorites::new(&base);
+        // Starred through the real path (what checked() returns)...
+        favs.set(&real.join("a.mp4").to_string_lossy(), true).unwrap();
+        // ...found through the link path (what the clip list shows).
+        let loaded = favs.load();
+        assert!(super::Favorites::has(&loaded, &link.join("a.mp4").to_string_lossy()));
+        // And the storage limit keeps it (in a folder that is Clipper's).
+        super::mark(&real).unwrap();
+        std::fs::write(real.join("b.mp4"), b"y").unwrap();
+        // A clip that was just made is never deleted, even over the limit.
+        assert_eq!(super::enforce_limit(&[link.clone()], 0.000_000_000_1, &loaded), 0, "a fresh clip stays");
+        assert!(real.join("b.mp4").exists());
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        std::fs::File::options().append(true).open(real.join("b.mp4")).unwrap().set_modified(old).unwrap();
+        assert_eq!(super::enforce_limit(&[link.clone()], 0.000_000_000_1, &loaded), 1, "the unstarred one goes");
+        assert!(!real.join("b.mp4").exists());
+        assert!(real.join("a.mp4").exists());
+        assert_eq!(super::target_for(&base), base.join("Clipper"), "a folder with other things in it");
+        assert!(super::looks_like_clips(&real));
+        std::fs::write(base.join("notes.txt"), b"x").unwrap();
+        assert!(!super::looks_like_clips(&base));
+        assert_eq!(super::target_for(&base.join("new")), base.join("new"));
+        std::fs::remove_dir_all(base).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod move_tests {
+    #[test]
+    fn moves_clips_and_stars() {
+        let base = std::env::temp_dir().join(format!("clipper-move-{}", std::process::id()));
+        let (from, to, data) = (base.join("a"), base.join("b"), base.join("data"));
+        for d in [from.join("Game"), from.join(".incoming"), to.join("Game"), data.clone()] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(from.join("Game/x.mp4"), "1").unwrap();
+        std::fs::write(to.join("Game/x.mp4"), "old").unwrap();
+        std::fs::write(from.join("y.png"), "2").unwrap();
+        std::fs::write(from.join(".incoming/busy.mp4"), "3").unwrap();
+        let favs = super::Favorites::new(&data);
+        favs.set(&from.join("Game/x.mp4").to_string_lossy(), true).unwrap();
+        assert_eq!(super::move_all(&from, &to, &favs, &super::Recorded::new(&data)), (0, 0), "not marked: not ours");
+        super::mark(&from).unwrap();
+        assert_eq!(super::move_all(&from, &to, &favs, &super::Recorded::new(&data)), (2, 0));
+        assert_eq!(std::fs::read_to_string(to.join("Game/x (2).mp4")).unwrap(), "1");
+        assert!(to.join("y.png").exists() && !from.join("Game").exists());
+        assert!(from.join(".incoming/busy.mp4").exists());
+        assert!(super::Favorites::has(&favs.load(), &to.join("Game/x (2).mp4").to_string_lossy()));
+        assert_eq!(super::target_for(&base), base.join("Clipper"), "a folder with other things in it");
+        assert_eq!(super::target_for(&base.join("new")), base.join("new"));
+        std::fs::remove_dir_all(base).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod empty_folder_tests {
+    use super::*;
+
+    #[test]
+    fn removes_only_empty_game_folders() {
+        let root = std::env::temp_dir().join(format!("clipper-empty-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let (game, busy) = (root.join("Chrome"), root.join("Rocket League"));
+        fs::create_dir_all(&game).unwrap();
+        fs::create_dir_all(&busy).unwrap();
+        fs::write(game.join("desktop.ini"), "").unwrap();
+        fs::write(busy.join("other.mp4"), "x").unwrap();
+        let roots = root_keys(&[root.clone()]);
+
+        remove_empty_folder(&game.join("Chrome 1.mp4"), &roots); // only desktop.ini left
+        assert!(!game.exists());
+        remove_empty_folder(&busy.join("gone.mp4"), &roots); // still has a clip
+        assert!(busy.exists());
+        remove_empty_folder(&root.join("loose.mp4"), &roots); // the clips folder itself stays
+        assert!(root.exists());
+        // A folder that isn't one of the roots is never touched.
+        let other = root.join("Rocket League").join("Sub");
+        fs::create_dir_all(&other).unwrap();
+        remove_empty_folder(&other.join("x.mp4"), &roots);
+        assert!(other.exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+}
