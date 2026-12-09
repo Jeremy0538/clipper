@@ -7,6 +7,9 @@ them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 ## 0.5.6
 - Installing an update can no longer leave the Start menu and desktop shortcuts pointing at a missing Clipper when the copy fails (for example a full disk).
 - Uninstalling no longer closes a separate portable copy of Clipper, and also removes the program folder when you leave the "removed" message open.
+- Starring a clip while the storage limit is cleaning up now always protects it.
+- Choosing a clips folder: Clipper no longer takes over an existing "Clipper" folder that holds other files, or its own program folder.
+- A recording that was still waiting to be recovered in an earlier clips folder is no longer forgotten.
 
 ## 0.5.5
 - Editor: ◀ and ▶ next to the clip name (or Ctrl+← / Ctrl+→) go to the previous or next clip in time, within the folder you picked. With unsaved changes, press twice.

@@ -37,7 +37,8 @@ pub fn sanitize(s: &str) -> String {
         .map(|c| if "<>:\"/\\|?*".contains(c) || c.is_control() { ' ' } else { c })
         .collect();
     let trimmed = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
-    if trimmed.is_empty() { "Clip".into() } else { trimmed }
+    // "", "." and ".." are no names: as a folder they point outside the clips folder.
+    if trimmed.chars().all(|c| c == '.') { "Clip".into() } else { trimmed }
 }
 
 /// Move a replay from OBS's incoming folder into the game's own folder:
@@ -188,15 +189,21 @@ pub fn move_all(from: &Path, to: &Path, favs: &Favorites, rec: &Recorded) -> (us
             }
         }
     };
+    // Links and junctions are skipped: moving through one would empty a folder
+    // outside the clips folder.
+    let is_link = |e: &fs::DirEntry| e.file_type().map_or(true, |t| t.is_symlink());
     for e in fs::read_dir(from).into_iter().flatten().flatten() {
         let p = e.path();
         let name = e.file_name().to_string_lossy().into_owned();
+        if is_link(&e) {
+            continue;
+        }
         if p.is_dir() {
             if name.starts_with('.') {
                 continue;
             }
             for f in fs::read_dir(&p).into_iter().flatten().flatten() {
-                let skip = f.file_name() == MARKER || f.file_name() == "desktop.ini";
+                let skip = f.file_name() == MARKER || f.file_name() == "desktop.ini" || is_link(&f);
                 if f.path().is_file() && !skip {
                     one(&f.path(), &to.join(&name));
                 }
@@ -586,7 +593,7 @@ impl Recorded {
 
 /// Storage limit: delete the oldest clips (never starred ones) until
 /// Clipper's folders together are under `limit_gb`. Returns how many were deleted.
-pub fn enforce_limit(dirs: &[PathBuf], limit_gb: f64, favorites: &[String]) -> usize {
+pub fn enforce_limit(dirs: &[PathBuf], limit_gb: f64, favorites: &Favorites) -> usize {
     // Only folders that are Clipper's own: never delete someone's other videos.
     let ours: Vec<PathBuf> = dirs.iter().filter(|d| is_ours(d)).cloned().collect();
     if limit_gb <= 0.0 || ours.is_empty() {
@@ -605,7 +612,13 @@ pub fn enforce_limit(dirs: &[PathBuf], limit_gb: f64, favorites: &[String]) -> u
         if total <= limit {
             break;
         }
-        if Favorites::has(favorites, &c.path) || c.modified >= recent {
+        if c.modified >= recent {
+            continue;
+        }
+        // The star is checked and the file deleted under the favorites lock, so
+        // a clip starred while this runs is never deleted.
+        let _g = FAV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        if Favorites::has(&favorites.load(), &c.path) {
             continue;
         }
         if fs::remove_file(&c.path).is_ok() {
@@ -626,6 +639,13 @@ mod plain_tests {
         assert_eq!(super::plain(r"C:\x.mp4"), r"C:\x.mp4");
         assert_eq!(super::plain(r"\\?\UNC\server\x.mp4"), r"\\?\UNC\server\x.mp4");
         assert_eq!(super::plain("/home/a/x.mp4"), "/home/a/x.mp4");
+    }
+
+    #[test]
+    fn dot_names_stay_inside() {
+        assert_eq!(super::sanitize(".."), "Clip");
+        assert_eq!(super::sanitize(" . "), "Clip");
+        assert_eq!(super::sanitize("..Game"), "..Game");
     }
 }
 
@@ -650,11 +670,11 @@ mod fav_tests {
         super::mark(&real).unwrap();
         std::fs::write(real.join("b.mp4"), b"y").unwrap();
         // A clip that was just made is never deleted, even over the limit.
-        assert_eq!(super::enforce_limit(&[link.clone()], 0.000_000_000_1, &loaded), 0, "a fresh clip stays");
+        assert_eq!(super::enforce_limit(&[link.clone()], 0.000_000_000_1, &favs), 0, "a fresh clip stays");
         assert!(real.join("b.mp4").exists());
         let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
         std::fs::File::options().append(true).open(real.join("b.mp4")).unwrap().set_modified(old).unwrap();
-        assert_eq!(super::enforce_limit(&[link.clone()], 0.000_000_000_1, &loaded), 1, "the unstarred one goes");
+        assert_eq!(super::enforce_limit(&[link.clone()], 0.000_000_000_1, &favs), 1, "the unstarred one goes");
         assert!(!real.join("b.mp4").exists());
         assert!(real.join("a.mp4").exists());
         assert_eq!(super::target_for(&base), base.join("Clipper"), "a folder with other things in it");

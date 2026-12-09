@@ -268,7 +268,7 @@ async fn after_new_file(app: &AppHandle) {
     if limit <= 0.0 || st.moving.load(Ordering::SeqCst) {
         return;
     }
-    let (dirs, favs) = (st.clip_dirs(), clips::Favorites::new(&st.obs.data_dir).load());
+    let (dirs, favs) = (st.clip_dirs(), clips::Favorites::new(&st.obs.data_dir));
     let n = tauri::async_runtime::spawn_blocking(move || clips::enforce_limit(&dirs, limit, &favs)).await.unwrap_or(0);
     if n > 0 {
         notify::info(app, "Storage limit", format!("Deleted {n} old clip(s)"));
@@ -1024,6 +1024,14 @@ async fn change_clips_dir(app: &AppHandle, path: &str, move_clips: bool) -> Resu
     if canon_new.starts_with(canon(&st.obs.data_dir)) {
         return Err("That is Clipper's own data folder; pick another one".into());
     }
+    if installer::install_folder().is_some_and(|d| canon_new.starts_with(canon(&d))) {
+        return Err("That is where Clipper is installed; pick another folder".into());
+    }
+    // target_for picked "<folder>\Clipper" without looking inside it: never claim
+    // (and later size-limit) a folder of someone else's files.
+    if !path.is_empty() && !same && !clips::is_ours(&new) && !clips::is_empty(&new) {
+        return Err(format!("{} already has other files in it; pick another folder", new.display()));
+    }
     if move_clips && !same && !clips::is_ours(&old) {
         return Err(format!(
             "Clipper can't move the clips out of {}: it doesn't know that folder as its own. \
@@ -1466,13 +1474,15 @@ pub fn run() {
             if clips::is_ours(&clips_dir) {
                 clips::sort_into_folders(&clips_dir);
             }
-            // Earlier folders: keep the ones that still exist and hold clips.
+            // Earlier folders: keep the ones that still exist and hold clips, or a
+            // file in .incoming that recover_leftovers still has to pick up.
             // A missing one (USB drive unplugged) stays listed for when it is back.
             let mut user = user;
             let before = user.old_clips_dirs.len();
             user.old_clips_dirs.retain(|d| {
                 let p = std::path::Path::new(d);
-                !p.exists() || (clips::is_ours(p) && !clips::list(p).is_empty())
+                let pending = std::fs::read_dir(p.join(clips::INCOMING)).is_ok_and(|mut r| r.next().is_some());
+                !p.exists() || (clips::is_ours(p) && (pending || !clips::list(p).is_empty()))
             });
             if user.old_clips_dirs.len() != before {
                 let _ = user.save(&settings_file);
