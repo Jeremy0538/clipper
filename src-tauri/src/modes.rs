@@ -13,8 +13,9 @@ use tauri::{AppHandle, Manager};
 async fn outputs_idle(app: &AppHandle) -> bool {
     let obs = &app.state::<AppState>().obs.client;
     for _ in 0..50 {
-        let rb = obs.call("GetReplayBufferStatus", json!({})).await.map(|v| v["outputActive"] == true).unwrap_or(false);
-        let rec = obs.call("GetRecordStatus", json!({})).await.map(|v| v["outputActive"] == true).unwrap_or(false);
+        // No answer is not "idle": only OBS saying outputActive: false counts.
+        let rb = obs.call("GetReplayBufferStatus", json!({})).await.map(|v| v["outputActive"] != false).unwrap_or(true);
+        let rec = obs.call("GetRecordStatus", json!({})).await.map(|v| v["outputActive"] != false).unwrap_or(true);
         if !rb && !rec {
             return true;
         }
@@ -33,7 +34,7 @@ pub async fn enter_screen(app: &AppHandle) -> Result<(), String> {
     if !outputs_idle(app).await {
         return Err("Stop clipping first".into());
     }
-    let audio = screen::audio_inputs(obs).await;
+    let audio = screen::audio_inputs(obs).await.map_err(|e| format!("{e:#}"))?;
     let audio: Vec<&str> = audio.iter().map(String::as_str).collect();
     // prepare() changes the canvas first: on any failure put it and the game
     // scene back, or game clips would come out at the screen's size.
@@ -128,6 +129,13 @@ pub async fn toggle_recording(app: &AppHandle) -> Result<(), String> {
             return Err("Stop clipping first".into());
         }
         enter_screen(app).await?;
+    } else if st.screen.load(Ordering::SeqCst) {
+        // A game runs but OBS still shows the screen: back to the game first,
+        // or the recording would be of the screen, filed under the game.
+        if st.status.lock().await.buffer {
+            return Err("Stop clipping first".into());
+        }
+        leave_screen(app).await?;
     }
     obs.call("StartRecord", json!({})).await.map_err(|e| e.to_string())?;
     Ok(())

@@ -52,7 +52,8 @@ pub async fn list_monitors(obs: &ObsClient) -> Result<Vec<Monitor>> {
             let id = i["itemValue"].as_str()?.to_string();
             let name = i["itemName"].as_str()?.to_string();
             let (x, y, w, h) = parse_geometry(&name)?;
-            Some(Monitor { primary: name.contains("Primary"), id, name, x, y, w, h })
+            // The main screen always sits at 0,0 (OBS's "Primary" label is translated).
+            Some(Monitor { primary: (x == 0 && y == 0) || name.contains("Primary"), id, name, x, y, w, h })
         })
         .collect())
 }
@@ -72,6 +73,9 @@ pub async fn prepare(obs: &ObsClient, choice: &str, audio_inputs: &[&str]) -> Re
     let monitors = list_monitors(obs).await?;
     let mut chosen = pick(&monitors, choice);
     if chosen.is_empty() {
+        // A screen picked by hand that is gone: never record another one instead.
+        anyhow::ensure!(choice == ALL || choice == PRIMARY,
+            "The screen chosen in Settings is not connected; choose another one");
         chosen = monitors.iter().take(1).collect();
     }
     anyhow::ensure!(!chosen.is_empty(), "No monitors found");
@@ -136,7 +140,9 @@ pub async fn prepare(obs: &ObsClient, choice: &str, audio_inputs: &[&str]) -> Re
     }
     // The same audio sources as in the game scene.
     for a in audio_inputs {
-        let _ = obs.call("CreateSceneItem", json!({ "sceneName": SCREEN_SCENE, "sourceName": a })).await;
+        obs.call("CreateSceneItem", json!({ "sceneName": SCREEN_SCENE, "sourceName": a }))
+            .await
+            .with_context(|| format!("could not add {a} to the screen scene"))?;
     }
     Ok((w, h))
 }
@@ -157,28 +163,35 @@ pub async fn use_scene(obs: &ObsClient, scene: &str) -> Result<()> {
 }
 
 /// Add the audio inputs that the Screen scene (if any) doesn't have yet.
-pub async fn mirror_audio(obs: &ObsClient) {
-    let Ok(items) = obs.call("GetSceneItemList", json!({ "sceneName": SCREEN_SCENE })).await else { return };
+pub async fn mirror_audio(obs: &ObsClient) -> Result<()> {
+    let scenes = obs.call("GetSceneList", json!({})).await?;
+    if !scenes["scenes"].as_array().into_iter().flatten().any(|s| s["sceneName"] == SCREEN_SCENE) {
+        return Ok(()); // no Screen scene yet: prepare() adds the audio when it makes one
+    }
+    let items = obs.call("GetSceneItemList", json!({ "sceneName": SCREEN_SCENE })).await?;
     let have: Vec<&str> = items["sceneItems"].as_array().into_iter().flatten().filter_map(|i| i["sourceName"].as_str()).collect();
-    for a in audio_inputs(obs).await {
+    for a in audio_inputs(obs).await? {
         if !have.contains(&a.as_str()) {
-            let _ = obs.call("CreateSceneItem", json!({ "sceneName": SCREEN_SCENE, "sourceName": a })).await;
+            obs.call("CreateSceneItem", json!({ "sceneName": SCREEN_SCENE, "sourceName": a }))
+                .await
+                .with_context(|| format!("could not add {a} to the screen scene"))?;
         }
     }
+    Ok(())
 }
 
 /// Audio inputs that currently exist (to mirror them into the Screen scene).
-pub async fn audio_inputs(obs: &ObsClient) -> Vec<String> {
+pub async fn audio_inputs(obs: &ObsClient) -> Result<Vec<String>> {
     let names = [setup::GAME_AUDIO, setup::DISCORD, setup::MIC, setup::APP_INPUTS[0], setup::APP_INPUTS[1]];
-    let list = obs.call("GetInputList", json!({})).await.unwrap_or_default();
-    list["inputs"]
+    let list = obs.call("GetInputList", json!({})).await.context("could not list the audio sources")?;
+    Ok(list["inputs"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|i| i["inputName"].as_str())
         .filter(|n| names.contains(n))
         .map(String::from)
-        .collect()
+        .collect())
 }
 
 #[cfg(test)]

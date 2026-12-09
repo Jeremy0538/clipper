@@ -11,6 +11,9 @@ them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 - Choosing a clips folder: Clipper no longer takes over an existing "Clipper" folder that holds other files, or its own program folder.
 - A recording that was still waiting to be recovered in an earlier clips folder is no longer forgotten.
 - Changing the clip length right after a quality change no longer restarts OBS in the middle of it.
+- Screen recording: if the screen picked in Settings is unplugged, Clipper now says so instead of recording another screen. "Main screen" also finds the right screen on non-English Windows.
+- Screen recording and screen clipping no longer start without your mic or other sound when OBS could not add them; you get an error instead.
+- Pressing Record while a game has just started and Clipper still shows the screen now records the game, not the screen.
 
 ## 0.5.5
 - Editor: ◀ and ▶ next to the clip name (or Ctrl+← / Ctrl+→) go to the previous or next clip in time, within the folder you picked. With unsaved changes, press twice.
