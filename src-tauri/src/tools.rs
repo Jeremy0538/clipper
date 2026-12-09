@@ -52,7 +52,14 @@ pub async fn ensure(data_dir: &Path, progress: impl Fn(u32)) -> Result<Tools> {
     let find = |tmp: &Path| -> Option<PathBuf> {
         fs::read_dir(tmp).ok()?.flatten().map(|e| e.path()).find(|p| p.join("bin").join("ffmpeg.exe").exists())
     };
-    crate::obs::download::install_zip(URL, SHA256, &root, None, find, &progress).await?;
+    // An overall limit: a line that trickles a byte now and then never trips the
+    // per-read timeout, and every editor open waits behind this lock.
+    tokio::time::timeout(
+        std::time::Duration::from_secs(20 * 60),
+        crate::obs::download::install_zip(URL, SHA256, &root, None, find, &progress),
+    )
+    .await
+    .map_err(|_| anyhow::anyhow!("the ffmpeg download took too long; try again later"))??;
     fs::write(&marker, VERSION)?;
     crate::clog!("ffmpeg {VERSION} installed");
     Ok(tools)

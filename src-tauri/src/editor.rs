@@ -117,15 +117,18 @@ async fn run(mut c: tokio::process::Command) -> Result<std::process::Output> {
     Ok(out)
 }
 
-fn track_name(pos: usize, tags: &serde_json::Value, total: usize) -> String {
+/// The name a track was given, if any.
+fn tag_name(tags: &serde_json::Value) -> Option<String> {
     // OBS writes the track name as "name"; our own exports as title/handler_name.
-    for key in ["name", "title", "handler_name"] {
-        if let Some(t) = tags[key].as_str() {
-            let t = t.trim();
-            if !t.is_empty() && !t.eq_ignore_ascii_case("SoundHandler") {
-                return t.to_string();
-            }
-        }
+    ["name", "title", "handler_name"].iter().find_map(|key| {
+        let t = tags[key].as_str()?.trim();
+        (!t.is_empty() && !t.eq_ignore_ascii_case("SoundHandler")).then(|| t.to_string())
+    })
+}
+
+fn track_name(pos: usize, tags: &serde_json::Value, total: usize) -> String {
+    if let Some(t) = tag_name(tags) {
+        return t;
     }
     if total == 4 || total == 3 && pos < 3 { LAYOUT.get(pos).copied().unwrap_or("Audio").into() }
     else { format!("Track {}", pos + 1) }
@@ -152,8 +155,11 @@ async fn probe_into(tools: &Tools, cache: Option<&Path>, path: &Path) -> Result<
     let video = streams.iter().find(|s| s["codec_type"] == "video").context("no video stream")?;
     let audio: Vec<&serde_json::Value> = streams.iter().filter(|s| s["codec_type"] == "audio").collect();
 
-    // With a Mix + sources layout, the sources are what you edit.
-    let picks: Vec<usize> = if audio.len() >= 2 { (1..audio.len()).collect() } else { (0..audio.len()).collect() };
+    // With a Mix + sources layout, the sources are what you edit. The first track
+    // is the Mix when it is called that (or, in older clips, has no name at all);
+    // a file with other named tracks shows all of them.
+    let first_is_mix = audio.first().is_some_and(|a| tag_name(&a["tags"]).is_none_or(|n| n.eq_ignore_ascii_case("Mix")));
+    let picks: Vec<usize> = if audio.len() >= 2 && first_is_mix { (1..audio.len()).collect() } else { (0..audio.len()).collect() };
 
     let mut sources = vec![];
     if let Some(cache) = cache {
@@ -206,22 +212,28 @@ pub async fn save_frame(tools: &Tools, info: &ClipInfo, time: f64) -> Result<Pat
     let dir = src.parent().context("clip has no folder")?;
     let stamp = chrono::Local::now().format("%Y-%m-%d %H-%M-%S");
     let out = crate::clips::free_name(dir, &format!("{} (frame) {stamp}", base_name(&info.name)), Some("png"));
-    let part = out.with_extension("part.png");
+    // Own temp name per save: two saves in the same second pick the same `out`.
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let part = out.with_extension(format!("{n}.part.png"));
     let mut c = command(&tools.ffmpeg);
     c.args(["-hide_banner", "-v", "error", "-y", "-ss", &format!("{:.3}", time.clamp(0.0, (info.duration - 1.0 / info.fps.max(1.0)).max(0.0)))])
         .arg("-i").arg(src)
         .args(["-map", "0:v:0", "-frames:v", "1", "-update", "1", "-f", "image2", "-c:v", "png"])
         .arg(&part);
     let done = match run(c).await.context("could not save the frame") {
-        Ok(_) if part.exists() => std::fs::rename(&part, &out).context("could not save the frame"),
+        Ok(_) if part.exists() => {
+            // The name may have been taken by another save meanwhile.
+            let out = if out.exists() { crate::clips::free_name(dir, &out.file_stem().unwrap_or_default().to_string_lossy(), Some("png")) } else { out.clone() };
+            std::fs::rename(&part, &out).map(|_| out).context("could not save the frame")
+        }
         Ok(_) => Err(anyhow::anyhow!("no picture at this point of the clip")),
         Err(e) => Err(e),
     };
-    if let Err(e) = done {
+    if done.is_err() {
         let _ = std::fs::remove_file(&part);
-        return Err(e);
     }
-    Ok(out)
+    done
 }
 
 /// Peak level of one audio stream over the export range.
@@ -676,7 +688,7 @@ mod fit_tests {
 /// different source tracks).
 pub async fn combine(tools: &Tools, out_dir: &Path, paths: &[PathBuf], progress: impl Fn(u32)) -> Result<PathBuf> {
     anyhow::ensure!(paths.len() >= 2, "Pick at least two clips");
-    let mut lens = vec![];
+    let (mut lens, mut sound) = (vec![], vec![]);
     let (mut w, mut h) = (0u32, 0u32);
     for (i, p) in paths.iter().enumerate() {
         let mut c = command(&tools.ffprobe);
@@ -684,8 +696,8 @@ pub async fn combine(tools: &Tools, out_dir: &Path, paths: &[PathBuf], progress:
         let v: serde_json::Value = serde_json::from_slice(&run(c).await?.stdout)?;
         let d: f64 = v["format"]["duration"].as_str().and_then(|d| d.parse().ok()).context("no duration")?;
         let streams = v["streams"].as_array().cloned().unwrap_or_default();
-        anyhow::ensure!(streams.iter().any(|s| s["codec_type"] == "audio"),
-            "{} has no sound track", p.file_name().unwrap_or_default().to_string_lossy());
+        // A clip without sound gets silence of its own length.
+        sound.push(streams.iter().any(|s| s["codec_type"] == "audio"));
         if i == 0 {
             let vs = streams.iter().find(|s| s["codec_type"] == "video").context("no video")?;
             w = vs["width"].as_u64().unwrap_or(1920) as u32 & !1;
@@ -702,9 +714,13 @@ pub async fn combine(tools: &Tools, out_dir: &Path, paths: &[PathBuf], progress:
     let mut graph = String::new();
     for i in 0..paths.len() {
         graph += &format!(
-            "[{i}:v:0]scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=60,format=yuv420p[v{i}];\
-             [{i}:a:0]aformat=sample_rates=48000:channel_layouts=stereo[a{i}];"
+            "[{i}:v:0]scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=60,format=yuv420p[v{i}];"
         );
+        graph += &if sound[i] {
+            format!("[{i}:a:0]aformat=sample_rates=48000:channel_layouts=stereo[a{i}];")
+        } else {
+            format!("anullsrc=r=48000:cl=stereo,atrim=duration={:.3}[a{i}];", lens[i])
+        };
     }
     for i in 0..paths.len() {
         graph += &format!("[v{i}][a{i}]");

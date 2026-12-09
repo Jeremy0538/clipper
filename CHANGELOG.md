@@ -19,6 +19,11 @@ them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 - If Clipper could not stop clipping after a game closed, it keeps trying.
 - A game you also added as a clip application is now clipped as a game, so a big Discord window can't win from it.
 - Removing an extra audio app now really moves the next app into its slot, without restarting.
+- Editor: "Delete the original" now always deletes the clip you saved, even if you went back or opened another clip while it was saving, and uses the choice made when you pressed Save.
+- Combine now works with clips that have no sound (they get silence).
+- Editor: videos from other programs whose first sound track is not a mix now show all their tracks.
+- Saving two frames in the same second no longer loses one.
+- The first ffmpeg download gives up after 20 minutes on a very slow line instead of waiting for hours.
 
 ## 0.5.5
 - Editor: ◀ and ▶ next to the clip name (or Ctrl+← / Ctrl+→) go to the previous or next clip in time, within the folder you picked. With unsaved changes, press twice.

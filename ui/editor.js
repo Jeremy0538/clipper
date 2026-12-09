@@ -398,15 +398,18 @@ $("ed-export").onclick = async () => {
   $("ed-export").disabled = true;
   edv.pause();
   $("ed-status").textContent = "Saving…";
+  // Fixed when the save starts: the user may tick the box, go back or open
+  // another clip while it runs.
+  const original = ed.info.path, starred = !!ed.clip?.favorite, replace = $("ed-replace").checked;
   try {
     const out = await invoke("editor_export", { request: {
-      path: ed.info.path, start: ed.start, end: ed.end,
+      path: original, start: ed.start, end: ed.end,
       volumes: ed.tracks.map((t) => t.gain.gain.value),
       keep: keptParts(), fade: $("ed-fade").checked ? 0.5 : 0,
     } });
-    const original = ed.info.path, starred = !!ed.clip?.favorite;
-    await closeEditor();
-    if ($("ed-replace").checked) {
+    // Close only the editor of the clip that was saved, not one opened since.
+    if (ed.info?.path === original) await closeEditor();
+    if (replace) {
       try {
         releaseMedia(original);
         await invoke("delete_clip", { path: original });

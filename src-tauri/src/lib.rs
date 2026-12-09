@@ -1112,17 +1112,24 @@ async fn editor_open(app: AppHandle, path: String) -> Result<editor::ClipInfo, S
     let seq = st.editor_seq.fetch_add(1, Ordering::SeqCst) + 1;
     let p = clips::checked_in(&st.clip_dirs(), &path)?;
     let tools = tools_for(&app).await?;
-    // A fresh folder per opened clip: scrub images still being made for a
-    // previous clip can't end up in this one.
-    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
-    let _ = std::fs::remove_dir_all(st.obs.data_dir.join("editor-cache"));
-    let info = editor::open(&tools, &st.obs.data_dir.join("editor-cache").join(stamp.to_string()), &p)
+    // A fresh folder per opened clip (named by its open number): scrub images
+    // still being made for a previous clip can't end up in this one.
+    let root = st.obs.data_dir.join("editor-cache");
+    let cache = root.join(seq.to_string());
+    let info = editor::open(&tools, &cache, &p)
         .await
         .map_err(|e| format!("Could not open the clip: {e:#}"))?;
     // A slower open of an earlier clip must not replace a newer one.
     let mut ed = st.editor.lock().await;
     if st.editor_seq.load(Ordering::SeqCst) != seq {
+        let _ = std::fs::remove_dir_all(&cache); // only its own folder
         return Err("Another clip was opened meanwhile".into());
+    }
+    // Folders of earlier opens; a newer open's folder stays.
+    for e in std::fs::read_dir(&root).into_iter().flatten().flatten() {
+        if e.file_name().to_str().and_then(|n| n.parse::<u64>().ok()).is_some_and(|n| n < seq) {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
     }
     clog!("editor: opened {} ({:.1} s, {} sources)", info.name, info.duration, info.sources.len());
     *ed = Some(info.clone());
