@@ -1,0 +1,423 @@
+// Clip editor: trim (timeline handles, I/O), per-track volume preview via
+// WebAudio (tracks decoded from bytes the app hands over, so gain > 100% works),
+// export through the app (ffmpeg). Loaded after main.js and uses its helpers.
+const ed = { info: null, start: 0, end: 0, tracks: [], ctx: null, playingFrom: null, busy: false, opening: 0,
+  // The clip split into parts; a part with keep=false is cut out on save.
+  segs: [], undo: [], redo: [], rate: 1 };
+const edv = $("ed-video");
+// While dragging, show the nearest keyframe image instantly and only seek the
+// real video when the mouse is released (seeking a big clip is slow).
+function thumbAt(t) {
+  const th = ed.info?.thumbs || [];
+  if (!th.length) return null;
+  let lo = 0, hi = th.length - 1;
+  while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (th[mid][0] <= t) lo = mid; else hi = mid - 1; }
+  return th[lo][1];
+}
+function preview(t) {
+  ed.shownTime = t;
+  const f = thumbAt(t);
+  if (!f) return seekTo(t);   // no images: fall back to seeking
+  $("ed-scrub").src = convertFileSrc(f);
+  $("ed-scrub").classList.add("on");
+}
+function endPreview() {
+  if (ed.shownTime == null) return;
+  const t = ed.shownTime;
+  edv.addEventListener("seeked", () => $("ed-scrub").classList.remove("on"), { once: true });
+  seekTo(t);
+}
+
+// Seeking a big clip is slow: never queue seeks. While one runs, remember only
+// the latest wanted time and jump there when it finishes.
+let seekWanted = null;
+function seekTo(t) {
+  ed.shownTime = t;
+  if (edv.seeking) { seekWanted = t; return; }
+  edv.currentTime = t;
+}
+edv.addEventListener("seeked", () => {
+  if (seekWanted !== null) { const t = seekWanted; seekWanted = null; edv.currentTime = t; }
+  else ed.shownTime = null;
+});
+const fmtT = (s) => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, "0")}`;
+
+function showView(name) {
+  document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.dataset.view === name));
+  document.querySelectorAll(".view").forEach((v) => v.classList.toggle("hidden", v.id !== "view-" + name));
+}
+
+// Clicking a clip opens it here: the editor is also the player (autoplay = start playing once loaded).
+async function openEditor(c, autoplay = false) {
+  // Each open gets a number; an older open that is still loading stops as soon
+  // as it sees a newer one, so tracks of two clips never get mixed.
+  const gen = ++ed.opening;
+  ed.clip = c;   // the library entry (its star moves to the edited copy when the original goes)
+  const stale = () => gen !== ed.opening;
+  showView("editor");
+  $("ed-title").textContent = c.name;
+  syncNav();
+  edv.pause();   // switching clips: stop the old one while the new one loads
+  $("ed-status").textContent = "Opening…";
+  $("ed-tracks").replaceChildren();
+  $("ed-export").disabled = true;
+  try {
+    const info = await invoke("editor_open", { path: c.path });
+    if (stale()) return;
+    stopAudio();
+    ed.info = info; ed.start = 0; ed.end = info.duration;
+    ed.segs = [{ a: 0, b: info.duration, keep: true }]; ed.undo = []; ed.redo = [];
+    $("ed-scrub").classList.remove("on");
+    // A new source resets playbackRate to defaultPlaybackRate: set both.
+    edv.defaultPlaybackRate = ed.rate;
+    edv.src = convertFileSrc(info.path);
+    edv.playbackRate = ed.rate;
+    ed.ctx = ed.ctx || new AudioContext();
+    dropTracks();
+    const tracks = [];
+    for (const s of info.sources) {
+      const bytes = await invoke("editor_track", { path: info.path, index: s.index });
+      if (stale()) return;
+      const buf = await ed.ctx.decodeAudioData(bytes);
+      if (stale()) return;
+      tracks.push({ s, buf, gain: ed.ctx.createGain(), node: null });
+    }
+    // Connected only now: a stale open (newer clip took over) leaves nothing
+    // attached to the speakers.
+    for (const t of tracks) t.gain.connect(ed.ctx.destination);
+    ed.tracks = tracks;
+    renderTracks();
+    renderTimeline();
+    const forPath = info.path;
+    invoke("editor_thumbs").then((th) => {
+      if (ed.info?.path !== forPath) return;
+      ed.info.thumbs = th;
+      for (const [, f] of th.slice(0, 400)) { new Image().src = convertFileSrc(f); }   // warm the cache
+    }).catch((e) => uiLog("scrub images: " + e));
+    uiLog(`editor ready: ${ed.tracks.length} tracks decoded (${ed.tracks.map((t) => `${t.s.name} ${t.buf.duration.toFixed(1)}s`).join(", ")})`);
+    $("ed-status").textContent = "";
+    $("ed-export").disabled = false;
+    if (autoplay) edv.play().catch(() => {});
+  } catch (err) {
+    if (stale()) return;   // a newer clip took over; its own open reports its errors
+    $("ed-status").textContent = String(err); uiLog("editor open failed: " + err);
+  }
+}
+
+function renderTracks() {
+  $("ed-tracks").replaceChildren(...ed.tracks.flatMap((t) => {
+    const name = document.createElement("span");
+    name.textContent = t.s.name;
+    const r = document.createElement("input");
+    r.type = "range"; r.min = 0; r.max = 500; r.step = 5; r.value = 100;   // 100% = as recorded
+    const out = document.createElement("output");
+    out.textContent = "100%";
+    r.oninput = () => { t.gain.gain.value = r.value / 100; out.textContent = r.value + "%"; };
+    return [name, r, out];
+  }));
+}
+
+// --- audio follows the (muted) video ---
+function stopAudio() {
+  for (const t of ed.tracks) { try { t.node?.stop(); } catch {} t.node = null; }
+  ed.playingFrom = null;
+}
+function startAudio() {
+  stopAudio();
+  if (!ed.ctx) return;
+  ed.ctx.resume();
+  const at = edv.currentTime;
+  for (const t of ed.tracks) {
+    const n = ed.ctx.createBufferSource();
+    n.buffer = t.buf;
+    n.playbackRate.value = ed.rate;
+    n.connect(t.gain);
+    n.start(0, Math.min(at, t.buf.duration));
+    t.node = n;
+  }
+  ed.playingFrom = { video: at, ctx: ed.ctx.currentTime };
+}
+edv.onplay = () => { $("ed-play").textContent = "Pause"; startAudio(); };
+edv.onpause = () => { $("ed-play").textContent = "Play"; stopAudio(); };
+edv.addEventListener("play", () => $("ed-scrub").classList.remove("on"));
+edv.onseeked = () => { if (!edv.paused) startAudio(); renderTimeline(); };
+setInterval(() => {   // drift correction
+  if (edv.paused || !ed.playingFrom) return;
+  const audioPos = ed.playingFrom.video + (ed.ctx.currentTime - ed.playingFrom.ctx) * ed.rate;
+  if (Math.abs(audioPos - edv.currentTime) > 0.12) startAudio();
+}, 500);
+
+function tick() {
+  if (ed.info && !$("view-editor").classList.contains("hidden")) {
+    if (!edv.paused && edv.currentTime >= ed.end) { edv.pause(); edv.currentTime = ed.start; }
+    else if (!edv.paused && !edv.seeking) {   // jump over parts that are cut out
+      const s = segAt(edv.currentTime);
+      if (s && !s.keep) { if (s.b >= ed.end) { edv.pause(); edv.currentTime = ed.start; } else edv.currentTime = s.b; }
+    }
+    renderTimeline();
+  }
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+
+function renderTimeline() {
+  if (!ed.info) return;
+  const d = ed.info.duration, pct = (x) => (100 * x / d) + "%";
+  $("ed-range").style.left = pct(ed.start);
+  $("ed-range").style.width = pct(ed.end - ed.start);
+  $("ed-h-start").style.left = pct(ed.start);
+  $("ed-h-end").style.left = pct(ed.end);
+  const now = ed.shownTime ?? edv.currentTime ?? 0;   // follow the mouse while seeking
+  $("ed-playhead").style.left = pct(now);
+  $("ed-time").textContent = `${fmtT(now)} / ${fmtT(d)}`;
+
+  const cur = segAt(now);
+  // Rebuilt only when the parts, the trim or the current part change (this runs every frame).
+  const key = `${ed.start}-${ed.end}#` + ed.segs.map((s) => `${s.a}-${s.b}-${s.keep}`).join("|") + "#" + (cur?.a ?? "");
+  if (key !== ed.marksKey) {
+    ed.marksKey = key;
+    ed.keptLength = keptLength();
+    const mark = (cls, a, b) => { const e = document.createElement("div"); e.className = cls; e.style.left = pct(a); if (b != null) e.style.width = pct(b - a); return e; };
+    const marks = [];
+    for (const s of ed.segs) {
+      if (!s.keep) marks.push(mark("ed-cut", s.a, s.b));
+      if (s.a > 0) marks.push(mark("ed-split", s.a));
+    }
+    if (cur && ed.segs.length > 1) marks.push(mark("ed-cur", cur.a, cur.b));
+    $("ed-cuts").replaceChildren(...marks);
+  }
+  $("ed-length").textContent = "Length " + fmtT(ed.keptLength);
+  $("ed-remove").textContent = cur && !cur.keep ? "Restore part (Del)" : "Remove part (Del)";
+  $("ed-remove").disabled = ed.segs.length < 2;
+  $("ed-undo").disabled = !ed.undo.length;
+  $("ed-redo").disabled = !ed.redo.length;
+}
+
+// --- parts, undo ---
+const segAt = (t) => ed.segs.find((s) => t >= s.a && t < s.b) || ed.segs[ed.segs.length - 1];
+// Kept parts as sent to the app; the app clamps them to start..end and merges them
+// (editor::keep_ranges). Here only for the "Length" display.
+const keptParts = () => ed.segs.filter((s) => s.keep).map((s) => [s.a, s.b]);
+const keptLength = () => keptParts().reduce((n, [a, b]) => n + Math.max(0, Math.min(b, ed.end) - Math.max(a, ed.start)), 0);
+const snapshot = () => JSON.stringify({ start: ed.start, end: ed.end, segs: ed.segs });
+function remember() { ed.undo.push(snapshot()); if (ed.undo.length > 100) ed.undo.shift(); ed.redo = []; }
+function restore(from, to) {
+  if (!ed.info || !from.length) return;
+  to.push(snapshot());
+  const s = JSON.parse(from.pop());
+  ed.start = s.start; ed.end = s.end; ed.segs = s.segs;
+  renderTimeline();
+}
+const edNow = () => ed.shownTime ?? edv.currentTime;
+function split() {
+  if (!ed.info) return;
+  const t = edNow(), s = segAt(t);
+  if (t - s.a < 0.2 || s.b - t < 0.2) return;   // too close to an existing split
+  remember();
+  ed.segs.splice(ed.segs.indexOf(s), 1, { a: s.a, b: t, keep: s.keep }, { a: t, b: s.b, keep: s.keep });
+  renderTimeline();
+}
+function toggleRemove() {
+  if (!ed.info || ed.segs.length < 2) return;
+  const s = segAt(edNow());
+  remember();
+  s.keep = !s.keep;   // parts are never merged, so each one can always be brought back
+  renderTimeline();
+}
+function stepFrame(n) {
+  if (!ed.info) return;
+  edv.pause();
+  seekTo(Math.max(0, Math.min(ed.info.duration, edNow() + n / (ed.info.fps || 60))));
+}
+async function saveFrame() {
+  if (!ed.info) return;
+  try { await invoke("editor_frame", { time: edNow() }); }   // "clip-saved" shows the message
+  catch (err) { $("ed-status").textContent = "Could not save the frame: " + err; }
+}
+
+function timeAt(ev) {
+  const r = $("ed-timeline").getBoundingClientRect();
+  return Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width)) * ed.info.duration;
+}
+let dragging = null, grabOffset = 0;
+// Grab the nearest handle when the press lands within GRAB_PX of it (the visible
+// bar is only 6px wide), and keep the offset so the handle doesn't jump to the cursor.
+const GRAB_PX = 14;
+function handleNear(ev) {
+  const r = $("ed-timeline").getBoundingClientRect(), d = ed.info.duration;
+  const px = (t) => r.left + (t / d) * r.width;
+  const ds = Math.abs(ev.clientX - px(ed.start)), de = Math.abs(ev.clientX - px(ed.end));
+  // Handles on top of each other: pick by side so both can still be pulled apart.
+  if (ds <= GRAB_PX && de <= GRAB_PX && ds === de) return ev.clientX < px(ed.start) ? "start" : "end";
+  if (Math.min(ds, de) > GRAB_PX) return null;
+  return ds <= de ? "start" : "end";
+}
+$("ed-timeline").onpointerdown = (ev) => {
+  if (!ed.info || ev.button !== 0) return;
+  dragging = handleNear(ev) || "seek";
+  grabOffset = dragging === "seek" ? 0 : timeAt(ev) - ed[dragging];
+  ed.dragFrom = dragging !== "seek" ? snapshot() : null;
+  $("ed-timeline").setPointerCapture(ev.pointerId);
+  ev.preventDefault();
+  if (dragging === "seek") $("ed-timeline").onpointermove(ev);
+};
+$("ed-timeline").onpointermove = (ev) => {
+  if (!ed.info) return;
+  if (!dragging) { $("ed-timeline").style.cursor = handleNear(ev) ? "ew-resize" : ""; return; }
+  const t = Math.max(0, Math.min(ed.info.duration, timeAt(ev) - grabOffset));
+  if (dragging === "start") { ed.start = Math.min(t, ed.end - 0.5); preview(ed.start); }
+  else if (dragging === "end") { ed.end = Math.max(t, ed.start + 0.5); preview(ed.end); }
+  else preview(Math.max(ed.start, Math.min(t, ed.end)));
+  renderTimeline();
+};
+$("ed-timeline").onpointerup = () => {
+  if (dragging) endPreview();
+  // Only a handle that actually moved is an undo step (a plain click must not wipe Redo).
+  if (ed.dragFrom && ed.dragFrom !== snapshot()) { ed.undo.push(ed.dragFrom); ed.redo = []; }
+  ed.dragFrom = null;
+  dragging = null;
+};
+$("ed-timeline").onpointercancel = $("ed-timeline").onpointerup;
+
+const togglePlay = () => {
+  if (!ed.info) return;
+  if (edv.paused) {
+    if (edv.currentTime < ed.start || edv.currentTime >= ed.end - 0.05) edv.currentTime = ed.start;
+    edv.play();
+  } else edv.pause();
+};
+const setStart = () => { remember(); ed.start = Math.min(edv.currentTime, ed.end - 0.5); renderTimeline(); };
+const setEnd = () => { remember(); ed.end = Math.max(edv.currentTime, ed.start + 0.5); renderTimeline(); };
+$("ed-play").onclick = togglePlay;
+$("ed-set-start").onclick = setStart;
+$("ed-set-end").onclick = setEnd;
+$("ed-reset").onclick = () => {
+  if (!ed.info) return;
+  remember();
+  ed.start = 0; ed.end = ed.info.duration; ed.segs = [{ a: 0, b: ed.info.duration, keep: true }];
+  renderTimeline();
+};
+$("ed-split").onclick = split;
+$("ed-remove").onclick = toggleRemove;
+$("ed-undo").onclick = () => restore(ed.undo, ed.redo);
+$("ed-redo").onclick = () => restore(ed.redo, ed.undo);
+$("ed-frame-back").onclick = () => stepFrame(-1);
+$("ed-frame-fwd").onclick = () => stepFrame(1);
+$("ed-snap").onclick = saveFrame;
+$("ed-speed").onchange = () => {
+  ed.rate = Number($("ed-speed").value) || 1;
+  edv.defaultPlaybackRate = ed.rate;
+  edv.playbackRate = ed.rate;
+  if (!edv.paused) startAudio();
+  $("ed-speed").blur();   // keep the editor's keys working (arrows would change the speed)
+};
+
+window.addEventListener("keydown", (e) => {
+  if ($("view-editor").classList.contains("hidden") || listening || !ed.info) return;
+  if ((e.target.tagName === "INPUT" && e.target.type !== "checkbox") || e.target.tagName === "SELECT") return;
+  const ctrl = e.ctrlKey || e.metaKey, step = e.shiftKey ? 5 : 1;
+  if (ctrl && e.code === "KeyZ") { e.preventDefault(); e.shiftKey ? restore(ed.redo, ed.undo) : restore(ed.undo, ed.redo); }
+  else if (ctrl && e.code === "KeyY") { e.preventDefault(); restore(ed.redo, ed.undo); }
+  else if (ctrl && (e.code === "ArrowLeft" || e.code === "ArrowRight")) { e.preventDefault(); if (!e.repeat) switchClip(e.code === "ArrowLeft" ? -1 : 1); }
+  else if (ctrl) return;
+  // Held keys only repeat for moving around, not for actions (P would save dozens of pictures).
+  else if (e.repeat && !["ArrowLeft", "ArrowRight", "Comma", "Period"].includes(e.code)) { if (e.code === "Space") e.preventDefault(); return; }
+  else if (e.code === "Escape") { if (!ed.busy && !document.querySelector(".share-menu")) closeEditor(); }
+  else if (e.code === "Space") { e.preventDefault(); togglePlay(); }
+  else if (e.code === "KeyI") setStart();
+  else if (e.code === "KeyO") setEnd();
+  else if (e.code === "KeyS") split();
+  else if (e.code === "Delete" || e.code === "Backspace") { e.preventDefault(); toggleRemove(); }
+  else if (e.code === "KeyP") saveFrame();
+  else if (e.code === "Comma") stepFrame(-1);
+  else if (e.code === "Period") stepFrame(1);
+  else if (e.code === "Home") { e.preventDefault(); seekTo(ed.start); }
+  else if (e.code === "End") { e.preventDefault(); seekTo(Math.max(ed.start, ed.end - 0.05)); }
+  else if (e.code === "ArrowLeft") seekTo(Math.max(0, edNow() - step));
+  else if (e.code === "ArrowRight") seekTo(Math.min(ed.info.duration, edNow() + step));
+});
+
+// Unhook the previous clip's gain nodes, or they pile up on the speakers.
+function dropTracks() {
+  for (const t of ed.tracks || []) { try { t.gain.disconnect(); } catch {} }
+  ed.tracks = [];
+}
+
+async function closeEditor() {
+  ed.opening++;   // a clip that is still loading stops
+  edv.pause(); stopAudio();
+  edv.removeAttribute("src"); edv.load();
+  ed.info = null; dropTracks();
+  invoke("editor_close").catch(() => {});
+  showView("clips");
+}
+$("ed-back").onclick = closeEditor;
+
+// ◀ ▶: the previous/next clip in time (when it was recorded; edits keep the
+// original's time), within the folder filter of the clip list. Images are skipped.
+function navList() {
+  return shownClips.filter((c) => c.kind !== "image").sort((a, b) => byAge(a.path, b.path));
+}
+function neighbour(dir) {
+  const list = navList();
+  const i = list.findIndex((c) => c.path === ed.clip?.path);
+  return { list, i, c: i < 0 ? null : list[i + dir] || null };
+}
+function syncNav() {
+  const { list, i } = neighbour(0);
+  $("ed-prev").disabled = i <= 0;
+  $("ed-next").disabled = i < 0 || i >= list.length - 1;
+  $("ed-pos").textContent = i < 0 ? "" : `${i + 1} / ${list.length}`;
+}
+// Unsaved changes (trim, cuts) are lost on a switch: the first press only warns.
+let navArmed = 0;
+function switchClip(dir) {
+  if (ed.busy) return;
+  const { c } = neighbour(dir);
+  if (!c) return;
+  if (ed.info && ed.undo.length && navArmed !== dir) {
+    navArmed = dir;
+    $("ed-status").textContent = "Unsaved changes: press again to switch clip";
+    setTimeout(() => { if (navArmed === dir) { navArmed = 0; if ($("ed-status").textContent.startsWith("Unsaved")) $("ed-status").textContent = ""; } }, 3000);
+    return;
+  }
+  navArmed = 0;
+  openEditor(c, true);
+}
+$("ed-prev").onclick = () => switchClip(-1);
+$("ed-next").onclick = () => switchClip(1);
+
+// "Delete the original" is remembered on this PC.
+try { $("ed-replace").checked = localStorage.getItem("ed-replace") === "1"; } catch {}
+$("ed-replace").onchange = () => { try { localStorage.setItem("ed-replace", $("ed-replace").checked ? "1" : "0"); } catch {} };
+
+$("ed-export").onclick = async () => {
+  if (!ed.info || ed.busy) return;
+  if (keptLength() < 0.1) { $("ed-status").textContent = "Nothing left to save: every part is cut out"; return; }
+  ed.busy = true;
+  $("ed-export").disabled = true;
+  edv.pause();
+  $("ed-status").textContent = "Saving…";
+  try {
+    const out = await invoke("editor_export", { request: {
+      path: ed.info.path, start: ed.start, end: ed.end,
+      volumes: ed.tracks.map((t) => t.gain.gain.value),
+      keep: keptParts(), fade: $("ed-fade").checked ? 0.5 : 0,
+    } });
+    const original = ed.info.path, starred = !!ed.clip?.favorite;
+    await closeEditor();
+    if ($("ed-replace").checked) {
+      try {
+        releaseMedia(original);
+        await invoke("delete_clip", { path: original });
+        if (starred) await invoke("set_favorite", { path: out, on: true });
+        uiLog("editor: original moved to the recycle bin");
+        say("Saved: " + out + " · the original is in the recycle bin.");
+      } catch (err) { say("Saved: " + out + " · could not delete the original: " + err); }
+      loadClips();
+    } else say("Saved: " + out);
+  } catch (err) { $("ed-status").textContent = "Save failed: " + err; }
+  finally { ed.busy = false; $("ed-export").disabled = !ed.info; }
+};
+listen("export-progress", (e) => { if (ed.busy) $("ed-status").textContent = `Saving… ${e.payload}%`; });
+listen("tools-progress", (e) => { $("ed-status").textContent = `Downloading ffmpeg (first time only)… ${e.payload}%`; });
