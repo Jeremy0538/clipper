@@ -47,8 +47,8 @@ function showView(name) {
   document.querySelectorAll(".view").forEach((v) => v.classList.toggle("hidden", v.id !== "view-" + name));
 }
 
-// Clicking a clip opens it here: the editor is also the player (autoplay = start playing once loaded).
-async function openEditor(c, autoplay = false) {
+// Clicking a clip opens it here, paused on the first frame: playing is up to the user.
+async function openEditor(c) {
   // Each open gets a number; an older open that is still loading stops as soon
   // as it sees a newer one, so tracks of two clips never get mixed.
   const gen = ++ed.opening;
@@ -97,7 +97,6 @@ async function openEditor(c, autoplay = false) {
     uiLog(`editor ready: ${ed.tracks.length} tracks decoded (${ed.tracks.map((t) => `${t.s.name} ${t.buf.duration.toFixed(1)}s`).join(", ")})`);
     $("ed-status").textContent = "";
     $("ed-export").disabled = false;
-    if (autoplay) edv.play().catch(() => {});
   } catch (err) {
     if (stale()) return;   // a newer clip took over; its own open reports its errors
     $("ed-status").textContent = String(err); uiLog("editor open failed: " + err);
@@ -105,15 +104,20 @@ async function openEditor(c, autoplay = false) {
 }
 
 function renderTracks() {
-  $("ed-tracks").replaceChildren(...ed.tracks.flatMap((t) => {
-    const name = document.createElement("span");
-    name.textContent = t.s.name;
+  // The same rows as Settings → Audio: name on the left, slider at the end.
+  $("ed-tracks").replaceChildren(...ed.tracks.map((t) => {
+    const row = document.createElement("div"); row.className = "set";
+    const text = document.createElement("div"); text.className = "set-text";
+    const name = document.createElement("b"); name.textContent = t.s.name; text.append(name);
+    const slider = document.createElement("div"); slider.className = "slider";
     const r = document.createElement("input");
     r.type = "range"; r.min = 0; r.max = 500; r.step = 5; r.value = 100;   // 100% = as recorded
     const out = document.createElement("output");
     out.textContent = "100%";
     r.oninput = () => { t.gain.gain.value = r.value / 100; out.textContent = r.value + "%"; };
-    return [name, r, out];
+    slider.append(r, out);
+    row.append(text, slider);
+    return row;
   }));
 }
 
@@ -137,8 +141,8 @@ function startAudio() {
   }
   ed.playingFrom = { video: at, ctx: ed.ctx.currentTime };
 }
-edv.onplay = () => { $("ed-play").textContent = "Pause"; startAudio(); };
-edv.onpause = () => { $("ed-play").textContent = "Play"; stopAudio(); };
+edv.onplay = () => { $("ed-play").classList.add("playing"); $("ed-play").title = "Pause (Space)"; startAudio(); };
+edv.onpause = () => { $("ed-play").classList.remove("playing"); $("ed-play").title = "Play (Space)"; stopAudio(); };
 edv.addEventListener("play", () => $("ed-scrub").classList.remove("on"));
 edv.onseeked = () => { if (!edv.paused) startAudio(); renderTimeline(); };
 setInterval(() => {   // drift correction
@@ -186,8 +190,8 @@ function renderTimeline() {
     if (cur && ed.segs.length > 1) marks.push(mark("ed-cur", cur.a, cur.b));
     $("ed-cuts").replaceChildren(...marks);
   }
-  $("ed-length").textContent = "Length " + fmtT(ed.keptLength);
-  $("ed-remove").textContent = cur && !cur.keep ? "Restore part (Del)" : "Remove part (Del)";
+  $("ed-length").textContent = fmtT(ed.keptLength);
+  $("ed-remove").textContent = cur && !cur.keep ? "Restore part" : "Remove part";
   $("ed-remove").disabled = ed.segs.length < 2;
   $("ed-undo").disabled = !ed.undo.length;
   $("ed-redo").disabled = !ed.redo.length;
@@ -382,7 +386,7 @@ function switchClip(dir) {
     return;
   }
   navArmed = 0;
-  openEditor(c, true);
+  openEditor(c);
 }
 $("ed-prev").onclick = () => switchClip(-1);
 $("ed-next").onclick = () => switchClip(1);

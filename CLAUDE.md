@@ -127,7 +127,7 @@ stream tag `name`.
   hooks: `CLIPPER_DEV_JS_FILE=<file>` runs JS in the page after 6 s (use `invoke()` and
   `uiLog()`, whose output goes to clipper.log), `CLIPPER_DEV_VIEW=settings`, `CLIPPER_DEV_EDIT=1`.
   `node scripts/obsctl.mjs <data dir> <Request> [json]` drives the private OBS.
-- The page is zoomed with the window (`fit_zoom` in lib.rs, 1100×720 = 1.0, from 0.7 up to 1.6; the title bar and window buttons are part of the page and scale too), so the CSS is
+- The page is zoomed with the window (`fit_zoom` in lib.rs, 1100×720 = 1.0, by window area, 0.7 to 1.4; the title bar and window buttons are part of the page and scale too), so the CSS is
   written for the default window size.
 - Security (0.4.0): strict CSP in tauri.conf.json (no inline scripts/styles: `toast.html` uses
   `toast.css`/`toast.js`), and the asset protocol scope is empty in the config; `run()` allows only the

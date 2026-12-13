@@ -179,8 +179,12 @@ fn fit_zoom(app: &AppHandle) {
     if lw < 200.0 || lh < 200.0 {
         return; // minimised
     }
-    // Smaller windows shrink too (down to the minimum size), so nothing wraps or gets cut off.
-    let z = ((lw / 1100.0).min(lh / 720.0).clamp(0.7, 1.6) * 20.0).round() / 20.0;
+    // Size follows the window's area (not only its narrowest side, which made a
+    // wide window look cramped and a tall one oversized), but never so much
+    // that the height or width can't hold the layout. Small windows shrink too.
+    let (rw, rh) = (lw / 1100.0, lh / 720.0);
+    let z = (rw * rh).sqrt().min(rw * 1.15).min(rh * 1.15);
+    let z = (z.clamp(0.7, 1.4) * 20.0).round() / 20.0;
     static LAST: std::sync::Mutex<f64> = std::sync::Mutex::new(0.0);
     let mut last = LAST.lock().unwrap();
     if (*last - z).abs() > 0.001 && w.set_zoom(z).is_ok() {

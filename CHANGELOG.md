@@ -13,6 +13,9 @@ them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 - New option: the close button can quit Clipper instead of minimizing it to the tray (Settings → General).
 - Messages at the bottom fade out after a few seconds.
 - New bottom bar, like a music player: the game or app with its icon and state on the left, how much of the clip length is already recorded in the middle (or the recording time), and quick switches for mic, Discord audio and clip length on the right.
+- The editor has a new, clearer layout in the same style: the video fills the space, play controls and the timeline sit under it, trim and cut tools are grouped, and audio tracks, save options and keys are in a panel on the right.
+- Opening a clip no longer starts playing it; press play (or Space) when you want.
+- The window scales by its size more evenly, so a wide or tall window no longer gets oddly small or huge text.
 - Clip sizes use the unit that fits (KB, MB, GB, TB) instead of "0.0 GB".
 - New game sound choice "Everything except my music": the game, browser and other apps, but not Spotify and other music players (Settings → Audio, the list of music apps can be changed).
 

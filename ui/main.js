@@ -276,7 +276,7 @@ function clipCard(c) {
       if (i >= 0) selected.splice(i, 1); else selected.push(c.path);
       return syncSelection();
     }
-    isImg ? invoke("reveal_clip", { path: c.path }).catch(say) : openEditor(c, true);
+    isImg ? invoke("reveal_clip", { path: c.path }).catch(say) : openEditor(c);
   };
   // Reachable with Tab, opened with Enter or Space, like a button.
   thumb.tabIndex = 0;
