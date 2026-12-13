@@ -16,7 +16,7 @@
     </div>
   </header>
   <div class="toolbar-main">
-    <button class="tab home active" data-view="clips" title="Clips">Clips</button>
+    <button class="tab home active hidden" data-view="clips" title="Clips">Clips</button>
     <span class="spacer"></span>
     <div class="actions">
       <button id="toggle" title="Keep the last minutes ready so you can save a clip">Start clipping</button>
@@ -37,7 +37,7 @@
       <button id="sel-delete" class="small danger hidden">Delete</button>
       <button id="sel-clear" class="small hidden">Clear</button>
       <button id="sel-mode" class="small" title="Pick clips to combine into one video">Select</button>
-      <button id="open-folder" class="small">Open folder</button></div>
+      <button id="open-folder" class="small iconbtn" title="Open the clips folder" aria-label="Open the clips folder"><svg class="ico" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg></button></div>
     <div id="folders" class="chips"></div>
     <div id="clips"></div>
   </main>
@@ -273,7 +273,7 @@
           <option value="30">30 seconds</option><option value="60">1 minute</option>
           <option value="90">1.5 minutes</option><option value="120">2 minutes</option>
           <option value="180">3 minutes</option><option value="240">4 minutes</option>
-          <option value="300">5 minutes</option>
+          <option value="300">5 minutes</option><option value="custom">Custom…</option>
         </select></div>
         <div class="set"><label class="set-text" for="quality"><b>Quality</b><small>Resolution stays the same; only the amount of data per second changes.</small></label><select id="quality">
           <option value="high">High (biggest files)</option>
@@ -405,7 +405,7 @@
   <footer class="dock">
     <div class="dock-now" id="game" title="What Clipper is following">
       <img id="game-icon" src="icons/game.svg" alt="">
-      <div><b id="game-name">No game running</b><small id="game-kind">Start a game, or press Start clipping</small></div>
+      <div><b id="game-name">Clipping is off</b><small id="game-kind">Starts by itself with a game</small></div>
     </div>
     <div class="dock-mid">
       <div class="dock-label"><span id="dock-what"></span><span id="msg"></span></div>
@@ -413,10 +413,11 @@
     </div>
     <div class="dock-quick">
       <button id="q-mic" class="qbtn" title="Record my microphone"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/><path class="off" d="M4 4l16 16"/></svg></button>
-      <button id="q-discord" class="qbtn" title="Record Discord audio"><svg viewBox="0 0 24 24"><path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="3" y="14" width="4" height="6" rx="1.5"/><rect x="17" y="14" width="4" height="6" rx="1.5"/><path class="off" d="M4 4l16 16"/></svg></button>
+      <button id="q-discord" class="qbtn" title="Record Discord audio"><svg viewBox="0 0 24 24"><path d="M8.5 6.5a14 14 0 0 0-3.5 1.2C3.3 10.4 2.7 13.6 3 16.8c1.4 1.1 3 1.8 4.5 2.2l1-1.8M15.5 6.5c1.2.3 2.4.7 3.5 1.2 1.7 2.7 2.3 5.9 2 9.1-1.4 1.1-3 1.8-4.5 2.2l-1-1.8M7 16.5c3.2 1.5 6.8 1.5 10 0M8.5 6.5 9 7.6c2-.4 4-.4 6 0l.5-1.1"/><circle cx="9.3" cy="12.7" r="1.2"/><circle cx="14.7" cy="12.7" r="1.2"/><path class="off" d="M4 4l16 16"/></svg></button>
+      <button id="q-toast" class="qbtn" title="Pop-up notifications"><svg viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15Z"/><path d="M10 20.5a2 2 0 0 0 4 0"/><path class="off" d="M4 4l16 16"/></svg></button>
       <select id="q-buffer" title="Clip length: how far back a clip goes">
         <option value="30">30 s</option><option value="60">1 min</option><option value="90">1.5 min</option>
-        <option value="120">2 min</option><option value="180">3 min</option><option value="240">4 min</option><option value="300">5 min</option>
+        <option value="120">2 min</option><option value="180">3 min</option><option value="240">4 min</option><option value="300">5 min</option><option value="custom">Custom…</option>
       </select>
     </div>
   </footer>

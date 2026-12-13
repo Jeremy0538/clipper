@@ -4,6 +4,15 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.5.8
+- Game and app icons in the library (on each clip and on the filters) and in Settings → Games.
+- With many games, the library filters put them in one "Games" menu instead of a very long row.
+- "Open folder" opens the folder of the game you filtered on. The folder buttons are now icons.
+- Clip length can be set to any number of seconds with "Custom…".
+- Bell button at the bottom to turn pop-up notifications on or off; the Discord button has a Discord icon.
+- Clearer status at the bottom ("Clipping is off" instead of "No game running"), and the clip timeline stays in the middle of the bar.
+- Smooth transitions between pages, and lists fade out at the edges when there's more to scroll.
+
 ## 0.5.7
 - New look: one consistent design everywhere, a slim title bar with the clip buttons on their own bar below it, and Settings behind the gear icon.
 - Settings are grouped by topic (Recording, Storage, Games, Audio, General, Updates, Help), with the switches lined up on the right and each explanation under its setting.

@@ -26,6 +26,7 @@ struct SteamGame {
     /// "<library>/steamapps/common/<installdir>/", lowercase, forward slashes.
     dir: String,
     name: String,
+    appid: String,
 }
 
 fn norm(s: &str) -> String {
@@ -89,6 +90,36 @@ pub fn installed_games() -> Vec<String> {
     names
 }
 
+/// Each installed Steam game's small library icon, as Steam caches it:
+/// `appcache/librarycache/<appid>_icon.jpg` (older Steam) or a file named by its
+/// 40-character hash in `appcache/librarycache/<appid>/` (newer Steam).
+pub fn steam_icons() -> Vec<(String, PathBuf)> {
+    let caches: Vec<PathBuf> = steam_roots().into_iter().map(|r| r.join("appcache").join("librarycache")).filter(|c| c.is_dir()).collect();
+    let mut out = vec![];
+    for g in index_steam() {
+        if g.appid.is_empty() {
+            continue;
+        }
+        let found = caches.iter().find_map(|c| {
+            let old = c.join(format!("{}_icon.jpg", g.appid));
+            if old.is_file() {
+                return Some(old);
+            }
+            fs::read_dir(c.join(&g.appid)).ok()?.flatten().map(|e| e.path()).find(|p| is_hash_icon(p))
+        });
+        if let Some(p) = found {
+            out.push((g.name, p));
+        }
+    }
+    out
+}
+
+fn is_hash_icon(p: &std::path::Path) -> bool {
+    let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+    (ext == "jpg" || ext == "png") && stem.len() == 40 && stem.chars().all(|c| c.is_ascii_hexdigit())
+}
+
 fn index_steam() -> Vec<SteamGame> {
     let mut games = vec![];
     for lib in library_paths() {
@@ -100,10 +131,11 @@ fn index_steam() -> Vec<SteamGame> {
                 continue;
             }
             let Ok(text) = fs::read_to_string(e.path()) else { continue };
-            let (mut name, mut dir) = (None, None);
+            let (mut name, mut dir, mut appid) = (None, None, None);
             for l in text.lines() {
                 name = name.or_else(|| vdf_value(l, "name"));
                 dir = dir.or_else(|| vdf_value(l, "installdir"));
+                appid = appid.or_else(|| vdf_value(l, "appid"));
             }
             let (Some(name), Some(dir)) = (name, dir) else { continue };
             let lower = dir.to_lowercase();
@@ -111,7 +143,7 @@ fn index_steam() -> Vec<SteamGame> {
                 continue;
             }
             let full = apps.join("common").join(&dir);
-            games.push(SteamGame { dir: format!("{}/", norm(&full.to_string_lossy())), name });
+            games.push(SteamGame { dir: format!("{}/", norm(&full.to_string_lossy())), name, appid: appid.unwrap_or_default() });
         }
     }
     games
@@ -297,18 +329,23 @@ pub fn window_of(pid: u32) -> Option<(String, String)> {
     win::main_window(pid).map(|w| (w.obs_string(), w.exe))
 }
 
-/// The program's icon as a data: URL for the page (None if it has none).
-pub fn icon_data_url(pid: u32) -> Option<String> {
+/// The program's icon as PNG (None if it has none, and always off Windows).
+pub fn icon_png(pid: u32) -> Option<Vec<u8>> {
     #[cfg(windows)]
     {
-        use base64::Engine;
-        win::icon_png(pid).map(|png| format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png)))
+        win::icon_png(pid)
     }
     #[cfg(not(windows))]
     {
         let _ = pid;
         None
     }
+}
+
+/// Image bytes as a data: URL for the page.
+pub fn data_url(bytes: &[u8], mime: &str) -> String {
+    use base64::Engine;
+    format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes))
 }
 
 #[cfg(windows)]

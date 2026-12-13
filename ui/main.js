@@ -62,10 +62,13 @@ function render() {
   // Left of the dock: what Clipper follows (game/app with its own icon, or the desktop) and its state.
   const desk = status.screen && !status.game;
   $("game-icon").src = desk ? "icons/desktop.svg" : status.game_icon || "icons/game.svg";
-  $("game-name").textContent = desk ? "Desktop" : status.game || "No game running";
+  const busy = status.buffer || status.recording;
+  // Clipper also clips apps and the desktop: no "No game running" while it is simply off.
+  $("game-name").textContent = desk ? "Desktop" : status.game || (busy ? "Your screen" : "Clipping is off");
   $("game-kind").textContent = !ready ? (err ? "Recorder problem" : status.obs.startsWith("downloading") ? "Downloading the recorder…" : "Starting the recorder…")
-    : status.recording ? "Recording" : status.buffer ? "Clipping" : status.game ? "Clipping is off" : "Start a game, or press Start clipping";
-  $("game").classList.toggle("live", ready && (status.buffer || status.recording));
+    : status.recording ? "Recording" : status.buffer ? "Clipping" : status.game ? "Clipping is off" : "Starts by itself with a game";
+  if (status.game !== lastIconGame) { lastIconGame = status.game; if (status.game) loadIcons(); }
+  $("game").classList.toggle("live", !!(ready && busy));
   $("game").classList.toggle("bad", err);
   $("toggle").textContent = status.buffer ? "Stop clipping" : "Start clipping";
   $("toggle").disabled = !ready;
@@ -87,7 +90,9 @@ function tickDock() {
   const rec = status.recording && status.recording_since;
   const have = rec ? (now - status.recording_since) / 1000
     : status.buffer && status.buffer_since ? Math.min(len, (now - status.buffer_since) / 1000) : 0;
-  $("dock-what").textContent = rec ? "Recording" : status.buffer ? (have >= len ? "Buffer full: a clip is " + fmtClock(len) : "Filling the buffer") : "";
+  const key = settings?.hotkey_label || "the clip key";
+  $("dock-what").textContent = rec ? "Recording" : status.buffer
+    ? (have >= len ? `Press ${key} to save the last ${fmtLen(len)}` : `Press ${key} to save what's here so far`) : "";
   $("buf-have").textContent = fmtClock(have);
   $("buf-len").textContent = rec ? "" : fmtClock(len);
   $("buf-bar").classList.toggle("rec", !!rec);
@@ -103,13 +108,65 @@ function syncQuick() {
   $("q-discord").classList.toggle("on", settings.audio.discord_enabled);
   $("q-mic").title = settings.audio.mic_enabled ? "Microphone: recorded (click to stop)" : "Microphone: not recorded (click to record)";
   $("q-discord").title = settings.audio.discord_enabled ? "Discord audio: recorded (click to stop)" : "Discord audio: not recorded (click to record)";
-  const q = $("q-buffer");
-  if (![...q.options].some((o) => +o.value === settings.buffer_secs)) q.add(new Option(settings.buffer_secs + " s", settings.buffer_secs));
-  q.value = String(settings.buffer_secs);
+  $("q-toast").classList.toggle("on", settings.toast);
+  $("q-toast").title = settings.toast ? "Pop-up notifications: on (click to turn off)" : "Pop-up notifications: off (click to turn on)";
+  syncLen();
 }
+$("q-toast").onclick = () => setOption("toast", !settings.toast).then(() => { syncQuick(); say(settings.toast ? "Pop-ups on." : "Pop-ups off."); }, say);
 $("q-mic").onclick = () => { $("a-mic-enabled").checked = !settings.audio.mic_enabled; saveAudio(); };
 $("q-discord").onclick = () => { $("a-discord-enabled").checked = !settings.audio.discord_enabled; saveAudio(); };
-$("q-buffer").onchange = (e) => { $("buffer-len").value = e.target.value; $("buffer-len").onchange({ target: $("buffer-len") }); };
+
+// ---- clip length: fixed choices plus "Custom…" (a seconds field in place of the menu) ----
+const MIN_LEN = 10;
+const fmtLen = (s) => s < 60 ? `${s} s` : s % 60 ? `${fmtClock(s)} min` : `${s / 60} min`;
+// Both menus (dock and Settings) show the current length, also when it is no fixed choice.
+function syncLen() {
+  const v = settings.buffer_secs;
+  for (const sel of [$("q-buffer"), $("buffer-len")]) {
+    for (const o of [...sel.options]) if (o.dataset.extra && +o.value !== v) o.remove();
+    if (![...sel.options].some((o) => o.value === String(v))) {
+      const o = new Option(fmtLen(v), v);
+      o.dataset.extra = "1";
+      sel.insertBefore(o, [...sel.options].find((x) => x.value === "custom" || +x.value > v) || null);
+    }
+    sel.value = String(v);
+  }
+}
+async function setLen(secs) {
+  try {
+    settings.buffer_secs = await invoke("set_buffer", { secs });
+    say(status.buffer ? "Clip length changed (clipping restarted)." : "Clip length saved.");
+  } catch (err) { say(err); }
+  syncLen();
+  tickDock();
+}
+function customLen(sel) {
+  const max = settings.max_buffer_secs || 300;
+  const inp = document.createElement("input");
+  inp.type = "number"; inp.min = MIN_LEN; inp.max = max; inp.step = 1;
+  inp.value = settings.buffer_secs;
+  inp.className = "len-custom " + (sel.id === "q-buffer" ? "dock-len" : "");
+  inp.title = `Clip length in seconds (${MIN_LEN} to ${max}). Enter to save, Esc to cancel.`;
+  sel.hidden = true;
+  sel.after(inp);
+  inp.focus(); inp.select();
+  let done = false;
+  const finish = (save) => {
+    if (done) return; done = true;
+    const v = Math.round(+inp.value);
+    inp.remove(); sel.hidden = false;
+    if (save && v > 0) {
+      const c = Math.min(max, Math.max(MIN_LEN, v));
+      if (c !== v) say(`A clip can be ${MIN_LEN} to ${max} seconds: set to ${c} s.`);
+      setLen(c);
+    } else syncLen();
+  };
+  inp.onkeydown = (e) => { if (e.key === "Enter") finish(true); if (e.key === "Escape") finish(false); e.stopPropagation(); };
+  inp.onblur = () => finish(true);
+}
+for (const id of ["q-buffer", "buffer-len"]) {
+  $(id).onchange = (e) => e.target.value === "custom" ? customLen(e.target) : setLen(+e.target.value);
+}
 
 $("toggle").onclick = () => invoke(status.buffer ? "stop_buffer" : "start_buffer").catch(say);
 $("record").onclick = () => invoke("toggle_recording").catch(say);
@@ -127,7 +184,25 @@ const lazy = new IntersectionObserver((entries) => {
   }
 }, { rootMargin: "200px" });
 
-$("open-folder").onclick = () => invoke("open_clips_folder").catch(say);
+// Opens the filtered game's folder (All and Starred: the clips folder).
+$("open-folder").onclick = () => invoke("open_clips_folder", { folder: folderFilter === STARRED ? null : folderFilter || null }).catch(say);
+
+// ---- icons: games/apps (Steam's or the program's own), the desktop, screenshots ----
+let icons = {}, lastIconGame;
+const FOLDER_ICONS = { "Screen": "icons/desktop.svg", "Screen recording": "icons/desktop.svg", "Screenshots": "icons/screenshot.svg" };
+const folderIcon = (f) => icons[f] || FOLDER_ICONS[f] || "icons/game.svg";
+function iconImg(src, cls) {
+  const i = document.createElement("img");
+  i.className = cls; i.alt = ""; i.src = src;
+  i.onerror = () => { i.onerror = null; i.src = "icons/game.svg"; };
+  return i;
+}
+async function loadIcons() {
+  try { icons = await invoke("game_icons"); } catch (err) { return uiLog("icons: " + err); }
+  cardCache.clear();
+  loadClips();
+  if (games.length) renderGames();
+}
 
 // ---- select clips: combine (order = oldest first) or delete ----
 let selecting = false, selected = [];
@@ -222,10 +297,10 @@ function clipCard(c) {
   el.className = "clip";
   const isImg = c.kind === "image";
   el.innerHTML = `<div class="thumb" title="${isImg ? "Show in folder" : "Play and edit"}">${isImg ? "<img alt=''>" : "<video muted preload='metadata'></video><span class='dur'></span>"}</div>
-    <div class="meta"><div><div class="name" title="Double-click to rename"></div><div class="sub"></div></div>
+    <div class="meta"><div><div class="name-row"><div class="name" title="Double-click to rename"></div></div><div class="sub"></div></div>
       <button class="star" title="Star: never deleted by the storage limit">★</button></div>
     <div class="actions"><button data-a="share" class="primary" title="Copy it to paste in Discord (Ctrl+V)">Share ▾</button>
-      <button data-a="reveal" title="Show in folder">Folder</button><span class="spacer"></span>
+      <button data-a="reveal" class="iconbtn" title="Show in folder" aria-label="Show in folder"><svg class="ico" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg></button><span class="spacer"></span>
       <button data-a="delete" class="danger">Delete</button></div>`;
   if (isImg) {
     el.querySelector("img").src = convertFileSrc(c.path);
@@ -237,6 +312,7 @@ function clipCard(c) {
   }
   const nameEl = el.querySelector(".name");
   nameEl.textContent = c.name;
+  if (c.folder) { const ic = iconImg(folderIcon(c.folder), "clip-icon"); ic.title = c.folder; nameEl.before(ic); }
   nameEl.ondblclick = () => {
     const inp = document.createElement("input");
     inp.className = "rename"; inp.value = c.name;
@@ -397,15 +473,36 @@ async function loadClipsNow() {
   const folders = [...new Set(all.map((c) => c.folder).filter(Boolean))].sort((a, b) => a.localeCompare(b));
   const anyStar = all.some((c) => c.favorite);
   if (folderFilter === STARRED ? !anyStar : folderFilter && !folders.includes(folderFilter)) folderFilter = "";
-  const chips = ["", ...(anyStar ? [STARRED] : []), ...folders];
-  $("folders").replaceChildren(...chips.map((f) => {
+  // Screen folders stay chips; many games go into one menu, or the row gets very long.
+  const gameFolders = folders.filter((f) => !FOLDER_ICONS[f]);
+  const asMenu = gameFolders.length > 4;
+  const chips = ["", ...(anyStar ? [STARRED] : []), ...folders.filter((f) => !asMenu || FOLDER_ICONS[f])];
+  const els = chips.map((f) => {
     const b = document.createElement("button");
-    b.textContent = f === STARRED ? "★ Starred" : f || "All";
+    if (f && f !== STARRED) b.append(iconImg(folderIcon(f), "chip-icon"));
+    b.append(f === STARRED ? "★ Starred" : f || "All");
     b.classList.toggle("active", f === folderFilter);
     b.onclick = () => { folderFilter = f; loadClips(); };
     return b;
-  }));
-  $("folders").classList.toggle("hidden", chips.length < 3 && !anyStar);
+  });
+  if (asMenu) {
+    const sel = document.createElement("select");
+    sel.className = "chip-select";
+    sel.title = "Show the clips of one game";
+    sel.add(new Option(`Games (${gameFolders.length})`, ""));
+    for (const f of gameFolders) sel.add(new Option(f, f));
+    const on = gameFolders.includes(folderFilter);
+    sel.value = on ? folderFilter : "";
+    sel.classList.toggle("active", on);
+    sel.onchange = () => { folderFilter = sel.value; loadClips(); };
+    const wrap = document.createElement("span");
+    wrap.className = "chip-menu" + (on ? " active" : "");
+    if (on) wrap.append(iconImg(folderIcon(folderFilter), "chip-icon"));
+    wrap.append(sel);
+    els.splice(anyStar ? 2 : 1, 0, wrap);
+  }
+  $("folders").replaceChildren(...els);
+  $("folders").classList.toggle("hidden", folders.length < 2 && !anyStar);
   const clips = folderFilter === STARRED ? all.filter((c) => c.favorite)
     : folderFilter ? all.filter((c) => c.folder === folderFilter) : all;
   shownClips = clips;
@@ -422,7 +519,12 @@ async function loadClipsNow() {
   selected = selected.filter((p) => all.some((c) => c.path === p));
   syncSelection();
   const bytes = clips.reduce((n, c) => n + c.size, 0);
-  $("clip-count").textContent = clips.length ? `${clips.length} clips · ${fmtSize(bytes)}`
+  // "3 clips", "1 screenshot", or "4 items" when both are shown.
+  const imgs = clips.filter((c) => c.kind === "image").length;
+  const noun = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+  const what = !imgs ? noun(clips.length, "clip") : imgs === clips.length ? noun(imgs, "screenshot") : noun(clips.length, "item");
+  $("open-folder").title = folderFilter && folderFilter !== STARRED ? `Open the ${folderFilter} folder` : "Open the clips folder";
+  $("clip-count").textContent = clips.length ? `${what} · ${fmtSize(bytes)}`
     : "No clips yet: start a game and press " + (settings?.hotkey_label || "the clip key");
 }
 
@@ -439,11 +541,7 @@ async function loadSettings() {
   sl.value = String(settings.storage_limit_gb);
   $("quality").value = settings.quality;
   loadMonitors();
-  const sel = $("buffer-len");
-  if (![...sel.options].some((o) => +o.value === settings.buffer_secs)) {
-    sel.add(new Option(`${settings.buffer_secs} seconds`, settings.buffer_secs));
-  }
-  sel.value = String(settings.buffer_secs);
+  syncLen();
   $("opt-sound").checked = settings.sound;
   $("opt-toast").checked = settings.toast;
   $("opt-autostart").checked = settings.autostart;
@@ -544,14 +642,6 @@ window.addEventListener("keydown", async (e) => {
   } catch (err) { say(err); loadSettings(); }
 });
 
-$("buffer-len").onchange = async (e) => {
-  try {
-    settings.buffer_secs = await invoke("set_buffer", { secs: +e.target.value });
-    syncQuick();
-    tickDock();
-    say(status.buffer ? "Clip length changed (clipping restarted)." : "Clip length saved.");
-  } catch (err) { say(err); }
-};
 // Settings and the setup guide show the same options: keep both in step.
 function syncStartup() {
   for (const p of ["opt-", "su-"]) $(p + "autostart_tray").disabled = !settings.autostart;
@@ -563,6 +653,7 @@ async function setOption(name, value) {
     settings[name] = value;
     for (const p of ["opt-", "su-"]) { const el = $(p + name); if (el) el.checked = value; }
     syncStartup();
+    syncQuick();
   } catch (err) { loadSettings(); throw err; }
 }
 for (const name of ["sound", "toast", "autostart", "autostart_tray", "close_to_tray", "test_builds"]) {
@@ -676,6 +767,7 @@ function renderGames() {
       g.enabled = cb.checked;
       invoke("set_game_enabled", { name: g.name, enabled: cb.checked }).catch(say);
     };
+    l.append(iconImg(icons[g.name] || "icons/game.svg", "game-icon"));
     const text = document.createElement("span"); text.className = "set-text";   // a label holds no div
     const name = document.createElement("b"); name.textContent = g.name;
     text.append(name);
@@ -902,4 +994,16 @@ async function showWhatsNew() {
 $("whatsnew-close").onclick = () => $("whatsnew").classList.add("hidden");
 
 loadSettings().then(() => invoke("get_status")).then((s) => { status = s; render(); }).then(showWhatsNew);
+// Scroll edges: fade the top/bottom where more content is hidden, so it doesn't look cut off.
+function scrollEdges(el) {
+  const fade = (px) => `${Math.min(28, Math.max(0, px))}px`;
+  el.style.setProperty("--ft", fade(el.scrollTop));
+  el.style.setProperty("--fb", fade(el.scrollHeight - el.clientHeight - el.scrollTop));
+}
+for (const el of document.querySelectorAll(".view, .set-body, .ed-side, .picker-box")) {
+  el.addEventListener("scroll", () => scrollEdges(el), { passive: true });
+  new ResizeObserver(() => scrollEdges(el)).observe(el);
+  new MutationObserver(() => scrollEdges(el)).observe(el, { childList: true, subtree: true });
+}
 loadClips();
+loadIcons();

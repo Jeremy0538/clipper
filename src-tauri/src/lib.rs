@@ -1144,10 +1144,42 @@ async fn move_clips_now(app: &AppHandle, from: &std::path::Path, to: &std::path:
 }
 
 #[tauri::command]
-async fn open_clips_folder(state: tauri::State<'_, AppState>) -> Result<(), String> {
+async fn open_clips_folder(state: tauri::State<'_, AppState>, folder: Option<String>) -> Result<(), String> {
+    // A game's folder (the library's filter) in whichever clips folder holds it.
+    let dir = folder
+        .filter(|f| !f.is_empty())
+        .and_then(|f| state.clip_dirs().into_iter().map(|d| d.join(clips::sanitize(&f))).find(|d| d.is_dir()))
+        .unwrap_or_else(|| state.clips_dir());
     let opener = if cfg!(windows) { "explorer" } else { "xdg-open" };
-    std::process::Command::new(opener).arg(&state.clips_dir()).spawn().map_err(|e| e.to_string())?;
+    std::process::Command::new(opener).arg(&dir).spawn().map_err(|e| e.to_string())?;
     Ok(())
+}
+
+/// Icons by game/app name (data: URLs) for the library and the games list:
+/// Steam's library icons, and the program icons kept when a game or app was seen.
+#[tauri::command]
+async fn game_icons(state: tauri::State<'_, AppState>) -> Result<std::collections::HashMap<String, String>, String> {
+    let kept = state.obs.data_dir.join("icons");
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut out = std::collections::HashMap::new();
+        for e in std::fs::read_dir(&kept).into_iter().flatten().flatten() {
+            let p = e.path();
+            if let (Some(name), Ok(b)) = (p.file_stem().and_then(|s| s.to_str()), std::fs::read(&p)) {
+                out.insert(name.to_string(), games::data_url(&b, "image/png"));
+            }
+        }
+        for (name, p) in games::steam_icons() {
+            if let Ok(b) = std::fs::read(&p) {
+                let mime = if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("png")) { "image/png" } else { "image/jpeg" };
+                // By the folder name too: that is how the library knows a game.
+                out.insert(clips::sanitize(&name), games::data_url(&b, mime));
+                out.insert(name, games::data_url(&b, mime));
+            }
+        }
+        out
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 async fn tools_for(app: &AppHandle) -> Result<tools::Tools, String> {
@@ -1505,7 +1537,7 @@ pub fn run() {
             list_audio_devices, list_games, set_game_enabled, list_running_apps, add_custom_game, toggle_recording, list_monitors,
             set_screen_monitor, set_quality,
             remove_custom_game, set_meters,
-            delete_clip, reveal_clip, open_clips_folder,
+            delete_clip, reveal_clip, open_clips_folder, game_icons,
             check_update, install_update, set_theme,
             editor_open, editor_export, editor_close, editor_track, editor_thumbs, editor_frame, ui_log, set_frame_color,
             screenshot, rename_clip, set_favorite, set_storage_limit, combine_clips, finish_setup,

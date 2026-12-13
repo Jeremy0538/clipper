@@ -59,7 +59,16 @@ pub async fn run(app: AppHandle) {
                     notify::info(&app, "Game detected", g.name.clone());
                     let name = g.name.clone();
                     *st.last_game.lock().unwrap() = Some(name.clone());
-                    let icon = crate::games::icon_data_url(g.pid);
+                    // Kept in <data>/icons too: the library shows it next to the game's clips.
+                    let png = crate::games::icon_png(g.pid);
+                    if let Some(png) = &png {
+                        let dir = st.obs.data_dir.join("icons");
+                        let file = dir.join(format!("{}.png", crate::clips::sanitize(&name)));
+                        if let Err(e) = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&file, png)) {
+                            clog!("could not keep the icon of {name}: {e}");
+                        }
+                    }
+                    let icon = png.map(|p| crate::games::data_url(&p, "image/png"));
                     set_status(&app, |s| {
                         s.game = Some(name);
                         s.game_icon = icon;
