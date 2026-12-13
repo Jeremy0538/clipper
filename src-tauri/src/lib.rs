@@ -592,13 +592,15 @@ async fn set_option(state: tauri::State<'_, AppState>, name: String, value: bool
         "sound" => u.sound = value,
         "toast" => u.toast = value,
         "test_builds" => u.test_builds = value,
+        // Windows first: a refused Run entry must not leave a stored setting
+        // that says otherwise.
         "autostart" => {
+            autostart::apply(value, u.autostart_tray)?;
             u.autostart = value;
-            autostart::apply(value, u.autostart_tray);
         }
         "autostart_tray" => {
+            autostart::apply(u.autostart, value)?;
             u.autostart_tray = value;
-            autostart::apply(u.autostart, value);
         }
         "close_to_tray" => {
             u.close_to_tray = value;
@@ -1567,7 +1569,7 @@ pub fn run() {
             if !user.clips_dir.is_empty() && clips_dir == default_clips_dir {
                 clog!("ERROR chosen clips folder {} is not available; using {}", user.clips_dir, clips_dir.display());
             }
-            autostart::apply(user.autostart, user.autostart_tray);
+            let _ = autostart::apply(user.autostart, user.autostart_tray); // logged; retried next start
             CLOSE_TO_TRAY.store(user.close_to_tray, Ordering::SeqCst);
             hotkey::apply(hotkey::Slot::Clip, &user.hotkey)?;
             hotkey::apply(hotkey::Slot::Record, &user.record_hotkey)?;
@@ -1746,8 +1748,16 @@ pub fn run() {
             if let WindowEvent::CloseRequested { api, .. } = ev {
                 api.prevent_close();
                 if window.label() == "main" && !CLOSE_TO_TRAY.load(Ordering::SeqCst) {
-                    clog!("window closed: quitting (close to tray is off)");
-                    window.app_handle().exit(0);
+                    // Quitting mid-recording would cut the file off unfinished:
+                    // keep running in the tray until the recording is stopped.
+                    let recording = window.app_handle().state::<AppState>().status.try_lock().map(|s| s.recording).unwrap_or(true);
+                    if !recording {
+                        clog!("window closed: quitting (close to tray is off)");
+                        window.app_handle().exit(0);
+                        return;
+                    }
+                    let _ = window.hide();
+                    notify::notice(window.app_handle(), "Still recording", "Clipper stays in the tray until you stop the recording");
                     return;
                 }
                 let _ = window.hide();

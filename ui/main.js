@@ -676,7 +676,7 @@ function renderGames() {
       g.enabled = cb.checked;
       invoke("set_game_enabled", { name: g.name, enabled: cb.checked }).catch(say);
     };
-    const text = document.createElement("div"); text.className = "set-text";
+    const text = document.createElement("span"); text.className = "set-text";   // a label holds no div
     const name = document.createElement("b"); name.textContent = g.name;
     text.append(name);
     l.append(text);

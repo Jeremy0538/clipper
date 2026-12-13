@@ -89,8 +89,8 @@
         <div class="group" id="ed-tracks"></div>
         <h3>Save</h3>
         <div class="group">
-          <label class="set"><div class="set-text"><b>Fade in and out</b></div><input type="checkbox" class="switch" id="ed-fade"></label>
-          <label class="set"><div class="set-text"><b>Delete the original</b><small>It goes to the recycle bin after saving.</small></div><input type="checkbox" class="switch" id="ed-replace"></label>
+          <div class="set"><label class="set-text" for="ed-fade"><b>Fade in and out</b></label><input type="checkbox" class="switch" id="ed-fade"></div>
+          <div class="set"><label class="set-text" for="ed-replace"><b>Delete the original</b><small>It goes to the recycle bin after saving.</small></label><input type="checkbox" class="switch" id="ed-replace"></div>
         </div>
         <button id="ed-export" class="primary wide">Save as new clip</button>
         <h3>Keys</h3>
@@ -135,7 +135,7 @@
           <div class="set"><div class="set-text"><b>Save clip</b></div><button class="keybtn" data-which="clip">…</button></div>
           <div class="set"><div class="set-text"><b>Start/stop recording</b></div><button class="keybtn" data-which="record">…</button></div>
           <div class="set"><div class="set-text"><b>Screenshot</b></div><button class="keybtn" data-which="screenshot">…</button></div>
-          <div class="set"><div class="set-text"><b>Clip length</b><small>How far back a clip goes. Longer uses a little more memory, not more disk space.</small></div><select id="su-buffer">
+          <div class="set"><label class="set-text" for="su-buffer"><b>Clip length</b><small>How far back a clip goes. Longer uses a little more memory, not more disk space.</small></label><select id="su-buffer">
             <option value="30">30 seconds</option><option value="60">1 minute</option>
             <option value="90">1.5 minutes</option><option value="120">2 minutes</option>
             <option value="180">3 minutes</option><option value="300">5 minutes</option>
@@ -156,21 +156,21 @@
         </div>
         <div class="group">
           <div class="set hidden" id="su-row-desktop"><div class="set-text"><b>Output device</b></div><select id="su-desktop-device"></select></div>
-          <div class="set"><div class="set-text"><b>Record Discord audio</b><small>Only the sound of your call, on its own track so you can turn it down later. The Discord window is never recorded.</small></div><input type="checkbox" class="switch" id="su-discord"></div>
+          <div class="set"><label class="set-text" for="su-discord"><b>Record Discord audio</b><small>Only the sound of your call, on its own track so you can turn it down later. The Discord window is never recorded.</small></label><input type="checkbox" class="switch" id="su-discord"></div>
         </div>
       </section>
 
       <section class="step" data-title="Microphone">
         <h2>Microphone</h2>
         <div class="group">
-          <div class="set"><div class="set-text"><b>Record my microphone</b></div><input type="checkbox" class="switch" id="su-mic"></div>
+          <div class="set"><label class="set-text" for="su-mic"><b>Record my microphone</b></label><input type="checkbox" class="switch" id="su-mic"></div>
           <div class="su-mic-on">
-          <div class="set"><div class="set-text"><b>Device</b></div><select id="su-mic-device"></select></div>
+          <div class="set"><label class="set-text" for="su-mic-device"><b>Device</b></label><select id="su-mic-device"></select></div>
           <div class="set"><div class="set-text"><b>Level</b><small>Talk normally. The bar should move into the yellow part.</small></div><div class="meter" data-inputs="Mic"><i></i></div></div>
           <div class="set"><div class="set-text"><b>Not moving?</b><small>Try another device, or let Clipper find it.</small></div><div class="set-ctl"><button id="su-find-mic">Find my microphone</button><button id="su-level-mic">Set my volume</button></div></div>
           <div class="callout hidden" id="su-mic-msg"></div>
-          <div class="set"><div class="set-text"><b>Noise suppression</b><small>Removes keyboard and fan noise from your voice.</small></div><input type="checkbox" class="switch" id="su-noise"></div>
-          <div class="set"><div class="set-text"><b>Mono</b><small>Do you hear yourself only on the left or right in a clip? Turn this on.</small></div><input type="checkbox" class="switch" id="su-mono"></div>
+          <div class="set"><label class="set-text" for="su-noise"><b>Noise suppression</b><small>Removes keyboard and fan noise from your voice.</small></label><input type="checkbox" class="switch" id="su-noise"></div>
+          <div class="set"><label class="set-text" for="su-mono"><b>Mono</b><small>Do you hear yourself only on the left or right in a clip? Turn this on.</small></label><input type="checkbox" class="switch" id="su-mono"></div>
           </div>
         </div>
       </section>
@@ -184,13 +184,13 @@
           <label class="choice"><input type="radio" name="su-q" value="small"><b>Small files</b><small>For a small or full drive. About 90 MB per minute.</small></label>
         </div>
         <div class="group">
-          <div class="set"><div class="set-text"><b>Storage limit</b><small>Above the limit the oldest clips are deleted. Starred clips are always kept.</small></div><select id="su-storage">
+          <div class="set"><label class="set-text" for="su-storage"><b>Storage limit</b><small>Above the limit the oldest clips are deleted. Starred clips are always kept.</small></label><select id="su-storage">
             <option value="0">No limit</option><option value="25">25 GB</option><option value="50">50 GB</option>
             <option value="100">100 GB</option><option value="200">200 GB</option><option value="500">500 GB</option>
           </select></div>
           <div class="set"><div class="set-text"><b>Clips folder</b><code id="su-clips-dir" class="path"></code></div>
             <div class="set-ctl"><button id="su-clips-dir-default" class="hidden">Back to Videos\Clipper</button><button id="su-clips-dir-change">Change…</button></div></div>
-          <div class="set"><div class="set-text"><b>Move my clips to the new folder</b><small>Small C: drive? Pick a folder on another drive.</small></div><input type="checkbox" class="switch" id="su-clips-move" checked></div>
+          <div class="set"><label class="set-text" for="su-clips-move"><b>Move my clips to the new folder</b><small>Small C: drive? Pick a folder on another drive.</small></label><input type="checkbox" class="switch" id="su-clips-move" checked></div>
         </div>
       </section>
 
@@ -198,18 +198,18 @@
         <h2>Extras <span class="hint">all optional</span></h2>
         <h3>Without a game</h3>
         <div class="group">
-          <div class="set"><div class="set-text"><b>What to record</b><small>Record and Start clipping capture this when no game runs.</small></div><select id="su-screen"></select></div>
+          <div class="set"><label class="set-text" for="su-screen"><b>What to record</b><small>Record and Start clipping capture this when no game runs.</small></label><select id="su-screen"></select></div>
         </div>
         <h3>Startup</h3>
         <div class="group">
-          <div class="set"><div class="set-text"><b>Start with Windows</b><small>Clipper opens when you sign in to Windows.</small></div><input type="checkbox" class="switch" id="su-autostart"></div>
-          <div class="set"><div class="set-text"><b>Start minimized to the tray</b><small>Only the tray icon at startup; the window stays closed.</small></div><input type="checkbox" class="switch" id="su-autostart_tray"></div>
-          <div class="set"><div class="set-text"><b>Close button minimizes to the tray</b><small>Off: closing the window quits Clipper.</small></div><input type="checkbox" class="switch" id="su-close_to_tray"></div>
+          <div class="set"><label class="set-text" for="su-autostart"><b>Start with Windows</b><small>Clipper opens when you sign in to Windows.</small></label><input type="checkbox" class="switch" id="su-autostart"></div>
+          <div class="set"><label class="set-text" for="su-autostart_tray"><b>Start minimized to the tray</b><small>Only the tray icon at startup; the window stays closed.</small></label><input type="checkbox" class="switch" id="su-autostart_tray"></div>
+          <div class="set"><label class="set-text" for="su-close_to_tray"><b>Close button minimizes to the tray</b><small>Off: closing the window quits Clipper.</small></label><input type="checkbox" class="switch" id="su-close_to_tray"></div>
         </div>
         <h3>Notifications</h3>
         <div class="group">
-          <div class="set"><div class="set-text"><b>Sound when a clip is saved</b></div><input type="checkbox" class="switch" id="su-sound"></div>
-          <div class="set"><div class="set-text"><b>Pop-up notifications</b><small>A small message in the corner when clipping turns on, a clip is saved or something goes wrong.</small></div><input type="checkbox" class="switch" id="su-toast"></div>
+          <div class="set"><label class="set-text" for="su-sound"><b>Sound when a clip is saved</b></label><input type="checkbox" class="switch" id="su-sound"></div>
+          <div class="set"><label class="set-text" for="su-toast"><b>Pop-up notifications</b><small>A small message in the corner when clipping turns on, a clip is saved or something goes wrong.</small></label><input type="checkbox" class="switch" id="su-toast"></div>
         </div>
       </section>
 
@@ -269,13 +269,13 @@
       </div>
       <h3>Clips</h3>
       <div class="group">
-        <div class="set"><div class="set-text"><b>Clip length</b><small>How far back a clip goes when you press the clip key.</small></div><select id="buffer-len">
+        <div class="set"><label class="set-text" for="buffer-len"><b>Clip length</b><small>How far back a clip goes when you press the clip key.</small></label><select id="buffer-len">
           <option value="30">30 seconds</option><option value="60">1 minute</option>
           <option value="90">1.5 minutes</option><option value="120">2 minutes</option>
           <option value="180">3 minutes</option><option value="240">4 minutes</option>
           <option value="300">5 minutes</option>
         </select></div>
-        <div class="set"><div class="set-text"><b>Quality</b><small>Resolution stays the same; only the amount of data per second changes.</small></div><select id="quality">
+        <div class="set"><label class="set-text" for="quality"><b>Quality</b><small>Resolution stays the same; only the amount of data per second changes.</small></label><select id="quality">
           <option value="high">High (biggest files)</option>
           <option value="balanced">Balanced (about half the size)</option>
           <option value="small">Small files</option>
@@ -283,20 +283,20 @@
       </div>
       <h3>Desktop</h3>
       <div class="group">
-        <div class="set"><div class="set-text"><b>What to record without a game</b><small>Used by Record and Start clipping when no game runs. "Screen I'm using" and "Active window" are picked when recording starts.</small></div><select id="screen-monitor"></select></div>
+        <div class="set"><label class="set-text" for="screen-monitor"><b>What to record without a game</b><small>Used by Record and Start clipping when no game runs. "Screen I'm using" and "Active window" are picked when recording starts; if Clipper can't tell which screen that is, it records the main screen.</small></label><select id="screen-monitor"></select></div>
       </div>
     </section>
 
     <section class="sec hidden" data-sec="storage">
       <h2>Storage</h2>
       <div class="group">
-        <div class="set"><div class="set-text"><b>Storage limit</b><small>Above the limit the oldest clips are deleted. Starred (★) clips are always kept.</small></div><select id="storage-limit">
+        <div class="set"><label class="set-text" for="storage-limit"><b>Storage limit</b><small>Above the limit the oldest clips are deleted. Starred (★) clips are always kept.</small></label><select id="storage-limit">
           <option value="0">No limit</option><option value="25">25 GB</option><option value="50">50 GB</option>
           <option value="100">100 GB</option><option value="200">200 GB</option><option value="500">500 GB</option>
         </select></div>
         <div class="set"><div class="set-text"><b>Clips folder</b><code id="clips-dir" class="path"></code></div>
           <div class="set-ctl"><button id="clips-dir-default" class="hidden">Back to Videos\Clipper</button><button id="clips-dir-change">Change…</button></div></div>
-        <div class="set"><div class="set-text"><b>Move my clips to the new folder</b><small>Moving a lot of clips to another drive can take a while.</small></div><input type="checkbox" class="switch" id="clips-move" checked></div>
+        <div class="set"><label class="set-text" for="clips-move"><b>Move my clips to the new folder</b><small>Moving a lot of clips to another drive can take a while.</small></label><input type="checkbox" class="switch" id="clips-move" checked></div>
       </div>
     </section>
 
@@ -312,32 +312,32 @@
       <p class="lead">Every clip has separate tracks (Mix, Game, Discord, Mic and your extra apps), so the editor can change volumes afterwards.</p>
       <h3>Game sound</h3>
       <div class="group">
-        <div class="set"><div class="set-text"><b>Source</b></div><select id="a-game-mode">
+        <div class="set"><label class="set-text" for="a-game-mode"><b>Source</b></label><select id="a-game-mode">
           <option value="game">Only the game</option>
           <option value="desktop">Everything I hear (output device)</option>
           <option value="except_music">Everything except my music</option>
           <option value="off">Off</option>
         </select></div>
-        <div class="set" id="row-music"><div class="set-text"><b>Music apps left out</b><small>Program names, separated by commas. Each other program with sound gets its own source once it plays. Music in a browser tab is recorded.</small></div><input type="text" id="a-music-apps" spellcheck="false"></div>
-        <div class="set" id="row-desktop"><div class="set-text"><b>Output device</b></div><select id="a-desktop-device"></select></div>
+        <div class="set" id="row-music"><label class="set-text" for="a-music-apps"><b>Music apps left out</b><small>Program names, separated by commas. Each other program with sound gets its own source once it plays. Music in a browser tab is recorded.</small></label><input type="text" id="a-music-apps" spellcheck="false"></div>
+        <div class="set" id="row-desktop"><label class="set-text" for="a-desktop-device"><b>Output device</b></label><select id="a-desktop-device"></select></div>
         <div class="set"><div class="set-text"><b>Volume</b></div><div class="slider"><input type="range" id="a-game-volume" min="0" max="300" step="5"><output></output></div></div>
         <div class="set"><div class="set-text"><b>Level</b></div><div class="meter" data-inputs="Game Audio,Game Capture"><i></i></div></div>
       </div>
       <h3>Discord</h3>
       <div class="group">
-        <div class="set"><div class="set-text"><b>Record Discord audio</b><small>Only the sound of your call, not the window. Discord closed to the tray can't be recorded.</small></div><input type="checkbox" class="switch" id="a-discord-enabled"></div>
+        <div class="set"><label class="set-text" for="a-discord-enabled"><b>Record Discord audio</b><small>Only the sound of your call, not the window. Discord closed to the tray can't be recorded.</small></label><input type="checkbox" class="switch" id="a-discord-enabled"></div>
         <div class="set"><div class="set-text"><b>Volume</b></div><div class="slider"><input type="range" id="a-discord-volume" min="0" max="300" step="5"><output></output></div></div>
         <div class="set"><div class="set-text"><b>Level</b></div><div class="meter" data-inputs="Discord"><i></i></div></div>
       </div>
       <h3>Microphone</h3>
       <div class="group">
-        <div class="set"><div class="set-text"><b>Record my microphone</b></div><input type="checkbox" class="switch" id="a-mic-enabled"></div>
-        <div class="set"><div class="set-text"><b>Device</b></div><select id="a-mic-device"></select></div>
+        <div class="set"><label class="set-text" for="a-mic-enabled"><b>Record my microphone</b></label><input type="checkbox" class="switch" id="a-mic-enabled"></div>
+        <div class="set"><label class="set-text" for="a-mic-device"><b>Device</b></label><select id="a-mic-device"></select></div>
         <div class="set"><div class="set-text"><b>Volume</b></div><div class="slider"><input type="range" id="a-mic-volume" min="0" max="300" step="5"><output></output></div></div>
         <div class="set"><div class="set-text"><b>Boost</b><small>Too quiet? Raise this. A limiter keeps it from clipping.</small></div><div class="slider"><input type="range" id="a-mic-boost" min="0" max="30" step="1"><output></output></div></div>
         <div class="set"><div class="set-text"><b>Level</b><small>Talk normally: it should reach the yellow part.</small></div><div class="meter" data-inputs="Mic"><i></i></div></div>
-        <div class="set"><div class="set-text"><b>Noise suppression</b><small>Removes keyboard and fan noise from your voice.</small></div><input type="checkbox" class="switch" id="a-mic-noise"></div>
-        <div class="set"><div class="set-text"><b>Mono</b><small>For microphones heard only on the left or right in a clip.</small></div><input type="checkbox" class="switch" id="a-mic-mono"></div>
+        <div class="set"><label class="set-text" for="a-mic-noise"><b>Noise suppression</b><small>Removes keyboard and fan noise from your voice.</small></label><input type="checkbox" class="switch" id="a-mic-noise"></div>
+        <div class="set"><label class="set-text" for="a-mic-mono"><b>Mono</b><small>For microphones heard only on the left or right in a clip.</small></label><input type="checkbox" class="switch" id="a-mic-mono"></div>
       </div>
       <h3>Other apps</h3>
       <div class="group">
@@ -350,18 +350,18 @@
       <h2>General</h2>
       <h3>Startup and window</h3>
       <div class="group">
-        <div class="set"><div class="set-text"><b>Start with Windows</b><small>Clipper opens when you sign in to Windows.</small></div><input type="checkbox" class="switch" id="opt-autostart"></div>
-        <div class="set"><div class="set-text"><b>Start minimized to the tray</b><small>Only the tray icon at startup; the window stays closed.</small></div><input type="checkbox" class="switch" id="opt-autostart_tray"></div>
-        <div class="set"><div class="set-text"><b>Close button minimizes to the tray</b><small>Off: closing the window quits Clipper.</small></div><input type="checkbox" class="switch" id="opt-close_to_tray"></div>
+        <div class="set"><label class="set-text" for="opt-autostart"><b>Start with Windows</b><small>Clipper opens when you sign in to Windows.</small></label><input type="checkbox" class="switch" id="opt-autostart"></div>
+        <div class="set"><label class="set-text" for="opt-autostart_tray"><b>Start minimized to the tray</b><small>Only the tray icon at startup; the window stays closed.</small></label><input type="checkbox" class="switch" id="opt-autostart_tray"></div>
+        <div class="set"><label class="set-text" for="opt-close_to_tray"><b>Close button minimizes to the tray</b><small>Off: closing the window quits Clipper.</small></label><input type="checkbox" class="switch" id="opt-close_to_tray"></div>
       </div>
       <h3>Notifications</h3>
       <div class="group">
-        <div class="set"><div class="set-text"><b>Sound when a clip is saved</b></div><input type="checkbox" class="switch" id="opt-sound"></div>
-        <div class="set"><div class="set-text"><b>Pop-up notifications</b><small>A small message in the corner when clipping turns on, a clip is saved or something goes wrong.</small></div><input type="checkbox" class="switch" id="opt-toast"></div>
+        <div class="set"><label class="set-text" for="opt-sound"><b>Sound when a clip is saved</b></label><input type="checkbox" class="switch" id="opt-sound"></div>
+        <div class="set"><label class="set-text" for="opt-toast"><b>Pop-up notifications</b><small>A small message in the corner when clipping turns on, a clip is saved or something goes wrong.</small></label><input type="checkbox" class="switch" id="opt-toast"></div>
       </div>
       <h3>Appearance</h3>
       <div class="group">
-        <div class="set"><div class="set-text"><b>Theme</b></div><select id="theme">
+        <div class="set"><label class="set-text" for="theme"><b>Theme</b></label><select id="theme">
           <option value="system">Same as Windows</option><option value="light">Light</option>
           <option value="dark">Dark</option><option value="oled">OLED black</option>
         </select></div>
@@ -377,7 +377,7 @@
       <div class="group">
         <div class="set"><div class="set-text"><b>Clipper <span id="version"></span></b><small id="update-text">Not checked yet</small></div>
           <div class="set-ctl"><button id="check-update">Check for updates</button><button id="install-update" class="primary hidden">Update now</button></div></div>
-        <div class="set"><div class="set-text"><b>Include test builds</b><small>Get new versions earlier, before they are tested well.</small></div><input type="checkbox" class="switch" id="opt-test_builds"></div>
+        <div class="set"><label class="set-text" for="opt-test_builds"><b>Include test builds</b><small>Get new versions earlier, before they are tested well.</small></label><input type="checkbox" class="switch" id="opt-test_builds"></div>
       </div>
     </section>
 

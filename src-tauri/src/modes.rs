@@ -27,7 +27,12 @@ async fn outputs_idle(app: &AppHandle) -> bool {
 pub async fn enter_screen(app: &AppHandle) -> Result<(), String> {
     let st = app.state::<AppState>();
     if st.screen.load(Ordering::SeqCst) {
-        return Ok(());
+        // Prepared earlier but no output uses it (a start that OBS refused):
+        // build it again, the active window or screen may have changed.
+        let s = st.status.lock().await.clone();
+        if s.buffer || s.recording {
+            return Ok(());
+        }
     }
     let obs = &st.obs.client;
     let choice = st.user.lock().await.screen_monitor.clone();

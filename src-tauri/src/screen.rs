@@ -189,8 +189,9 @@ async fn prepare_window(obs: &ObsClient, audio_inputs: &[&str]) -> Result<(u32, 
     set_canvas(obs, w, h).await?;
     reset_scene(obs).await?;
     let settings = if cfg!(windows) {
-        // priority 0: same title, otherwise a window of the same class and exe.
-        json!({ "method": 2, "window": a.window, "priority": 0, "cursor": true, "client_area": true, "capture_audio": false })
+        // priority 2 (same exe, closest title): browsers change their title with
+        // every tab, and OBS matches Chrome-type windows by exact title otherwise.
+        json!({ "method": 2, "window": a.window, "priority": 2, "cursor": true, "client_area": true, "capture_audio": false })
     } else {
         json!({ "width": w, "height": h, "color": 4281545523u32 })
     };
@@ -201,7 +202,7 @@ async fn prepare_window(obs: &ObsClient, audio_inputs: &[&str]) -> Result<(u32, 
             "inputSettings": settings, "sceneItemEnabled": true,
         }))
         .await
-        .with_context(|| format!("could not capture the window {}", a.title))?["sceneItemId"]
+        .context("could not capture the active window")?["sceneItemId"]
         .clone();
     // Bounds: a window that is resized while recording still fits the canvas.
     obs.call("SetSceneItemTransform", json!({
@@ -214,7 +215,8 @@ async fn prepare_window(obs: &ObsClient, audio_inputs: &[&str]) -> Result<(u32, 
     }))
     .await?;
     add_audio(obs, audio_inputs).await?;
-    crate::clog!("screen: window {:?} ({w}x{h})", a.title);
+    // No title in the log: it can name tabs or documents, and logs go into reports.
+    crate::clog!("screen: active window ({w}x{h})");
     Ok((w, h))
 }
 

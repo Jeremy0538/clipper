@@ -285,7 +285,6 @@ fn best(candidates: Vec<(i64, Game)>) -> Option<Game> {
 pub struct Active {
     /// OBS window string ("title:class:exe").
     pub window: String,
-    pub title: String,
     /// The screen it is on: x, y, width, height in desktop pixels.
     pub monitor: (i32, i32, u32, u32),
     /// Its client area in pixels.
@@ -320,7 +319,7 @@ pub fn active_window() -> Option<Active> {
 /// Development stand-in: a window on the first fake screen.
 #[cfg(not(windows))]
 pub fn active_window() -> Option<Active> {
-    Some(Active { window: "Dev window:dev:dev.exe".into(), title: "Dev window".into(), monitor: (0, 0, 3440, 1440), size: (1600, 900) })
+    Some(Active { window: "Dev window:dev:dev.exe".into(), monitor: (0, 0, 3440, 1440), size: (1600, 900) })
 }
 
 #[cfg(windows)]
@@ -540,6 +539,9 @@ mod win {
         use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, GetForegroundWindow, GW_HWNDNEXT};
         let own = std::process::id();
         let mut hwnd = unsafe { GetForegroundWindow() };
+        // The window in front counts as it is (also a small one or a dialog);
+        // only windows looked at behind Clipper need to be a real app window.
+        let mut first = true;
         for _ in 0..500 {
             if hwnd.0.is_null() {
                 return None;
@@ -551,11 +553,13 @@ mod win {
             let class = String::from_utf16_lossy(&c[..cn.max(0) as usize]);
             let shell = matches!(class.as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd");
             let mut r = RECT::default();
+            let front = first && pid != own;
+            first = false;
             let usable = pid != own && !shell
                 && unsafe { IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool() }
-                && unsafe { GetWindow(hwnd, GW_OWNER) }.map(|o| o.0.is_null()).unwrap_or(true)
+                && (front || unsafe { GetWindow(hwnd, GW_OWNER) }.map(|o| o.0.is_null()).unwrap_or(true))
                 && unsafe { GetClientRect(hwnd, &mut r) }.is_ok()
-                && r.right >= 200 && r.bottom >= 150;
+                && if front { r.right >= 16 && r.bottom >= 16 } else { r.right >= 200 && r.bottom >= 150 };
             if usable {
                 let mon = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
                 let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
@@ -563,7 +567,6 @@ mod win {
                 let win = describe(hwnd, pid, r.right as i64 * r.bottom as i64)?;
                 return Some(super::Active {
                     window: win.obs_string(),
-                    title: win.title,
                     monitor: (m.left, m.top, (m.right - m.left).max(0) as u32, (m.bottom - m.top).max(0) as u32),
                     size: (r.right as u32, r.bottom as u32),
                 });
