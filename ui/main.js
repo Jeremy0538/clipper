@@ -856,7 +856,7 @@ function renderGames() {
     const name = document.createElement("b"); name.textContent = g.name;
     text.append(name);
     l.append(text);
-    if (g.store && g.store !== "Steam") { const tag = document.createElement("small"); tag.textContent = g.store; text.append(tag); }
+    if (g.store) { const tag = document.createElement("small"); tag.textContent = g.store; text.append(tag); }
     if (g.custom) {
       const tag = document.createElement("small"); tag.textContent = "Added by you"; text.append(tag);
       const rm = document.createElement("button"); rm.className = "small"; rm.textContent = "Remove";

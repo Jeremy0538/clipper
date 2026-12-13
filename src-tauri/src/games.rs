@@ -32,6 +32,8 @@ struct SteamGame {
     appid: String,
     /// Where it comes from, shown in Settings → Games.
     store: &'static str,
+    /// The program file its store names (for the icon), when it names one.
+    exe: Option<PathBuf>,
 }
 
 fn norm(s: &str) -> String {
@@ -90,9 +92,9 @@ fn library_paths() -> Vec<PathBuf> {
 /// Name and store of each.
 pub fn installed_games() -> Vec<(String, String)> {
     let mut names: Vec<(String, String)> = index_all().into_iter().map(|g| (g.name, g.store.to_string())).collect();
-    names.push(("Minecraft".into(), String::new()));
+    names.push(("Minecraft".into(), "Java Edition".into()));
     if fixed_icon_exe("Lunar Client").is_some() {
-        names.push(("Lunar Client".into(), String::new()));
+        names.push(("Lunar Client".into(), "Minecraft client".into()));
     }
     names.sort_by_key(|n| n.0.to_lowercase());
     names.dedup_by(|a, b| a.0.eq_ignore_ascii_case(&b.0));
@@ -109,6 +111,20 @@ fn index_all() -> Vec<SteamGame> {
     all
 }
 
+/// A store's exe or icon path ("C:\\x\\game.exe,0", quoted or not) as a path, if the file is there.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn icon_path(raw: &str) -> Option<PathBuf> {
+    let t = raw.trim().trim_matches('"');
+    let t = match t.rsplit_once(',') {
+        Some((p, n)) if n.trim().trim_start_matches('-').chars().all(|c| c.is_ascii_digit()) => p.trim().trim_matches('"'),
+        _ => t,
+    };
+    // Epic writes "/" inside its relative paths; Windows' icon API wants "\\".
+    let t = if cfg!(windows) { t.replace('/', "\\") } else { t.to_string() };
+    let p = PathBuf::from(&t);
+    (!t.is_empty() && p.is_file()).then_some(p)
+}
+
 #[cfg_attr(not(windows), allow(dead_code))] // used by the Windows stores (and the tests)
 fn lib_game(name: &str, dir: &str, store: &'static str) -> Option<SteamGame> {
     let (name, dir) = (name.trim(), dir.trim().trim_matches('"'));
@@ -116,7 +132,7 @@ fn lib_game(name: &str, dir: &str, store: &'static str) -> Option<SteamGame> {
         return None;
     }
     let dir = norm(dir);
-    Some(SteamGame { dir: format!("{}/", dir.trim_end_matches('/')), name: name.to_string(), appid: String::new(), store })
+    Some(SteamGame { dir: format!("{}/", dir.trim_end_matches('/')), name: name.to_string(), appid: String::new(), store, exe: None })
 }
 
 /// Games from the other launchers (Windows only).
@@ -152,7 +168,9 @@ fn index_epic() -> Vec<SteamGame> {
             }
         }
         if let (Some(n), Some(d)) = (v["DisplayName"].as_str(), v["InstallLocation"].as_str()) {
-            out.extend(lib_game(n, d, "Epic Games"));
+            // LaunchExecutable is relative ("FortniteGame/Binaries/Win64/FortniteLauncher.exe").
+            let exe = v["LaunchExecutable"].as_str().and_then(|x| icon_path(&PathBuf::from(d).join(x).to_string_lossy()));
+            out.extend(lib_game(n, d, "Epic Games").map(|g| SteamGame { exe, ..g }));
         }
     }
     out
@@ -170,7 +188,8 @@ fn index_registry() -> Vec<SteamGame> {
     };
     let val = |k: &RegKey, n: &str| k.get_value::<String, _>(n).unwrap_or_default();
     for k in subkeys(&hklm, "SOFTWARE\\WOW6432Node\\GOG.com\\Games") {
-        out.extend(lib_game(&val(&k, "gameName"), &val(&k, "path"), "GOG"));
+        let exe = icon_path(&val(&k, "exe"));
+        out.extend(lib_game(&val(&k, "gameName"), &val(&k, "path"), "GOG").map(|g| SteamGame { exe, ..g }));
     }
     for k in subkeys(&hklm, "SOFTWARE\\WOW6432Node\\Ubisoft\\Launcher\\Installs") {
         let d = val(&k, "InstallDir");
@@ -192,7 +211,8 @@ fn index_registry() -> Vec<SteamGame> {
             if NOT.iter().any(|n| name.to_lowercase().starts_with(n)) {
                 continue;
             }
-            out.extend(lib_game(&name, &val(&k, "InstallLocation"), store));
+            let exe = icon_path(&val(&k, "DisplayIcon"));
+            out.extend(lib_game(&name, &val(&k, "InstallLocation"), store).map(|g| SteamGame { exe, ..g }));
         }
     }
     out
@@ -269,7 +289,7 @@ fn index_steam() -> Vec<SteamGame> {
                 continue;
             }
             let full = apps.join("common").join(&dir);
-            games.push(SteamGame { dir: format!("{}/", norm(&full.to_string_lossy())), name, appid: appid.unwrap_or_default(), store: "Steam" });
+            games.push(SteamGame { dir: format!("{}/", norm(&full.to_string_lossy())), name, appid: appid.unwrap_or_default(), store: "Steam", exe: None });
         }
     }
     games
@@ -327,7 +347,8 @@ impl Detector {
                 // Lunar Client runs Minecraft too: a game (and folder) of its own.
                 Some(if is_lunar(&cmd) { "Lunar Client" } else { "Minecraft" })
             } else if pname == "minecraft.windows.exe" {
-                Some("Minecraft")
+                // Bedrock: its own game, under the name the Xbox app gives it.
+                Some("Minecraft for Windows")
             } else {
                 // Windows: the exe sits in the game folder. Linux/Proton: the game
                 // path is on the command line of the wine process.
@@ -831,14 +852,24 @@ fn steam_game_exe(dir: &std::path::Path) -> Option<PathBuf> {
             }
         }
     }
+    // The game's own folder first, then deeper, level by level (Unreal games keep
+    // theirs in "<Game>/Binaries/Win64"), at most three folders down.
+    const SKIP_DIRS: &[&str] = &["_commonredist", "redist", "directx", "support", "engine", "launcher", "installers", "__installer"];
     let mut best = None;
-    look(dir, &mut best);
-    if best.is_none() {
-        for e in fs::read_dir(dir).into_iter().flatten().flatten() {
-            if e.path().is_dir() {
-                look(&e.path(), &mut best);
-            }
+    let mut level = vec![dir.to_path_buf()];
+    for _ in 0..4 {
+        for d in &level {
+            look(d, &mut best);
         }
+        if best.is_some() {
+            break;
+        }
+        level = level.iter().flat_map(|d| fs::read_dir(d).into_iter().flatten().flatten())
+            .filter(|e| e.path().is_dir())
+            .filter(|e| !SKIP_DIRS.contains(&e.file_name().to_string_lossy().to_lowercase().as_str()))
+            .map(|e| e.path())
+            .take(200)
+            .collect();
     }
     best.map(|(_, p)| p)
 }
@@ -856,7 +887,8 @@ pub fn exe_icons(skip: &std::collections::HashSet<String>) -> Vec<(String, Vec<u
         if skip.contains(&g.name) {
             continue;
         }
-        if let Some(png) = steam_game_exe(std::path::Path::new(g.dir.trim_end_matches('/'))).and_then(|p| exe_icon_png(&p)) {
+        let exe = g.exe.clone().or_else(|| steam_game_exe(std::path::Path::new(g.dir.trim_end_matches('/'))));
+        if let Some(png) = exe.and_then(|p| exe_icon_png(&p)) {
             out.push((g.name, png));
         }
     }
@@ -906,6 +938,10 @@ mod server_tests {
         let g = super::lib_game(" Fortnite ", "\"D:\\Epic Games\\Fortnite\\\"", "Epic Games").unwrap();
         assert_eq!((g.name.as_str(), g.dir.as_str()), ("Fortnite", "d:/epic games/fortnite/"));
         assert!(super::lib_game("X", "", "GOG").is_none());
+        assert!(super::icon_path("\"C:\\nope\\game.exe\",0").is_none());
+        let me = std::env::current_exe().unwrap();
+        assert_eq!(super::icon_path(&format!("\"{}\",0", me.display())), Some(me.clone()));
+        assert_eq!(super::icon_path(&me.display().to_string()), Some(me));
     }
 
     #[test]

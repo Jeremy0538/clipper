@@ -108,7 +108,7 @@ function renderTracks() {
   $("ed-tracks").replaceChildren(...ed.tracks.map((t) => {
     const row = document.createElement("div"); row.className = "set";
     const text = document.createElement("div"); text.className = "set-text";
-    const name = document.createElement("b"); name.textContent = t.s.name; text.append(name);
+    const name = document.createElement("b"); name.textContent = t.s.name; name.title = t.s.name; text.append(name);
     const slider = document.createElement("div"); slider.className = "slider";
     const r = document.createElement("input");
     r.type = "range"; r.min = 0; r.max = 500; r.step = 5; r.value = 100;   // 100% = as recorded

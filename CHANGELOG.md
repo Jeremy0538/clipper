@@ -4,6 +4,13 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.5.10
+- The desktop and Start menu shortcuts now pick up the new Clipper icon after an update.
+- Fortnite and other Epic, GOG, EA, Battle.net and Riot games show their own icon.
+- Settings → Games shows where every game comes from, Steam included. Minecraft is labelled Java Edition.
+- Minecraft for Windows (Bedrock) is its own game with its own folder, so its switch in Settings → Games works.
+- Editor: track names no longer hide behind their volume sliders, and the play button has the same shape as the buttons beside it.
+
 ## 0.5.9
 - New Clipper logo.
 - Auto-clipping can be switched off (A button at the bottom, or Settings → Recording). Off: clipping only turns on and off when you press Start/Stop clipping, and stays on when a game closes (it goes on with your screen).

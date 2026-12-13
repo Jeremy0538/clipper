@@ -669,7 +669,7 @@ struct GameEntry {
     enabled: bool,
     /// Added by the user (can be removed again).
     custom: bool,
-    /// The store it was found in ("Steam", "Epic Games", …); empty for Minecraft and added apps.
+    /// Where it comes from ("Steam", "Epic Games", "Java Edition", …); empty for added apps.
     store: String,
 }
 
@@ -1568,6 +1568,7 @@ pub fn run() {
             std::fs::create_dir_all(&data_dir)?;
             // First, so whatever goes wrong below (an unreadable settings.json) is logged.
             log::init(data_dir.join("clipper.log"));
+            installer::refresh_shortcuts(&data_dir);
             let settings_file = data_dir.join("settings.json");
             let user = UserSettings::load(&settings_file);
             let default_clips_dir = match dir_from_env("CLIPPER_CLIPS_DIR") {

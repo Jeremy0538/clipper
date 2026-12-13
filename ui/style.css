@@ -311,7 +311,7 @@ body.in-setup .toolbar-main .tab, body.in-setup .toolbar-main .actions { visibil
 #ed-scrub { display:none; pointer-events:none; }
 #ed-scrub.on { display:block; }
 .ed-transport { flex:none; display:flex; align-items:center; gap:8px; }
-.ed-transport .play { width:42px; height:42px; border-radius:50%; padding:0; }
+.ed-transport .play { width:42px; height:42px; border-radius:10px; padding:0; }   /* same shape as the buttons beside it */
 .play .i-play { fill:currentColor; stroke:none; }
 .play .i-pause, .play.playing .i-play { display:none; }
 .play.playing .i-pause { display:inline; }
@@ -336,7 +336,10 @@ body.in-setup .toolbar-main .tab, body.in-setup .toolbar-main .actions { visibil
 .ed-side > * { flex:none; }
 .ed-side h3 { font-size:13px; font-weight:600; color:var(--dim); margin:10px 0 0; }
 .ed-side h3:first-child { margin-top:0; }
-#ed-tracks .slider { flex:0 1 150px; }
+/* Names get a column of their own; the slider takes the rest and never covers them. */
+#ed-tracks .set-text { flex:0 0 76px; }
+#ed-tracks .set-text b { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+#ed-tracks .slider { flex:1 1 0; min-width:0; }
 #ed-tracks .slider output { width:46px; }
 .ed-side .set { min-height:48px; padding:8px 14px; gap:12px; }
 button.wide { width:100%; height:40px; }

@@ -146,7 +146,7 @@ stream tag `name`.
 - OBS stays invisible. The user should only ever see Clipper.
 - The chime on save is permanent. Corner pop-ups are a normal user option ("Pop-up notifications", 2026-11-02), no longer a debug aid.
 - Default volumes are 100%. Discord and the extra apps are always in the Mix.
-- Clipping starts automatically only for library games (Steam, Epic, GOG, Ubisoft, EA, Battle.net, Riot, Xbox; owner 2026-12-13), Minecraft, Lunar Client and apps the user added, and only while "Auto-clipping" (`auto_clip`) is on. With it off, clipping only changes with Start/Stop and stays on when the game closes (goes on with the screen).
+- Clipping starts automatically only for library games (Steam, Epic, GOG, Ubisoft, EA, Battle.net, Riot, Xbox; owner 2026-12-13), Minecraft (Java), Lunar Client and Minecraft for Windows (Bedrock) as three separate games, and apps the user added, and only while "Auto-clipping" (`auto_clip`) is on. With it off, clipping only changes with Start/Stop and stays on when the game closes (goes on with the screen).
 - Not wanted for now: vertical export, automatic highlights.
 - Screen content stays in three folders on purpose (2026-11-03): "Screen" (clips), "Screen recording", "Screenshots". One folder would be unclear; copying goes through Clipper itself.
 - No webcam overlay (removed in 0.3.1): OBS held the camera, so Discord couldn't use it. Setup
