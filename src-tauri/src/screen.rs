@@ -225,8 +225,29 @@ pub async fn set_canvas(obs: &ObsClient, w: u32, h: u32) -> Result<()> {
     if cur["baseWidth"] == w && cur["baseHeight"] == h {
         return Ok(());
     }
-    obs.call("SetVideoSettings", json!({ "baseWidth": w, "baseHeight": h, "outputWidth": w, "outputHeight": h })).await?;
-    crate::clog!("canvas {w}x{h}");
+    // A video reset can take OBS a while (4K, hardware encoder): wait longer
+    // than for other requests, and if it still doesn't answer, check whether
+    // the new size arrived anyway before calling it a failure.
+    let req = json!({ "baseWidth": w, "baseHeight": h, "outputWidth": w, "outputHeight": h });
+    let started = std::time::Instant::now();
+    if let Err(e) = obs.call_timeout("SetVideoSettings", req, std::time::Duration::from_secs(30)).await {
+        if !format!("{e:#}").contains("did not answer") {
+            return Err(e);
+        }
+        crate::clog!("WARN canvas {w}x{h}: OBS did not answer in 30 s, checking whether it applied");
+        let mut applied = false;
+        for _ in 0..10 {
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            if let Ok(cur) = obs.call("GetVideoSettings", json!({})).await {
+                if cur["baseWidth"] == w && cur["baseHeight"] == h {
+                    applied = true;
+                    break;
+                }
+            }
+        }
+        anyhow::ensure!(applied, "OBS did not change the video size to {w}x{h} (no answer for 40 s)");
+    }
+    crate::clog!("canvas {w}x{h} ({} ms)", started.elapsed().as_millis());
     Ok(())
 }
 

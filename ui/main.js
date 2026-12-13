@@ -599,7 +599,7 @@ $("report-send").onclick = async () => {
       $("report-status").textContent = "Sent to your Todoist Inbox, with the logs.";
     } else {
       await invoke("report_github", { text });
-      $("report-status").textContent = "Opened in your browser. The log is on your clipboard: paste it (Ctrl+V) in the report, then press Create.";
+      $("report-status").textContent = "Opened in your browser. Drag the \"Clipper report\" file from the Downloads window into the report, then press Create.";
     }
     $("report-text").value = "";
   } catch (err) { $("report-status").textContent = "Not sent: " + err; }

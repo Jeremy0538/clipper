@@ -816,8 +816,23 @@ async fn report_github(app: AppHandle, text: String) -> Result<(), String> {
     use tauri_plugin_clipboard_manager::ClipboardExt;
     clog!("problem report via GitHub: {}", text.chars().take(300).collect::<String>().replace('\n', " / "));
     let summary = report_summary(&app.state::<AppState>()).await;
-    let (url, log) = report::github_issue(&text, &summary);
+    // The logs as a file to drag into the issue (pasting was often skipped).
+    let data_dir = app.state::<AppState>().obs.data_dir.clone();
+    let s = summary.clone();
+    let zip = tauri::async_runtime::spawn_blocking(move || report::report_zip(&data_dir, &s)).await.map_err(|e| e.to_string())?;
+    let zip = match zip {
+        Ok(z) => Some(z),
+        Err(e) => {
+            clog!("ERROR report zip: {e:#}");
+            None
+        }
+    };
+    let zip_name = zip.as_ref().and_then(|z| z.file_name()).map(|n| n.to_string_lossy().into_owned());
+    let (url, log) = report::github_issue(&text, &summary, zip_name.as_deref());
     app.clipboard().write_text(log).map_err(|e| format!("Could not copy the log: {e}"))?;
+    if let Some(z) = &zip {
+        let _ = clips::reveal(z);
+    }
     tauri::async_runtime::spawn_blocking(move || report::open_in_browser(&url))
         .await
         .map_err(|e| e.to_string())?
