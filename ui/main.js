@@ -635,27 +635,38 @@ function closeGamesMenu() {
   m.remove();
   return true;
 }
+// The menu grows out of the chip: one panel laid exactly over it, with the
+// chip's own label as its first row and the games below. No step where a
+// narrow button meets a wider list, and the chips next to it don't move.
 function openGamesMenu(btn, games) {
   if (closeGamesMenu()) return;   // a second click closes it
   const menu = document.createElement("div");
   menu.className = "games-menu";
   menu.setAttribute("role", "listbox");
   menu.owner = btn;
+  const head = document.createElement("button");
+  head.className = "gm-head";
+  head.append(...[...btn.childNodes].map((n) => n.cloneNode(true)));
+  head.onclick = () => closeGamesMenu();
+  const list = document.createElement("div");
+  list.className = "gm-list";
   for (const f of ["", ...games]) {
     const item = document.createElement("button");
     item.setAttribute("role", "option");
     item.classList.toggle("on", f === folderFilter || (!f && !games.includes(folderFilter)));
     item.append(iconImg(f ? folderIcon(f) : "icons/game.svg", "chip-icon"), f || "All games");
     item.onclick = () => { closeGamesMenu(); folderFilter = f; loadClips(); };
-    menu.append(item);
+    list.append(item);
   }
+  menu.append(head, list);
   document.body.append(menu);
   const r = btn.getBoundingClientRect();
   menu.style.left = `${r.left}px`;
-  menu.style.top = `${r.bottom - 1}px`;   // overlaps the chip's border: one shape
+  menu.style.top = `${r.top}px`;
   menu.style.minWidth = `${Math.max(r.width, 220)}px`;
+  head.style.height = `${r.height - 2}px`;   // minus the panel's border: the label stays in place
   btn.classList.add("open");
-  menu.querySelector(".on")?.scrollIntoView({ block: "nearest" });
+  list.querySelector(".on")?.scrollIntoView({ block: "nearest" });
 }
 document.addEventListener("click", (e) => { if (!e.target.closest?.(".games-menu")) closeGamesMenu(); });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeGamesMenu(); });

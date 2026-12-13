@@ -1261,16 +1261,21 @@ async fn game_icons(state: tauri::State<'_, AppState>) -> Result<std::collection
                 out.insert(name.to_string(), games::data_url(&b, "image/png"));
             }
         }
-        // Steam's library icons first; for the rest the icon of the program file.
-        let steam = games::steam_icons();
-        let have: std::collections::HashSet<String> = steam.iter().map(|(n, _)| n.clone()).collect();
+        // Steam's PNG icons first. Steam's JPG icons can't be transparent (round
+        // icons get black corners there), so the program file's own icon wins
+        // over those and the JPG is only a fallback.
+        let is_png = |p: &std::path::Path| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("png"));
+        let (steam_png, steam_jpg): (Vec<_>, Vec<_>) = games::steam_icons().into_iter().partition(|(_, p)| is_png(p));
+        let have: std::collections::HashSet<String> = steam_png.iter().map(|(n, _)| n.clone()).collect();
+        let mut from_exe = std::collections::HashSet::new();
         for (name, png) in games::exe_icons(&have) {
             out.insert(clips::sanitize(&name), games::data_url(&png, "image/png"));
-            out.insert(name, games::data_url(&png, "image/png"));
+            out.insert(name.clone(), games::data_url(&png, "image/png"));
+            from_exe.insert(name);
         }
-        for (name, p) in steam {
+        for (name, p) in steam_png.into_iter().chain(steam_jpg.into_iter().filter(|(n, _)| !from_exe.contains(n))) {
             if let Ok(b) = std::fs::read(&p) {
-                let mime = if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("png")) { "image/png" } else { "image/jpeg" };
+                let mime = if is_png(&p) { "image/png" } else { "image/jpeg" };
                 // By the folder name too: that is how the library knows a game.
                 out.insert(clips::sanitize(&name), games::data_url(&b, mime));
                 out.insert(name, games::data_url(&b, mime));

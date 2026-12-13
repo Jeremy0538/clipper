@@ -4,6 +4,11 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.5.13
+- The filter buttons above your clips have the same rounded corners as the other buttons.
+- The Games menu now opens out of its button as one panel, instead of a list hanging under it.
+- Round Steam game icons no longer get black corners: Clipper now uses the game's own icon where it has one.
+
 ## 0.5.12
 - Clipping keeps going when you switch between your game and the screen: a clip saved right after closing a game still has the end of it. Screens with another shape than your main screen get black bars.
 - "Screen I'm using" now follows you: the recording moves to the screen where the active window is.
