@@ -92,7 +92,7 @@ Tauri v2 (Rust) + plain HTML/JS in `ui/` (no bundler, `withGlobalTauri`).
 | `report.rs` | "Report a problem" → Todoist API v1 with the user's own token (`<data>/todoist-token`, never in the repo); otherwise a short pre-filled GitHub issue URL (Windows cuts long URLs) with the redacted log on the clipboard |
 | `ui/main.js` | Clips, Settings, status. `ui/editor.js` editor. `ui/setup.js` first-start setup guide (shown while `setup_done` is false), ending with a 10 s test clip |
 
-Logo: `src-tauri/icons/logo.svg` (32 px and up), `logo-16.svg` (16/24 px: play only), `tray-recording.svg`;
+Logo (2026-12-13: blue "C" arc with arrow + white play on a black tile): `src-tauri/icons/logo.svg` (32 px and up), `logo-16.svg` (16/24 px, same mark: it reads at 16 px), `tray-recording.svg`; `ui/icons/idle.svg` is a grey copy of the mark for the dock when clipping is off;
 the PNGs and icon.ico are rendered from them with rsvg-convert + magick. `ui/logo.svg` and the
 copy inline in `ui/toast.html` must stay in step. Toasts use the app's theme colours.
 
@@ -146,7 +146,7 @@ stream tag `name`.
 - OBS stays invisible. The user should only ever see Clipper.
 - The chime on save is permanent. Corner pop-ups are a normal user option ("Pop-up notifications", 2026-11-02), no longer a debug aid.
 - Default volumes are 100%. Discord and the extra apps are always in the Mix.
-- Clipping starts automatically only for Steam games, Minecraft and apps the user added.
+- Clipping starts automatically only for library games (Steam, Epic, GOG, Ubisoft, EA, Battle.net, Riot, Xbox; owner 2026-12-13), Minecraft, Lunar Client and apps the user added, and only while "Auto-clipping" (`auto_clip`) is on. With it off, clipping only changes with Start/Stop and stays on when the game closes (goes on with the screen).
 - Not wanted for now: vertical export, automatic highlights.
 - Screen content stays in three folders on purpose (2026-11-03): "Screen" (clips), "Screen recording", "Screenshots". One folder would be unclear; copying goes through Clipper itself.
 - No webcam overlay (removed in 0.3.1): OBS held the camera, so Discord couldn't use it. Setup

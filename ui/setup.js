@@ -5,6 +5,7 @@ const su = { step: 0, steps: [...document.querySelectorAll("#view-setup .step")]
 
 function setupOpen() {
   su.step = 0;
+  su.shown = 0;
   document.body.classList.add("in-setup");
   document.querySelectorAll(".view").forEach((v) => v.classList.toggle("hidden", v.id !== "view-setup"));
   $("setup-steps").replaceChildren(...su.steps.map((s) => {
@@ -25,7 +26,14 @@ async function setupClose() {
 
 function suShow() {
   $("su-test-video").pause();
-  su.steps.forEach((s, i) => s.classList.toggle("hidden", i !== su.step));
+  // Slide in the direction of travel: forward from the right, back from the left.
+  const dir = su.step >= (su.shown ?? 0) ? "go-next" : "go-back";
+  su.shown = su.step;
+  su.steps.forEach((s, i) => {
+    s.classList.remove("go-next", "go-back");
+    if (i === su.step) s.classList.add(dir);
+    s.classList.toggle("hidden", i !== su.step);
+  });
   [...$("setup-steps").children].forEach((li, i) => {
     li.classList.toggle("done", i < su.step);
     li.classList.toggle("now", i === su.step);

@@ -146,6 +146,18 @@ pub async fn toggle_recording(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// The game closed while clipping that the user turned on (auto-clipping off):
+/// clipping stays on and goes on with the screen.
+pub async fn game_closed_keep_clipping(app: &AppHandle) -> Result<(), String> {
+    let st = app.state::<AppState>();
+    let obs = &st.obs.client;
+    obs.call("StopReplayBuffer", json!({})).await.map_err(|e| e.to_string())?;
+    enter_screen(app).await?; // waits until the buffer has stopped
+    obs.call("StartReplayBuffer", json!({})).await.map_err(|e| e.to_string())?;
+    clog!("game closed: clipping goes on with the screen (auto-clipping is off)");
+    Ok(())
+}
+
 /// A game started: hand OBS back to the game unless a recording is running.
 /// Returns false when the game buffer must not start now.
 pub async fn game_started(app: &AppHandle) -> bool {

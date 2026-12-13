@@ -406,6 +406,8 @@ async fn save_clip(app: AppHandle) -> Result<(), String> {
 #[derive(Serialize)]
 struct SettingsView {
     hotkey: hotkey::Hotkey,
+    record_hotkey: hotkey::Hotkey,
+    screenshot_hotkey: hotkey::Hotkey,
     hotkey_label: String,
     record_hotkey_label: String,
     screenshot_hotkey_label: String,
@@ -414,6 +416,7 @@ struct SettingsView {
     max_buffer_secs: u32,
     sound: bool,
     toast: bool,
+    auto_clip: bool,
     autostart: bool,
     autostart_tray: bool,
     close_to_tray: bool,
@@ -473,6 +476,8 @@ async fn get_settings(state: tauri::State<'_, AppState>) -> Result<SettingsView,
     let u = state.user.lock().await;
     Ok(SettingsView {
         hotkey: u.hotkey.clone(),
+        record_hotkey: u.record_hotkey.clone(),
+        screenshot_hotkey: u.screenshot_hotkey.clone(),
         hotkey_label: u.hotkey.label(),
         record_hotkey_label: u.record_hotkey.label(),
         screenshot_hotkey_label: u.screenshot_hotkey.label(),
@@ -481,6 +486,7 @@ async fn get_settings(state: tauri::State<'_, AppState>) -> Result<SettingsView,
         max_buffer_secs: MAX_BUFFER_SECS,
         sound: u.sound,
         toast: u.toast,
+        auto_clip: u.auto_clip,
         autostart: u.autostart,
         autostart_tray: u.autostart_tray,
         close_to_tray: u.close_to_tray,
@@ -591,6 +597,7 @@ async fn set_option(state: tauri::State<'_, AppState>, name: String, value: bool
     match name.as_str() {
         "sound" => u.sound = value,
         "toast" => u.toast = value,
+        "auto_clip" => u.auto_clip = value,
         "test_builds" => u.test_builds = value,
         // Windows first: a refused Run entry must not leave a stored setting
         // that says otherwise.
@@ -662,6 +669,8 @@ struct GameEntry {
     enabled: bool,
     /// Added by the user (can be removed again).
     custom: bool,
+    /// The store it was found in ("Steam", "Epic Games", …); empty for Minecraft and added apps.
+    store: String,
 }
 
 #[tauri::command]
@@ -701,9 +710,9 @@ async fn list_games(state: tauri::State<'_, AppState>) -> Result<Vec<GameEntry>,
     let mut out: Vec<GameEntry> = u
         .custom_games
         .iter()
-        .map(|g| GameEntry { enabled: enabled(&g.name), name: g.name.clone(), custom: true })
+        .map(|g| GameEntry { enabled: enabled(&g.name), name: g.name.clone(), custom: true, store: String::new() })
         .collect();
-    out.extend(names.into_iter().map(|name| GameEntry { enabled: enabled(&name), name, custom: false }));
+    out.extend(names.into_iter().map(|(name, store)| GameEntry { enabled: enabled(&name), name, custom: false, store }));
     Ok(out)
 }
 
@@ -1168,7 +1177,14 @@ async fn game_icons(state: tauri::State<'_, AppState>) -> Result<std::collection
                 out.insert(name.to_string(), games::data_url(&b, "image/png"));
             }
         }
-        for (name, p) in games::steam_icons() {
+        // Steam's library icons first; for the rest the icon of the program file.
+        let steam = games::steam_icons();
+        let have: std::collections::HashSet<String> = steam.iter().map(|(n, _)| n.clone()).collect();
+        for (name, png) in games::exe_icons(&have) {
+            out.insert(clips::sanitize(&name), games::data_url(&png, "image/png"));
+            out.insert(name, games::data_url(&png, "image/png"));
+        }
+        for (name, p) in steam {
             if let Ok(b) = std::fs::read(&p) {
                 let mime = if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("png")) { "image/png" } else { "image/jpeg" };
                 // By the folder name too: that is how the library knows a game.

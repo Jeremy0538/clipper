@@ -4,6 +4,16 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.5.9
+- New Clipper logo.
+- Auto-clipping can be switched off (A button at the bottom, or Settings → Recording). Off: clipping only turns on and off when you press Start/Stop clipping, and stays on when a game closes (it goes on with your screen).
+- Games from Epic, GOG, Ubisoft Connect, EA, Battle.net, Riot and Xbox are now detected too, not only Steam.
+- Lunar Client is its own game with its own folder; Minecraft and Lunar Client show their real icons.
+- Settings opens as a window over Clipper with Cancel and Save: Cancel puts back what you changed.
+- Scrollbars only show while you scroll; lists fade at the edges when there's more.
+- Smoother details: buttons give a little press, menus and dialogs ease in, the setup guide slides between steps, and a line separates the title bar from the buttons.
+- When clipping is off, the bottom bar shows Clipper's symbol instead of a game controller.
+
 ## 0.5.8
 - Game and app icons in the library (on each clip and on the filters) and in Settings → Games.
 - With many games, the library filters put them in one "Games" menu instead of a very long row.

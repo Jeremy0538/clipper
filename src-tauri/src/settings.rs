@@ -22,6 +22,9 @@ pub struct UserSettings {
     pub sound: bool,
     /// Small corner pop-ups (clip saved, clipping on, game detected, errors).
     pub toast: bool,
+    /// Auto-clipping: start clipping when a game starts, stop when it closes.
+    /// Off: clipping only changes with Start/Stop clipping and stays as set.
+    pub auto_clip: bool,
     pub audio: AudioSettings,
     /// Games the user switched off: no buffer while they run.
     pub disabled_games: Vec<String>,
@@ -117,7 +120,7 @@ impl Default for AudioSettings {
 
 impl Default for UserSettings {
     fn default() -> Self {
-        Self { hotkey: Hotkey::default(), record_hotkey: Hotkey::default_record(), screenshot_hotkey: Hotkey::default_screenshot(), storage_limit_gb: 0.0, buffer_secs: 120, sound: true, toast: true, audio: AudioSettings::default(), disabled_games: vec![], custom_games: vec![], autostart: true, autostart_tray: true, close_to_tray: true, test_builds: false, theme: "system".into(), screen_monitor: "primary".into(), quality: "balanced".into(), setup_done: false, clips_dir: String::new(), last_version: String::new(), old_clips_dirs: vec![] }
+        Self { hotkey: Hotkey::default(), record_hotkey: Hotkey::default_record(), screenshot_hotkey: Hotkey::default_screenshot(), storage_limit_gb: 0.0, buffer_secs: 120, sound: true, toast: true, auto_clip: true, audio: AudioSettings::default(), disabled_games: vec![], custom_games: vec![], autostart: true, autostart_tray: true, close_to_tray: true, test_builds: false, theme: "system".into(), screen_monitor: "primary".into(), quality: "balanced".into(), setup_done: false, clips_dir: String::new(), last_version: String::new(), old_clips_dirs: vec![] }
     }
 }
 

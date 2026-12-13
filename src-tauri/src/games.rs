@@ -1,4 +1,5 @@
-//! Detects a running Steam game or Minecraft.
+//! Detects a running game: from the Steam, Epic, GOG, Ubisoft, EA, Battle.net,
+//! Riot and Xbox libraries (by install folder), Minecraft or Lunar Client.
 
 use std::{
     collections::HashSet,
@@ -23,10 +24,14 @@ const NOT_GAMES: &[&str] = &["steamworks shared", "steam controller configs", "p
                               "steamvr", "wallpaper_engine", "soundpad"];
 
 struct SteamGame {
-    /// "<library>/steamapps/common/<installdir>/", lowercase, forward slashes.
+    /// The install folder ("<library>/steamapps/common/<installdir>/" for
+    /// Steam), lowercase, forward slashes, ending in "/".
     dir: String,
     name: String,
+    /// Steam only (for its library icon); empty for other stores.
     appid: String,
+    /// Where it comes from, shown in Settings → Games.
+    store: &'static str,
 }
 
 fn norm(s: &str) -> String {
@@ -82,12 +87,133 @@ fn library_paths() -> Vec<PathBuf> {
 
 /// Every game Clipper can record on this PC (installed Steam games + Minecraft),
 /// sorted by name.
-pub fn installed_games() -> Vec<String> {
-    let mut names: Vec<String> = index_steam().into_iter().map(|g| g.name).collect();
-    names.push("Minecraft".into());
-    names.sort_by_key(|n| n.to_lowercase());
-    names.dedup();
+/// Name and store of each.
+pub fn installed_games() -> Vec<(String, String)> {
+    let mut names: Vec<(String, String)> = index_all().into_iter().map(|g| (g.name, g.store.to_string())).collect();
+    names.push(("Minecraft".into(), String::new()));
+    if fixed_icon_exe("Lunar Client").is_some() {
+        names.push(("Lunar Client".into(), String::new()));
+    }
+    names.sort_by_key(|n| n.0.to_lowercase());
+    names.dedup_by(|a, b| a.0.eq_ignore_ascii_case(&b.0));
     names
+}
+
+/// Games of every store, the deepest folders first (a game inside another's folder wins).
+fn index_all() -> Vec<SteamGame> {
+    let mut all = index_steam();
+    all.extend(index_other());
+    // A folder like "C:/Games/" would claim every program under it.
+    all.retain(|g| g.dir.trim_end_matches('/').split('/').filter(|s| !s.is_empty()).count() >= 3);
+    all.sort_by_key(|g| std::cmp::Reverse(g.dir.len()));
+    all
+}
+
+#[cfg_attr(not(windows), allow(dead_code))] // used by the Windows stores (and the tests)
+fn lib_game(name: &str, dir: &str, store: &'static str) -> Option<SteamGame> {
+    let (name, dir) = (name.trim(), dir.trim().trim_matches('"'));
+    if name.is_empty() || dir.is_empty() {
+        return None;
+    }
+    let dir = norm(dir);
+    Some(SteamGame { dir: format!("{}/", dir.trim_end_matches('/')), name: name.to_string(), appid: String::new(), store })
+}
+
+/// Games from the other launchers (Windows only).
+fn index_other() -> Vec<SteamGame> {
+    #[cfg(windows)]
+    {
+        let mut out = index_epic();
+        out.extend(index_registry());
+        out.extend(index_xbox());
+        out
+    }
+    #[cfg(not(windows))]
+    {
+        vec![]
+    }
+}
+
+/// Epic Games: one JSON manifest per installed item.
+#[cfg(windows)]
+fn index_epic() -> Vec<SteamGame> {
+    let base = std::env::var_os("ProgramData").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("C:\\ProgramData"));
+    let dir = base.join("Epic").join("EpicGamesLauncher").join("Data").join("Manifests");
+    let mut out = vec![];
+    for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+        if e.path().extension().is_none_or(|x| x != "item") {
+            continue;
+        }
+        let Ok(v) = fs::read_to_string(e.path()).map_err(|_| ()).and_then(|t| serde_json::from_str::<serde_json::Value>(&t).map_err(|_| ())) else { continue };
+        // Engines and tools are items too: only "games".
+        if let Some(cats) = v["AppCategories"].as_array() {
+            if !cats.iter().any(|c| c.as_str().is_some_and(|c| c.contains("games"))) {
+                continue;
+            }
+        }
+        if let (Some(n), Some(d)) = (v["DisplayName"].as_str(), v["InstallLocation"].as_str()) {
+            out.extend(lib_game(n, d, "Epic Games"));
+        }
+    }
+    out
+}
+
+/// GOG and Ubisoft keep their own registry keys; EA, Battle.net and Riot
+/// games are found by publisher among the installed programs.
+#[cfg(windows)]
+fn index_registry() -> Vec<SteamGame> {
+    use winreg::{enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE}, RegKey};
+    let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
+    let mut out = vec![];
+    let subkeys = |root: &RegKey, path: &str| -> Vec<RegKey> {
+        root.open_subkey(path).map(|k| k.enum_keys().flatten().filter_map(|n| k.open_subkey(n).ok()).collect()).unwrap_or_default()
+    };
+    let val = |k: &RegKey, n: &str| k.get_value::<String, _>(n).unwrap_or_default();
+    for k in subkeys(&hklm, "SOFTWARE\\WOW6432Node\\GOG.com\\Games") {
+        out.extend(lib_game(&val(&k, "gameName"), &val(&k, "path"), "GOG"));
+    }
+    for k in subkeys(&hklm, "SOFTWARE\\WOW6432Node\\Ubisoft\\Launcher\\Installs") {
+        let d = val(&k, "InstallDir");
+        // Ubisoft stores no name: the folder's own name ("Assassin's Creed Valhalla").
+        let name = d.replace('\\', "/").trim_end_matches('/').rsplit('/').next().unwrap_or("").to_string();
+        out.extend(lib_game(&name, &d, "Ubisoft Connect"));
+    }
+    const PUBLISHERS: &[(&str, &str)] = &[("electronic arts", "EA"), ("blizzard", "Battle.net"), ("riot games", "Riot")];
+    // The launchers themselves are no games.
+    const NOT: &[&str] = &["ea app", "origin", "battle.net", "riot client", "ea desktop"];
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    for (root, path) in [(&hklm, "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall"),
+                         (&hklm, "SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall"),
+                         (&hkcu, "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall")] {
+        for k in subkeys(root, path) {
+            let publisher = val(&k, "Publisher").to_lowercase();
+            let Some((_, store)) = PUBLISHERS.iter().find(|(p, _)| publisher.contains(p)) else { continue };
+            let name = val(&k, "DisplayName");
+            if NOT.iter().any(|n| name.to_lowercase().starts_with(n)) {
+                continue;
+            }
+            out.extend(lib_game(&name, &val(&k, "InstallLocation"), store));
+        }
+    }
+    out
+}
+
+/// Xbox app / Game Pass: "<drive>:\\XboxGames\\<Game>\\Content".
+#[cfg(windows)]
+fn index_xbox() -> Vec<SteamGame> {
+    let mut out = vec![];
+    for drive in b'C'..=b'Z' {
+        let root = PathBuf::from(format!("{}:\\XboxGames", drive as char));
+        for e in fs::read_dir(&root).into_iter().flatten().flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let content = e.path().join("Content");
+            if name.to_lowercase().contains("launcher") || name.eq_ignore_ascii_case("GameSave") || !content.is_dir() {
+                continue;
+            }
+            out.extend(lib_game(&name, &content.to_string_lossy(), "Xbox"));
+        }
+    }
+    out
 }
 
 /// Each installed Steam game's small library icon, as Steam caches it:
@@ -143,7 +269,7 @@ fn index_steam() -> Vec<SteamGame> {
                 continue;
             }
             let full = apps.join("common").join(&dir);
-            games.push(SteamGame { dir: format!("{}/", norm(&full.to_string_lossy())), name, appid: appid.unwrap_or_default() });
+            games.push(SteamGame { dir: format!("{}/", norm(&full.to_string_lossy())), name, appid: appid.unwrap_or_default(), store: "Steam" });
         }
     }
     games
@@ -172,7 +298,7 @@ impl Detector {
     /// `custom`: apps the user added as clip applications (matched by exe name).
     pub fn detect(&mut self, disabled: &[String], custom: &[AppRef]) -> Option<Game> {
         if self.indexed.is_none_or(|t| t.elapsed() > Duration::from_secs(60)) {
-            self.steam = index_steam();
+            self.steam = index_all();
             self.indexed = Some(Instant::now());
         }
         self.sys.refresh_processes_specifics(
@@ -198,7 +324,8 @@ impl Detector {
                 && cmd.contains("minecraft")
                 && !is_minecraft_server(&cmd)
             {
-                Some("Minecraft")
+                // Lunar Client runs Minecraft too: a game (and folder) of its own.
+                Some(if is_lunar(&cmd) { "Lunar Client" } else { "Minecraft" })
             } else if pname == "minecraft.windows.exe" {
                 Some("Minecraft")
             } else {
@@ -439,10 +566,15 @@ mod win {
 
     /// The program's own icon (the big one from its exe) as PNG.
     pub fn icon_png(pid: u32) -> Option<Vec<u8>> {
+        exe_icon_png(&exe_path(pid)?)
+    }
+
+    /// The big icon of an exe file as PNG.
+    pub fn exe_icon_png(path: &str) -> Option<Vec<u8>> {
         use windows::core::PCWSTR;
         use windows::Win32::UI::Shell::ExtractIconExW;
         use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, HICON};
-        let wide: Vec<u16> = exe_path(pid)?.encode_utf16().chain(Some(0)).collect();
+        let wide: Vec<u16> = path.encode_utf16().chain(Some(0)).collect();
         let mut large = HICON::default();
         let n = unsafe { ExtractIconExW(PCWSTR(wide.as_ptr()), 0, Some(&mut large as *mut HICON), None, 1) };
         if n == 0 || large.is_invalid() {
@@ -657,6 +789,99 @@ mod tests {
     }
 }
 
+/// Lunar Client's Minecraft: its own launcher folder or classes on the command line.
+fn is_lunar(cmd: &str) -> bool {
+    ["lunarclient", "lunar client", "moonsworth", ".lunarclient"].iter().any(|k| cmd.contains(k))
+}
+
+/// Programs whose process is not the one with the right icon (Minecraft runs as
+/// javaw.exe): the icon comes from their launcher's exe instead.
+pub fn fixed_icon_exe(name: &str) -> Option<PathBuf> {
+    let env = |k: &str| std::env::var_os(k).map(PathBuf::from);
+    let candidates: Vec<PathBuf> = match name {
+        "Minecraft" => [
+            env("ProgramFiles(x86)").map(|p| p.join("Minecraft Launcher").join("MinecraftLauncher.exe")),
+            env("ProgramFiles").map(|p| p.join("Minecraft Launcher").join("MinecraftLauncher.exe")),
+            Some(PathBuf::from("C:\\XboxGames\\Minecraft Launcher\\Content\\Minecraft.exe")),
+            env("LOCALAPPDATA").map(|p| p.join("Programs").join("Prism Launcher").join("prismlauncher.exe")),
+        ].into_iter().flatten().collect(),
+        "Lunar Client" => [
+            env("LOCALAPPDATA").map(|p| p.join("Programs").join("lunarclient").join("Lunar Client.exe")),
+            env("LOCALAPPDATA").map(|p| p.join("Programs").join("Lunar Client").join("Lunar Client.exe")),
+        ].into_iter().flatten().collect(),
+        _ => vec![],
+    };
+    candidates.into_iter().find(|p| p.is_file())
+}
+
+/// The exe in a Steam game's install folder (or one folder down) that most
+/// likely is the game: the biggest one that isn't a helper.
+fn steam_game_exe(dir: &std::path::Path) -> Option<PathBuf> {
+    const HELPERS: &[&str] = &["unins", "crash", "setup", "redist", "vcredist", "vc_redist", "dxsetup", "dotnet", "report",
+                               "helper", "eac", "easyanticheat", "battleye", "be_service", "cefprocess", "webhelper", "update"];
+    fn look(d: &std::path::Path, best: &mut Option<(u64, PathBuf)>) {
+        for e in fs::read_dir(d).into_iter().flatten().flatten() {
+            let name = e.file_name().to_string_lossy().to_lowercase();
+            if !name.ends_with(".exe") || HELPERS.iter().any(|h| name.contains(h)) {
+                continue;
+            }
+            let size = e.metadata().map(|m| m.len()).unwrap_or(0);
+            if best.as_ref().is_none_or(|(s, _)| size > *s) {
+                *best = Some((size, e.path()));
+            }
+        }
+    }
+    let mut best = None;
+    look(dir, &mut best);
+    if best.is_none() {
+        for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+            if e.path().is_dir() {
+                look(&e.path(), &mut best);
+            }
+        }
+    }
+    best.map(|(_, p)| p)
+}
+
+/// Icons from program files for the games that Steam has no library icon for:
+/// the game's exe in its install folder, or a fixed exe (Minecraft, Lunar Client).
+pub fn exe_icons(skip: &std::collections::HashSet<String>) -> Vec<(String, Vec<u8>)> {
+    let mut out = vec![];
+    for name in ["Minecraft", "Lunar Client"] {
+        if let Some(png) = fixed_icon_exe(name).and_then(|p| exe_icon_png(&p)) {
+            out.push((name.to_string(), png));
+        }
+    }
+    for g in index_all() {
+        if skip.contains(&g.name) {
+            continue;
+        }
+        if let Some(png) = steam_game_exe(std::path::Path::new(g.dir.trim_end_matches('/'))).and_then(|p| exe_icon_png(&p)) {
+            out.push((g.name, png));
+        }
+    }
+    out
+}
+
+/// The big icon of an exe file as PNG (always None off Windows).
+pub fn exe_icon_png(path: &std::path::Path) -> Option<Vec<u8>> {
+    #[cfg(windows)]
+    {
+        win::exe_icon_png(&path.to_string_lossy())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        None
+    }
+}
+
+/// The icon to show for a detected game or app: the launcher's for Minecraft
+/// and Lunar Client (their process is Java), otherwise the process's own.
+pub fn icon_for(name: &str, pid: u32) -> Option<Vec<u8>> {
+    fixed_icon_exe(name).and_then(|p| exe_icon_png(&p)).or_else(|| icon_png(pid))
+}
+
 /// A Minecraft server (run by the user, or a launcher tool) is Java with
 /// "minecraft" on its command line too, but nothing to clip.
 fn is_minecraft_server(cmd: &str) -> bool {
@@ -674,6 +899,19 @@ mod server_tests {
         assert!(super::is_minecraft_server("java -jar fabric-server-launch.jar net.fabricmc.loader.impl.launch.knot.KnotServer"));
         assert!(!super::is_minecraft_server("javaw -cp ... net.fabricmc.loader.impl.launch.knot.KnotClient --gameDir C:/minecraft"));
         assert!(!super::is_minecraft_server("javaw net.minecraft.client.main.Main --version 1.21"));
+    }
+
+    #[test]
+    fn store_folders() {
+        let g = super::lib_game(" Fortnite ", "\"D:\\Epic Games\\Fortnite\\\"", "Epic Games").unwrap();
+        assert_eq!((g.name.as_str(), g.dir.as_str()), ("Fortnite", "d:/epic games/fortnite/"));
+        assert!(super::lib_game("X", "", "GOG").is_none());
+    }
+
+    #[test]
+    fn lunar_is_its_own_game() {
+        assert!(super::is_lunar("javaw -djava.library.path=c:/users/x/.lunarclient/offline/multiver/natives com.moonsworth.lunar.genesis.genesis"));
+        assert!(!super::is_lunar("javaw net.minecraft.client.main.main --gamedir c:/users/x/appdata/roaming/.minecraft"));
     }
 }
 

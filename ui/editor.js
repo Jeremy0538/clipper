@@ -317,7 +317,7 @@ $("ed-speed").onchange = () => {
 };
 
 window.addEventListener("keydown", (e) => {
-  if ($("view-editor").classList.contains("hidden") || listening || !ed.info) return;
+  if ($("view-editor").classList.contains("hidden") || listening || !ed.info || settingsOpen()) return;
   if ((e.target.tagName === "INPUT" && e.target.type !== "checkbox") || e.target.tagName === "SELECT") return;
   const ctrl = e.ctrlKey || e.metaKey, step = e.shiftKey ? 5 : 1;
   if (ctrl && e.code === "KeyZ") { e.preventDefault(); e.shiftKey ? restore(ed.redo, ed.undo) : restore(ed.undo, ed.redo); }

@@ -60,7 +60,7 @@ pub async fn run(app: AppHandle) {
                     let name = g.name.clone();
                     *st.last_game.lock().unwrap() = Some(name.clone());
                     // Kept in <data>/icons too: the library shows it next to the game's clips.
-                    let png = crate::games::icon_png(g.pid);
+                    let png = crate::games::icon_for(&g.name, g.pid);
                     if let Some(png) = &png {
                         let dir = st.obs.data_dir.join("icons");
                         let file = dir.join(format!("{}.png", crate::clips::sanitize(&name)));
@@ -97,7 +97,17 @@ pub async fn run(app: AppHandle) {
                     // Also a buffer started by hand during the game: in game mode
                     // it would go on recording an empty capture.
                     let screen = st.screen.load(Ordering::SeqCst);
-                    if (auto_started || !screen) && st.status.lock().await.buffer {
+                    let auto = st.user.lock().await.auto_clip;
+                    let (buffer, recording) = { let s = st.status.lock().await; (s.buffer, s.recording) };
+                    if !auto && buffer && !screen && !recording {
+                        // Auto-clipping off: the user turned clipping on, so it stays on.
+                        st.buffer_changing.store(true, Ordering::SeqCst);
+                        let r = crate::modes::game_closed_keep_clipping(&app).await;
+                        st.buffer_changing.store(false, Ordering::SeqCst);
+                        if let Err(e) = r {
+                            report_error(&app, format!("Could not go on clipping the screen: {e}"));
+                        }
+                    } else if (auto_started || !screen) && buffer {
                         if let Err(e) = st.obs.client.call("StopReplayBuffer", json!({})).await {
                             report_error(&app, format!("Could not stop the buffer: {e:#}"));
                             pending_stop = true;
@@ -194,7 +204,10 @@ pub async fn run(app: AppHandle) {
         // A screen buffer started before the game: hand over to the game
         // (game_started keeps a running screen recording).
         let screen = st.screen.load(Ordering::SeqCst);
-        if (!buffer || screen) && !st.user_stopped.load(Ordering::SeqCst) && !st.buffer_changing.load(Ordering::SeqCst) {
+        // Auto-clipping off: never start by itself, only hand a running screen buffer over to the game.
+        let auto = st.user.lock().await.auto_clip;
+        if (if auto { !buffer || screen } else { buffer && screen })
+            && !st.user_stopped.load(Ordering::SeqCst) && !st.buffer_changing.load(Ordering::SeqCst) {
             if !crate::modes::game_started(&app).await {
                 continue; // a screen recording is running: leave it alone
             }

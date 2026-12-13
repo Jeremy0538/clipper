@@ -20,15 +20,81 @@ window.addEventListener("unhandledrejection", (e) => uiLog(`unhandled: ${e.reaso
 // ---------- tabs ----------
 for (const tab of document.querySelectorAll(".tab")) {
   tab.onclick = () => {
-    // The gear toggles: a second click goes back to the clips.
-    if (tab.dataset.view === "settings" && tab.classList.contains("active")) return document.querySelector('.tab[data-view="clips"]').click();
+    // Settings is a window over the app: the gear opens it, or cancels it when open.
+    if (tab.dataset.view === "settings") return settingsOpen() ? cancelSettings() : openSettings();
+    if (settingsOpen()) closeSettings();
     if (ed.info) closeEditor();
     document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t === tab));
-    document.querySelectorAll(".view").forEach((v) => v.classList.toggle("hidden", v.id !== "view-" + tab.dataset.view));
-    if (tab.dataset.view === "settings") { loadDevices(); loadGames(); loadMonitors(); }
-    meters(tab.dataset.view === "settings");
+    document.querySelectorAll(".view:not(#view-settings)").forEach((v) => v.classList.toggle("hidden", v.id !== "view-" + tab.dataset.view));
   };
 }
+
+// ---------- settings window ----------
+// Changes apply as they are made (so theme and audio can be tried out); Save
+// keeps them, Cancel puts back what was there when the window opened.
+// Not undone: a moved clips folder (the files have moved) and a removed added app.
+let settingsSnap = null;
+const settingsOpen = () => !$("view-settings").classList.contains("hidden");
+async function openSettings() {
+  settingsSnap = null;
+  $("view-settings").classList.remove("hidden");
+  $("tab-settings").classList.add("active");
+  loadDevices(); loadGames(); loadMonitors();
+  meters(true);
+  try {
+    const [s, g] = await Promise.all([invoke("get_settings"), invoke("list_games")]);
+    settingsSnap = { s, games: g };
+  } catch (err) { uiLog("settings snapshot: " + err); }
+}
+function closeSettings() {
+  $("view-settings").classList.add("hidden");
+  $("tab-settings").classList.remove("active");
+  meters(false);
+  settingsSnap = null;
+}
+$("set-save").onclick = () => closeSettings();   // every change is stored already
+$("set-cancel").onclick = $("set-x").onclick = () => cancelSettings();
+let cancelling = false;
+async function cancelSettings() {
+  const snap = settingsSnap;
+  if (cancelling) return;
+  if (!snap) return closeSettings();
+  cancelling = true;
+  const o = snap.s;
+  let undone = 0;
+  const run = async (cmd, args) => { undone++; await invoke(cmd, args).catch((e) => uiLog(`undo ${cmd}: ${e}`)); };
+  try {
+    const now = await invoke("get_settings");
+    for (const k of ["sound", "toast", "auto_clip", "autostart", "autostart_tray", "close_to_tray", "test_builds"]) {
+      if (now[k] !== o[k]) await run("set_option", { name: k, value: o[k] });
+    }
+    if (now.buffer_secs !== o.buffer_secs) await run("set_buffer", { secs: o.buffer_secs });
+    if (now.quality !== o.quality) await run("set_quality", { quality: o.quality });
+    if (now.screen_monitor !== o.screen_monitor) await run("set_screen_monitor", { monitor: o.screen_monitor });
+    if (now.storage_limit_gb !== o.storage_limit_gb) await run("set_storage_limit", { gb: o.storage_limit_gb });
+    if (now.theme !== o.theme) { await run("set_theme", { theme: o.theme }); applyTheme(o.theme); }
+    if (JSON.stringify(now.audio) !== JSON.stringify(o.audio)) await run("set_audio", { audio: o.audio });
+    for (const [which, key] of [["clip", "hotkey"], ["record", "record_hotkey"], ["screenshot", "screenshot_hotkey"]]) {
+      if (JSON.stringify(now[key]) !== JSON.stringify(o[key])) await run("set_hotkey", { hotkey: o[key], which });
+    }
+    const was = new Map(snap.games.map((g) => [g.name, g]));
+    for (const g of await invoke("list_games")) {
+      const old = was.get(g.name);
+      if (!old && g.custom) await run("remove_custom_game", { name: g.name });
+      else if (old && old.enabled !== g.enabled) await run("set_game_enabled", { name: g.name, enabled: old.enabled });
+    }
+  } catch (err) { say(err); }
+  cancelling = false;
+  closeSettings();
+  await loadSettings();
+  loadGames();
+  if (undone) say("Changes undone.");
+}
+window.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || !settingsOpen() || listening || !$("picker").classList.contains("hidden")) return;
+  if (document.querySelector(".share-menu:not(.hidden)")) return;
+  cancelSettings();
+});
 
 // ---------- settings sections ----------
 function showSection(name) {
@@ -61,12 +127,14 @@ function render() {
   if (err) say("OBS problem: " + status.obs.replace(/^error:\s*/, ""));
   // Left of the dock: what Clipper follows (game/app with its own icon, or the desktop) and its state.
   const desk = status.screen && !status.game;
-  $("game-icon").src = desk ? "icons/desktop.svg" : status.game_icon || "icons/game.svg";
+  // Off with nothing to follow: Clipper's own symbol, not a game controller.
+  $("game-icon").src = desk ? "icons/desktop.svg" : status.game ? status.game_icon || "icons/game.svg"
+    : status.buffer || status.recording ? "icons/desktop.svg" : "icons/idle.svg";
   const busy = status.buffer || status.recording;
   // Clipper also clips apps and the desktop: no "No game running" while it is simply off.
   $("game-name").textContent = desk ? "Desktop" : status.game || (busy ? "Your screen" : "Clipping is off");
   $("game-kind").textContent = !ready ? (err ? "Recorder problem" : status.obs.startsWith("downloading") ? "Downloading the recorder…" : "Starting the recorder…")
-    : status.recording ? "Recording" : status.buffer ? "Clipping" : status.game ? "Clipping is off" : "Starts by itself with a game";
+    : status.recording ? "Recording" : status.buffer ? "Clipping" : status.game ? "Clipping is off" : settings?.auto_clip === false ? "Auto-clipping is off" : "Turns on when a game starts";
   if (status.game !== lastIconGame) { lastIconGame = status.game; if (status.game) loadIcons(); }
   $("game").classList.toggle("live", !!(ready && busy));
   $("game").classList.toggle("bad", err);
@@ -108,11 +176,15 @@ function syncQuick() {
   $("q-discord").classList.toggle("on", settings.audio.discord_enabled);
   $("q-mic").title = settings.audio.mic_enabled ? "Microphone: recorded (click to stop)" : "Microphone: not recorded (click to record)";
   $("q-discord").title = settings.audio.discord_enabled ? "Discord audio: recorded (click to stop)" : "Discord audio: not recorded (click to record)";
+  $("q-auto").classList.toggle("on", settings.auto_clip);
+  $("q-auto").title = settings.auto_clip ? "Auto-clipping: on, clipping starts and stops with your games (click to turn off)"
+    : "Auto-clipping: off, clipping only changes when you press Start/Stop clipping (click to turn on)";
   $("q-toast").classList.toggle("on", settings.toast);
   $("q-toast").title = settings.toast ? "Pop-up notifications: on (click to turn off)" : "Pop-up notifications: off (click to turn on)";
   syncLen();
 }
-$("q-toast").onclick = () => setOption("toast", !settings.toast).then(() => { syncQuick(); say(settings.toast ? "Pop-ups on." : "Pop-ups off."); }, say);
+$("q-auto").onclick = () => setOption("auto_clip", !settings.auto_clip).then(() => { syncQuick(); render(); }, say);
+$("q-toast").onclick = () => setOption("toast", !settings.toast).then(syncQuick, say);
 $("q-mic").onclick = () => { $("a-mic-enabled").checked = !settings.audio.mic_enabled; saveAudio(); };
 $("q-discord").onclick = () => { $("a-discord-enabled").checked = !settings.audio.discord_enabled; saveAudio(); };
 
@@ -161,7 +233,15 @@ function customLen(sel) {
       setLen(c);
     } else syncLen();
   };
-  inp.onkeydown = (e) => { if (e.key === "Enter") finish(true); if (e.key === "Escape") finish(false); e.stopPropagation(); };
+  inp.onkeydown = (e) => {
+    e.stopPropagation();
+    if (e.key === "Escape") return finish(false);
+    if (e.key !== "Enter") return;
+    const v = Math.round(+inp.value);
+    if (v >= MIN_LEN && v <= max) return finish(true);
+    say(`A clip can be ${MIN_LEN} to ${max} seconds.`);
+    inp.classList.remove("shake"); void inp.offsetWidth; inp.classList.add("shake");
+  };
   inp.onblur = () => finish(true);
 }
 for (const id of ["q-buffer", "buffer-len"]) {
@@ -544,6 +624,7 @@ async function loadSettings() {
   syncLen();
   $("opt-sound").checked = settings.sound;
   $("opt-toast").checked = settings.toast;
+  $("opt-auto_clip").checked = settings.auto_clip;
   $("opt-autostart").checked = settings.autostart;
   $("opt-autostart_tray").checked = settings.autostart_tray;
   $("opt-close_to_tray").checked = settings.close_to_tray;
@@ -656,7 +737,7 @@ async function setOption(name, value) {
     syncQuick();
   } catch (err) { loadSettings(); throw err; }
 }
-for (const name of ["sound", "toast", "autostart", "autostart_tray", "close_to_tray", "test_builds"]) {
+for (const name of ["sound", "toast", "auto_clip", "autostart", "autostart_tray", "close_to_tray", "test_builds"]) {
   $("opt-" + name).onchange = (e) => setOption(name, e.target.checked).catch(say);
 }
 $("logs").onclick = () => invoke("open_log_folder").catch(say);
@@ -705,7 +786,10 @@ $("win-close").onclick = () => win.close();   // the app hides to the tray
 
 // ---------- appearance ----------
 function applyTheme(t) {
-  document.documentElement.dataset.theme = t;
+  const root = document.documentElement;
+  root.classList.add("theme-switching");
+  root.dataset.theme = t;
+  requestAnimationFrame(() => requestAnimationFrame(() => root.classList.remove("theme-switching")));
   $("theme").value = t;
   try { localStorage.setItem("theme", t); } catch {}
   syncFrame();
@@ -772,6 +856,7 @@ function renderGames() {
     const name = document.createElement("b"); name.textContent = g.name;
     text.append(name);
     l.append(text);
+    if (g.store && g.store !== "Steam") { const tag = document.createElement("small"); tag.textContent = g.store; text.append(tag); }
     if (g.custom) {
       const tag = document.createElement("small"); tag.textContent = "Added by you"; text.append(tag);
       const rm = document.createElement("button"); rm.className = "small"; rm.textContent = "Remove";
@@ -994,13 +1079,22 @@ async function showWhatsNew() {
 $("whatsnew-close").onclick = () => $("whatsnew").classList.add("hidden");
 
 loadSettings().then(() => invoke("get_status")).then((s) => { status = s; render(); }).then(showWhatsNew);
+// Scrollbars show while scrolling and fade from view a moment after (see style.css).
+document.addEventListener("scroll", (e) => {
+  const el = e.target === document ? document.scrollingElement : e.target;
+  if (!el?.classList) return;
+  el.classList.add("scrolling");
+  clearTimeout(el.scrollHide);
+  el.scrollHide = setTimeout(() => el.classList.remove("scrolling"), 1200);
+}, { capture: true, passive: true });
+
 // Scroll edges: fade the top/bottom where more content is hidden, so it doesn't look cut off.
 function scrollEdges(el) {
   const fade = (px) => `${Math.min(28, Math.max(0, px))}px`;
   el.style.setProperty("--ft", fade(el.scrollTop));
   el.style.setProperty("--fb", fade(el.scrollHeight - el.clientHeight - el.scrollTop));
 }
-for (const el of document.querySelectorAll(".view, .set-body, .ed-side, .picker-box")) {
+for (const el of document.querySelectorAll(".view:not(#view-settings), .set-body, .ed-side, .picker-box")) {
   el.addEventListener("scroll", () => scrollEdges(el), { passive: true });
   new ResizeObserver(() => scrollEdges(el)).observe(el);
   new MutationObserver(() => scrollEdges(el)).observe(el, { childList: true, subtree: true });
