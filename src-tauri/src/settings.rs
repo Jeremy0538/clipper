@@ -61,6 +61,9 @@ pub enum GameAudioMode {
     Game,
     /// Everything the chosen output device plays.
     Desktop,
+    /// Every program with sound except music players (one source per program).
+    #[serde(rename = "except_music")]
+    ExceptMusic,
     Off,
 }
 
@@ -87,6 +90,8 @@ pub struct AudioSettings {
     pub apps: Vec<AppRef>,
     /// Volume per entry in `apps` (1.0 = as played).
     pub app_volumes: Vec<f64>,
+    /// Exe names left out by "Everything except my music".
+    pub music_apps: Vec<String>,
 }
 
 impl Default for AudioSettings {
@@ -105,6 +110,7 @@ impl Default for AudioSettings {
             mic_mono: false,
             apps: vec![],
             app_volumes: vec![],
+            music_apps: crate::soundapps::default_music_apps(),
         }
     }
 }

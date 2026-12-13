@@ -11,8 +11,10 @@ them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 - Without a game, Clipper can now record the screen you're using (the one with the active window) or only the active window. Settings → Recording → "What to record without a game".
 - "Start with Windows" and "Start minimized to the tray" are now separate options.
 - New option: the close button can quit Clipper instead of minimizing it to the tray (Settings → General).
-- The game or app Clipper follows now has its own spot at the top, with its icon ("Desktop" while recording your screen). Clipping and OBS status moved to the bottom bar; without a game nothing is shown.
 - Messages at the bottom fade out after a few seconds.
+- New bottom bar, like a music player: the game or app with its icon and state on the left, how much of the clip length is already recorded in the middle (or the recording time), and quick switches for mic, Discord audio and clip length on the right.
+- Clip sizes use the unit that fits (KB, MB, GB, TB) instead of "0.0 GB".
+- New game sound choice "Everything except my music": the game, browser and other apps, but not Spotify and other music players (Settings → Audio, the list of music apps can be changed).
 
 ## 0.5.6
 - Installing an update can no longer leave the Start menu and desktop shortcuts pointing at a missing Clipper when the copy fails (for example a full disk).

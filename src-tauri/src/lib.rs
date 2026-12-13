@@ -15,6 +15,7 @@ mod report;
 mod changelog;
 mod obs;
 mod settings;
+mod soundapps;
 mod updater;
 #[cfg(test)]
 mod testutil;
@@ -51,6 +52,10 @@ pub struct Status {
     pub game_icon: Option<String>,
     /// A normal recording is running.
     pub recording: bool,
+    /// When the replay buffer / the recording started (Unix ms), for the
+    /// page's "how much is in the buffer" bar and recording timer.
+    pub buffer_since: Option<u64>,
+    pub recording_since: Option<u64>,
     /// Screen mode (monitor capture) instead of game capture.
     pub screen: bool,
 }
@@ -189,6 +194,10 @@ fn show_main(app: &AppHandle) {
         let _ = w.unminimize();
         let _ = w.set_focus();
     }
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
 /// Log it, show it in the window and as a toast.
@@ -626,6 +635,8 @@ async fn set_audio(state: tauri::State<'_, AppState>, audio: AudioSettings) -> R
     }
     if state.obs.client.is_connected().await {
         state.obs.apply_audio().await.map_err(|e| format!("{e:#}"))?;
+        let volume = state.obs.settings.lock().unwrap().audio.game_volume;
+        soundapps::set_volume(&state.obs.client, volume).await;
         // Make the game detector point Game Audio at the game again.
         state.obs_session.fetch_add(1, Ordering::SeqCst);
     }
@@ -1295,7 +1306,13 @@ async fn watch_events(app: AppHandle) {
                 if state == "OBS_WEBSOCKET_OUTPUT_STOPPED" {
                     notify::info(&app, "Clipping stopped", "");
                 }
-                set_status(&app, |s| s.buffer = active).await;
+                set_status(&app, |s| {
+                    if active != s.buffer {
+                        s.buffer_since = active.then(now_ms);
+                    }
+                    s.buffer = active;
+                })
+                .await;
                 if state == "OBS_WEBSOCKET_OUTPUT_STOPPED" {
                     let app = app.clone();
                     tauri::async_runtime::spawn(async move { restart_if_pending(&app).await });
@@ -1332,7 +1349,13 @@ async fn watch_events(app: AppHandle) {
                 let active = d["outputActive"].as_bool().unwrap_or(false);
                 let state = d["outputState"].as_str().unwrap_or("?");
                 clog!("recording {}", state.trim_start_matches("OBS_WEBSOCKET_OUTPUT_").to_lowercase());
-                set_status(&app, |s| s.recording = active).await;
+                set_status(&app, |s| {
+                    if active != s.recording {
+                        s.recording_since = active.then(now_ms);
+                    }
+                    s.recording = active;
+                })
+                .await;
                 if state == "OBS_WEBSOCKET_OUTPUT_STARTED" {
                     let st = app.state::<AppState>();
                     let folder = st.status.lock().await.game.clone().unwrap_or_else(|| "Screen recording".into());
@@ -1395,7 +1418,14 @@ async fn watch_events(app: AppHandle) {
                 clog!("OBS websocket disconnected");
                 hotkey::set_armed(false);
                 app.state::<AppState>().screen.store(false, Ordering::SeqCst);
-                set_status(&app, |s| { s.buffer = false; s.recording = false; s.screen = false; }).await
+                set_status(&app, |s| {
+                    s.buffer = false;
+                    s.recording = false;
+                    s.screen = false;
+                    s.buffer_since = None;
+                    s.recording_since = None;
+                })
+                .await
             }
             _ => {}
         }
@@ -1647,6 +1677,7 @@ pub fn run() {
             tauri::async_runtime::spawn(watch_events(handle.clone()));
             tauri::async_runtime::spawn(recover_leftovers(handle.clone(), std::time::SystemTime::now()));
             tauri::async_runtime::spawn(autobuffer::run(handle.clone()));
+            tauri::async_runtime::spawn(soundapps::run(handle.clone()));
             notify::setup(&handle)?;
             if just_installed {
                 clog!("installed to {}", std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default());

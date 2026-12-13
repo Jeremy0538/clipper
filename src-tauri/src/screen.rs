@@ -260,7 +260,7 @@ pub async fn audio_inputs(obs: &ObsClient) -> Result<Vec<String>> {
         .into_iter()
         .flatten()
         .filter_map(|i| i["inputName"].as_str())
-        .filter(|n| names.contains(n))
+        .filter(|n| names.contains(n) || n.starts_with(crate::soundapps::PREFIX))
         .map(String::from)
         .collect())
 }

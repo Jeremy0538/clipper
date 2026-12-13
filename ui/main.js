@@ -46,39 +46,76 @@ function screenOptions(mons) {
 }
 
 // ---------- status ----------
+const fmtClock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+// Sizes in the unit that fits: 512 KB, 84 MB, 1.2 GB, 2.05 TB.
+function fmtSize(b) {
+  const u = ["B", "KB", "MB", "GB", "TB"];
+  let i = 0;
+  while (b >= 1000 && i < u.length - 1) { b /= 1000; i++; }
+  return `${i < 2 ? Math.round(b) : b < 10 ? b.toFixed(1) : Math.round(b)} ${u[i]}`;
+}
+
 function render() {
   const ready = status.obs === "ready";
   const err = (status.obs || "").startsWith("error");
-  $("obs").textContent = "OBS: " + (err ? "error" : status.obs || "…");
-  $("obs").title = "OBS: " + (status.obs || "…");
-  $("obs").classList.toggle("on", ready);
-  $("obs").classList.toggle("bad", err);
   if (err) say("OBS problem: " + status.obs.replace(/^error:\s*/, ""));
-  // What Clipper follows: the game or app (with its own icon), or the desktop.
+  // Left of the dock: what Clipper follows (game/app with its own icon, or the desktop) and its state.
   const desk = status.screen && !status.game;
-  $("game").classList.toggle("hidden", !status.game && !desk);
-  $("game-name").textContent = desk ? "Desktop" : status.game || "";
-  $("game-kind").textContent = desk ? "Recording" : status.buffer || status.recording ? "Clipping" : "Detected";
   $("game-icon").src = desk ? "icons/desktop.svg" : status.game_icon || "icons/game.svg";
-  $("buffer").textContent = "Clipping: " + (status.buffer ? "on" : "off");
-  $("buffer").classList.toggle("on", status.buffer);
+  $("game-name").textContent = desk ? "Desktop" : status.game || "No game running";
+  $("game-kind").textContent = !ready ? (err ? "Recorder problem" : status.obs.startsWith("downloading") ? "Downloading the recorder…" : "Starting the recorder…")
+    : status.recording ? "Recording" : status.buffer ? "Clipping" : status.game ? "Clipping is off" : "Start a game, or press Start clipping";
+  $("game").classList.toggle("live", ready && (status.buffer || status.recording));
+  $("game").classList.toggle("bad", err);
   $("toggle").textContent = status.buffer ? "Stop clipping" : "Start clipping";
   $("toggle").disabled = !ready;
   $("record").textContent = status.recording ? "■ Stop recording" : "● Record";
   $("record").classList.toggle("rec", !!status.recording);
   $("record").disabled = !ready;
   $("save").disabled = !status.buffer;
+  tickDock();
   // Once per OBS start (each call creates probe inputs in OBS); "Refresh" retries by hand.
   if (ready && settings && !devicesLoaded && !devicesTried) { devicesTried = true; loadDevices(); }
   if (!ready) devicesTried = false;
 }
+
+// Middle of the dock: how much of the clip length is already in the buffer
+// (a clip saved now is that long), or how long the recording runs.
+function tickDock() {
+  const len = settings?.buffer_secs || 120;
+  const now = Date.now();
+  const rec = status.recording && status.recording_since;
+  const have = rec ? (now - status.recording_since) / 1000
+    : status.buffer && status.buffer_since ? Math.min(len, (now - status.buffer_since) / 1000) : 0;
+  $("dock-what").textContent = rec ? "Recording" : status.buffer ? (have >= len ? "Buffer full: a clip is " + fmtClock(len) : "Filling the buffer") : "";
+  $("buf-have").textContent = fmtClock(have);
+  $("buf-len").textContent = rec ? "" : fmtClock(len);
+  $("buf-bar").classList.toggle("rec", !!rec);
+  $("buf-bar").querySelector("i").style.width = rec ? "100%" : (have / len * 100) + "%";
+  document.querySelector(".dock-bar").classList.toggle("idle", !status.buffer && !rec);
+}
+setInterval(() => { if (status.buffer || status.recording) tickDock(); }, 500);
+
+// Right of the dock: quick settings, the same values as in Settings.
+function syncQuick() {
+  if (!settings) return;
+  $("q-mic").classList.toggle("on", settings.audio.mic_enabled);
+  $("q-discord").classList.toggle("on", settings.audio.discord_enabled);
+  $("q-mic").title = settings.audio.mic_enabled ? "Microphone: recorded (click to stop)" : "Microphone: not recorded (click to record)";
+  $("q-discord").title = settings.audio.discord_enabled ? "Discord audio: recorded (click to stop)" : "Discord audio: not recorded (click to record)";
+  const q = $("q-buffer");
+  if (![...q.options].some((o) => +o.value === settings.buffer_secs)) q.add(new Option(settings.buffer_secs + " s", settings.buffer_secs));
+  q.value = String(settings.buffer_secs);
+}
+$("q-mic").onclick = () => { $("a-mic-enabled").checked = !settings.audio.mic_enabled; saveAudio(); };
+$("q-discord").onclick = () => { $("a-discord-enabled").checked = !settings.audio.discord_enabled; saveAudio(); };
+$("q-buffer").onchange = (e) => { $("buffer-len").value = e.target.value; $("buffer-len").onchange({ target: $("buffer-len") }); };
 
 $("toggle").onclick = () => invoke(status.buffer ? "stop_buffer" : "start_buffer").catch(say);
 $("record").onclick = () => invoke("toggle_recording").catch(say);
 $("save").onclick = () => invoke("save_clip").catch(say);
 
 // ---------- clips ----------
-const fmtDur = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
 // Thumbnails only load when the card scrolls into view (big clips are heavy).
 const lazy = new IntersectionObserver((entries) => {
@@ -195,7 +232,7 @@ function clipCard(c) {
   } else {
     const v = el.querySelector("video");
     v.dataset.src = convertFileSrc(c.path);
-    v.onloadedmetadata = () => { el.querySelector(".dur").textContent = fmtDur(v.duration); };
+    v.onloadedmetadata = () => { el.querySelector(".dur").textContent = fmtClock(v.duration); };
     lazy.observe(v);
   }
   const nameEl = el.querySelector(".name");
@@ -229,7 +266,7 @@ function clipCard(c) {
   const when = (t) => new Date(t * 1000).toLocaleString();
   const sub = el.querySelector(".sub");
   sub.textContent = (c.edited ? `Edited ${when(c.modified)}` : when(c.modified))
-    + ` · ${(c.size / 1e6).toFixed(c.size < 1e7 ? 1 : 0)} MB`;
+    + ` · ${fmtSize(c.size)}`;
   sub.title = c.edited ? `Recorded ${when(c.recorded)}\nEdited ${when(c.modified)}` : `Recorded ${when(c.modified)}`;
   el.dataset.path = c.path;
   const thumb = el.querySelector(".thumb");
@@ -384,8 +421,8 @@ async function loadClipsNow() {
   $("clips").replaceChildren(...cards);
   selected = selected.filter((p) => all.some((c) => c.path === p));
   syncSelection();
-  const gb = clips.reduce((n, c) => n + c.size, 0) / 1e9;
-  $("clip-count").textContent = clips.length ? `${clips.length} clips · ${gb.toFixed(1)} GB`
+  const bytes = clips.reduce((n, c) => n + c.size, 0);
+  $("clip-count").textContent = clips.length ? `${clips.length} clips · ${fmtSize(bytes)}`
     : "No clips yet: start a game and press " + (settings?.hotkey_label || "the clip key");
 }
 
@@ -416,6 +453,7 @@ async function loadSettings() {
   $("opt-test_builds").checked = settings.test_builds;
   $("version").textContent = settings.version;
   applyTheme(settings.theme);
+  syncQuick();
   showAudio(settings.audio);
   syncClipsDir();
 }
@@ -508,7 +546,9 @@ window.addEventListener("keydown", async (e) => {
 
 $("buffer-len").onchange = async (e) => {
   try {
-    await invoke("set_buffer", { secs: +e.target.value });
+    settings.buffer_secs = await invoke("set_buffer", { secs: +e.target.value });
+    syncQuick();
+    tickDock();
     say(status.buffer ? "Clip length changed (clipping restarted)." : "Clip length saved.");
   } catch (err) { say(err); }
 };
@@ -750,6 +790,7 @@ $("add-audio-app").onclick = async () => {
 
 function showAudio(a) {
   $("a-game-mode").value = a.game_mode;
+  $("a-music-apps").value = (a.music_apps || []).join(", ");
   $("a-discord-enabled").checked = a.discord_enabled;
   $("a-mic-enabled").checked = a.mic_enabled;
   $("a-mic-noise").checked = a.mic_noise_suppression;
@@ -768,6 +809,7 @@ function showAudio(a) {
 
 function syncAudioRows() {
   $("row-desktop").classList.toggle("hidden", $("a-game-mode").value !== "desktop");
+  $("row-music").classList.toggle("hidden", $("a-game-mode").value !== "except_music");
   $("a-game-volume").disabled = $("a-game-mode").value === "off";
   $("a-discord-volume").disabled = !$("a-discord-enabled").checked;
   for (const id of ["a-mic-device", "a-mic-volume", "a-mic-noise", "a-mic-mono", "a-mic-boost"]) $(id).disabled = !$("a-mic-enabled").checked;
@@ -817,14 +859,16 @@ function saveAudio() {
     mic_boost_db: +$("a-mic-boost").value,
     apps: settings.audio.apps || [],
     app_volumes: settings.audio.app_volumes || [],
+    music_apps: $("a-music-apps").value.split(",").map((x) => x.trim()).filter(Boolean),
   };
   settings.audio = a;
+  syncQuick();
   syncAudioRows();
   clearTimeout(audioTimer);
   // Sliders fire continuously: apply once they settle.
   audioTimer = setTimeout(() => invoke("set_audio", { audio: a }).then(() => say("Audio settings saved."), say), 250);
 }
-for (const id of ["a-game-mode", "a-desktop-device", "a-discord-enabled", "a-mic-enabled", "a-mic-device", "a-mic-noise", "a-mic-mono"]) {
+for (const id of ["a-game-mode", "a-desktop-device", "a-discord-enabled", "a-mic-enabled", "a-mic-device", "a-mic-noise", "a-mic-mono", "a-music-apps"]) {
   $(id).onchange = saveAudio;
 }
 $("a-mic-boost").oninput = (e) => { e.target.nextElementSibling.textContent = "+" + e.target.value + " dB"; saveAudio(); };

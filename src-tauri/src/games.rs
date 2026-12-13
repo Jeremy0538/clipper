@@ -292,6 +292,12 @@ pub struct Active {
     pub size: (u32, u32),
 }
 
+/// A program's biggest visible window: (OBS window string, exe name).
+#[cfg(windows)]
+pub fn window_of(pid: u32) -> Option<(String, String)> {
+    win::main_window(pid).map(|w| (w.obs_string(), w.exe))
+}
+
 /// The program's icon as a data: URL for the page (None if it has none).
 pub fn icon_data_url(pid: u32) -> Option<String> {
     #[cfg(windows)]

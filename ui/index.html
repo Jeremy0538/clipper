@@ -17,9 +17,6 @@
   </header>
   <div class="toolbar-main">
     <button class="tab home active" data-view="clips" title="Clips">Clips</button>
-    <div id="game" class="now hidden" title="Clipper is following this">
-      <img id="game-icon" src="icons/game.svg" alt=""><span><small id="game-kind">Game</small><b id="game-name"></b></span>
-    </div>
     <span class="spacer"></span>
     <div class="actions">
       <button id="toggle" title="Keep the last minutes ready so you can save a clip">Start clipping</button>
@@ -133,6 +130,8 @@
         <div class="choices" id="su-game-mode">
           <label class="choice"><input type="radio" name="su-gm" value="game"><b>Only the game <em>recommended</em></b>
             <small>Just the game you're playing. Music, YouTube and notifications stay out of your clips.</small></label>
+          <label class="choice"><input type="radio" name="su-gm" value="except_music"><b>Everything except my music</b>
+            <small>The game, browser and other apps, but not Spotify and other music players.</small></label>
           <label class="choice"><input type="radio" name="su-gm" value="desktop"><b>Everything I hear</b>
             <small>All sound of one output device (headset or speakers). Use this if the game sound is missing.</small></label>
           <label class="choice"><input type="radio" name="su-gm" value="off"><b>No game sound</b></label>
@@ -298,8 +297,10 @@
         <div class="set"><div class="set-text"><b>Source</b></div><select id="a-game-mode">
           <option value="game">Only the game</option>
           <option value="desktop">Everything I hear (output device)</option>
+          <option value="except_music">Everything except my music</option>
           <option value="off">Off</option>
         </select></div>
+        <div class="set" id="row-music"><div class="set-text"><b>Music apps left out</b><small>Program names, separated by commas. Each other program with sound gets its own source once it plays. Music in a browser tab is recorded.</small></div><input type="text" id="a-music-apps" spellcheck="false"></div>
         <div class="set" id="row-desktop"><div class="set-text"><b>Output device</b></div><select id="a-desktop-device"></select></div>
         <div class="set"><div class="set-text"><b>Volume</b></div><div class="slider"><input type="range" id="a-game-volume" min="0" max="300" step="5"><output></output></div></div>
         <div class="set"><div class="set-text"><b>Level</b></div><div class="meter" data-inputs="Game Audio,Game Capture"><i></i></div></div>
@@ -383,10 +384,23 @@
    </div>
   </main>
 
-  <footer class="statusline">
-    <span id="buffer" class="pill">Clipping: off</span>
-    <span id="obs" class="pill">OBS: …</span>
-    <span id="msg"></span>
+  <footer class="dock">
+    <div class="dock-now" id="game" title="What Clipper is following">
+      <img id="game-icon" src="icons/game.svg" alt="">
+      <div><b id="game-name">No game running</b><small id="game-kind">Start a game, or press Start clipping</small></div>
+    </div>
+    <div class="dock-mid">
+      <div class="dock-label"><span id="dock-what"></span><span id="msg"></span></div>
+      <div class="dock-bar"><span id="buf-have">0:00</span><div class="bar" id="buf-bar"><i></i></div><span id="buf-len">2:00</span></div>
+    </div>
+    <div class="dock-quick">
+      <button id="q-mic" class="qbtn" title="Record my microphone"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/><path class="off" d="M4 4l16 16"/></svg></button>
+      <button id="q-discord" class="qbtn" title="Record Discord audio"><svg viewBox="0 0 24 24"><path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="3" y="14" width="4" height="6" rx="1.5"/><rect x="17" y="14" width="4" height="6" rx="1.5"/><path class="off" d="M4 4l16 16"/></svg></button>
+      <select id="q-buffer" title="Clip length: how far back a clip goes">
+        <option value="30">30 s</option><option value="60">1 min</option><option value="90">1.5 min</option>
+        <option value="120">2 min</option><option value="180">3 min</option><option value="240">4 min</option><option value="300">5 min</option>
+      </select>
+    </div>
   </footer>
   <script src="main.js"></script>
   <script src="editor.js"></script>
