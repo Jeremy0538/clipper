@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Screenshot of the Clipper UI with a fake backend, in headless Chromium.
+# WebKitGTK windows can't be grabbed on Linux, so this is how UI changes are checked.
+#
+#   scripts/ui-preview/shot.sh out.png                         # the clip library
+#   scripts/ui-preview/shot.sh out.png 'openSettings()'        # run JS first (after 2.5 s)
+#   MOCK='MOCK.get_status.buffer=true' scripts/ui-preview/shot.sh out.png   # other state
+#
+# Notes: animations are off (--force-prefers-reduced-motion) so nothing is caught
+# half-way. "resize" listeners are ignored (mock.js): headless Chromium resizes
+# once while taking the screenshot, which would close open menus.
+set -euo pipefail
+out=$(realpath -m "$1"); js=${2:-}; size=${SIZE:-1100,720}
+root=$(cd "$(dirname "$0")/../.." && pwd)
+tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+cp -r "$root/ui" "$tmp/ui"; cp "$root/scripts/ui-preview/mock.js" "$tmp/mock.js"
+[ -n "${MOCK:-}" ] && echo "$MOCK;" >> "$tmp/mock.js"
+sed -i 's#<link rel="stylesheet" href="style.css">#<link rel="stylesheet" href="style.css"><script src="../mock.js"></script>#' "$tmp/ui/index.html"
+[ -n "$js" ] && echo "setTimeout(async () => { $js }, 2500);" >> "$tmp/ui/main.js"
+browser=$(command -v chromium || command -v google-chrome-stable || command -v google-chrome)
+"$browser" --headless --disable-gpu --no-sandbox --force-prefers-reduced-motion --window-size="$size" \
+  --virtual-time-budget=4000 --screenshot="$out" "file://$tmp/ui/index.html" 2>/dev/null
+echo "$out"

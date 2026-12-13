@@ -68,6 +68,7 @@ function suFill() {
   $("su-noise").checked = a.mic_noise_suppression;
   $("su-mono").checked = !!a.mic_mono;
   radio("su-q", settings.quality);
+  radio("su-mode", settings.clip_mode);
   $("su-storage").value = String(settings.storage_limit_gb);
   $("su-autostart").checked = settings.autostart;
   $("su-autostart_tray").checked = settings.autostart_tray;
@@ -75,6 +76,7 @@ function suFill() {
   syncStartup();
   $("su-sound").checked = settings.sound;
   $("su-toast").checked = settings.toast;
+  suToastKinds();
   syncClipsDir();
   const enc = $("su-encoder");
   enc.classList.toggle("warn", !settings.gpu_encoding);
@@ -83,7 +85,19 @@ function suFill() {
     : "No supported graphics card found: clips are encoded by the processor. Pick Balanced or Small to keep games smooth.";
   suSync();
 }
+// The last step says what happens with the chosen mode.
+const SU_DONE = {
+  games: "Start a game. Clipper starts clipping by itself (the dot at the bottom turns green).",
+  games_screen: "Clipper is always clipping: your game while one runs, otherwise your screen (the dot at the bottom is green).",
+  screen: "Clipper is always clipping your screen (the dot at the bottom is green).",
+  manual: "Press Start clipping when you want to clip. It stays on until you stop it.",
+};
+function suToastKinds() {
+  $("su-toast-kinds").classList.toggle("hidden", !settings.toast);
+  for (const c of document.querySelectorAll("#su-toast-kinds [data-kind]")) c.checked = !(settings.toast_off || []).includes(c.dataset.kind);
+}
 function suKeys() {
+  $("su-done-mode").textContent = SU_DONE[settings.clip_mode] || SU_DONE.games;
   $("su-k-clip").textContent = settings.hotkey_label;
   $("su-k-rec").textContent = settings.record_hotkey_label;
   $("su-k-shot").textContent = settings.screenshot_hotkey_label;
@@ -94,6 +108,9 @@ function suSync() {
   const gm = document.querySelector('input[name="su-gm"]:checked')?.value;
   $("su-row-desktop").classList.toggle("hidden", gm !== "desktop");
   document.querySelector(".su-mic-on").classList.toggle("hidden", !$("su-mic").checked);
+  // Only games never records the screen by itself; the choice still matters for Record.
+  const mode = document.querySelector('input[name="su-mode"]:checked')?.value;
+  $("su-screen-row").classList.toggle("dim", mode === "games");
 }
 
 // Device lists need OBS; until it's ready, say so instead of showing empty lists.
@@ -157,7 +174,19 @@ for (const r of document.querySelectorAll('input[name="su-q"]')) {
 $("su-storage").onchange = (e) => suSave(invoke("set_storage_limit", { gb: +e.target.value }).then(() => { settings.storage_limit_gb = +e.target.value; }));
 $("su-screen").onchange = (e) => suSave(invoke("set_screen_monitor", { monitor: e.target.value }).then(() => { settings.screen_monitor = e.target.value; }));
 for (const name of ["autostart", "autostart_tray", "close_to_tray", "sound", "toast"]) {
-  $("su-" + name).onchange = (e) => suSave(setOption(name, e.target.checked));
+  $("su-" + name).onchange = (e) => suSave(setOption(name, e.target.checked).then(suToastKinds));
+}
+for (const r of document.querySelectorAll('input[name="su-mode"]')) {
+  r.onchange = () => {
+    suSync();
+    suSave(invoke("set_clip_mode", { mode: r.value }).then(() => { settings.clip_mode = r.value; suKeys(); syncClipping(); }));
+  };
+}
+for (const c of document.querySelectorAll("#su-toast-kinds [data-kind]")) {
+  c.onchange = () => suSave(invoke("set_toast_kind", { kind: c.dataset.kind, on: c.checked }).then(() => {
+    settings.toast_off = (settings.toast_off || []).filter((k) => k !== c.dataset.kind).concat(c.checked ? [] : [c.dataset.kind]);
+    syncToastKinds();
+  }));
 }
 
 // ---------- microphone helpers ----------

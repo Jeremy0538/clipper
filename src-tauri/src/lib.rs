@@ -379,11 +379,15 @@ async fn list_monitors(state: tauri::State<'_, AppState>) -> Result<Vec<screen::
 }
 
 #[tauri::command]
-async fn set_screen_monitor(state: tauri::State<'_, AppState>, monitor: String) -> Result<(), String> {
-    let mut u = state.user.lock().await;
-    u.screen_monitor = monitor;
-    clog!("screen monitor: {}", u.screen_monitor);
-    u.save(&state.settings_file).map_err(|e| e.to_string())
+async fn set_screen_monitor(app: AppHandle, state: tauri::State<'_, AppState>, monitor: String) -> Result<(), String> {
+    {
+        let mut u = state.user.lock().await;
+        u.screen_monitor = monitor;
+        clog!("screen monitor: {}", u.screen_monitor);
+        u.save(&state.settings_file).map_err(|e| e.to_string())?;
+    }
+    // Shown right now: switch to the new choice (a running buffer keeps going).
+    modes::refresh_screen(&app).await
 }
 
 /// New encoder settings need an OBS restart: done right away when nothing is
@@ -433,6 +437,7 @@ struct SettingsView {
     max_buffer_secs: u32,
     sound: bool,
     toast: bool,
+    toast_off: Vec<String>,
     autostart: bool,
     autostart_tray: bool,
     close_to_tray: bool,
@@ -508,6 +513,7 @@ async fn get_settings(state: tauri::State<'_, AppState>) -> Result<SettingsView,
         max_buffer_secs: MAX_BUFFER_SECS,
         sound: u.sound,
         toast: u.toast,
+        toast_off: u.toast_off.clone(),
         autostart: u.autostart,
         autostart_tray: u.autostart_tray,
         close_to_tray: u.close_to_tray,
@@ -561,6 +567,17 @@ async fn set_hotkey(state: tauri::State<'_, AppState>, hotkey: hotkey::Hotkey, w
     }
     u.save(&state.settings_file).map_err(|e| e.to_string())?;
     Ok(label)
+}
+
+/// One kind of pop-up on or off (Settings → General).
+#[tauri::command]
+async fn set_toast_kind(state: tauri::State<'_, AppState>, kind: String, on: bool) -> Result<(), String> {
+    let mut u = state.user.lock().await;
+    u.toast_off.retain(|k| *k != kind);
+    if !on {
+        u.toast_off.push(kind);
+    }
+    u.save(&state.settings_file).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1625,7 +1642,7 @@ pub fn run() {
             editor_open, editor_export, editor_close, editor_track, editor_thumbs, editor_frame, ui_log, set_frame_color,
             screenshot, rename_clip, set_favorite, set_storage_limit, combine_clips, finish_setup,
             set_report_token, report_problem, report_github, share_clip, pick_folder, set_clips_dir, whats_new,
-            set_clipping_enabled, set_clip_mode, toast_action
+            set_clipping_enabled, set_clip_mode, toast_action, set_toast_kind
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -1832,6 +1849,7 @@ pub fn run() {
             tauri::async_runtime::spawn(watch_events(handle.clone()));
             tauri::async_runtime::spawn(recover_leftovers(handle.clone(), std::time::SystemTime::now()));
             tauri::async_runtime::spawn(autobuffer::run(handle.clone()));
+            modes::spawn_follow(handle.clone());
             tauri::async_runtime::spawn(soundapps::run(handle.clone()));
             notify::setup(&handle)?;
             if just_installed {

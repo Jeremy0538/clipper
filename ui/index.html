@@ -123,9 +123,28 @@
 
       <section class="step" data-title="Welcome">
         <h2>Welcome to Clipper</h2>
-        <p>Clipper keeps the last minutes of your game ready. Press one key and that moment is saved as a clip. This guide sets up keys, sound and quality in about a minute. You can change everything later in Settings.</p>
+        <p>Clipper keeps the last minutes of your game ready. Press one key and that moment is saved as a clip. This guide sets up when to clip, keys, sound and quality in about a minute. You can change everything later in Settings.</p>
         <div class="callout"><span id="su-obs">Getting the recorder ready…</span></div>
         <p class="hint">The first start downloads the recording engine (about 150 MB). You can already go on.</p>
+      </section>
+
+      <section class="step" data-title="Clipping">
+        <h2>When should Clipper clip?</h2>
+        <p class="lead">Clipping keeps the last minutes ready in memory. Nothing is saved until you press the clip key.</p>
+        <div class="choices" id="su-mode">
+          <label class="choice"><input type="radio" name="su-mode" value="games"><b>Only games <em>recommended</em></b>
+            <small>Starts by itself when a game opens and stops when it closes. Your desktop is never clipped.</small></label>
+          <label class="choice"><input type="radio" name="su-mode" value="games_screen"><b>Games + screen</b>
+            <small>Always clipping: the game while one runs, otherwise your screen.</small></label>
+          <label class="choice"><input type="radio" name="su-mode" value="screen"><b>Always the screen</b>
+            <small>Always clipping your whole screen, also during games.</small></label>
+          <label class="choice"><input type="radio" name="su-mode" value="manual"><b>Manual</b>
+            <small>Only when you press Start clipping. It stays on until you stop it.</small></label>
+        </div>
+        <div class="group" id="su-screen-row">
+          <div class="set"><label class="set-text" for="su-screen"><b>What to record without a game</b><small>"Screen I'm using" moves along to the screen where you're working.</small></label><select id="su-screen"></select></div>
+        </div>
+        <p class="hint">Want a break? Turn clipping off with the power button at the bottom of Clipper or from the tray icon.</p>
       </section>
 
       <section class="step" data-title="Keys">
@@ -135,6 +154,7 @@
           <div class="set"><div class="set-text"><b>Save clip</b></div><button class="keybtn" data-which="clip">…</button></div>
           <div class="set"><div class="set-text"><b>Start/stop recording</b></div><button class="keybtn" data-which="record">…</button></div>
           <div class="set"><div class="set-text"><b>Screenshot</b></div><button class="keybtn" data-which="screenshot">…</button></div>
+          <div class="set"><div class="set-text"><b>Turn clipping on/off</b><small>Optional. Backspace removes it.</small></div><button class="keybtn" data-which="master">…</button></div>
           <div class="set"><label class="set-text" for="su-buffer"><b>Clip length</b><small>How far back a clip goes. Longer uses a little more memory, not more disk space.</small></label><select id="su-buffer">
             <option value="30">30 seconds</option><option value="60">1 minute</option>
             <option value="90">1.5 minutes</option><option value="120">2 minutes</option>
@@ -196,10 +216,6 @@
 
       <section class="step" data-title="Extras">
         <h2>Extras <span class="hint">all optional</span></h2>
-        <h3>Without a game</h3>
-        <div class="group">
-          <div class="set"><label class="set-text" for="su-screen"><b>What to record</b><small>Record and Start clipping capture this when no game runs.</small></label><select id="su-screen"></select></div>
-        </div>
         <h3>Startup</h3>
         <div class="group">
           <div class="set"><label class="set-text" for="su-autostart"><b>Start with Windows</b><small>Clipper opens when you sign in to Windows.</small></label><input type="checkbox" class="switch" id="su-autostart"></div>
@@ -210,6 +226,13 @@
         <div class="group">
           <div class="set"><label class="set-text" for="su-sound"><b>Sound when a clip is saved</b></label><input type="checkbox" class="switch" id="su-sound"></div>
           <div class="set"><label class="set-text" for="su-toast"><b>Pop-up notifications</b><small>A small message in the corner when clipping turns on, a clip is saved or something goes wrong.</small></label><input type="checkbox" class="switch" id="su-toast"></div>
+          <div class="set sub" id="su-toast-kinds"><div class="set-text"><b>Show pop-ups for</b></div>
+            <div class="checks">
+              <label><input type="checkbox" data-kind="saved"> Clip, recording or screenshot saved</label>
+              <label><input type="checkbox" data-kind="game"> Game detected</label>
+              <label><input type="checkbox" data-kind="clipping"> Clipping on/off, recording started</label>
+              <label><input type="checkbox" data-kind="problems"> Problems</label>
+            </div></div>
         </div>
       </section>
 
@@ -231,7 +254,7 @@
       <section class="step" data-title="Done">
         <h2>You're ready</h2>
         <ol class="howto">
-          <li>Start a game. Clipper starts clipping by itself (the status bar turns green).</li>
+          <li id="su-done-mode">Start a game. Clipper starts clipping by itself (the status bar turns green).</li>
           <li>Something cool happened? Press <kbd id="su-k-clip">F8</kbd>. You hear a short sound.</li>
           <li><kbd id="su-k-rec">F9</kbd> starts or stops a full recording, <kbd id="su-k-shot">F10</kbd> takes a screenshot.</li>
           <li>Your clips appear under Clips: trim them, change the volumes, copy them to Discord.</li>
@@ -295,7 +318,7 @@
       </div>
       <h3>Desktop</h3>
       <div class="group">
-        <div class="set"><label class="set-text" for="screen-monitor"><b>What to record without a game</b><small>Used by Record and Start clipping when no game runs. "Screen I'm using" and "Active window" are picked when recording starts; if Clipper can't tell which screen that is, it records the main screen.</small></label><select id="screen-monitor"></select></div>
+        <div class="set"><label class="set-text" for="screen-monitor"><b>What to record without a game</b><small>Used when no game runs. "Screen I'm using" moves along to the screen where you're working. "Active window" is picked when clipping or recording starts. Screens with another shape get black bars.</small></label><select id="screen-monitor"></select></div>
       </div>
     </section>
 
@@ -370,6 +393,14 @@
       <div class="group">
         <div class="set"><label class="set-text" for="opt-sound"><b>Sound when a clip is saved</b></label><input type="checkbox" class="switch" id="opt-sound"></div>
         <div class="set"><label class="set-text" for="opt-toast"><b>Pop-up notifications</b><small>A small message in the corner when clipping turns on, a clip is saved or something goes wrong.</small></label><input type="checkbox" class="switch" id="opt-toast"></div>
+        <div class="set sub" id="toast-kinds"><div class="set-text"><b>Show pop-ups for</b><small>Updates and "still running" messages always show.</small></div>
+          <div class="checks">
+            <label><input type="checkbox" data-kind="saved"> Clip, recording or screenshot saved</label>
+            <label><input type="checkbox" data-kind="game"> Game detected</label>
+            <label><input type="checkbox" data-kind="clipping"> Clipping on/off, recording started</label>
+            <label><input type="checkbox" data-kind="problems"> Problems</label>
+            <label><input type="checkbox" data-kind="other"> Other (storage limit, …)</label>
+          </div></div>
       </div>
       <h3>Appearance</h3>
       <div class="group">

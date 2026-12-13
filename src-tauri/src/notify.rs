@@ -70,7 +70,7 @@ pub fn game_detected(app: &AppHandle, game: &str) {
         let theme = {
             let st = app.state::<crate::AppState>();
             let u = st.user.lock().await;
-            if !u.toast {
+            if !u.toast || u.toast_off.iter().any(|k| k == "game") {
                 return;
             }
             u.theme.clone()
@@ -103,6 +103,24 @@ fn set_clickable(w: &tauri::WebviewWindow, on: bool) {
     }
 }
 
+/// Which kind of pop-up a title is, for the per-kind switches in Settings.
+/// Every title in the app is listed here (the test below checks the kinds).
+pub fn kind_of(title: &str) -> &'static str {
+    match title {
+        "Clip saved" | "Recording saved" | "Screenshot saved" | "Clips combined" => "saved",
+        "Game detected" => "game",
+        "Clipping is on" | "Clipping stopped" | "Clipping turned on" | "Clipping turned off" | "Recording started" => "clipping",
+        "Clipper problem" | "OBS problem" | "Using CPU encoding" => "problems",
+        _ => "other",
+    }
+}
+
+async fn kind_shown(app: &AppHandle, title: &str) -> bool {
+    let st = app.state::<crate::AppState>();
+    let u = st.user.lock().await;
+    !u.toast_off.iter().any(|k| k == kind_of(title))
+}
+
 /// `ok` = success styling; `title` big line, `detail` small line.
 async fn show(app: &AppHandle, ok: bool, title: &str, detail: &str, with_sound: bool, always: bool) {
     let (toast_on, sound_on, theme) = {
@@ -113,7 +131,7 @@ async fn show(app: &AppHandle, ok: bool, title: &str, detail: &str, with_sound: 
     if sound_on && with_sound {
         chime();
     }
-    if !toast_on && !always {
+    if !always && (!toast_on || !kind_shown(app, title).await) {
         return;
     }
     // saved = green edge (with chime), info = accent, error = red; same theme as the app.
@@ -245,5 +263,13 @@ mod tests {
         assert_eq!(&w[0..4], b"RIFF");
         assert_eq!(u32::from_le_bytes(w[4..8].try_into().unwrap()) as usize, w.len() - 8);
         assert_eq!(u32::from_le_bytes(w[40..44].try_into().unwrap()) as usize, w.len() - 44);
+    }
+
+    #[test]
+    fn every_pop_up_has_a_kind() {
+        for (t, k) in [("Clip saved", "saved"), ("Game detected", "game"), ("Clipping turned off", "clipping"),
+                       ("OBS problem", "problems"), ("Storage limit", "other")] {
+            assert_eq!(super::kind_of(t), k, "{t}");
+        }
     }
 }

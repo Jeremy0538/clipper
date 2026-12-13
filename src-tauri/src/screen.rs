@@ -1,5 +1,11 @@
 //! Screen mode: a second OBS scene that shows one monitor or all of them.
 //! Used for plain screen recordings and for a clip buffer without a game.
+//!
+//! Since 0.5.12 the canvas never changes: the screen is fitted into the game
+//! canvas (black bars when the shape differs). Switching between game and
+//! screen is only a scene change, so a running clip buffer keeps going.
+//! "Screen I'm using" has a capture per monitor and shows the one with the
+//! active window (`follow`).
 
 use crate::obs::{setup, ws::ObsClient};
 use anyhow::{Context, Result};
@@ -13,7 +19,6 @@ pub const PRIMARY: &str = "primary";
 pub const FOCUSED: &str = "focused";
 /// Only the active window (window capture), picked when recording/clipping starts.
 pub const WINDOW: &str = "window";
-const MAX_SIDE: f64 = 4096.0;
 
 #[derive(Serialize, Clone, Debug)]
 pub struct Monitor {
@@ -79,16 +84,34 @@ fn pick<'a>(monitors: &'a [Monitor], choice: &str, active: Option<(i32, i32, u32
     }
 }
 
-/// Build the Screen scene for `choice` and switch to it. Returns the canvas size
-/// it needs; the caller changes the video settings (only allowed while no
-/// output runs).
-pub async fn prepare(obs: &ObsClient, choice: &str, audio_inputs: &[&str]) -> Result<(u32, u32)> {
+/// Monitors shown by "Screen I'm using": scene item id + geometry per monitor,
+/// the one shown now, and a switch waiting to be sure (no flicker on a quick Alt+Tab).
+struct Follow {
+    items: Vec<(i64, (i32, i32, u32, u32))>,
+    shown: usize,
+    pending: Option<(usize, std::time::Instant)>,
+}
+static FOLLOW: std::sync::Mutex<Option<Follow>> = std::sync::Mutex::new(None);
+/// How long the active window must stay on another screen before the capture follows.
+const FOLLOW_AFTER: std::time::Duration = std::time::Duration::from_millis(900);
+
+/// Fit a `w`×`h` picture into the canvas, centred: (scale, x, y).
+fn fit_into(w: u32, h: u32, cw: u32, ch: u32) -> (f64, f64, f64) {
+    let scale = (cw as f64 / w as f64).min(ch as f64 / h as f64);
+    (scale, (cw as f64 - w as f64 * scale) / 2.0, (ch as f64 - h as f64 * scale) / 2.0)
+}
+
+/// Build the Screen scene for `choice`, fitted into the current canvas
+/// `cw`×`ch` (the game canvas; it is never changed here).
+pub async fn prepare(obs: &ObsClient, choice: &str, audio_inputs: &[&str], (cw, ch): (u32, u32)) -> Result<()> {
     if choice == WINDOW {
-        return prepare_window(obs, audio_inputs).await;
+        return prepare_window(obs, audio_inputs, (cw, ch)).await;
     }
     let monitors = list_monitors(obs).await?;
-    let active = if choice == FOCUSED { crate::games::active_window().map(|a| a.monitor) } else { None };
-    let mut chosen = pick(&monitors, choice, active);
+    if choice == FOCUSED && !monitors.is_empty() {
+        return prepare_follow(obs, &monitors, audio_inputs, (cw, ch)).await;
+    }
+    let mut chosen = pick(&monitors, choice, None);
     if chosen.is_empty() {
         // A screen picked by hand that is gone: never record another one instead.
         anyhow::ensure!(choice == ALL || choice == PRIMARY || choice == FOCUSED,
@@ -100,12 +123,8 @@ pub async fn prepare(obs: &ObsClient, choice: &str, audio_inputs: &[&str]) -> Re
     let min_y = chosen.iter().map(|m| m.y).min().unwrap();
     let full_w = chosen.iter().map(|m| (m.x - min_x) as u32 + m.w).max().unwrap();
     let full_h = chosen.iter().map(|m| (m.y - min_y) as u32 + m.h).max().unwrap();
-    // OBS (and H.264) allow at most 4096 px per side: shrink a wide desk to fit.
-    let scale = (MAX_SIDE / full_w as f64).min(MAX_SIDE / full_h as f64).min(1.0);
-    let (w, h) = fit_canvas(full_w, full_h);
-    // Canvas FIRST: OBS rescales every scene item when the canvas changes, so
-    // items placed before it would end up zoomed and shifted.
-    set_canvas(obs, w, h).await?;
+    // All screens together are scaled down into the canvas as one picture.
+    let (scale, ox, oy) = fit_into(full_w, full_h, cw, ch);
 
     reset_scene(obs).await?;
 
@@ -127,19 +146,96 @@ pub async fn prepare(obs: &ObsClient, choice: &str, audio_inputs: &[&str]) -> Re
         obs.call("SetSceneItemTransform", json!({
             "sceneName": SCREEN_SCENE, "sceneItemId": id,
             "sceneItemTransform": {
-                "positionX": (m.x - min_x) as f64 * scale, "positionY": (m.y - min_y) as f64 * scale,
+                "positionX": ox + (m.x - min_x) as f64 * scale, "positionY": oy + (m.y - min_y) as f64 * scale,
                 "scaleX": scale, "scaleY": scale, "alignment": 5,
             },
         }))
         .await?;
     }
     add_audio(obs, audio_inputs).await?;
-    Ok((w, h))
+    crate::clog!("screen: {} screen(s) in {cw}x{ch}", chosen.len());
+    Ok(())
+}
+
+/// "Screen I'm using": one capture per monitor, each fitted into the canvas;
+/// only the one with the active window is visible. `follow` switches later.
+async fn prepare_follow(obs: &ObsClient, monitors: &[Monitor], audio_inputs: &[&str], (cw, ch): (u32, u32)) -> Result<()> {
+    reset_scene(obs).await?;
+    let active = crate::games::active_window().map(|a| a.monitor);
+    let shown = monitors.iter().position(|m| Some((m.x, m.y, m.w, m.h)) == active)
+        .or_else(|| monitors.iter().position(|m| m.primary))
+        .unwrap_or(0);
+    let mut items = vec![];
+    for (k, m) in monitors.iter().enumerate() {
+        let settings = if cfg!(windows) {
+            json!({ "monitor_id": m.id, "capture_cursor": true })
+        } else {
+            json!({ "width": m.w, "height": m.h, "color": if k == 0 { 4281545523u32 } else { 4283215696u32 } })
+        };
+        let id = obs
+            .call("CreateInput", json!({
+                "sceneName": SCREEN_SCENE, "inputName": format!("Screen {}", k + 1), "inputKind": capture_kind(),
+                "inputSettings": settings, "sceneItemEnabled": k == shown,
+            }))
+            .await
+            .with_context(|| format!("could not capture {}", m.name))?["sceneItemId"]
+            .as_i64()
+            .context("OBS gave no scene item id")?;
+        let (scale, x, y) = fit_into(m.w, m.h, cw, ch);
+        obs.call("SetSceneItemTransform", json!({
+            "sceneName": SCREEN_SCENE, "sceneItemId": id,
+            "sceneItemTransform": { "positionX": x, "positionY": y, "scaleX": scale, "scaleY": scale, "alignment": 5 },
+        }))
+        .await?;
+        items.push((id, (m.x, m.y, m.w, m.h)));
+    }
+    add_audio(obs, audio_inputs).await?;
+    crate::clog!("screen: follows the active window ({} screens, showing {})", items.len(), shown + 1);
+    *FOLLOW.lock().unwrap() = Some(Follow { items, shown, pending: None });
+    Ok(())
+}
+
+/// Show the screen with the active window, once it has stayed there for
+/// FOLLOW_AFTER. Called often while in screen mode; does nothing for the
+/// other screen choices.
+pub async fn follow(obs: &ObsClient) -> Result<()> {
+    let Some(active) = crate::games::active_window().map(|a| a.monitor) else { return Ok(()) };
+    let switch = {
+        let mut f = FOLLOW.lock().unwrap();
+        let Some(f) = f.as_mut() else { return Ok(()) };
+        let Some(want) = f.items.iter().position(|(_, g)| *g == active) else { return Ok(()) };
+        if want == f.shown {
+            f.pending = None;
+            None
+        } else {
+            match f.pending {
+                Some((p, since)) if p == want && since.elapsed() >= FOLLOW_AFTER => {
+                    let old = f.shown;
+                    f.shown = want;
+                    f.pending = None;
+                    Some((f.items[want].0, f.items[old].0, want))
+                }
+                Some((p, _)) if p == want => None,
+                _ => {
+                    f.pending = Some((want, std::time::Instant::now()));
+                    None
+                }
+            }
+        }
+    };
+    if let Some((on, off, idx)) = switch {
+        // New one on first: never a black frame in between.
+        obs.call("SetSceneItemEnabled", json!({ "sceneName": SCREEN_SCENE, "sceneItemId": on, "sceneItemEnabled": true })).await?;
+        obs.call("SetSceneItemEnabled", json!({ "sceneName": SCREEN_SCENE, "sceneItemId": off, "sceneItemEnabled": false })).await?;
+        crate::clog!("screen: now showing screen {}", idx + 1);
+    }
+    Ok(())
 }
 
 /// An empty Screen scene without the capture inputs of an earlier start
 /// (the monitor layout or the window may have changed).
 async fn reset_scene(obs: &ObsClient) -> Result<()> {
+    *FOLLOW.lock().unwrap() = None;
     let scenes = obs.call("GetSceneList", json!({})).await?;
     let exists = scenes["scenes"].as_array().into_iter().flatten().any(|s| s["sceneName"] == SCREEN_SCENE);
     if exists {
@@ -174,19 +270,11 @@ async fn add_audio(obs: &ObsClient, audio_inputs: &[&str]) -> Result<()> {
     Ok(())
 }
 
-/// Even size that fits OBS's 4096 px limit, keeping the aspect ratio.
-fn fit_canvas(w: u32, h: u32) -> (u32, u32) {
-    let scale = (MAX_SIDE / w as f64).min(MAX_SIDE / h as f64).min(1.0);
-    (((w as f64 * scale).round() as u32).max(2) & !1, ((h as f64 * scale).round() as u32).max(2) & !1)
-}
-
-/// Screen scene with only the active window (window capture, WGC), canvas =
-/// its size. The window is chosen now; it doesn't follow focus later.
-async fn prepare_window(obs: &ObsClient, audio_inputs: &[&str]) -> Result<(u32, u32)> {
+/// Screen scene with only the active window (window capture, WGC), fitted
+/// into the canvas. The window is chosen now; it doesn't follow focus later.
+async fn prepare_window(obs: &ObsClient, audio_inputs: &[&str], (w, h): (u32, u32)) -> Result<()> {
     let a = crate::games::active_window()
         .context("No window to record: click the window you want, then press the key again")?;
-    let (w, h) = fit_canvas(a.size.0, a.size.1);
-    set_canvas(obs, w, h).await?;
     reset_scene(obs).await?;
     let settings = if cfg!(windows) {
         // priority 2 (same exe, closest title): browsers change their title with
@@ -216,38 +304,7 @@ async fn prepare_window(obs: &ObsClient, audio_inputs: &[&str]) -> Result<(u32, 
     .await?;
     add_audio(obs, audio_inputs).await?;
     // No title in the log: it can name tabs or documents, and logs go into reports.
-    crate::clog!("screen: active window ({w}x{h})");
-    Ok((w, h))
-}
-
-pub async fn set_canvas(obs: &ObsClient, w: u32, h: u32) -> Result<()> {
-    let cur = obs.call("GetVideoSettings", json!({})).await?;
-    if cur["baseWidth"] == w && cur["baseHeight"] == h {
-        return Ok(());
-    }
-    // A video reset can take OBS a while (4K, hardware encoder): wait longer
-    // than for other requests, and if it still doesn't answer, check whether
-    // the new size arrived anyway before calling it a failure.
-    let req = json!({ "baseWidth": w, "baseHeight": h, "outputWidth": w, "outputHeight": h });
-    let started = std::time::Instant::now();
-    if let Err(e) = obs.call_timeout("SetVideoSettings", req, std::time::Duration::from_secs(30)).await {
-        if !format!("{e:#}").contains("did not answer") {
-            return Err(e);
-        }
-        crate::clog!("WARN canvas {w}x{h}: OBS did not answer in 30 s, checking whether it applied");
-        let mut applied = false;
-        for _ in 0..10 {
-            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-            if let Ok(cur) = obs.call("GetVideoSettings", json!({})).await {
-                if cur["baseWidth"] == w && cur["baseHeight"] == h {
-                    applied = true;
-                    break;
-                }
-            }
-        }
-        anyhow::ensure!(applied, "OBS did not change the video size to {w}x{h} (no answer for 40 s)");
-    }
-    crate::clog!("canvas {w}x{h} ({} ms)", started.elapsed().as_millis());
+    crate::clog!("screen: active window ({}x{} in {w}x{h})", a.size.0, a.size.1);
     Ok(())
 }
 
@@ -312,8 +369,14 @@ mod tests {
     }
 
     #[test]
-    fn canvas_fits_obs() {
-        assert_eq!(super::fit_canvas(1601, 901), (1600, 900));
-        assert_eq!(super::fit_canvas(8192, 1440), (4096, 720));
+    fn screens_fit_into_the_game_canvas() {
+        // Same shape: fills it.
+        assert_eq!(super::fit_into(2560, 1440, 1920, 1080), (0.75, 0.0, 0.0));
+        // Ultrawide in 16:9: bars above and below.
+        let (s, x, y) = super::fit_into(3440, 1440, 1920, 1080);
+        assert!((s - 1920.0 / 3440.0).abs() < 1e-9 && x == 0.0 && (y - (1080.0 - 1440.0 * s) / 2.0).abs() < 1e-9);
+        // Two screens side by side: bars too, centred.
+        let (s, x, y) = super::fit_into(6000, 1440, 1920, 1080);
+        assert!(s == 0.32 && x == 0.0 && y > 300.0);
     }
 }

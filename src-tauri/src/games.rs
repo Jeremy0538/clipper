@@ -657,12 +657,27 @@ mod win {
             if lines == 0 {
                 return None;
             }
-            // BGRA → RGBA; old icons without alpha are fully opaque.
+            // BGRA → RGBA. Old icons without alpha keep their transparency in
+            // the AND mask (white = see-through): without it their corners
+            // came out black.
             let no_alpha = px.chunks(4).all(|p| p[3] == 0);
-            for p in px.chunks_mut(4) {
+            let mask = if no_alpha && !ii.hbmMask.is_invalid() {
+                let mut m = vec![0u8; (w * h * 4) as usize];
+                let n = unsafe {
+                    let dc = GetDC(None);
+                    let n = GetDIBits(dc, ii.hbmMask, 0, h as u32, Some(m.as_mut_ptr() as *mut c_void), &mut bi, DIB_RGB_COLORS);
+                    ReleaseDC(None, dc);
+                    n
+                };
+                (n != 0).then_some(m)
+            } else {
+                None
+            };
+            for (i, p) in px.chunks_mut(4).enumerate() {
                 p.swap(0, 2);
                 if no_alpha {
-                    p[3] = 255;
+                    let see_through = mask.as_ref().is_some_and(|m| m[i * 4] != 0);
+                    p[3] = if see_through { 0 } else { 255 };
                 }
             }
             Some((w as u32, h as u32, px))

@@ -239,6 +239,14 @@ pub async fn run(app: AppHandle) {
             if !crate::modes::game_started(&app).await {
                 continue; // a screen recording is running: leave it alone
             }
+            // A screen buffer that was running goes on with the game (same canvas).
+            let running = st.obs.client.call("GetReplayBufferStatus", json!({})).await
+                .map(|v| v["outputActive"] == true).unwrap_or(false);
+            if running {
+                auto_started = true;
+                clog!("buffer handed over to {} (kept running)", game.name);
+                continue;
+            }
             match st.obs.client.call("StartReplayBuffer", json!({})).await {
                 Ok(_) => {
                     auto_started = true;

@@ -4,6 +4,18 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.5.12
+- Clipping keeps going when you switch between your game and the screen: a clip saved right after closing a game still has the end of it. Screens with another shape than your main screen get black bars.
+- "Screen I'm using" now follows you: the recording moves to the screen where the active window is.
+- Choose which pop-ups you get (Settings → General): clip saved, game detected, clipping on/off, problems, other.
+- The Games filter is a proper menu now, with each game's icon, attached to its button.
+- The setup guide has a new step to choose when Clipper clips, plus the clipping on/off key and the pop-up choices.
+- When clipping is turned off, the bottom bar shows a cross instead of a grey logo.
+- While clipping runs, the bottom bar says "Active".
+- The Start/Stop clipping button only shows in Manual mode; in the other modes the power button at the bottom does the job.
+- The Share button on clips is now "Copy" with a copy icon: it always copies the clip to paste in Discord.
+- Old-style app icons no longer get black corners.
+
 ## 0.5.11
 - New main switch: turn clipping completely off and on from the power button at the bottom, the tray menu, the top of Settings, or a key of your own. When it's off nothing is clipped, and the tray icon turns grey.
 - Choose when to clip: Only games (as before), Games + screen (always clipping: the game, otherwise your screen), Always the screen, or Manual. Your old Auto-clipping choice carries over.

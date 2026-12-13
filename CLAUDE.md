@@ -8,6 +8,9 @@ UI text and commit messages in English.
 
 ## How we work (read first)
 
+- The full working method (feedback → batch → checks → test build) is in the project skill
+  `.claude/skills/clipper-workflow/SKILL.md`; UI screenshots without Windows: `scripts/ui-preview/shot.sh`.
+
 - **The Windows desktop is the test machine. Development happens elsewhere** (laptop / cloud agent).
   You cannot run the Windows build yourself. Every change reaches the tester as a **GitHub
   pre-release**, and the in-app updater installs it (Settings → Updates, "Include test builds" on).
@@ -83,7 +86,7 @@ Tauri v2 (Rust) + plain HTML/JS in `ui/` (no bundler, `withGlobalTauri`).
 | `games.rs` | Steam library scan + Minecraft + user-added apps; picks the game window → OBS window string |
 | `autobuffer.rs` | 2 s tick: starts/stops the replay buffer when a game starts/stops |
 | `hotkey.rs` | Two listeners that never block the key: raw input (WM_INPUT, normally active) and a low-level keyboard hook (takes over only when raw input receives no keys; checked every 5 s). Only one acts at a time, so no dedup is needed; the log says which (`hook`/`raw`). Slots: Clip (only armed while clipping), Record, Screenshot. Defaults F8/F9/F10 |
-| `modes.rs`, `screen.rs` | Recording + screen mode (monitor capture, canvas resize, back to the game scene) |
+| `modes.rs`, `screen.rs` | Recording + screen mode (monitor capture fitted into the game canvas, follow the active screen, back to the game scene) |
 | `clips.rs` | Library: per-game folders in `Videos\Clipper` or a folder the user picked (`settings.clips_dir`); OBS always writes into `<clips>/.incoming` (same drive; since 0.4.9 also for the default folder), and `recover_leftovers` (lib.rs) adopts files left there or in the old `<data>/incoming` into "Recovered" at start. Only folders with the `.clipper-clips` marker are sorted, size-limited or moved out of; the library also lists earlier Clipper folders (`old_clips_dirs`, Videos\Clipper), rename, favorites, storage limit |
 | `editor.rs`, `tools.rs` | Trim, split/cut out parts (`keep` ranges → trim/atrim + concat in one graph), fade, save frame, volumes, export/combine/"Fit for Discord" via ffmpeg (pinned download into `<data>/ffmpeg`) |
 | `gpu.rs` | DXGI vendor → OBS + ffmpeg encoder (NVENC/AMF/QSV/x264), CPU fallback |
@@ -105,8 +108,11 @@ stream tag `name`.
   to 60 s, then restarts OBS. Two OBS processes game-capturing the same game give **black clips**.
   Leftover OBS processes from our own exe are killed before each start.
 - `SetVideoSettings` makes OBS rescale every scene item: set the canvas **before** placing items.
-  `baseWidth` is limited to 4096, so "All screens" is scaled down. Check layouts with
-  `GetSceneItemList` transforms.
+  Since 0.5.12 the canvas never changes after OBS starts: the Screen scene is fitted into the game
+  canvas (`screen::fit_into`, black bars), so game ↔ screen is only `SetCurrentProgramScene` and the
+  replay buffer keeps running through it (owner chose this over a canvas per mode, 2026-12-13).
+  "Screen I'm using" (`focused`) has a capture per monitor and `modes::spawn_follow` shows the one
+  with the active window (after 0.9 s). Check layouts with `GetSceneItemList` transforms.
 - `SetProfileParameter` for RecTracks does **not** apply live: track-mask changes need an OBS
   restart. The buffer length (`AdvOut/RecRBTime`) does work live after stop/start of the buffer.
 - Game Capture can't hook normal apps (Chrome/Discord come out black). Added apps use Window Capture

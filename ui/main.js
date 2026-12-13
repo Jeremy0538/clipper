@@ -70,6 +70,10 @@ async function cancelSettings() {
     }
     if (now.clipping_enabled !== o.clipping_enabled) await run("set_clipping_enabled", { on: o.clipping_enabled });
     if (now.clip_mode !== o.clip_mode) await run("set_clip_mode", { mode: o.clip_mode });
+    for (const kind of ["saved", "game", "clipping", "problems", "other"]) {
+      const was = !(o.toast_off || []).includes(kind);
+      if (was !== !(now.toast_off || []).includes(kind)) await run("set_toast_kind", { kind, on: was });
+    }
     if (now.buffer_secs !== o.buffer_secs) await run("set_buffer", { secs: o.buffer_secs });
     if (now.quality !== o.quality) await run("set_quality", { quality: o.quality });
     if (now.screen_monitor !== o.screen_monitor) await run("set_screen_monitor", { monitor: o.screen_monitor });
@@ -109,7 +113,7 @@ for (const b of document.querySelectorAll(".set-nav button")) b.onclick = () => 
 
 // "What to record without a game": the same choices in Settings and the setup guide.
 function screenOptions(mons) {
-  return [new Option("Main screen", "primary"), new Option("Screen I'm using (with the active window)", "focused"),
+  return [new Option("Main screen", "primary"), new Option("Screen I'm using (follows the active window)", "focused"),
     new Option("Active window only", "window"), new Option("All screens together", "all"),
     ...mons.map((m) => new Option(`${m.name.split(":")[0]} (${m.w}×${m.h})`, m.id))];
 }
@@ -130,22 +134,24 @@ function render() {
   if (err) say("OBS problem: " + status.obs.replace(/^error:\s*/, ""));
   // Left of the dock: what Clipper follows (game/app with its own icon, or the desktop) and its state.
   const desk = status.screen && !status.game;
-  // Off with nothing to follow: Clipper's own symbol, not a game controller.
-  $("game-icon").src = desk ? "icons/desktop.svg" : status.game ? status.game_icon || "icons/game.svg"
-    : status.buffer || status.recording ? "icons/desktop.svg" : "icons/idle.svg";
   const busy = status.buffer || status.recording;
   const on = status.clipping_enabled !== false;
+  // Turned off: a cross. On but waiting: Clipper's own symbol, not a game controller.
+  $("game-icon").src = desk ? "icons/desktop.svg" : status.game ? status.game_icon || "icons/game.svg"
+    : busy ? "icons/desktop.svg" : on ? "icons/idle.svg" : "icons/off.svg";
   const mode = settings?.clip_mode || "games";
   // Clipper also clips apps and the desktop: no "No game running" while it is simply off.
   $("game-name").textContent = desk ? "Desktop" : status.game || (busy ? "Your screen" : on ? "Not clipping" : "Clipping is off");
   $("game-kind").textContent = !ready ? (err ? "Recorder problem" : status.obs.startsWith("downloading") ? "Downloading the recorder…" : "Starting the recorder…")
-    : status.recording ? "Recording" : status.buffer ? "Clipping" : !on ? "Turned off: nothing is clipped"
+    : status.recording ? "Recording" : status.buffer ? "Active" : !on ? "Turned off: nothing is clipped"
     : mode === "games" && !status.game ? "Turns on when a game starts" : "Press Start clipping";
   if (status.game !== lastIconGame) { lastIconGame = status.game; if (status.game) loadIcons(); }
   $("game").classList.toggle("live", !!(ready && busy));
   $("game").classList.toggle("bad", err);
   $("toggle").textContent = status.buffer ? "Stop clipping" : "Start clipping";
   $("toggle").disabled = !ready || (!on && !status.buffer);
+  // The main switch and the mode cover the other modes; only Manual needs the button.
+  $("toggle").classList.toggle("hidden", mode !== "manual");
   $("toggle").title = !on ? "Clipping is turned off (bottom bar or Settings)" : "Keep the last minutes ready so you can save a clip";
   $("record").textContent = status.recording ? "■ Stop recording" : "● Record";
   $("record").classList.toggle("rec", !!status.recording);
@@ -186,6 +192,7 @@ function syncQuick() {
   $("q-mode").classList.toggle("on", settings.clipping_enabled);
   $("q-mode").title = (settings.clipping_enabled ? "Clipping on: " + MODE_NAMES[settings.clip_mode] : "Clipping is turned off") + " (click to change)";
   $("q-toast").classList.toggle("on", settings.toast);
+  syncToastKinds();
   $("q-toast").title = settings.toast ? "Pop-up notifications: on (click to turn off)" : "Pop-up notifications: off (click to turn on)";
   syncLen();
 }
@@ -247,6 +254,20 @@ $("q-mode").onclick = (e) => {
   menu.style.bottom = `${innerHeight - r.top + 8}px`;
 };
 $("q-toast").onclick = () => setOption("toast", !settings.toast).then(syncQuick, say);
+// Pop-ups per kind (Settings → General); only shown while pop-ups are on.
+function syncToastKinds() {
+  if (!settings) return;
+  $("toast-kinds").classList.toggle("hidden", !settings.toast);
+  for (const c of document.querySelectorAll("#toast-kinds [data-kind]")) c.checked = !(settings.toast_off || []).includes(c.dataset.kind);
+}
+for (const c of document.querySelectorAll("#toast-kinds [data-kind]")) {
+  c.onchange = async () => {
+    try {
+      await invoke("set_toast_kind", { kind: c.dataset.kind, on: c.checked });
+      settings.toast_off = (settings.toast_off || []).filter((k) => k !== c.dataset.kind).concat(c.checked ? [] : [c.dataset.kind]);
+    } catch (err) { say(err); syncToastKinds(); }
+  };
+}
 $("q-mic").onclick = () => { $("a-mic-enabled").checked = !settings.audio.mic_enabled; saveAudio(); };
 $("q-discord").onclick = () => { $("a-discord-enabled").checked = !settings.audio.discord_enabled; saveAudio(); };
 
@@ -441,7 +462,7 @@ function clipCard(c) {
   el.innerHTML = `<div class="thumb" title="${isImg ? "Show in folder" : "Play and edit"}">${isImg ? "<img alt=''>" : "<video muted preload='metadata'></video><span class='dur'></span>"}</div>
     <div class="meta"><div><div class="name-row"><div class="name" title="Double-click to rename"></div></div><div class="sub"></div></div>
       <button class="star" title="Star: never deleted by the storage limit">★</button></div>
-    <div class="actions"><button data-a="share" class="primary" title="Copy it to paste in Discord (Ctrl+V)">Share ▾</button>
+    <div class="actions"><button data-a="share" class="primary" title="Copy it to paste in Discord (Ctrl+V)"><svg class="ico" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2.5"/><path d="M16 8V5.5A2.5 2.5 0 0 0 13.5 3h-7A2.5 2.5 0 0 0 4 5.5v9A2.5 2.5 0 0 0 6.5 17H8"/></svg>Copy <span class="caret">▾</span></button>
       <button data-a="reveal" class="iconbtn" title="Show in folder" aria-label="Show in folder"><svg class="ico" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg></button><span class="spacer"></span>
       <button data-a="delete" class="danger">Delete</button></div>`;
   if (isImg) {
@@ -570,7 +591,7 @@ async function shareClip(btn, c, mb) {
   if (shareBusy) return say("Still preparing the previous clip…");
   shareBusy = true;
   try { localStorage.setItem("share-mb", String(mb)); } catch {}
-  const text = btn.textContent;
+  const html = btn.innerHTML;   // icon + "Copy ▾", put back afterwards
   btn.disabled = true;
   const needsFit = mb !== null && c.size > mb * 1e6 * 0.97;
   btn.textContent = needsFit ? "Preparing…" : "Copying…";
@@ -580,10 +601,10 @@ async function shareClip(btn, c, mb) {
     const how = await invoke("share_clip", { path: c.path, maxMb: mb });
     say(how === "reused" ? "Copied (already prepared earlier)! Paste it in Discord with Ctrl+V." : "Copied! Paste it in Discord with Ctrl+V.");
     btn.textContent = "Copied ✓";
-    setTimeout(() => { btn.textContent = text; }, 2500);
+    setTimeout(() => { btn.innerHTML = html; }, 2500);
   } catch (err) {
     say(err);
-    btn.textContent = text;
+    btn.innerHTML = html;
   }
   un();
   btn.disabled = false;
@@ -607,6 +628,39 @@ function loadClips() {
   });
   return clipsLoading;
 }
+function closeGamesMenu() {
+  const m = document.querySelector(".games-menu");
+  if (!m) return false;
+  m.owner.classList.remove("open");
+  m.remove();
+  return true;
+}
+function openGamesMenu(btn, games) {
+  if (closeGamesMenu()) return;   // a second click closes it
+  const menu = document.createElement("div");
+  menu.className = "games-menu";
+  menu.setAttribute("role", "listbox");
+  menu.owner = btn;
+  for (const f of ["", ...games]) {
+    const item = document.createElement("button");
+    item.setAttribute("role", "option");
+    item.classList.toggle("on", f === folderFilter || (!f && !games.includes(folderFilter)));
+    item.append(iconImg(f ? folderIcon(f) : "icons/game.svg", "chip-icon"), f || "All games");
+    item.onclick = () => { closeGamesMenu(); folderFilter = f; loadClips(); };
+    menu.append(item);
+  }
+  document.body.append(menu);
+  const r = btn.getBoundingClientRect();
+  menu.style.left = `${r.left}px`;
+  menu.style.top = `${r.bottom - 1}px`;   // overlaps the chip's border: one shape
+  menu.style.minWidth = `${Math.max(r.width, 220)}px`;
+  btn.classList.add("open");
+  menu.querySelector(".on")?.scrollIntoView({ block: "nearest" });
+}
+document.addEventListener("click", (e) => { if (!e.target.closest?.(".games-menu")) closeGamesMenu(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeGamesMenu(); });
+window.addEventListener("resize", closeGamesMenu);
+$("clips")?.addEventListener("scroll", closeGamesMenu);
 let shownClips = [];   // the clips under the current filter (the editor's ◀ ▶ walks these)
 async function loadClipsNow() {
   const all = await invoke("list_clips");
@@ -628,20 +682,21 @@ async function loadClipsNow() {
     return b;
   });
   if (asMenu) {
-    const sel = document.createElement("select");
-    sel.className = "chip-select";
-    sel.title = "Show the clips of one game";
-    sel.add(new Option(`Games (${gameFolders.length})`, ""));
-    for (const f of gameFolders) sel.add(new Option(f, f));
+    // Own menu instead of a <select>: Windows draws those itself (no icons,
+    // its own colours). It opens as an extension of the chip, right under it.
     const on = gameFolders.includes(folderFilter);
-    sel.value = on ? folderFilter : "";
-    sel.classList.toggle("active", on);
-    sel.onchange = () => { folderFilter = sel.value; loadClips(); };
-    const wrap = document.createElement("span");
-    wrap.className = "chip-menu" + (on ? " active" : "");
-    if (on) wrap.append(iconImg(folderIcon(folderFilter), "chip-icon"));
-    wrap.append(sel);
-    els.splice(anyStar ? 2 : 1, 0, wrap);
+    const b = document.createElement("button");
+    b.className = "chip-menu" + (on ? " active" : "");
+    b.title = "Show the clips of one game";
+    b.setAttribute("aria-haspopup", "listbox");
+    if (on) b.append(iconImg(folderIcon(folderFilter), "chip-icon"));
+    b.append(on ? folderFilter : `Games (${gameFolders.length})`);
+    const caret = document.createElement("span");
+    caret.className = "caret";
+    caret.textContent = "▾";
+    b.append(caret);
+    b.onclick = (e) => { e.stopPropagation(); openGamesMenu(b, gameFolders); };
+    els.splice(anyStar ? 2 : 1, 0, b);
   }
   $("folders").replaceChildren(...els);
   $("folders").classList.toggle("hidden", folders.length < 2 && !anyStar);
