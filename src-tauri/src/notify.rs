@@ -11,6 +11,9 @@ const TOAST_W: f64 = 340.0;
 const TOAST_H: f64 = 84.0;
 const MARGIN: f64 = 24.0;
 const SHOW_MS: u64 = 2600;
+/// A toast with buttons stays longer and is taller.
+const ASK_MS: u64 = 8000;
+const ASK_H: f64 = 122.0;
 
 /// Create the (hidden) toast window. Windows only; on Linux this is a no-op.
 pub fn setup(app: &AppHandle) -> tauri::Result<()> {
@@ -59,6 +62,47 @@ pub fn notice(app: &AppHandle, title: impl Into<String>, detail: impl Into<Strin
     tauri::async_runtime::spawn(async move { show(&app, true, &title, &detail, false, true).await });
 }
 
+/// "Game detected" with "Not now" / "Never for this game" (toast_action in lib.rs).
+/// The toast takes clicks while these buttons show, but still never takes focus.
+pub fn game_detected(app: &AppHandle, game: &str) {
+    let (app, game) = (app.clone(), game.to_string());
+    tauri::async_runtime::spawn(async move {
+        let theme = {
+            let st = app.state::<crate::AppState>();
+            let u = st.user.lock().await;
+            if !u.toast {
+                return;
+            }
+            u.theme.clone()
+        };
+        let _ = app.emit_to(TOAST, "toast", json!({
+            "kind": "info", "title": "Game detected", "detail": format!("{game}: clipping starts"), "theme": theme,
+            "context": game, "actions": [["not_now", "Not now"], ["never", "Never for this game"]],
+        }));
+        present(&app, ASK_H, ASK_MS, true).await;
+    });
+}
+
+/// Hide the toast now (a button in it was used).
+pub fn hide(app: &AppHandle) {
+    GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    if let Some(w) = app.get_webview_window(TOAST) {
+        let _ = w.hide();
+        set_clickable(&w, false);
+    }
+}
+
+#[cfg_attr(not(windows), allow(unused_variables))]
+fn set_clickable(w: &tauri::WebviewWindow, on: bool) {
+    #[cfg(windows)]
+    {
+        let _ = w.set_ignore_cursor_events(!on);
+        if let Ok(hwnd) = w.hwnd() {
+            win::set_click_through(windows::Win32::Foundation::HWND(hwnd.0), !on);
+        }
+    }
+}
+
 /// `ok` = success styling; `title` big line, `detail` small line.
 async fn show(app: &AppHandle, ok: bool, title: &str, detail: &str, with_sound: bool, always: bool) {
     let (toast_on, sound_on, theme) = {
@@ -75,10 +119,17 @@ async fn show(app: &AppHandle, ok: bool, title: &str, detail: &str, with_sound: 
     // saved = green edge (with chime), info = accent, error = red; same theme as the app.
     let kind = if !ok { "error" } else if with_sound { "saved" } else { "info" };
     let _ = app.emit_to(TOAST, "toast", json!({ "kind": kind, "title": title, "detail": detail, "theme": theme }));
+    present(app, TOAST_H, SHOW_MS, false).await;
+}
 
+/// Show the toast window in the corner for `ms`, then hide it (unless a newer toast came).
+#[cfg_attr(not(windows), allow(unused_variables))]
+async fn present(app: &AppHandle, height: f64, ms: u64, clickable: bool) {
     #[cfg(windows)]
     if let Some(w) = app.get_webview_window(TOAST) {
         use std::sync::atomic::Ordering;
+        let _ = w.set_size(tauri::LogicalSize::new(TOAST_W, height));
+        set_clickable(&w, clickable);
         if let Ok(Some(m)) = w.primary_monitor() {
             let s = m.scale_factor();
             let x = m.position().x as f64 + m.size().width as f64 - (TOAST_W + MARGIN) * s;
@@ -89,9 +140,10 @@ async fn show(app: &AppHandle, ok: bool, title: &str, detail: &str, with_sound: 
             win::show_no_activate(windows::Win32::Foundation::HWND(hwnd.0));
         }
         let gen = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
-        tokio::time::sleep(std::time::Duration::from_millis(SHOW_MS)).await;
+        tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
         if GENERATION.load(Ordering::SeqCst) == gen {
             let _ = w.hide();
+            set_clickable(&w, false);
         }
     }
 }
@@ -164,6 +216,16 @@ mod win {
             let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
             let add = (WS_EX_NOACTIVATE.0 | WS_EX_TOOLWINDOW.0 | WS_EX_TRANSPARENT.0 | WS_EX_LAYERED.0) as isize;
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | add);
+        }
+    }
+
+    /// Clicks pass through (normal toasts) or reach the buttons (game detected).
+    /// WS_EX_NOACTIVATE stays either way: a click never takes focus from a game.
+    pub fn set_click_through(hwnd: HWND, through: bool) {
+        unsafe {
+            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            let t = WS_EX_TRANSPARENT.0 as isize;
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, if through { ex | t } else { ex & !t });
         }
     }
 

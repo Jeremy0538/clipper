@@ -65,16 +65,19 @@ async function cancelSettings() {
   const run = async (cmd, args) => { undone++; await invoke(cmd, args).catch((e) => uiLog(`undo ${cmd}: ${e}`)); };
   try {
     const now = await invoke("get_settings");
-    for (const k of ["sound", "toast", "auto_clip", "autostart", "autostart_tray", "close_to_tray", "test_builds"]) {
+    for (const k of ["sound", "toast", "autostart", "autostart_tray", "close_to_tray", "test_builds"]) {
       if (now[k] !== o[k]) await run("set_option", { name: k, value: o[k] });
     }
+    if (now.clipping_enabled !== o.clipping_enabled) await run("set_clipping_enabled", { on: o.clipping_enabled });
+    if (now.clip_mode !== o.clip_mode) await run("set_clip_mode", { mode: o.clip_mode });
     if (now.buffer_secs !== o.buffer_secs) await run("set_buffer", { secs: o.buffer_secs });
     if (now.quality !== o.quality) await run("set_quality", { quality: o.quality });
     if (now.screen_monitor !== o.screen_monitor) await run("set_screen_monitor", { monitor: o.screen_monitor });
     if (now.storage_limit_gb !== o.storage_limit_gb) await run("set_storage_limit", { gb: o.storage_limit_gb });
     if (now.theme !== o.theme) { await run("set_theme", { theme: o.theme }); applyTheme(o.theme); }
     if (JSON.stringify(now.audio) !== JSON.stringify(o.audio)) await run("set_audio", { audio: o.audio });
-    for (const [which, key] of [["clip", "hotkey"], ["record", "record_hotkey"], ["screenshot", "screenshot_hotkey"]]) {
+    for (const [which, key] of [["clip", "hotkey"], ["record", "record_hotkey"], ["screenshot", "screenshot_hotkey"],
+      ["master", "master_hotkey"], ["buffer", "buffer_hotkey"]]) {
       if (JSON.stringify(now[key]) !== JSON.stringify(o[key])) await run("set_hotkey", { hotkey: o[key], which });
     }
     const was = new Map(snap.games.map((g) => [g.name, g]));
@@ -131,15 +134,19 @@ function render() {
   $("game-icon").src = desk ? "icons/desktop.svg" : status.game ? status.game_icon || "icons/game.svg"
     : status.buffer || status.recording ? "icons/desktop.svg" : "icons/idle.svg";
   const busy = status.buffer || status.recording;
+  const on = status.clipping_enabled !== false;
+  const mode = settings?.clip_mode || "games";
   // Clipper also clips apps and the desktop: no "No game running" while it is simply off.
-  $("game-name").textContent = desk ? "Desktop" : status.game || (busy ? "Your screen" : "Clipping is off");
+  $("game-name").textContent = desk ? "Desktop" : status.game || (busy ? "Your screen" : on ? "Not clipping" : "Clipping is off");
   $("game-kind").textContent = !ready ? (err ? "Recorder problem" : status.obs.startsWith("downloading") ? "Downloading the recorder…" : "Starting the recorder…")
-    : status.recording ? "Recording" : status.buffer ? "Clipping" : status.game ? "Clipping is off" : settings?.auto_clip === false ? "Auto-clipping is off" : "Turns on when a game starts";
+    : status.recording ? "Recording" : status.buffer ? "Clipping" : !on ? "Turned off: nothing is clipped"
+    : mode === "games" && !status.game ? "Turns on when a game starts" : "Press Start clipping";
   if (status.game !== lastIconGame) { lastIconGame = status.game; if (status.game) loadIcons(); }
   $("game").classList.toggle("live", !!(ready && busy));
   $("game").classList.toggle("bad", err);
   $("toggle").textContent = status.buffer ? "Stop clipping" : "Start clipping";
-  $("toggle").disabled = !ready;
+  $("toggle").disabled = !ready || (!on && !status.buffer);
+  $("toggle").title = !on ? "Clipping is turned off (bottom bar or Settings)" : "Keep the last minutes ready so you can save a clip";
   $("record").textContent = status.recording ? "■ Stop recording" : "● Record";
   $("record").classList.toggle("rec", !!status.recording);
   $("record").disabled = !ready;
@@ -176,14 +183,69 @@ function syncQuick() {
   $("q-discord").classList.toggle("on", settings.audio.discord_enabled);
   $("q-mic").title = settings.audio.mic_enabled ? "Microphone: recorded (click to stop)" : "Microphone: not recorded (click to record)";
   $("q-discord").title = settings.audio.discord_enabled ? "Discord audio: recorded (click to stop)" : "Discord audio: not recorded (click to record)";
-  $("q-auto").classList.toggle("on", settings.auto_clip);
-  $("q-auto").title = settings.auto_clip ? "Auto-clipping: on, clipping starts and stops with your games (click to turn off)"
-    : "Auto-clipping: off, clipping only changes when you press Start/Stop clipping (click to turn on)";
+  $("q-mode").classList.toggle("on", settings.clipping_enabled);
+  $("q-mode").title = (settings.clipping_enabled ? "Clipping on: " + MODE_NAMES[settings.clip_mode] : "Clipping is turned off") + " (click to change)";
   $("q-toast").classList.toggle("on", settings.toast);
   $("q-toast").title = settings.toast ? "Pop-up notifications: on (click to turn off)" : "Pop-up notifications: off (click to turn on)";
   syncLen();
 }
-$("q-auto").onclick = () => setOption("auto_clip", !settings.auto_clip).then(() => { syncQuick(); render(); }, say);
+// ---- clipping: the main switch and when to clip (same values as in Settings) ----
+const MODE_NAMES = { games: "Only games", games_screen: "Games + screen", screen: "Always the screen", manual: "Manual" };
+const MODE_HINTS = {
+  games: "Clipping starts when a game opens and stops when it closes.",
+  games_screen: "Always clipping: the game while one runs, otherwise your screen.",
+  screen: "Always clipping your screen, also during games.",
+  manual: "Only when you press Start clipping (or its key). It stays on until you stop it.",
+};
+async function setClipping(on) {
+  try { await invoke("set_clipping_enabled", { on }); settings.clipping_enabled = on; } catch (err) { say(err); }
+  syncClipping();
+}
+async function setMode(mode) {
+  try { await invoke("set_clip_mode", { mode }); settings.clip_mode = mode; } catch (err) { say(err); }
+  syncClipping();
+}
+function syncClipping() {
+  if (!settings) return;
+  $("opt-clipping").checked = settings.clipping_enabled;
+  $("opt-clipping-text").textContent = settings.clipping_enabled ? "Clipping on" : "Clipping off";
+  $("clip-mode").value = settings.clip_mode;
+  $("clip-mode-hint").textContent = MODE_HINTS[settings.clip_mode] || "";
+  syncQuick();
+  render();
+}
+$("opt-clipping").onchange = (e) => setClipping(e.target.checked);
+$("clip-mode").onchange = (e) => setMode(e.target.value);
+// The bottom bar's power button: a small menu with the switch and the modes.
+$("q-mode").onclick = (e) => {
+  e.stopPropagation();
+  const open = document.querySelector(".share-menu");
+  closeShare();
+  if (open?.dataset.for === "mode") return;
+  const menu = document.createElement("div");
+  menu.className = "share-menu mode-menu";
+  menu.dataset.for = "mode";
+  const sw = document.createElement("button");
+  sw.innerHTML = `<b></b><small></small>`;
+  sw.querySelector("b").textContent = settings.clipping_enabled ? "Turn clipping off" : "Turn clipping on";
+  sw.querySelector("small").textContent = settings.clipping_enabled ? "Nothing is clipped until you turn it on" : "Clipping goes back to the mode below";
+  sw.onclick = () => { closeShare(); setClipping(!settings.clipping_enabled); };
+  const sep = document.createElement("hr");
+  menu.append(sw, sep, ...Object.entries(MODE_NAMES).map(([m, name]) => {
+    const b = document.createElement("button");
+    b.className = "mode-opt" + (m === settings.clip_mode ? " on" : "");
+    b.disabled = !settings.clipping_enabled;
+    b.innerHTML = `<b></b><small></small>`;
+    b.querySelector("b").textContent = name;
+    b.querySelector("small").textContent = MODE_HINTS[m];
+    b.onclick = () => { closeShare(); setMode(m); };
+    return b;
+  }));
+  document.body.append(menu);
+  const r = e.currentTarget.getBoundingClientRect();
+  menu.style.right = `${Math.max(8, innerWidth - r.right)}px`;
+  menu.style.bottom = `${innerHeight - r.top + 8}px`;
+};
 $("q-toast").onclick = () => setOption("toast", !settings.toast).then(syncQuick, say);
 $("q-mic").onclick = () => { $("a-mic-enabled").checked = !settings.audio.mic_enabled; saveAudio(); };
 $("q-discord").onclick = () => { $("a-discord-enabled").checked = !settings.audio.discord_enabled; saveAudio(); };
@@ -624,7 +686,7 @@ async function loadSettings() {
   syncLen();
   $("opt-sound").checked = settings.sound;
   $("opt-toast").checked = settings.toast;
-  $("opt-auto_clip").checked = settings.auto_clip;
+  syncClipping();
   $("opt-autostart").checked = settings.autostart;
   $("opt-autostart_tray").checked = settings.autostart_tray;
   $("opt-close_to_tray").checked = settings.close_to_tray;
@@ -680,7 +742,8 @@ for (const p of ["", "su-"]) {
 }
 
 function syncKeyLabels() {
-  const labels = { clip: settings.hotkey_label, record: settings.record_hotkey_label, screenshot: settings.screenshot_hotkey_label };
+  const labels = { clip: settings.hotkey_label, record: settings.record_hotkey_label, screenshot: settings.screenshot_hotkey_label,
+    master: settings.master_hotkey_label, buffer: settings.buffer_hotkey_label };
   for (const b of document.querySelectorAll(".keybtn")) b.textContent = labels[b.dataset.which];
 }
 let listenTimer;
@@ -712,14 +775,19 @@ window.addEventListener("keydown", async (e) => {
   clearTimeout(listenTimer);
   btn.classList.remove("listening");
   if (e.code === "Escape") return loadSettings();
+  // Backspace removes the key of the optional actions (on/off, start/stop).
+  const optional = ["master", "buffer"].includes(btn.dataset.which);
+  const clear = optional && e.code === "Backspace" && !e.shiftKey && !e.ctrlKey && !e.altKey;
   try {
     const label = await invoke("set_hotkey", {
-      hotkey: { code: e.code, shift: e.shiftKey, ctrl: e.ctrlKey, alt: e.altKey }, which: btn.dataset.which,
+      hotkey: clear ? { code: "", shift: false, ctrl: false, alt: false } : { code: e.code, shift: e.shiftKey, ctrl: e.ctrlKey, alt: e.altKey },
+      which: btn.dataset.which,
     });
-    settings[{ clip: "hotkey_label", record: "record_hotkey_label", screenshot: "screenshot_hotkey_label" }[btn.dataset.which]] = label;
+    settings[{ clip: "hotkey_label", record: "record_hotkey_label", screenshot: "screenshot_hotkey_label",
+      master: "master_hotkey_label", buffer: "buffer_hotkey_label" }[btn.dataset.which]] = label;
     syncKeyLabels();
     document.dispatchEvent(new Event("keys-changed"));
-    say("Key saved.");
+    say(clear ? "Key removed." : "Key saved.");
   } catch (err) { say(err); loadSettings(); }
 });
 
@@ -737,7 +805,7 @@ async function setOption(name, value) {
     syncQuick();
   } catch (err) { loadSettings(); throw err; }
 }
-for (const name of ["sound", "toast", "auto_clip", "autostart", "autostart_tray", "close_to_tray", "test_builds"]) {
+for (const name of ["sound", "toast", "autostart", "autostart_tray", "close_to_tray", "test_builds"]) {
   $("opt-" + name).onchange = (e) => setOption(name, e.target.checked).catch(say);
 }
 $("logs").onclick = () => invoke("open_log_folder").catch(say);
@@ -1055,6 +1123,8 @@ for (const id of Object.keys(VOLUMES)) {
 
 // ---------- events ----------
 listen("status", (e) => { status = e.payload; render(); });
+// Changed outside the page (tray menu, a toast button): show the new values.
+listen("settings-changed", () => { loadSettings().then(() => { syncClipping(); if (games.length) loadGames(); }); });
 listen("clip-saved", (e) => { say("Saved: " + e.payload); loadClips(); });
 listen("error", (e) => say(e.payload));
 

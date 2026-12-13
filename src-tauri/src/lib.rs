@@ -58,6 +58,8 @@ pub struct Status {
     pub recording_since: Option<u64>,
     /// Screen mode (monitor capture) instead of game capture.
     pub screen: bool,
+    /// The main switch (settings.clipping_enabled), here for the tray and page.
+    pub clipping_enabled: bool,
 }
 
 pub struct AppState {
@@ -135,37 +137,46 @@ pub(crate) async fn set_status(app: &AppHandle, f: impl FnOnce(&mut Status)) {
     update_tray(app, &s);
 }
 
-/// Green tray icon while the buffer runs, tooltip with the state.
+/// The tray menu's "Clipping on" item, kept in step with the main switch.
+static TRAY_CLIPPING: std::sync::OnceLock<tauri::menu::CheckMenuItem<tauri::Wry>> = std::sync::OnceLock::new();
+
+/// Tray icon by state: grey = clipping turned off, normal = on but waiting,
+/// with the red dot = buffer or recording running. Tooltip says the same.
 fn update_tray(app: &AppHandle, s: &Status) {
     static ICON_IDLE: &[u8] = include_bytes!("../icons/32x32.png");
     static ICON_REC: &[u8] = include_bytes!("../icons/tray-recording.png");
+    static ICON_OFF: &[u8] = include_bytes!("../icons/tray-off.png");
     type Icon = Option<tauri::image::Image<'static>>;
-    static ICONS: std::sync::OnceLock<(Icon, Icon)> = std::sync::OnceLock::new();
-    // Last tooltip and icon (true = recording): only touch the tray on a change.
-    static LAST: std::sync::Mutex<Option<(String, bool)>> = std::sync::Mutex::new(None);
+    static ICONS: std::sync::OnceLock<[Icon; 3]> = std::sync::OnceLock::new();
+    // Last tooltip and icon (0 idle, 1 running, 2 off): only touch the tray on a change.
+    static LAST: std::sync::Mutex<Option<(String, u8)>> = std::sync::Mutex::new(None);
     let Some(tray) = app.tray_by_id("tray") else { return };
     let tip = match (&s.game, s.buffer, s.recording) {
         (_, _, true) => "Clipper: recording".to_string(),
         (Some(g), true, _) => format!("Clipper: clipping {g}"),
         (None, true, _) => "Clipper: clipping your screen".to_string(),
+        _ if !s.clipping_enabled => "Clipper: clipping is turned off".to_string(),
         _ if s.obs != "ready" => format!("Clipper: OBS {}", s.obs),
-        _ => "Clipper: waiting for a game".to_string(),
+        _ => "Clipper: clipping is on, waiting".to_string(),
     };
-    let rec = s.buffer || s.recording;
+    let state = if s.buffer || s.recording { 1 } else if !s.clipping_enabled { 2 } else { 0 };
+    if let Some(item) = TRAY_CLIPPING.get() {
+        let _ = item.set_checked(s.clipping_enabled);
+    }
     let mut last = LAST.lock().unwrap();
-    if last.as_ref().is_some_and(|(t, r)| *t == tip && *r == rec) {
+    if last.as_ref().is_some_and(|(t, r)| *t == tip && *r == state) {
         return;
     }
     let _ = tray.set_tooltip(Some(&tip));
-    if last.as_ref().map(|(_, r)| *r) != Some(rec) {
-        let (idle, recording) = ICONS.get_or_init(|| {
-            (tauri::image::Image::from_bytes(ICON_IDLE).ok(), tauri::image::Image::from_bytes(ICON_REC).ok())
+    if last.as_ref().map(|(_, r)| *r) != Some(state) {
+        let icons = ICONS.get_or_init(|| {
+            [ICON_IDLE, ICON_REC, ICON_OFF].map(|b| tauri::image::Image::from_bytes(b).ok())
         });
-        if let Some(img) = if rec { recording } else { idle } {
+        if let Some(img) = &icons[state as usize] {
             let _ = tray.set_icon(Some(img.clone()));
         }
     }
-    *last = Some((tip, rec));
+    *last = Some((tip, state));
 }
 
 /// Scale the whole page with the window: the layout is made for 1100×720, so a
@@ -408,6 +419,12 @@ struct SettingsView {
     hotkey: hotkey::Hotkey,
     record_hotkey: hotkey::Hotkey,
     screenshot_hotkey: hotkey::Hotkey,
+    master_hotkey: hotkey::Hotkey,
+    buffer_hotkey: hotkey::Hotkey,
+    master_hotkey_label: String,
+    buffer_hotkey_label: String,
+    clipping_enabled: bool,
+    clip_mode: settings::ClipMode,
     hotkey_label: String,
     record_hotkey_label: String,
     screenshot_hotkey_label: String,
@@ -416,7 +433,6 @@ struct SettingsView {
     max_buffer_secs: u32,
     sound: bool,
     toast: bool,
-    auto_clip: bool,
     autostart: bool,
     autostart_tray: bool,
     close_to_tray: bool,
@@ -478,6 +494,12 @@ async fn get_settings(state: tauri::State<'_, AppState>) -> Result<SettingsView,
         hotkey: u.hotkey.clone(),
         record_hotkey: u.record_hotkey.clone(),
         screenshot_hotkey: u.screenshot_hotkey.clone(),
+        master_hotkey: u.master_hotkey.clone(),
+        buffer_hotkey: u.buffer_hotkey.clone(),
+        master_hotkey_label: u.master_hotkey.label(),
+        buffer_hotkey_label: u.buffer_hotkey.label(),
+        clipping_enabled: u.clipping_enabled,
+        clip_mode: u.mode(),
         hotkey_label: u.hotkey.label(),
         record_hotkey_label: u.record_hotkey.label(),
         screenshot_hotkey_label: u.screenshot_hotkey.label(),
@@ -486,7 +508,6 @@ async fn get_settings(state: tauri::State<'_, AppState>) -> Result<SettingsView,
         max_buffer_secs: MAX_BUFFER_SECS,
         sound: u.sound,
         toast: u.toast,
-        auto_clip: u.auto_clip,
         autostart: u.autostart,
         autostart_tray: u.autostart_tray,
         close_to_tray: u.close_to_tray,
@@ -513,12 +534,19 @@ async fn set_hotkey(state: tauri::State<'_, AppState>, hotkey: hotkey::Hotkey, w
     let slot = match which.as_deref() {
         Some("record") => hotkey::Slot::Record,
         Some("screenshot") => hotkey::Slot::Screenshot,
+        Some("master") => hotkey::Slot::Master,
+        Some("buffer") => hotkey::Slot::Buffer,
         _ => hotkey::Slot::Clip,
     };
+    // An empty key clears the optional slots (Backspace in the page).
+    if hotkey.is_none() && !matches!(slot, hotkey::Slot::Master | hotkey::Slot::Buffer) {
+        return Err("This action needs a key".into());
+    }
     let mut u = state.user.lock().await;
-    let same = |o: &hotkey::Hotkey| o.vk() == hotkey.vk() && o.shift == hotkey.shift && o.ctrl == hotkey.ctrl && o.alt == hotkey.alt;
-    let others = [(hotkey::Slot::Clip, &u.hotkey), (hotkey::Slot::Record, &u.record_hotkey), (hotkey::Slot::Screenshot, &u.screenshot_hotkey)];
-    if others.iter().any(|(s, k)| *s != slot && same(k)) {
+    let same = |o: &hotkey::Hotkey| !o.is_none() && o.vk() == hotkey.vk() && o.shift == hotkey.shift && o.ctrl == hotkey.ctrl && o.alt == hotkey.alt;
+    let others = [(hotkey::Slot::Clip, &u.hotkey), (hotkey::Slot::Record, &u.record_hotkey), (hotkey::Slot::Screenshot, &u.screenshot_hotkey),
+                  (hotkey::Slot::Master, &u.master_hotkey), (hotkey::Slot::Buffer, &u.buffer_hotkey)];
+    if !hotkey.is_none() && others.iter().any(|(s, k)| *s != slot && same(k)) {
         return Err("That key is already used for another action".into());
     }
     hotkey::apply(slot, &hotkey)?;
@@ -528,9 +556,49 @@ async fn set_hotkey(state: tauri::State<'_, AppState>, hotkey: hotkey::Hotkey, w
         hotkey::Slot::Record => u.record_hotkey = hotkey,
         hotkey::Slot::Screenshot => u.screenshot_hotkey = hotkey,
         hotkey::Slot::Clip => u.hotkey = hotkey,
+        hotkey::Slot::Master => u.master_hotkey = hotkey,
+        hotkey::Slot::Buffer => u.buffer_hotkey = hotkey,
     }
     u.save(&state.settings_file).map_err(|e| e.to_string())?;
     Ok(label)
+}
+
+#[tauri::command]
+async fn set_clipping_enabled(app: AppHandle, on: bool) -> Result<(), String> {
+    modes::set_clipping_enabled(&app, on).await
+}
+
+#[tauri::command]
+async fn set_clip_mode(app: AppHandle, mode: settings::ClipMode) -> Result<(), String> {
+    modes::set_clip_mode(&app, mode).await
+}
+
+/// A button in the "Game detected" toast: skip the game now or for good.
+#[tauri::command]
+async fn toast_action(app: AppHandle, action: String, game: String) -> Result<(), String> {
+    notify::hide(&app);
+    let st = app.state::<AppState>();
+    match action.as_str() {
+        "never" => {
+            let mut u = st.user.lock().await;
+            if !u.disabled_games.iter().any(|d| d.eq_ignore_ascii_case(&game)) {
+                u.disabled_games.push(game.clone());
+            }
+            u.save(&st.settings_file).map_err(|e| e.to_string())?;
+            clog!("game {game}: off (from the toast)");
+        }
+        "not_now" => clog!("game {game}: not now (from the toast)"),
+        _ => return Err(format!("unknown action {action}")),
+    }
+    // Only while it is still this game (the toast may have stayed up after it closed).
+    if st.status.lock().await.game.as_deref() == Some(game.as_str()) {
+        st.user_stopped.store(true, Ordering::SeqCst);
+        if st.status.lock().await.buffer && !st.screen.load(Ordering::SeqCst) {
+            let _ = modes::stop_buffer(&app).await;
+        }
+    }
+    let _ = app.emit("settings-changed", ());
+    Ok(())
 }
 
 /// Changing the length restarts a running buffer (OBS reads it on start).
@@ -597,7 +665,6 @@ async fn set_option(state: tauri::State<'_, AppState>, name: String, value: bool
     match name.as_str() {
         "sound" => u.sound = value,
         "toast" => u.toast = value,
-        "auto_clip" => u.auto_clip = value,
         "test_builds" => u.test_builds = value,
         // Windows first: a refused Run entry must not leave a stored setting
         // that says otherwise.
@@ -1557,7 +1624,8 @@ pub fn run() {
             check_update, install_update, set_theme,
             editor_open, editor_export, editor_close, editor_track, editor_thumbs, editor_frame, ui_log, set_frame_color,
             screenshot, rename_clip, set_favorite, set_storage_limit, combine_clips, finish_setup,
-            set_report_token, report_problem, report_github, share_clip, pick_folder, set_clips_dir, whats_new
+            set_report_token, report_problem, report_github, share_clip, pick_folder, set_clips_dir, whats_new,
+            set_clipping_enabled, set_clip_mode, toast_action
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -1571,6 +1639,7 @@ pub fn run() {
             installer::refresh_shortcuts(&data_dir);
             let settings_file = data_dir.join("settings.json");
             let user = UserSettings::load(&settings_file);
+            let user_clipping = user.clipping_enabled;
             let default_clips_dir = match dir_from_env("CLIPPER_CLIPS_DIR") {
                 Some(d) => d,
                 None => app.path().video_dir()?.join("Clipper"),
@@ -1638,6 +1707,9 @@ pub fn run() {
             hotkey::apply(hotkey::Slot::Clip, &user.hotkey)?;
             hotkey::apply(hotkey::Slot::Record, &user.record_hotkey)?;
             hotkey::apply(hotkey::Slot::Screenshot, &user.screenshot_hotkey)?;
+            // Optional keys: a bad one is dropped, not a reason to fail the start.
+            if let Err(e) = hotkey::apply(hotkey::Slot::Master, &user.master_hotkey) { clog!("clipping on/off key ignored: {e}"); }
+            if let Err(e) = hotkey::apply(hotkey::Slot::Buffer, &user.buffer_hotkey) { clog!("start/stop key ignored: {e}"); }
             hotkey::start(handle.clone());
             #[allow(unused_mut)]
             let mut settings = Settings {
@@ -1660,7 +1732,7 @@ pub fn run() {
                 moving: AtomicBool::new(false),
                 other_clip_dirs: std::sync::RwLock::new(user.old_clips_dirs.iter().map(PathBuf::from).collect()),
                 default_clips_dir,
-                status: Mutex::default(),
+                status: Mutex::new(Status { clipping_enabled: user_clipping, ..Default::default() }),
                 obs_session: AtomicU64::new(0),
                 user_stopped: AtomicBool::new(false),
                 user: Mutex::new(user),
@@ -1679,8 +1751,11 @@ pub fn run() {
             let open = MenuItem::with_id(app, "open", "Open Clipper", true, None::<&str>)?;
             let save = MenuItem::with_id(app, "save", "Save clip", true, None::<&str>)?;
             let record = MenuItem::with_id(app, "record", "Start/stop recording", true, None::<&str>)?;
+            let clipping = tauri::menu::CheckMenuItem::with_id(app, "clipping", "Clipping on", true, user_clipping, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit Clipper", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&open, &save, &record, &quit])?;
+            let sep = tauri::menu::PredefinedMenuItem::separator(app)?;
+            let menu = Menu::with_items(app, &[&open, &clipping, &sep, &save, &record, &sep, &quit])?;
+            let _ = TRAY_CLIPPING.set(clipping);
             TrayIconBuilder::with_id("tray")
                 .icon(app.default_window_icon().unwrap().clone())
                 .tooltip("Clipper")
@@ -1701,6 +1776,16 @@ pub fn run() {
                             if let Err(e) = modes::toggle_recording(&app).await {
                                 report_error(&app, format!("Recording: {e}"));
                             }
+                        });
+                    }
+                    "clipping" => {
+                        let app = app.clone();
+                        tauri::async_runtime::spawn(async move {
+                            let on = !app.state::<AppState>().user.lock().await.clipping_enabled;
+                            if let Err(e) = modes::set_clipping_enabled(&app, on).await {
+                                report_error(&app, format!("Clipping: {e}"));
+                            }
+                            let _ = app.emit("settings-changed", ());
                         });
                     }
                     "quit" => app.exit(0),

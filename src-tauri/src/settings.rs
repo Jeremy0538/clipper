@@ -22,9 +22,17 @@ pub struct UserSettings {
     pub sound: bool,
     /// Small corner pop-ups (clip saved, clipping on, game detected, errors).
     pub toast: bool,
-    /// Auto-clipping: start clipping when a game starts, stop when it closes.
-    /// Off: clipping only changes with Start/Stop clipping and stays as set.
+    /// Before 0.5.11: the "Auto-clipping" switch. Only read to pick the
+    /// first `clip_mode` (on = games, off = manual).
     pub auto_clip: bool,
+    /// Main switch: off = no buffer at all, not even with Start clipping.
+    pub clipping_enabled: bool,
+    /// When the buffer runs (None in files from before 0.5.11: see `mode()`).
+    pub clip_mode: Option<ClipMode>,
+    /// Turn clipping on/off (the main switch). Empty code = no key.
+    pub master_hotkey: Hotkey,
+    /// Start/stop the buffer (mostly for Manual). Empty code = no key.
+    pub buffer_hotkey: Hotkey,
     pub audio: AudioSettings,
     /// Games the user switched off: no buffer while they run.
     pub disabled_games: Vec<String>,
@@ -120,11 +128,29 @@ impl Default for AudioSettings {
 
 impl Default for UserSettings {
     fn default() -> Self {
-        Self { hotkey: Hotkey::default(), record_hotkey: Hotkey::default_record(), screenshot_hotkey: Hotkey::default_screenshot(), storage_limit_gb: 0.0, buffer_secs: 120, sound: true, toast: true, auto_clip: true, audio: AudioSettings::default(), disabled_games: vec![], custom_games: vec![], autostart: true, autostart_tray: true, close_to_tray: true, test_builds: false, theme: "system".into(), screen_monitor: "primary".into(), quality: "balanced".into(), setup_done: false, clips_dir: String::new(), last_version: String::new(), old_clips_dirs: vec![] }
+        Self { hotkey: Hotkey::default(), record_hotkey: Hotkey::default_record(), screenshot_hotkey: Hotkey::default_screenshot(), storage_limit_gb: 0.0, buffer_secs: 120, sound: true, toast: true, auto_clip: true, clipping_enabled: true, clip_mode: None, master_hotkey: Hotkey::none(), buffer_hotkey: Hotkey::none(), audio: AudioSettings::default(), disabled_games: vec![], custom_games: vec![], autostart: true, autostart_tray: true, close_to_tray: true, test_builds: false, theme: "system".into(), screen_monitor: "primary".into(), quality: "balanced".into(), setup_done: false, clips_dir: String::new(), last_version: String::new(), old_clips_dirs: vec![] }
     }
 }
 
+/// When the replay buffer runs.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ClipMode {
+    /// Starts with a game, stops when it closes.
+    Games,
+    /// Always: the game while one runs, otherwise the screen.
+    GamesScreen,
+    /// Always the screen, also during games.
+    Screen,
+    /// Only Start/Stop clipping (and its key).
+    Manual,
+}
+
 impl UserSettings {
+    pub fn mode(&self) -> ClipMode {
+        self.clip_mode.unwrap_or(if self.auto_clip { ClipMode::Games } else { ClipMode::Manual })
+    }
+
     pub fn load(file: &Path) -> Self {
         let mut s: Self = match std::fs::read_to_string(file) {
             Err(_) => Self::default(), // first start
@@ -179,6 +205,19 @@ mod tests {
         assert!(s.sound && s.toast && !s.test_builds && !s.setup_done);
         assert!(s.autostart && s.autostart_tray && s.close_to_tray);
         assert_eq!(s.audio, AudioSettings::default());
+    }
+
+    #[test]
+    fn clip_mode_comes_from_the_old_auto_clipping_switch() {
+        let d = dir("mode");
+        let f = d.join("settings.json");
+        let fresh = UserSettings::load(&f);
+        assert_eq!(fresh.mode(), ClipMode::Games);
+        assert!(fresh.clipping_enabled && fresh.master_hotkey.is_none() && fresh.buffer_hotkey.is_none());
+        std::fs::write(&f, r#"{"auto_clip": false}"#).unwrap();
+        assert_eq!(UserSettings::load(&f).mode(), ClipMode::Manual);
+        std::fs::write(&f, r#"{"auto_clip": false, "clip_mode": "games_screen"}"#).unwrap();
+        assert_eq!(UserSettings::load(&f).mode(), ClipMode::GamesScreen);
     }
 
     #[test]

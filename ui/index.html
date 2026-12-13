@@ -248,7 +248,8 @@
 
   <main id="view-settings" class="view hidden" role="dialog" aria-modal="true" aria-labelledby="set-title">
    <div class="settings">
-    <header class="set-head"><h2 id="set-title">Settings</h2><span class="spacer"></span><button id="set-x" class="iconbtn" title="Cancel (Esc)" aria-label="Cancel"><svg class="ico" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header>
+    <header class="set-head"><h2 id="set-title">Settings</h2><span class="spacer"></span>
+      <label class="head-switch" for="opt-clipping" title="Main switch: off means nothing is clipped, not even with Start clipping"><span id="opt-clipping-text">Clipping on</span><input type="checkbox" class="switch" id="opt-clipping"></label><button id="set-x" class="iconbtn" title="Cancel (Esc)" aria-label="Cancel"><svg class="ico" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header>
     <div class="set-main">
     <nav class="set-nav">
       <button class="active" data-sec="recording">Recording</button>
@@ -263,15 +264,23 @@
 
     <section class="sec" data-sec="recording">
       <h2>Recording</h2>
+      <h3>Clipping</h3>
+      <div class="group">
+        <div class="set"><label class="set-text" for="clip-mode"><b>When to clip</b><small id="clip-mode-hint"></small></label><select id="clip-mode">
+          <option value="games">Only games</option><option value="games_screen">Games + screen</option>
+          <option value="screen">Always the screen</option><option value="manual">Manual</option>
+        </select></div>
+      </div>
       <h3>Keys</h3>
       <div class="group">
         <div class="set"><div class="set-text"><b>Save clip</b><small>Saves the last minutes while clipping is on.</small></div><button id="hotkey" class="keybtn" data-which="clip" title="Click, then press the new key combination">…</button></div>
         <div class="set"><div class="set-text"><b>Start/stop recording</b></div><button id="record-hotkey" class="keybtn" data-which="record" title="Click, then press the new key combination">…</button></div>
         <div class="set"><div class="set-text"><b>Screenshot</b></div><button id="screenshot-hotkey" class="keybtn" data-which="screenshot" title="Click, then press the new key combination">…</button></div>
+        <div class="set"><div class="set-text"><b>Turn clipping on/off</b><small>The main switch. No key unless you set one.</small></div><button id="master-hotkey" class="keybtn" data-which="master" title="Click, then press the new key combination. Backspace removes the key.">…</button></div>
+        <div class="set"><div class="set-text"><b>Start/stop clipping</b><small>Same as the Start clipping button. Handy with "Manual".</small></div><button id="buffer-hotkey" class="keybtn" data-which="buffer" title="Click, then press the new key combination. Backspace removes the key.">…</button></div>
       </div>
       <h3>Clips</h3>
       <div class="group">
-        <div class="set"><label class="set-text" for="opt-auto_clip"><b>Auto-clipping</b><small>Start clipping by itself when a game starts, and stop when it closes. Off: clipping only turns on and off with Start/Stop clipping, and stays that way.</small></label><input type="checkbox" class="switch" id="opt-auto_clip"></div>
         <div class="set"><label class="set-text" for="buffer-len"><b>Clip length</b><small>How far back a clip goes when you press the clip key.</small></label><select id="buffer-len">
           <option value="30">30 seconds</option><option value="60">1 minute</option>
           <option value="90">1.5 minutes</option><option value="120">2 minutes</option>
@@ -305,7 +314,7 @@
 
     <section class="sec hidden" data-sec="games">
       <h2>Games</h2>
-      <p class="lead">Games from Steam, Epic, GOG, Ubisoft, EA, Battle.net, Riot and Xbox, plus Minecraft. With Auto-clipping on, clipping starts by itself while one of these is open. Switch a game off to never clip it, or add any other app.</p>
+      <p class="lead">Games from Steam, Epic, GOG, Ubisoft, EA, Battle.net, Riot and Xbox, plus Minecraft. With "Only games" or "Games + screen", clipping starts by itself while one of these is open. Switch a game off to never clip it, or add any other app.</p>
       <div class="set-tools"><input type="search" id="game-filter" placeholder="Filter games…"><button id="add-game">Add running app…</button></div>
       <div class="group" id="games"></div>
     </section>
@@ -420,7 +429,7 @@
     <div class="dock-quick">
       <button id="q-mic" class="qbtn" title="Record my microphone"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/><path class="off" d="M4 4l16 16"/></svg></button>
       <button id="q-discord" class="qbtn" title="Record Discord audio"><svg viewBox="0 0 24 24"><path d="M8.5 6.5a14 14 0 0 0-3.5 1.2C3.3 10.4 2.7 13.6 3 16.8c1.4 1.1 3 1.8 4.5 2.2l1-1.8M15.5 6.5c1.2.3 2.4.7 3.5 1.2 1.7 2.7 2.3 5.9 2 9.1-1.4 1.1-3 1.8-4.5 2.2l-1-1.8M7 16.5c3.2 1.5 6.8 1.5 10 0M8.5 6.5 9 7.6c2-.4 4-.4 6 0l.5-1.1"/><circle cx="9.3" cy="12.7" r="1.2"/><circle cx="14.7" cy="12.7" r="1.2"/><path class="off" d="M4 4l16 16"/></svg></button>
-      <button id="q-auto" class="qbtn" title="Auto-clipping"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8.6 16.2 12 7.8l3.4 8.4M9.9 13.2h4.2"/><path class="off" d="M4 4l16 16"/></svg></button>
+      <button id="q-mode" class="qbtn" title="Clipping: on/off and when to clip"><svg viewBox="0 0 24 24"><path d="M7.5 6.6a7.5 7.5 0 1 0 9 0"/><path d="M12 3v8"/></svg></button>
       <button id="q-toast" class="qbtn" title="Pop-up notifications"><svg viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15Z"/><path d="M10 20.5a2 2 0 0 0 4 0"/><path class="off" d="M4 4l16 16"/></svg></button>
       <select id="q-buffer" title="Clip length: how far back a clip goes">
         <option value="30">30 s</option><option value="60">1 min</option><option value="90">1.5 min</option>

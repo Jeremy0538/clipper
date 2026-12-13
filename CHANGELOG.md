@@ -4,6 +4,12 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.5.11
+- New main switch: turn clipping completely off and on from the power button at the bottom, the tray menu, the top of Settings, or a key of your own. When it's off nothing is clipped, and the tray icon turns grey.
+- Choose when to clip: Only games (as before), Games + screen (always clipping: the game, otherwise your screen), Always the screen, or Manual. Your old Auto-clipping choice carries over.
+- "Game detected" pop-up: "Not now" skips the game this time, "Never for this game" switches it off for good.
+- Optional key to start/stop clipping (Settings → Recording → Keys). Backspace removes a key you set.
+
 ## 0.5.10
 - The desktop and Start menu shortcuts now pick up the new Clipper icon after an update.
 - Fortnite and other Epic, GOG, EA, Battle.net and Riot games show their own icon.
