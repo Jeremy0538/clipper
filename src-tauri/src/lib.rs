@@ -163,7 +163,8 @@ fn update_tray(app: &AppHandle, s: &Status) {
 
 /// Scale the whole page with the window: the layout is made for 1100×720, so a
 /// maximised window (e.g. 1920×1080) gets proportionally bigger text and
-/// buttons instead of the same small ones with lots of empty space.
+/// buttons instead of the same small ones with lots of empty space. The title
+/// bar and window buttons are part of the page, so they scale with it.
 fn fit_zoom(app: &AppHandle) {
     let Some(w) = app.get_webview_window("main") else { return };
     let (Ok(size), Ok(scale)) = (w.inner_size(), w.scale_factor()) else { return };
@@ -171,7 +172,8 @@ fn fit_zoom(app: &AppHandle) {
     if lw < 200.0 || lh < 200.0 {
         return; // minimised
     }
-    let z = ((lw / 1100.0).min(lh / 720.0).clamp(1.0, 1.6) * 20.0).round() / 20.0;
+    // Smaller windows shrink too (down to the minimum size), so nothing wraps or gets cut off.
+    let z = ((lw / 1100.0).min(lh / 720.0).clamp(0.7, 1.6) * 20.0).round() / 20.0;
     static LAST: std::sync::Mutex<f64> = std::sync::Mutex::new(0.0);
     let mut last = LAST.lock().unwrap();
     if (*last - z).abs() > 0.001 && w.set_zoom(z).is_ok() {
@@ -398,6 +400,8 @@ struct SettingsView {
     sound: bool,
     toast: bool,
     autostart: bool,
+    autostart_tray: bool,
+    close_to_tray: bool,
     test_builds: bool,
     theme: String,
     screen_monitor: String,
@@ -463,6 +467,8 @@ async fn get_settings(state: tauri::State<'_, AppState>) -> Result<SettingsView,
         sound: u.sound,
         toast: u.toast,
         autostart: u.autostart,
+        autostart_tray: u.autostart_tray,
+        close_to_tray: u.close_to_tray,
         test_builds: u.test_builds,
         theme: u.theme.clone(),
         screen_monitor: u.screen_monitor.clone(),
@@ -559,7 +565,11 @@ async fn set_buffer(app: AppHandle, state: tauri::State<'_, AppState>, secs: u32
     Ok(secs)
 }
 
-/// sound | toast
+/// The window's close button hides to the tray (true) or quits Clipper.
+/// Read by the window event handler, which can't wait for the settings lock.
+static CLOSE_TO_TRAY: AtomicBool = AtomicBool::new(true);
+
+/// sound | toast | test_builds | autostart | autostart_tray | close_to_tray
 #[tauri::command]
 async fn set_option(state: tauri::State<'_, AppState>, name: String, value: bool) -> Result<(), String> {
     let mut u = state.user.lock().await;
@@ -569,7 +579,15 @@ async fn set_option(state: tauri::State<'_, AppState>, name: String, value: bool
         "test_builds" => u.test_builds = value,
         "autostart" => {
             u.autostart = value;
-            autostart::apply(value);
+            autostart::apply(value, u.autostart_tray);
+        }
+        "autostart_tray" => {
+            u.autostart_tray = value;
+            autostart::apply(u.autostart, value);
+        }
+        "close_to_tray" => {
+            u.close_to_tray = value;
+            CLOSE_TO_TRAY.store(value, Ordering::SeqCst);
         }
         _ => return Err(format!("unknown option {name}")),
     }
@@ -1513,7 +1531,8 @@ pub fn run() {
             if !user.clips_dir.is_empty() && clips_dir == default_clips_dir {
                 clog!("ERROR chosen clips folder {} is not available; using {}", user.clips_dir, clips_dir.display());
             }
-            autostart::apply(user.autostart);
+            autostart::apply(user.autostart, user.autostart_tray);
+            CLOSE_TO_TRAY.store(user.close_to_tray, Ordering::SeqCst);
             hotkey::apply(hotkey::Slot::Clip, &user.hotkey)?;
             hotkey::apply(hotkey::Slot::Record, &user.record_hotkey)?;
             hotkey::apply(hotkey::Slot::Screenshot, &user.screenshot_hotkey)?;
@@ -1685,9 +1704,15 @@ pub fn run() {
                     fit_zoom(window.app_handle());
                 }
             }
-            // Closing the window keeps Clipper running in the tray.
+            // Closing the window keeps Clipper running in the tray, unless the
+            // user turned that off: then the close button quits Clipper.
             if let WindowEvent::CloseRequested { api, .. } = ev {
                 api.prevent_close();
+                if window.label() == "main" && !CLOSE_TO_TRAY.load(Ordering::SeqCst) {
+                    clog!("window closed: quitting (close to tray is off)");
+                    window.app_handle().exit(0);
+                    return;
+                }
                 let _ = window.hide();
                 static TOLD: AtomicBool = AtomicBool::new(false);
                 if window.label() == "main" && !TOLD.swap(true, Ordering::SeqCst) {

@@ -280,6 +280,29 @@ fn best(candidates: Vec<(i64, Game)>) -> Option<Game> {
     candidates.into_iter().max_by_key(|(area, g)| (!g.custom, *area)).map(|(_, g)| g)
 }
 
+/// The window in front (see `win::active_window`).
+#[derive(Debug, Clone)]
+pub struct Active {
+    /// OBS window string ("title:class:exe").
+    pub window: String,
+    pub title: String,
+    /// The screen it is on: x, y, width, height in desktop pixels.
+    pub monitor: (i32, i32, u32, u32),
+    /// Its client area in pixels.
+    pub size: (u32, u32),
+}
+
+#[cfg(windows)]
+pub fn active_window() -> Option<Active> {
+    win::active_window()
+}
+
+/// Development stand-in: a window on the first fake screen.
+#[cfg(not(windows))]
+pub fn active_window() -> Option<Active> {
+    Some(Active { window: "Dev window:dev:dev.exe".into(), title: "Dev window".into(), monitor: (0, 0, 3440, 1440), size: (1600, 900) })
+}
+
 #[cfg(windows)]
 mod win {
     use windows::core::BOOL;
@@ -399,6 +422,47 @@ mod win {
             exe: exe_name(pid)?,
             area,
         })
+    }
+
+    /// The window the user is working in, its screen (x, y, w, h) and its
+    /// client size. When Clipper itself is in front (Record clicked in its
+    /// window), the next real window below it counts instead.
+    pub fn active_window() -> Option<super::Active> {
+        use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+        use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, GetForegroundWindow, GW_HWNDNEXT};
+        let own = std::process::id();
+        let mut hwnd = unsafe { GetForegroundWindow() };
+        for _ in 0..500 {
+            if hwnd.0.is_null() {
+                return None;
+            }
+            let mut pid = 0u32;
+            unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+            let mut c = [0u16; 256];
+            let cn = unsafe { GetClassNameW(hwnd, &mut c) };
+            let class = String::from_utf16_lossy(&c[..cn.max(0) as usize]);
+            let shell = matches!(class.as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd");
+            let mut r = RECT::default();
+            let usable = pid != own && !shell
+                && unsafe { IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool() }
+                && unsafe { GetWindow(hwnd, GW_OWNER) }.map(|o| o.0.is_null()).unwrap_or(true)
+                && unsafe { GetClientRect(hwnd, &mut r) }.is_ok()
+                && r.right >= 200 && r.bottom >= 150;
+            if usable {
+                let mon = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
+                let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+                let m = if unsafe { GetMonitorInfoW(mon, &mut mi) }.as_bool() { mi.rcMonitor } else { RECT::default() };
+                let win = describe(hwnd, pid, r.right as i64 * r.bottom as i64)?;
+                return Some(super::Active {
+                    window: win.obs_string(),
+                    title: win.title,
+                    monitor: (m.left, m.top, (m.right - m.left).max(0) as u32, (m.bottom - m.top).max(0) as u32),
+                    size: (r.right as u32, r.bottom as u32),
+                });
+            }
+            hwnd = unsafe { GetWindow(hwnd, GW_HWNDNEXT) }.unwrap_or_default();
+        }
+        None
     }
 
     pub fn main_window(pid: u32) -> Option<Win> {

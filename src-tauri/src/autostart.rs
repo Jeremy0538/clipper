@@ -1,13 +1,14 @@
-//! "Start with Windows": a Run entry that starts Clipper hidden in the tray.
+//! "Start with Windows": a Run entry that starts Clipper, hidden in the tray
+//! (`--hidden`) or with its window open.
 
 #[cfg(windows)]
-pub fn apply(on: bool) {
+pub fn apply(on: bool, tray: bool) {
     use winreg::{enums::HKEY_CURRENT_USER, RegKey};
     const KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
     let Ok((run, _)) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(KEY) else { return };
     let r = if on {
         match std::env::current_exe() {
-            Ok(exe) => run.set_value("Clipper", &format!("\"{}\" --hidden", exe.display())),
+            Ok(exe) => run.set_value("Clipper", &command(&exe.display().to_string(), tray)),
             Err(e) => Err(e),
         }
     } else {
@@ -17,10 +18,24 @@ pub fn apply(on: bool) {
         }
     };
     match r {
-        Ok(()) => crate::clog!("autostart {}", if on { "on" } else { "off" }),
+        Ok(()) => crate::clog!("autostart {}", if !on { "off" } else if tray { "on (tray)" } else { "on (window)" }),
         Err(e) => crate::clog!("ERROR autostart: {e}"),
     }
 }
 
 #[cfg(not(windows))]
-pub fn apply(_on: bool) {}
+pub fn apply(_on: bool, _tray: bool) {}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn command(exe: &str, tray: bool) -> String {
+    if tray { format!("\"{exe}\" --hidden") } else { format!("\"{exe}\"") }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn run_entry() {
+        assert_eq!(super::command(r"C:\A b\clipper.exe", true), r#""C:\A b\clipper.exe" --hidden"#);
+        assert_eq!(super::command(r"C:\A b\clipper.exe", false), r#""C:\A b\clipper.exe""#);
+    }
+}

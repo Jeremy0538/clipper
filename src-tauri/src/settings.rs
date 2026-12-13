@@ -27,13 +27,18 @@ pub struct UserSettings {
     pub disabled_games: Vec<String>,
     /// Apps the user added as clip applications (treated like games).
     pub custom_games: Vec<AppRef>,
-    /// Start hidden in the tray when Windows starts.
+    /// Start Clipper when Windows starts.
     pub autostart: bool,
+    /// With autostart: start hidden in the tray instead of opening the window.
+    pub autostart_tray: bool,
+    /// The window's close button keeps Clipper running in the tray (off: it quits).
+    pub close_to_tray: bool,
     /// Offer test builds (pre-releases) as updates.
     pub test_builds: bool,
     /// "system" | "light" | "dark" | "oled"
     pub theme: String,
-    /// Screen mode: "primary", "all" or an OBS monitor id.
+    /// Screen mode: "primary", "focused" (the screen with the active window),
+    /// "window" (only the active window), "all" or an OBS monitor id.
     pub screen_monitor: String,
     /// "high" | "balanced" | "small"
     pub quality: String,
@@ -106,7 +111,7 @@ impl Default for AudioSettings {
 
 impl Default for UserSettings {
     fn default() -> Self {
-        Self { hotkey: Hotkey::default(), record_hotkey: Hotkey::default_record(), screenshot_hotkey: Hotkey::default_screenshot(), storage_limit_gb: 0.0, buffer_secs: 120, sound: true, toast: true, audio: AudioSettings::default(), disabled_games: vec![], custom_games: vec![], autostart: true, test_builds: false, theme: "system".into(), screen_monitor: "primary".into(), quality: "balanced".into(), setup_done: false, clips_dir: String::new(), last_version: String::new(), old_clips_dirs: vec![] }
+        Self { hotkey: Hotkey::default(), record_hotkey: Hotkey::default_record(), screenshot_hotkey: Hotkey::default_screenshot(), storage_limit_gb: 0.0, buffer_secs: 120, sound: true, toast: true, audio: AudioSettings::default(), disabled_games: vec![], custom_games: vec![], autostart: true, autostart_tray: true, close_to_tray: true, test_builds: false, theme: "system".into(), screen_monitor: "primary".into(), quality: "balanced".into(), setup_done: false, clips_dir: String::new(), last_version: String::new(), old_clips_dirs: vec![] }
     }
 }
 
@@ -163,6 +168,7 @@ mod tests {
         assert_eq!(s.record_hotkey.code, "F9");
         assert_eq!(s.screenshot_hotkey.code, "F10");
         assert!(s.sound && s.toast && !s.test_builds && !s.setup_done);
+        assert!(s.autostart && s.autostart_tray && s.close_to_tray);
         assert_eq!(s.audio, AudioSettings::default());
     }
 
