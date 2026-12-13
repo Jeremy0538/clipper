@@ -59,7 +59,12 @@ pub async fn run(app: AppHandle) {
                     notify::info(&app, "Game detected", g.name.clone());
                     let name = g.name.clone();
                     *st.last_game.lock().unwrap() = Some(name.clone());
-                    set_status(&app, |s| s.game = Some(name)).await;
+                    let icon = crate::games::icon_data_url(g.pid);
+                    set_status(&app, |s| {
+                        s.game = Some(name);
+                        s.game_icon = icon;
+                    })
+                    .await;
                     current = Some(g);
                 } else if let Some(c) = current.as_mut() {
                     // Same game; remember its window once it has one (late window,
@@ -73,7 +78,11 @@ pub async fn run(app: AppHandle) {
                 misses += 1;
                 if misses >= GONE_AFTER && current.is_some() {
                     clog!("game closed: {}", current.take().unwrap().name);
-                    set_status(&app, |s| s.game = None).await;
+                    set_status(&app, |s| {
+                        s.game = None;
+                        s.game_icon = None;
+                    })
+                    .await;
                     targeted = None;
                     st.user_stopped.store(false, Ordering::SeqCst);
                     // Also a buffer started by hand during the game: in game mode

@@ -46,7 +46,7 @@ async fn post(token: &str, path: &str, body: Value) -> Result<Value> {
     let code = r.status();
     let text = r.text().await.unwrap_or_default();
     if code == reqwest::StatusCode::UNAUTHORIZED || code == reqwest::StatusCode::FORBIDDEN {
-        bail!("Todoist did not accept the token. Paste it again in Settings → Troubleshooting.");
+        bail!("Todoist did not accept the token. Paste it again in Settings → Help.");
     }
     if !code.is_success() {
         bail!("Todoist answered {code}: {}", text.chars().take(200).collect::<String>());
@@ -107,7 +107,7 @@ fn block(title: &str, body: &str) -> String {
 /// Create the task and attach the logs as comments. Returns the task URL.
 pub async fn send(data_dir: &Path, text: &str, summary: &str) -> Result<String> {
     let Some(token) = token(data_dir) else {
-        bail!("Add your Todoist token first (Settings → Troubleshooting).");
+        bail!("Add your Todoist token first (Settings → Help).");
     };
     let text = text.trim();
     let first_line = text.lines().next().unwrap_or("").chars().take(120).collect::<String>();

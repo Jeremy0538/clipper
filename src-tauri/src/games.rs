@@ -292,6 +292,20 @@ pub struct Active {
     pub size: (u32, u32),
 }
 
+/// The program's icon as a data: URL for the page (None if it has none).
+pub fn icon_data_url(pid: u32) -> Option<String> {
+    #[cfg(windows)]
+    {
+        use base64::Engine;
+        win::icon_png(pid).map(|png| format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png)))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = pid;
+        None
+    }
+}
+
 #[cfg(windows)]
 pub fn active_window() -> Option<Active> {
     win::active_window()
@@ -361,6 +375,11 @@ mod win {
     }
 
     fn exe_name(pid: u32) -> Option<String> {
+        let full = exe_path(pid)?;
+        full.rsplit(['\\', '/']).next().map(String::from)
+    }
+
+    fn exe_path(pid: u32) -> Option<String> {
         use windows::Win32::System::Threading::{
             OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
         };
@@ -372,9 +391,92 @@ mod win {
             let ok = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, windows::core::PWSTR(buf.as_mut_ptr()), &mut len);
             let _ = CloseHandle(h);
             ok.ok()?;
-            let full = String::from_utf16_lossy(&buf[..len as usize]);
-            full.rsplit(['\\', '/']).next().map(String::from)
+            Some(String::from_utf16_lossy(&buf[..len as usize]))
         }
+    }
+
+    /// The program's own icon (the big one from its exe) as PNG.
+    pub fn icon_png(pid: u32) -> Option<Vec<u8>> {
+        use windows::core::PCWSTR;
+        use windows::Win32::UI::Shell::ExtractIconExW;
+        use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, HICON};
+        let wide: Vec<u16> = exe_path(pid)?.encode_utf16().chain(Some(0)).collect();
+        let mut large = HICON::default();
+        let n = unsafe { ExtractIconExW(PCWSTR(wide.as_ptr()), 0, Some(&mut large as *mut HICON), None, 1) };
+        if n == 0 || large.is_invalid() {
+            return None;
+        }
+        let rgba = icon_rgba(large);
+        unsafe {
+            let _ = DestroyIcon(large);
+        }
+        let (w, h, px) = rgba?;
+        let mut out = Vec::new();
+        {
+            let mut e = png::Encoder::new(&mut out, w, h);
+            e.set_color(png::ColorType::Rgba);
+            e.set_depth(png::BitDepth::Eight);
+            let mut wr = e.write_header().ok()?;
+            wr.write_image_data(&px).ok()?;
+        }
+        Some(out)
+    }
+
+    fn icon_rgba(icon: windows::Win32::UI::WindowsAndMessaging::HICON) -> Option<(u32, u32, Vec<u8>)> {
+        use std::ffi::c_void;
+        use windows::Win32::Graphics::Gdi::{
+            DeleteObject, GetDC, GetDIBits, GetObjectW, ReleaseDC, BITMAP, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
+        };
+        use windows::Win32::UI::WindowsAndMessaging::{GetIconInfo, ICONINFO};
+        let mut ii = ICONINFO::default();
+        unsafe { GetIconInfo(icon, &mut ii) }.ok()?;
+        let result = (|| {
+            if ii.hbmColor.is_invalid() {
+                return None; // monochrome icon
+            }
+            let mut bm = BITMAP::default();
+            let got = unsafe { GetObjectW(ii.hbmColor.into(), std::mem::size_of::<BITMAP>() as i32, Some(&mut bm as *mut BITMAP as *mut c_void)) };
+            let (w, h) = (bm.bmWidth, bm.bmHeight);
+            if got == 0 || !(1..=256).contains(&w) || !(1..=256).contains(&h) {
+                return None;
+            }
+            let mut bi = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: w,
+                    biHeight: -h, // top-down
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB.0,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let mut px = vec![0u8; (w * h * 4) as usize];
+            let lines = unsafe {
+                let dc = GetDC(None);
+                let n = GetDIBits(dc, ii.hbmColor, 0, h as u32, Some(px.as_mut_ptr() as *mut c_void), &mut bi, DIB_RGB_COLORS);
+                ReleaseDC(None, dc);
+                n
+            };
+            if lines == 0 {
+                return None;
+            }
+            // BGRA → RGBA; old icons without alpha are fully opaque.
+            let no_alpha = px.chunks(4).all(|p| p[3] == 0);
+            for p in px.chunks_mut(4) {
+                p.swap(0, 2);
+                if no_alpha {
+                    p[3] = 255;
+                }
+            }
+            Some((w as u32, h as u32, px))
+        })();
+        unsafe {
+            let _ = DeleteObject(ii.hbmColor.into());
+            let _ = DeleteObject(ii.hbmMask.into());
+        }
+        result
     }
 
     struct All {

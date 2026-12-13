@@ -4,6 +4,16 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.5.7
+- New look: one consistent design everywhere, a slim title bar with the clip buttons on their own bar below it, and Settings behind the gear icon.
+- Settings are grouped by topic (Recording, Storage, Games, Audio, General, Updates, Help), with the switches lined up on the right and each explanation under its setting.
+- Everything, the title bar and window buttons included, now scales with the window size, also when it's made smaller.
+- Without a game, Clipper can now record the screen you're using (the one with the active window) or only the active window. Settings → Recording → "What to record without a game".
+- "Start with Windows" and "Start minimized to the tray" are now separate options.
+- New option: the close button can quit Clipper instead of minimizing it to the tray (Settings → General).
+- The game or app Clipper follows now has its own spot at the top, with its icon ("Desktop" while recording your screen). Clipping and OBS status moved to the bottom bar; without a game nothing is shown.
+- Messages at the bottom fade out after a few seconds.
+
 ## 0.5.6
 - Installing an update can no longer leave the Start menu and desktop shortcuts pointing at a missing Clipper when the copy fails (for example a full disk).
 - Uninstalling no longer closes a separate portable copy of Clipper, and also removes the program folder when you leave the "removed" message open.

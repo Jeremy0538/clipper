@@ -4,7 +4,15 @@ const $ = (id) => document.getElementById(id);
 let status = { obs: "", buffer: false, game: null };
 let settings = null;
 
-function say(t) { $("msg").textContent = t; }
+// Short messages in the status line fade out after a while; they aren't a log.
+let sayTimer;
+function say(t) {
+  const m = $("msg");
+  m.textContent = t;
+  m.classList.remove("fade");
+  clearTimeout(sayTimer);
+  if (t) sayTimer = setTimeout(() => m.classList.add("fade"), 6000);
+}
 const uiLog = (m) => invoke("ui_log", { msg: String(m) }).catch(() => {});
 window.addEventListener("error", (e) => uiLog(`error: ${e.message} @ ${e.filename}:${e.lineno}`));
 window.addEventListener("unhandledrejection", (e) => uiLog(`unhandled: ${e.reason}`));
@@ -12,12 +20,29 @@ window.addEventListener("unhandledrejection", (e) => uiLog(`unhandled: ${e.reaso
 // ---------- tabs ----------
 for (const tab of document.querySelectorAll(".tab")) {
   tab.onclick = () => {
+    // The gear toggles: a second click goes back to the clips.
+    if (tab.dataset.view === "settings" && tab.classList.contains("active")) return document.querySelector('.tab[data-view="clips"]').click();
     if (ed.info) closeEditor();
     document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t === tab));
     document.querySelectorAll(".view").forEach((v) => v.classList.toggle("hidden", v.id !== "view-" + tab.dataset.view));
     if (tab.dataset.view === "settings") { loadDevices(); loadGames(); loadMonitors(); }
     meters(tab.dataset.view === "settings");
   };
+}
+
+// ---------- settings sections ----------
+function showSection(name) {
+  for (const b of document.querySelectorAll(".set-nav button")) b.classList.toggle("active", b.dataset.sec === name);
+  for (const s of document.querySelectorAll(".sec")) s.classList.toggle("hidden", s.dataset.sec !== name);
+  document.querySelector(".set-body").scrollTop = 0;
+}
+for (const b of document.querySelectorAll(".set-nav button")) b.onclick = () => showSection(b.dataset.sec);
+
+// "What to record without a game": the same choices in Settings and the setup guide.
+function screenOptions(mons) {
+  return [new Option("Main screen", "primary"), new Option("Screen I'm using (with the active window)", "focused"),
+    new Option("Active window only", "window"), new Option("All screens together", "all"),
+    ...mons.map((m) => new Option(`${m.name.split(":")[0]} (${m.w}×${m.h})`, m.id))];
 }
 
 // ---------- status ----------
@@ -29,9 +54,12 @@ function render() {
   $("obs").classList.toggle("on", ready);
   $("obs").classList.toggle("bad", err);
   if (err) say("OBS problem: " + status.obs.replace(/^error:\s*/, ""));
-  $("game").title = status.game || "No game";
-  $("game").textContent = status.game || "No game";
-  $("game").classList.toggle("on", !!status.game);
+  // What Clipper follows: the game or app (with its own icon), or the desktop.
+  const desk = status.screen && !status.game;
+  $("game").classList.toggle("hidden", !status.game && !desk);
+  $("game-name").textContent = desk ? "Desktop" : status.game || "";
+  $("game-kind").textContent = desk ? "Recording" : status.buffer || status.recording ? "Clipping" : "Detected";
+  $("game-icon").src = desk ? "icons/desktop.svg" : status.game_icon || "icons/game.svg";
   $("buffer").textContent = "Clipping: " + (status.buffer ? "on" : "off");
   $("buffer").classList.toggle("on", status.buffer);
   $("toggle").textContent = status.buffer ? "Stop clipping" : "Start clipping";
@@ -40,7 +68,6 @@ function render() {
   $("record").classList.toggle("rec", !!status.recording);
   $("record").disabled = !ready;
   $("save").disabled = !status.buffer;
-  if (status.screen && !status.game) { $("game").textContent = "Screen"; $("game").classList.add("on"); }
   // Once per OBS start (each call creates probe inputs in OBS); "Refresh" retries by hand.
   if (ready && settings && !devicesLoaded && !devicesTried) { devicesTried = true; loadDevices(); }
   if (!ready) devicesTried = false;
@@ -383,6 +410,9 @@ async function loadSettings() {
   $("opt-sound").checked = settings.sound;
   $("opt-toast").checked = settings.toast;
   $("opt-autostart").checked = settings.autostart;
+  $("opt-autostart_tray").checked = settings.autostart_tray;
+  $("opt-close_to_tray").checked = settings.close_to_tray;
+  syncStartup();
   $("opt-test_builds").checked = settings.test_builds;
   $("version").textContent = settings.version;
   applyTheme(settings.theme);
@@ -482,8 +512,21 @@ $("buffer-len").onchange = async (e) => {
     say(status.buffer ? "Clip length changed (clipping restarted)." : "Clip length saved.");
   } catch (err) { say(err); }
 };
-for (const name of ["sound", "toast", "autostart", "test_builds"]) {
-  $("opt-" + name).onchange = (e) => invoke("set_option", { name, value: e.target.checked }).catch(say);
+// Settings and the setup guide show the same options: keep both in step.
+function syncStartup() {
+  for (const p of ["opt-", "su-"]) $(p + "autostart_tray").disabled = !settings.autostart;
+  $("win-close").title = settings.close_to_tray ? "Close to tray" : "Quit Clipper";
+}
+async function setOption(name, value) {
+  try {
+    await invoke("set_option", { name, value });
+    settings[name] = value;
+    for (const p of ["opt-", "su-"]) { const el = $(p + name); if (el) el.checked = value; }
+    syncStartup();
+  } catch (err) { loadSettings(); throw err; }
+}
+for (const name of ["sound", "toast", "autostart", "autostart_tray", "close_to_tray", "test_builds"]) {
+  $("opt-" + name).onchange = (e) => setOption(name, e.target.checked).catch(say);
 }
 $("logs").onclick = () => invoke("open_log_folder").catch(say);
 
@@ -552,7 +595,8 @@ function showUpdate(u) {
   pendingUpdate = u;
   $("update-text").textContent = u ? `Version ${u.version} is available` : "You have the latest version";
   $("install-update").classList.toggle("hidden", !u);
-  document.querySelector('[data-view="settings"]').textContent = u ? "Settings •" : "Settings";
+  $("tab-settings").classList.toggle("has-update", !!u);
+  document.querySelector('.set-nav [data-sec="updates"]').classList.toggle("has-update", !!u);
 }
 $("check-update").onclick = async () => {
   $("update-text").textContent = "Checking…";
@@ -570,7 +614,7 @@ $("install-update").onclick = async () => {
 };
 listen("update-available", (e) => {
   showUpdate(e.payload);
-  say(`Clipper ${e.payload.version} is available: Settings → Updates → Install.`);
+  say(`Clipper ${e.payload.version} is available: Settings → Updates.`);
 });
 listen("update-progress", (e) => { $("update-text").textContent = `Downloading… ${e.payload}%`; });
 
@@ -583,20 +627,26 @@ function renderGames() {
   const f = $("game-filter").value.trim().toLowerCase();
   $("games").replaceChildren(...games.filter((g) => g.name.toLowerCase().includes(f)).map((g) => {
     const l = document.createElement("label");
+    l.className = "set";
     const cb = document.createElement("input");
     cb.type = "checkbox";
+    cb.className = "switch";
     cb.checked = g.enabled;
     cb.onchange = () => {
       g.enabled = cb.checked;
       invoke("set_game_enabled", { name: g.name, enabled: cb.checked }).catch(say);
     };
-    l.append(cb, document.createTextNode(g.name));
+    const text = document.createElement("div"); text.className = "set-text";
+    const name = document.createElement("b"); name.textContent = g.name;
+    text.append(name);
+    l.append(text);
     if (g.custom) {
-      const tag = document.createElement("span"); tag.className = "custom-tag"; tag.textContent = "added by you";
-      const rm = document.createElement("button"); rm.className = "remove"; rm.textContent = "Remove";
+      const tag = document.createElement("small"); tag.textContent = "Added by you"; text.append(tag);
+      const rm = document.createElement("button"); rm.className = "small"; rm.textContent = "Remove";
       rm.onclick = (ev) => { ev.preventDefault(); invoke("remove_custom_game", { name: g.name }).then(loadGames, say); };
-      l.append(tag, rm);
+      l.append(rm);
     }
+    l.append(cb);
     return l;
   }));
 }
@@ -618,15 +668,14 @@ async function loadMonitors() {
   const want = settings?.screen_monitor || "primary";
   try {
     const mons = status.obs === "ready" ? await invoke("list_monitors") : [];
-    sel.replaceChildren(new Option("Main screen", "primary"), new Option("All screens", "all"),
-      ...mons.map((m) => new Option(`${m.name.split(":")[0]} (${m.w}×${m.h})`, m.id)));
+    sel.replaceChildren(...screenOptions(mons));
   } catch (err) { say(err); }
   if (![...sel.options].some((o) => o.value === want)) sel.add(new Option(want, want));
   sel.value = want;
 }
 $("storage-limit").onchange = (e) => invoke("set_storage_limit", { gb: +e.target.value })
   .then(() => say(+e.target.value ? "Storage limit saved." : "No storage limit."), say);
-$("screen-monitor").onchange = (e) => invoke("set_screen_monitor", { monitor: e.target.value }).then(() => say("Screen saved."), say);
+$("screen-monitor").onchange = (e) => invoke("set_screen_monitor", { monitor: e.target.value }).then(() => say("Saved."), say);
 
 // ---------- app picker ----------
 function pickApp(title) {
@@ -673,18 +722,19 @@ const meters = (on) => invoke("set_meters", { on }).catch(() => {});
 function renderAudioApps(a) {
   $("audio-apps").replaceChildren(...a.apps.map((app, i) => {
     const row = document.createElement("div");
-    row.className = "row";
-    const name = document.createElement("span"); name.textContent = app.name;
+    row.className = "set";
+    const name = document.createElement("div"); name.className = "set-text";
+    const nb = document.createElement("b"); nb.textContent = app.name; name.append(nb);
     const r = document.createElement("input");
     r.type = "range"; r.min = 0; r.max = 300; r.step = 5; r.value = Math.round((a.app_volumes[i] ?? 1) * 100);
     const out = document.createElement("output"); out.textContent = r.value + "%";
     r.oninput = () => { out.textContent = r.value + "%"; settings.audio.app_volumes[i] = r.value / 100; saveAudio(); };
     const meter = document.createElement("div"); meter.className = "meter"; meter.dataset.inputs = `App ${i + 1}`;
     meter.append(document.createElement("i"));
-    meter.style.maxWidth = "120px";
     const rm = document.createElement("button"); rm.textContent = "Remove"; rm.className = "small";
     rm.onclick = () => { settings.audio.apps.splice(i, 1); settings.audio.app_volumes.splice(i, 1); saveAudio(); renderAudioApps(settings.audio); };
-    row.append(name, r, out, meter, rm);
+    const slider = document.createElement("div"); slider.className = "slider"; slider.append(r, out);
+    row.append(name, slider, meter, rm);
     return row;
   }));
   $("add-audio-app").disabled = a.apps.length >= 2;

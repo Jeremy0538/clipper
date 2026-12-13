@@ -14,13 +14,13 @@ UI text and commit messages in English.
 - Loop: change code → check that it compiles for Windows → bump the version and publish a
   pre-release → the owner updates in the app and tests → the owner reports back with symptoms and
   the log.
-- **Bug reports come with logs:** Settings → Troubleshooting → "Report a problem". The owner has a
+- **Bug reports come with logs:** Settings → Help → "Report a problem". The owner has a
   Todoist token set, so their reports become a task in their Todoist Inbox (title `Clipper X.Y.Z: …`,
   status/settings summary in the description, the end of clipper.log and of the newest OBS log as
   comments). Read those comments first. Everyone else gets a pre-filled **GitHub issue** (redacted:
   user name, window titles, IPs; `report::redact`), so also check `gh issue list`.
 - Logs on Windows: `%APPDATA%\nl.jeremyklootwijk.clipper\clipper.log`
-  (Settings → Troubleshooting → Open log folder). OBS logs are in `obs\config\obs-studio\logs\`
+  (Settings → Help → Open log folder). OBS logs are in `obs\config\obs-studio\logs\`
   in the same folder. Ask for the relevant lines when a bug report is vague.
 - Bug reports live in the owner's **Todoist Inbox** (in Dutch). If you have Todoist, read the
   whole Inbox for new reports, not only the ones you already know. Do not add test checklists to
@@ -127,7 +127,7 @@ stream tag `name`.
   hooks: `CLIPPER_DEV_JS_FILE=<file>` runs JS in the page after 6 s (use `invoke()` and
   `uiLog()`, whose output goes to clipper.log), `CLIPPER_DEV_VIEW=settings`, `CLIPPER_DEV_EDIT=1`.
   `node scripts/obsctl.mjs <data dir> <Request> [json]` drives the private OBS.
-- The page is zoomed with the window (`fit_zoom` in lib.rs, 1100×720 = 1.0, max 1.6), so the CSS is
+- The page is zoomed with the window (`fit_zoom` in lib.rs, 1100×720 = 1.0, from 0.7 up to 1.6; the title bar and window buttons are part of the page and scale too), so the CSS is
   written for the default window size.
 - Security (0.4.0): strict CSP in tauri.conf.json (no inline scripts/styles: `toast.html` uses
   `toast.css`/`toast.js`), and the asset protocol scope is empty in the config; `run()` allows only the

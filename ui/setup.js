@@ -62,6 +62,9 @@ function suFill() {
   radio("su-q", settings.quality);
   $("su-storage").value = String(settings.storage_limit_gb);
   $("su-autostart").checked = settings.autostart;
+  $("su-autostart_tray").checked = settings.autostart_tray;
+  $("su-close_to_tray").checked = settings.close_to_tray;
+  syncStartup();
   $("su-sound").checked = settings.sound;
   $("su-toast").checked = settings.toast;
   syncClipsDir();
@@ -109,8 +112,7 @@ async function suReady() {
     suDevices("su-mic-device", ins, settings.audio.mic_device);
     suDevices("su-desktop-device", outs, settings.audio.desktop_device);
     const mons = await invoke("list_monitors");
-    $("su-screen").replaceChildren(new Option("Main screen", "primary"), new Option("All screens together", "all"),
-      ...mons.map((m) => new Option(`${m.name.split(":")[0]} (${m.w}×${m.h})`, m.id)));
+    $("su-screen").replaceChildren(...screenOptions(mons));
     $("su-screen").value = settings.screen_monitor;
     if (!$("su-screen").value) $("su-screen").value = "primary";
   } catch (err) { suLoaded = false; say("Could not list devices: " + err); }
@@ -146,8 +148,8 @@ for (const r of document.querySelectorAll('input[name="su-q"]')) {
 }
 $("su-storage").onchange = (e) => suSave(invoke("set_storage_limit", { gb: +e.target.value }).then(() => { settings.storage_limit_gb = +e.target.value; }));
 $("su-screen").onchange = (e) => suSave(invoke("set_screen_monitor", { monitor: e.target.value }).then(() => { settings.screen_monitor = e.target.value; }));
-for (const name of ["autostart", "sound", "toast"]) {
-  $("su-" + name).onchange = (e) => suSave(invoke("set_option", { name, value: e.target.checked }).then(() => { settings[name] = e.target.checked; }));
+for (const name of ["autostart", "autostart_tray", "close_to_tray", "sound", "toast"]) {
+  $("su-" + name).onchange = (e) => suSave(setOption(name, e.target.checked));
 }
 
 // ---------- microphone helpers ----------

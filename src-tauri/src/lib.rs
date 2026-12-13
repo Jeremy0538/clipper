@@ -47,6 +47,8 @@ pub struct Status {
     pub obs: String,
     pub buffer: bool,
     pub game: Option<String>,
+    /// The game's or app's icon (data: URL), when it has one.
+    pub game_icon: Option<String>,
     /// A normal recording is running.
     pub recording: bool,
     /// Screen mode (monitor capture) instead of game capture.
