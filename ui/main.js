@@ -70,6 +70,7 @@ async function cancelSettings() {
     }
     if (now.clipping_enabled !== o.clipping_enabled) await run("set_clipping_enabled", { on: o.clipping_enabled });
     if (now.clip_mode !== o.clip_mode) await run("set_clip_mode", { mode: o.clip_mode });
+    if ((now.ui_scale || 0) !== (o.ui_scale || 0)) await run("set_ui_scale", { scale: o.ui_scale || 0 });
     for (const kind of ["saved", "game", "clipping", "problems", "other"]) {
       const was = !(o.toast_off || []).includes(kind);
       if (was !== !(now.toast_off || []).includes(kind)) await run("set_toast_kind", { kind, on: was });
@@ -764,6 +765,7 @@ async function loadSettings() {
   $("opt-sound").checked = settings.sound;
   $("opt-toast").checked = settings.toast;
   syncClipping();
+  $("ui-scale").value = String(settings.ui_scale || 0);
   $("opt-autostart").checked = settings.autostart;
   $("opt-autostart_tray").checked = settings.autostart_tray;
   $("opt-close_to_tray").checked = settings.close_to_tray;
@@ -947,6 +949,12 @@ async function syncFrame() {
 }
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", syncFrame);
 try { const t = localStorage.getItem("theme"); if (t) document.documentElement.dataset.theme = t; } catch {}
+$("ui-scale").onchange = (e) => invoke("set_ui_scale", { scale: +e.target.value }).then(() => { settings.ui_scale = +e.target.value; }, say);
+// Ask for the zoom again once the page is there (WebView2 resets it on load),
+// and report what the page got (goes into the log for reports).
+const pageReady = () => invoke("page_ready", { width: innerWidth, height: innerHeight, dpr: devicePixelRatio }).catch(() => {});
+pageReady();
+setTimeout(pageReady, 1500);
 $("theme").onchange = (e) => { applyTheme(e.target.value); invoke("set_theme", { theme: e.target.value }).catch(say); };
 
 // ---------- updates ----------

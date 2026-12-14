@@ -184,6 +184,16 @@ fn update_tray(app: &AppHandle, s: &Status) {
 /// buttons instead of the same small ones with lots of empty space. The title
 /// bar and window buttons are part of the page, so they scale with it.
 fn fit_zoom(app: &AppHandle) {
+    fit_zoom_now(app, false);
+}
+
+/// The interface size chosen in Settings (0 = automatic), read without waiting.
+static UI_SCALE: std::sync::Mutex<f64> = std::sync::Mutex::new(0.0);
+
+/// `force`: set it even when it seems unchanged. WebView2 puts the zoom back
+/// to 100 % when the page has loaded, so the page asks for it again then
+/// (`page_ready`); before 0.5.15 the zoom was only right after a resize.
+fn fit_zoom_now(app: &AppHandle, force: bool) {
     let Some(w) = app.get_webview_window("main") else { return };
     let (Ok(size), Ok(scale)) = (w.inner_size(), w.scale_factor()) else { return };
     let (lw, lh) = (size.width as f64 / scale, size.height as f64 / scale);
@@ -199,12 +209,39 @@ fn fit_zoom(app: &AppHandle) {
     // only in the long lists).
     let (rw, rh) = (lw / 1100.0, lh / 720.0);
     let z = (rw * rh).sqrt().min(rw * 1.15).min(rh * 1.15);
-    let z = (z.clamp(0.5, 1.4) * 20.0).floor() / 20.0;
+    let auto = (z.clamp(0.5, 1.4) * 20.0).floor() / 20.0;
+    let fixed = *UI_SCALE.lock().unwrap();
+    let z = if fixed > 0.0 { fixed } else { auto };
     static LAST: std::sync::Mutex<f64> = std::sync::Mutex::new(0.0);
     let mut last = LAST.lock().unwrap();
-    if (*last - z).abs() > 0.001 && w.set_zoom(z).is_ok() {
+    if (force || (*last - z).abs() > 0.001) && w.set_zoom(z).is_ok() {
+        if (*last - z).abs() > 0.001 {
+            clog!("zoom {z} ({}; window {lw:.0}x{lh:.0} logical, display scale {scale})", if fixed > 0.0 { "fixed" } else { "auto" });
+        }
         *last = z;
     }
+}
+
+/// The page has loaded (and after a theme of size change): set the zoom again,
+/// and log what the page really got, so a report shows whether zoom works.
+#[tauri::command]
+fn page_ready(app: AppHandle, width: f64, height: f64, dpr: f64) {
+    fit_zoom_now(&app, true);
+    clog!("page {width:.0}x{height:.0} CSS px, pixel ratio {dpr:.2}");
+}
+
+/// Interface size: 0 = automatic, otherwise a fixed zoom.
+#[tauri::command]
+async fn set_ui_scale(app: AppHandle, state: tauri::State<'_, AppState>, scale: f64) -> Result<(), String> {
+    let scale = if scale <= 0.0 { 0.0 } else { scale.clamp(0.5, 2.0) };
+    {
+        let mut u = state.user.lock().await;
+        u.ui_scale = scale;
+        u.save(&state.settings_file).map_err(|e| e.to_string())?;
+    }
+    *UI_SCALE.lock().unwrap() = scale;
+    fit_zoom_now(&app, true);
+    Ok(())
 }
 
 /// Keep the main window inside the screen it is on. With display scaling the
@@ -480,6 +517,7 @@ struct SettingsView {
     close_to_tray: bool,
     test_builds: bool,
     theme: String,
+    ui_scale: f64,
     screen_monitor: String,
     quality: String,
     version: String,
@@ -556,6 +594,7 @@ async fn get_settings(state: tauri::State<'_, AppState>) -> Result<SettingsView,
         close_to_tray: u.close_to_tray,
         test_builds: u.test_builds,
         theme: u.theme.clone(),
+        ui_scale: u.ui_scale,
         screen_monitor: u.screen_monitor.clone(),
         quality: u.quality.clone(),
         version: env!("CARGO_PKG_VERSION").to_string(),
@@ -1684,7 +1723,7 @@ pub fn run() {
             editor_open, editor_export, editor_close, editor_track, editor_thumbs, editor_frame, ui_log, set_frame_color,
             screenshot, rename_clip, set_favorite, set_storage_limit, combine_clips, finish_setup,
             set_report_token, report_problem, report_github, share_clip, pick_folder, set_clips_dir, whats_new,
-            set_clipping_enabled, set_clip_mode, toast_action, set_toast_kind
+            set_clipping_enabled, set_clip_mode, toast_action, set_toast_kind, page_ready, set_ui_scale
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -1699,6 +1738,7 @@ pub fn run() {
             let settings_file = data_dir.join("settings.json");
             let user = UserSettings::load(&settings_file);
             let user_clipping = user.clipping_enabled;
+            *UI_SCALE.lock().unwrap() = user.ui_scale;
             let default_clips_dir = match dir_from_env("CLIPPER_CLIPS_DIR") {
                 Some(d) => d,
                 None => app.path().video_dir()?.join("Clipper"),

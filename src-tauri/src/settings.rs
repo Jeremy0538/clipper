@@ -52,6 +52,10 @@ pub struct UserSettings {
     pub test_builds: bool,
     /// "system" | "light" | "dark" | "oled"
     pub theme: String,
+    /// Size of the whole interface: 0 = automatic (scales with the window),
+    /// otherwise a fixed zoom (0.8 to 1.5).
+    #[serde(default)]
+    pub ui_scale: f64,
     /// Screen mode: "primary", "focused" (the screen with the active window),
     /// "window" (only the active window), "all" or an OBS monitor id.
     pub screen_monitor: String,
@@ -132,7 +136,7 @@ impl Default for AudioSettings {
 
 impl Default for UserSettings {
     fn default() -> Self {
-        Self { hotkey: Hotkey::default(), record_hotkey: Hotkey::default_record(), screenshot_hotkey: Hotkey::default_screenshot(), storage_limit_gb: 0.0, buffer_secs: 120, sound: true, toast: true, toast_off: vec![], auto_clip: true, clipping_enabled: true, clip_mode: None, master_hotkey: Hotkey::none(), buffer_hotkey: Hotkey::none(), audio: AudioSettings::default(), disabled_games: vec![], custom_games: vec![], autostart: true, autostart_tray: true, close_to_tray: true, test_builds: false, theme: "system".into(), screen_monitor: "primary".into(), quality: "balanced".into(), setup_done: false, clips_dir: String::new(), last_version: String::new(), old_clips_dirs: vec![] }
+        Self { hotkey: Hotkey::default(), record_hotkey: Hotkey::default_record(), screenshot_hotkey: Hotkey::default_screenshot(), storage_limit_gb: 0.0, buffer_secs: 120, sound: true, toast: true, toast_off: vec![], auto_clip: true, clipping_enabled: true, clip_mode: None, master_hotkey: Hotkey::none(), buffer_hotkey: Hotkey::none(), audio: AudioSettings::default(), disabled_games: vec![], custom_games: vec![], autostart: true, autostart_tray: true, close_to_tray: true, test_builds: false, theme: "system".into(), ui_scale: 0.0, screen_monitor: "primary".into(), quality: "balanced".into(), setup_done: false, clips_dir: String::new(), last_version: String::new(), old_clips_dirs: vec![] }
     }
 }
 

@@ -347,12 +347,17 @@ function dropTracks() {
   ed.tracks = [];
 }
 
-async function closeEditor() {
+// Let go of the open clip (video, audio tracks, the backend's copy): Windows
+// can't move a file to the recycle bin while it is still open.
+async function releaseEditor() {
   ed.opening++;   // a clip that is still loading stops
   edv.pause(); stopAudio();
   edv.removeAttribute("src"); edv.load();
   ed.info = null; dropTracks();
-  invoke("editor_close").catch(() => {});
+  await invoke("editor_close").catch(() => {});
+}
+async function closeEditor() {
+  await releaseEditor();
   showView("clips");
 }
 $("ed-back").onclick = closeEditor;
@@ -411,12 +416,7 @@ $("ed-delete").onclick = async (e) => {
   const gone = ed.clip;
   const { list, i } = neighbour(0);
   const next = list[i - 1] || list[i + 1] || null;   // the older one, else the newer one
-  // Let go of the file first: Windows can't move a file that is still open.
-  ed.opening++;
-  edv.pause(); stopAudio();
-  edv.removeAttribute("src"); edv.load();
-  ed.info = null; dropTracks();
-  await invoke("editor_close").catch(() => {});
+  await releaseEditor();
   releaseMedia(gone.path);
   try {
     await invoke("delete_clip", { path: gone.path });
@@ -451,18 +451,30 @@ $("ed-export").onclick = async () => {
       volumes: ed.tracks.map((t) => t.gain.gain.value),
       keep: keptParts(), fade: $("ed-fade").checked ? 0.5 : 0,
     } });
-    // Close only the editor of the clip that was saved, not one opened since.
-    if (ed.info?.path === original) await closeEditor();
+    // The editor stays open, so the next clip is one ← / → away. Only touch
+    // it if it still shows the clip that was saved (not one opened since).
+    const here = ed.info?.path === original;
     if (replace) {
+      if (here) await releaseEditor();
       try {
         releaseMedia(original);
         await invoke("delete_clip", { path: original });
         if (starred) await invoke("set_favorite", { path: out, on: true });
         uiLog("editor: original moved to the recycle bin");
-        say("Saved: " + out + " · the original is in the recycle bin.");
+        say("Saved · the original is in the recycle bin.");
       } catch (err) { say("Saved: " + out + " · could not delete the original: " + err); }
-      loadClips();
-    } else say("Saved: " + out);
+      await loadClips();
+      // Show the saved copy: it keeps the original's time, so ◀ ▶ go on from the same place.
+      if (here) {
+        const copy = shownClips.find((c) => c.path === out);
+        if (copy) await openEditor(copy); else showView("clips");
+      }
+    } else {
+      say("Saved as a new clip.");
+      await loadClips();
+      if (here) { ed.undo = []; ed.redo = []; }   // saved: switching clips needs no warning
+    }
+    if (here) $("ed-status").textContent = "Saved ✓ · ◀ ▶ for the next clip";
   } catch (err) { $("ed-status").textContent = "Save failed: " + err; }
   finally { ed.busy = false; $("ed-export").disabled = !ed.info; }
 };

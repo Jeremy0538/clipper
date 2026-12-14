@@ -4,6 +4,12 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.5.15
+- The Clipper icon is back to the original blue one.
+- The interface now really scales with the window and with Windows display scaling. New in Settings → General: Interface size (Automatic, or 80 % to 150 %).
+- Wide and tall screens: more clips side by side on ultrawide screens, and on a vertical screen the editor puts the video on top with everything else below it.
+- Saving in the editor keeps you in the editor, so you can go straight on to the next clip with ◀ ▶.
+
 ## 0.5.14
 - Delete a clip right from the editor: it goes to the recycle bin and the editor opens the next clip, so you can clear out clips without going back each time.
 - Deleting always asks first ("Sure?"); hold Shift to delete with one click.

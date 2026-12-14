@@ -170,7 +170,9 @@ input.switch:disabled { opacity:.4; cursor:default; }
 .chips button { height:28px; padding:0 12px; border-radius:var(--r); font-size:12.5px; }
 .chips button.active, .chips button.active:hover:not(:disabled) { background:var(--accent); border-color:var(--accent); color:var(--on-accent); }
 /* At most 4 per row: on a big window the cards grow instead of multiplying. */
-#clips { display:grid; gap:14px; grid-template-columns:repeat(auto-fill, minmax(max(240px, calc((100% - 42px) / 4)), 1fr)); }
+/* Four cards a row on a normal screen; on wide screens (ultrawide, 32:9) more
+   cards instead of four huge ones (a card is at most ~420 px before another column fits). */
+#clips { display:grid; gap:14px; grid-template-columns:repeat(auto-fill, minmax(max(240px, min(calc((100% - 42px) / 4), 420px)), 1fr)); }
 .clip { background:var(--surface); border:1px solid var(--line); border-radius:var(--r-lg); overflow:hidden; box-shadow:var(--shadow); }
 .clip.selected { outline:2px solid var(--accent); outline-offset:-1px; }
 .thumb { position:relative; aspect-ratio:16/9; background:#000; cursor:pointer; }
@@ -443,3 +445,13 @@ details[open]::details-content { height:auto; }
 .mode-menu .mode-switch { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:6px 10px 6px 26px; cursor:pointer; }
 .mode-menu .mode-switch span { display:flex; flex-direction:column; gap:2px; }
 .mode-menu .mode-switch small { font-size:12.5px; color:var(--dim); }
+
+/* Editor on a window taller than wide (a vertical screen): the video gets its
+   16:9 shape at full width with the controls right under it, and the side panel
+   (tracks, save) moves below instead of beside. */
+@media (max-aspect-ratio: 1/1) {
+  .ed-body { flex-direction:column; overflow-y:auto; }
+  .ed-main { flex:none; }
+  #ed-stage { flex:none; aspect-ratio:16 / 9; }
+  .ed-side { flex:none; width:auto; overflow:visible; border-left:0; border-top:1px solid var(--line); }
+}

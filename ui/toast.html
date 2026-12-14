@@ -7,8 +7,14 @@
 </head>
 <body>
   <div class="card" id="card">
-    <!-- The Clipper logo: a copy of ui/logo.svg (scripts/icons/make_icons.py). -->
-    <svg class="logo" viewBox="0 0 512 512" aria-hidden="true"><rect x="0.5" y="0.5" width="511.0" height="511.0" rx="86" fill="#000"/><g transform="translate(14.849999999999994 14.849999999999994) scale(0.9419921875)" stroke="#60cdff" stroke-width="36.09371760315157" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M426.771 172.709 A190 190 0 1 0 409.713 367.679 L419 375 Q431 384 432 368 L434 310 Q434.5 294 419 300 L364 320 Q348 326 361 336 L377.353 344.168 A150 150 0 1 1 390.819 190.244 A20 20 0 0 0 426.771 172.709 Z"/><path d="M195 200 Q195 178 214 189 L307 242 Q327 256 307 270 L214 323 Q195 334 195 312 Z"/></g></svg>
+    <!-- The Clipper logo (src-tauri/icons/logo.svg). -->
+    <svg class="logo" viewBox="0 0 512 512" aria-hidden="true">
+      <defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6fd6ff"/><stop offset="1" stop-color="#0a5fc4"/></linearGradient></defs>
+      <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#bg)"/>
+      <path d="M 268 112 A 144 144 0 1 1 112 256" fill="none" stroke="#fff" stroke-width="46" stroke-linecap="round"/>
+      <path d="M 178 112 L 270 54 L 270 170 Z" fill="#fff" stroke="#fff" stroke-width="20" stroke-linejoin="round"/>
+      <path d="M 222 186 L 336 256 L 222 326 Z" fill="#fff" stroke="#fff" stroke-width="24" stroke-linejoin="round"/>
+    </svg>
     <div class="text"><div class="t"><i></i><span id="t"></span></div><div class="d" id="d"></div><div class="acts" id="acts"></div></div>
   </div>
 <script src="toast.js"></script>
