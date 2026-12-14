@@ -428,9 +428,10 @@ function releaseMedia(path) {
   }
 }
 let delTimer;
-$("sel-delete").onclick = async () => {
+// Deleting always asks first ("Sure?", click again), unless Shift is held.
+$("sel-delete").onclick = async (e) => {
   const d = $("sel-delete");
-  if (!d.classList.contains("armed")) {   // first click arms, second deletes
+  if (!d.classList.contains("armed") && !e.shiftKey) {   // first click arms, second deletes
     d.classList.add("armed");
     d.textContent = `Sure? Delete ${selected.length}`;
     clearTimeout(delTimer);
@@ -536,8 +537,9 @@ function clipCard(c) {
   el.querySelector('[data-a="share"]').onclick = (e) => { e.stopPropagation(); openShare(e.currentTarget, c, isImg); };
   el.querySelector('[data-a="reveal"]').onclick = () => invoke("reveal_clip", { path: c.path }).catch(say);
   const del = el.querySelector('[data-a="delete"]');
-  del.onclick = async () => {
-    if (!del.classList.contains("armed")) {   // first click arms, second deletes
+  del.title = "Move to the recycle bin (Shift+click: no question)";
+  del.onclick = async (e) => {
+    if (!del.classList.contains("armed") && !e.shiftKey) {   // first click arms, second deletes
       del.classList.add("armed");
       del.textContent = "Sure?";
       setTimeout(() => { del.classList.remove("armed"); del.textContent = "Delete"; }, 3000);

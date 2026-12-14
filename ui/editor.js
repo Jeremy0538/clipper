@@ -391,6 +391,46 @@ function switchClip(dir) {
 $("ed-prev").onclick = () => switchClip(-1);
 $("ed-next").onclick = () => switchClip(1);
 
+// Delete the whole clip from the editor, then go on with the next one (older
+// first, like going through a pile), so clearing out clips needs no trips back
+// to the library. First click arms ("Sure?"), the second deletes; with Shift
+// held one click deletes.
+let delArmed = null;
+$("ed-delete").onclick = async (e) => {
+  const label = $("ed-delete").querySelector("span");
+  if (ed.busy || !ed.clip) return;
+  if (!delArmed && !e.shiftKey) {
+    $("ed-delete").classList.add("armed");
+    label.textContent = "Sure?";
+    delArmed = setTimeout(() => { delArmed = null; $("ed-delete").classList.remove("armed"); label.textContent = "Delete"; }, 3000);
+    return;
+  }
+  if (delArmed) clearTimeout(delArmed);
+  delArmed = null;
+  $("ed-delete").classList.remove("armed"); label.textContent = "Delete";
+  const gone = ed.clip;
+  const { list, i } = neighbour(0);
+  const next = list[i - 1] || list[i + 1] || null;   // the older one, else the newer one
+  // Let go of the file first: Windows can't move a file that is still open.
+  ed.opening++;
+  edv.pause(); stopAudio();
+  edv.removeAttribute("src"); edv.load();
+  ed.info = null; dropTracks();
+  await invoke("editor_close").catch(() => {});
+  releaseMedia(gone.path);
+  try {
+    await invoke("delete_clip", { path: gone.path });
+    say("Moved to the recycle bin.");
+  } catch (err) {
+    say(err);
+    return openEditor(gone);   // still there: show it again
+  }
+  await loadClips();
+  const still = next && shownClips.find((c) => c.path === next.path);
+  if (still) openEditor(still);
+  else showView("clips");
+};
+
 // "Delete the original" is remembered on this PC.
 try { $("ed-replace").checked = localStorage.getItem("ed-replace") === "1"; } catch {}
 $("ed-replace").onchange = () => { try { localStorage.setItem("ed-replace", $("ed-replace").checked ? "1" : "0"); } catch {} };

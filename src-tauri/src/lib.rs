@@ -193,14 +193,48 @@ fn fit_zoom(app: &AppHandle) {
     // Size follows the window's area (not only its narrowest side, which made a
     // wide window look cramped and a tall one oversized), but never so much
     // that the height or width can't hold the layout. Small windows shrink too.
+    // Windows display scaling (150 %, 200 %, 300 %) makes the logical window
+    // small: zoom down as far as needed (to 0.5) so the page still has at least
+    // ~960x626 CSS px, the size every view is checked at (it scrolls below that
+    // only in the long lists).
     let (rw, rh) = (lw / 1100.0, lh / 720.0);
     let z = (rw * rh).sqrt().min(rw * 1.15).min(rh * 1.15);
-    let z = (z.clamp(0.7, 1.4) * 20.0).round() / 20.0;
+    let z = (z.clamp(0.5, 1.4) * 20.0).floor() / 20.0;
     static LAST: std::sync::Mutex<f64> = std::sync::Mutex::new(0.0);
     let mut last = LAST.lock().unwrap();
     if (*last - z).abs() > 0.001 && w.set_zoom(z).is_ok() {
         *last = z;
     }
+}
+
+/// Keep the main window inside the screen it is on. With display scaling the
+/// default 1100x720 (logical) is bigger than the screen (200 % on 1080p leaves
+/// about 960x515), so the bottom bar fell off the screen and the minimum size
+/// kept it from being made smaller. Runs at start and when the window moves
+/// to a screen with another scale.
+fn fit_window(app: &AppHandle) {
+    let Some(w) = app.get_webview_window("main") else { return };
+    let (Ok(Some(mon)), Ok(scale)) = (w.current_monitor(), w.scale_factor()) else { return };
+    if w.is_maximized().unwrap_or(false) || w.is_minimized().unwrap_or(false) {
+        return;
+    }
+    let area = mon.work_area();
+    let (aw, ah) = (area.size.width as f64 / scale, area.size.height as f64 / scale);
+    // The minimum size never more than the screen allows.
+    let (mw, mh) = (760f64.min(aw * 0.9).max(320.0), 480f64.min(ah * 0.9).max(240.0));
+    let _ = w.set_min_size(Some(tauri::LogicalSize::new(mw, mh)));
+    let Ok(outer) = w.outer_size() else { return };
+    let (ow, oh) = (outer.width as f64 / scale, outer.height as f64 / scale);
+    if ow <= aw && oh <= ah {
+        return;
+    }
+    // Too big: shrink to the screen (keeping a small margin) and centre it.
+    let (nw, nh) = (ow.min(aw * 0.95), oh.min(ah * 0.95));
+    let _ = w.set_size(tauri::LogicalSize::new(nw, nh));
+    let x = area.position.x as f64 + (area.size.width as f64 - nw * scale) / 2.0;
+    let y = area.position.y as f64 + (area.size.height as f64 - nh * scale) / 2.0;
+    let _ = w.set_position(tauri::PhysicalPosition::new(x as i32, y as i32));
+    clog!("window fitted to the screen: {nw:.0}x{nh:.0} (scale {scale})");
 }
 
 fn show_main(app: &AppHandle) {
@@ -209,6 +243,9 @@ fn show_main(app: &AppHandle) {
         let _ = w.unminimize();
         let _ = w.set_focus();
     }
+    // Started hidden in the tray: only now is it known which screen it is on.
+    fit_window(app);
+    fit_zoom(app);
 }
 
 fn now_ms() -> u64 {
@@ -1901,6 +1938,7 @@ pub fn run() {
                 let _ = w.eval(&format!(
                     "setTimeout(async () => {{ await openEditor((await invoke('list_clips'))[0]); {then} }}, 1500)"));
             }
+            fit_window(&handle);
             fit_zoom(&handle);
             #[cfg(debug_assertions)]
             if let (Ok(view), Some(w)) = (std::env::var("CLIPPER_DEV_VIEW"), handle.get_webview_window("main")) {
@@ -1913,6 +1951,18 @@ pub fn run() {
             if let WindowEvent::Resized(_) = ev {
                 if window.label() == "main" {
                     fit_zoom(window.app_handle());
+                }
+            }
+            // Dragged to a screen with another scale: fit it there too.
+            if let WindowEvent::ScaleFactorChanged { .. } = ev {
+                if window.label() == "main" {
+                    let app = window.app_handle().clone();
+                    // After Windows has applied the new size.
+                    tauri::async_runtime::spawn(async move {
+                        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                        fit_window(&app);
+                        fit_zoom(&app);
+                    });
                 }
             }
             // Closing the window keeps Clipper running in the tray, unless the

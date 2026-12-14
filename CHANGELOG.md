@@ -4,6 +4,11 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.5.14
+- Delete a clip right from the editor: it goes to the recycle bin and the editor opens the next clip, so you can clear out clips without going back each time.
+- Deleting always asks first ("Sure?"); hold Shift to delete with one click.
+- Works with Windows display scaling (150 %, 200 %, 300 %): the window fits on your screen and everything scales down with it, so nothing falls off the bottom.
+
 ## 0.5.13
 - New Clipper icon.
 - The clipping on/off switch is now at the bottom of the power-button menu, right above the button, so turning clipping off is one short move.
