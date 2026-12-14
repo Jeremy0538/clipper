@@ -1,7 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1254 1254">
-  <rect width="1254" height="1254" rx="280" fill="#000"/>
-  <defs><linearGradient id="g" gradientUnits="userSpaceOnUse" x1="760" y1="140" x2="960" y2="1080"><stop offset="0" stop-color="#0052c4"/><stop offset=".38" stop-color="#0788f2"/><stop offset=".7" stop-color="#1aa6fb"/><stop offset="1" stop-color="#66dcff"/></linearGradient></defs>
-  <path d="M 937 359 A 411 411 0 1 0 916 928" fill="none" stroke="url(#g)" stroke-width="152" stroke-linecap="round"/>
-  <path d="M 800 846 L 1040 776 L 985 990 Z" fill="url(#g)" stroke="url(#g)" stroke-width="40" stroke-linejoin="round"/>
-  <path d="M 505 478 L 778 632 L 505 796 Z" fill="#fff" stroke="#fff" stroke-width="80" stroke-linejoin="round"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect x="0.5" y="0.5" width="511.0" height="511.0" rx="86" fill="#000"/><g transform="translate(20.349999999999994 20.349999999999994) scale(0.9205078125)" stroke="#60cdff" stroke-width="47.7997029492892" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M426.771 172.709 A190 190 0 1 0 409.713 367.679 L419 375 Q431 384 432 368 L434 310 Q434.5 294 419 300 L364 320 Q348 326 361 336 L377.353 344.168 A150 150 0 1 1 390.819 190.244 A20 20 0 0 0 426.771 172.709 Z"/><path d="M195 200 Q195 178 214 189 L307 242 Q327 256 307 270 L214 323 Q195 334 195 312 Z"/></g></svg>

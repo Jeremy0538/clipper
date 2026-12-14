@@ -5,6 +5,8 @@ stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
 ## 0.5.13
+- New Clipper icon.
+- The clipping on/off switch is now at the bottom of the power-button menu, right above the button, so turning clipping off is one short move.
 - The filter buttons above your clips have the same rounded corners as the other buttons.
 - The Games menu now opens out of its button as one panel, instead of a list hanging under it.
 - Round Steam game icons no longer get black corners: Clipper now uses the game's own icon where it has one.

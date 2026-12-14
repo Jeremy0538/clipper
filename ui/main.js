@@ -232,13 +232,7 @@ $("q-mode").onclick = (e) => {
   const menu = document.createElement("div");
   menu.className = "share-menu mode-menu";
   menu.dataset.for = "mode";
-  const sw = document.createElement("button");
-  sw.innerHTML = `<b></b><small></small>`;
-  sw.querySelector("b").textContent = settings.clipping_enabled ? "Turn clipping off" : "Turn clipping on";
-  sw.querySelector("small").textContent = settings.clipping_enabled ? "Nothing is clipped until you turn it on" : "Clipping goes back to the mode below";
-  sw.onclick = () => { closeShare(); setClipping(!settings.clipping_enabled); };
-  const sep = document.createElement("hr");
-  menu.append(sw, sep, ...Object.entries(MODE_NAMES).map(([m, name]) => {
+  const modes = Object.entries(MODE_NAMES).map(([m, name]) => {
     const b = document.createElement("button");
     b.className = "mode-opt" + (m === settings.clip_mode ? " on" : "");
     b.disabled = !settings.clipping_enabled;
@@ -247,7 +241,22 @@ $("q-mode").onclick = (e) => {
     b.querySelector("small").textContent = MODE_HINTS[m];
     b.onclick = () => { closeShare(); setMode(m); };
     return b;
-  }));
+  });
+  // The on/off switch sits at the bottom, right above the power button: a
+  // quick off is one short move. The menu stays open to show the result.
+  const bar = document.createElement("label");
+  bar.className = "mode-switch";
+  bar.innerHTML = `<span><b>Clipping</b><small></small></span><input type="checkbox" class="switch">`;
+  const box = bar.querySelector("input");
+  const sync = () => {
+    box.checked = settings.clipping_enabled;
+    bar.querySelector("small").textContent = settings.clipping_enabled ? "On" : "Off: nothing is clipped";
+    for (const b of modes) b.disabled = !settings.clipping_enabled;
+  };
+  box.onchange = async () => { await setClipping(box.checked); sync(); };
+  bar.onclick = (ev) => ev.stopPropagation();
+  sync();
+  menu.append(...modes, document.createElement("hr"), bar);
   document.body.append(menu);
   const r = e.currentTarget.getBoundingClientRect();
   menu.style.right = `${Math.max(8, innerWidth - r.right)}px`;
