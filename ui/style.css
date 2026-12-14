@@ -286,7 +286,7 @@ body.moving-clips #clips, body.moving-clips #folders { opacity:.35; pointer-even
 .set-tools input { flex:1; }
 label.set { cursor:pointer; }
 #games { max-height:none; }
-#games .set { min-height:48px; }
+#games .set, #apps-list .set { min-height:48px; }
 .keybtn { flex:0 1 300px; min-width:120px; font-variant-numeric:tabular-nums; }
 .keybtn.listening, .keybtn.listening:hover:not(:disabled) { background:var(--accent); border-color:var(--accent); color:var(--on-accent); }
 #report-status { color:var(--dim); font-size:12.5px; }
@@ -423,7 +423,7 @@ button.wide { width:100%; height:40px; }
 .date-menu button.sub { padding-left:20px; }
 .games-menu button.on { background:color-mix(in srgb, var(--accent) 18%, transparent); color:var(--fg); font-weight:600; }
 @keyframes menu-in { from { opacity:0; transform:scaleY(.97); } to { opacity:1; transform:none; } }
-#games .game-icon { flex:none; width:24px; height:24px; object-fit:contain; border-radius:5px; }
+#games .game-icon, #apps-list .game-icon { flex:none; width:24px; height:24px; object-fit:contain; border-radius:5px; }
 
 /* Screens and settings sections ease in instead of appearing at once. */
 @keyframes view-in { from { opacity:0; transform:translateY(6px); } }

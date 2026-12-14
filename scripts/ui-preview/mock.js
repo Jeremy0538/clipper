@@ -3,7 +3,7 @@
 // shot.sh runs) to show other states. No real files or OBS are involved.
 const ICON = "data:image/svg+xml;utf8," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" rx="2" fill="#e5533d"/></svg>');
 const now = Date.now() / 1000;
-const folders = ["Cyberpunk 2077", "Hogwarts Legacy", "A Way Out", "Liar's Bar", "Detroit Become Human", "Desktop", "Screenshots"];
+const folders = ["Cyberpunk 2077", "Hogwarts Legacy", "A Way Out", "Liar's Bar", "Detroit Become Human", "Desktop", "Recordings", "Screenshots"];
 const clips = folders.map((f, i) => ({
   path: `/c/${f}/${f} ${i}.${f === "Screenshots" ? "png" : "mp4"}`, name: `${f} 2026-12-13 15-07-3${i}`, folder: f,
   kind: f === "Screenshots" ? "image" : "video", size: 7100000, modified: now - i * 99, recorded: now - i * 99, edited: false, favorite: false,

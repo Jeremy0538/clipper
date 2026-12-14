@@ -43,10 +43,17 @@ pub fn sanitize(s: &str) -> String {
 
 /// Folders for what is captured from the desktop instead of a game.
 pub const DESKTOP: &str = "Desktop";
-pub const DESKTOP_RECORDING: &str = "Desktop recording";
+/// Every recording (Record / F9), of a game or the desktop: recordings aren't
+/// clips, so they have one place of their own (owner, 2026-12-14).
+pub const RECORDINGS: &str = "Recordings";
 pub const SCREENSHOTS: &str = "Screenshots";
-/// Before 0.5.16 the desktop folders were called "Screen" and "Screen recording".
-const OLD_DESKTOP: [(&str, &str); 2] = [("Screen", DESKTOP), ("Screen recording", DESKTOP_RECORDING)];
+/// Old desktop folders: (folder, file-name prefix) → (folder, prefix). Before
+/// 0.5.16 "Screen" / "Screen recording", until 0.5.19 "Desktop recording".
+const OLD_DESKTOP: [((&str, &str), (&str, &str)); 3] = [
+    (("Screen", "Screen"), (DESKTOP, DESKTOP)),
+    (("Screen recording", "Screen recording"), (RECORDINGS, DESKTOP)),
+    (("Desktop recording", "Desktop recording"), (RECORDINGS, DESKTOP)),
+];
 
 /// Moves clips out of the old "Screen" folders into "Desktop" ones, file names
 /// included ("Screen 2026-…" → "Desktop 2026-…"), and removes the emptied old
@@ -58,7 +65,7 @@ pub fn rename_old_desktop_folders(dir: &Path) -> Vec<(String, PathBuf)> {
         return moves;
     }
     let _lock = FOLDERS.lock().unwrap_or_else(|e| e.into_inner());
-    for (old, new) in OLD_DESKTOP {
+    for ((old, old_prefix), (new, new_prefix)) in OLD_DESKTOP {
         let from = dir.join(old);
         if !from.is_dir() || symlink(&from) {
             continue;
@@ -75,8 +82,8 @@ pub fn rename_old_desktop_folders(dir: &Path) -> Vec<(String, PathBuf)> {
             }
             let stem = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
             let ext = p.extension().map(|s| s.to_string_lossy().into_owned());
-            let stem = match stem.strip_prefix(&format!("{old} ")) {
-                Some(rest) => format!("{new} {rest}"),
+            let stem = match stem.strip_prefix(&format!("{old_prefix} ")) {
+                Some(rest) => format!("{new_prefix} {rest}"),
                 None => stem,
             };
             let dst = free_name(&to, &stem, ext.as_deref());
@@ -103,8 +110,14 @@ fn symlink(p: &Path) -> bool {
 /// Move a replay from OBS's incoming folder into the game's own folder:
 /// "<clips>/<Game>/<Game> YYYY-MM-DD HH-MM-SS.mp4".
 pub fn adopt(src: &Path, clips_dir: &Path, game: Option<&str>) -> Result<PathBuf> {
-    let name = sanitize(game.unwrap_or("Clip"));
-    let clips_dir = &clips_dir.join(&name);
+    adopt_into(src, clips_dir, game.unwrap_or("Clip"), game.unwrap_or("Clip"))
+}
+
+/// Like adopt, into "<clips>/<folder>/" with "<name> <date>" as file name
+/// (recordings: folder "Recordings", name the game or "Desktop").
+pub fn adopt_into(src: &Path, clips_dir: &Path, folder: &str, name: &str) -> Result<PathBuf> {
+    let name = sanitize(name);
+    let clips_dir = &clips_dir.join(sanitize(folder));
     let _lock = FOLDERS.lock().unwrap_or_else(|e| e.into_inner());
     fs::create_dir_all(clips_dir)?;
     let stamp = chrono::Local::now().format("%Y-%m-%d %H-%M-%S");
@@ -812,6 +825,9 @@ mod desktop_folder_tests {
         let root = std::env::temp_dir().join(format!("clipper-desktop-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let (old, rec) = (root.join("Screen"), root.join("Screen recording"));
+        let rec2 = root.join("Desktop recording");
+        fs::create_dir_all(&rec2).unwrap();
+        fs::write(rec2.join("Desktop recording 3.mp4"), "y").unwrap();
         fs::create_dir_all(&old).unwrap();
         fs::create_dir_all(&rec).unwrap();
         fs::create_dir_all(root.join("Desktop")).unwrap();
@@ -824,12 +840,13 @@ mod desktop_folder_tests {
         mark(&root).unwrap();
 
         let moves = rename_old_desktop_folders(&root);
-        assert_eq!(moves.len(), 2);
-        assert!(!old.exists() && !rec.exists());
+        assert_eq!(moves.len(), 3);
+        assert!(!old.exists() && !rec.exists() && !rec2.exists());
         // A name already in use gets a free one; the new clip stays as it was.
         assert_eq!(fs::read_to_string(root.join("Desktop").join("Desktop 1.mp4")).unwrap(), "new");
         assert!(moves.iter().any(|(_, p)| p.parent() == Some(&root.join("Desktop")) && p != &root.join("Desktop").join("Desktop 1.mp4")));
-        assert!(root.join("Desktop recording").join("Desktop recording 2.mp4").is_file());
+        assert!(root.join("Recordings").join("Desktop 2.mp4").is_file());
+        assert!(root.join("Recordings").join("Desktop 3.mp4").is_file());
         let _ = fs::remove_dir_all(&root);
     }
 }

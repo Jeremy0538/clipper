@@ -283,7 +283,7 @@
       <button data-sec="clipping"><svg class="ico" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4h4"/><path d="M12 8v4l2.5 2"/></svg>Clipping</button>
       <button data-sec="keys"><svg class="ico" viewBox="0 0 24 24"><rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6.5 10h1M10.5 10h1M14.5 10h1M8 14h8"/></svg>Keys</button>
       <button data-sec="audio"><svg class="ico" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 6v12l-4.5-3.5H4Z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></svg>Audio</button>
-      <button data-sec="games"><svg class="ico" viewBox="0 0 24 24"><path d="M7 8h10a4 4 0 0 1 4 4.5l-.6 3.4a2.2 2.2 0 0 1-3.9.9L15 15H9l-1.5 1.8a2.2 2.2 0 0 1-3.9-.9L3 12.5A4 4 0 0 1 7 8Z"/><path d="M8 11v3M6.5 12.5h3M15.5 12h.01M17.5 13.5h.01"/></svg>Games</button>
+      <button data-sec="games" title="Games &amp; apps"><svg class="ico" viewBox="0 0 24 24"><path d="M7 8h10a4 4 0 0 1 4 4.5l-.6 3.4a2.2 2.2 0 0 1-3.9.9L15 15H9l-1.5 1.8a2.2 2.2 0 0 1-3.9-.9L3 12.5A4 4 0 0 1 7 8Z"/><path d="M8 11v3M6.5 12.5h3M15.5 12h.01M17.5 13.5h.01"/></svg>Games &amp; apps</button>
       <button data-sec="notifications"><svg class="ico" viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15Z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg>Notifications</button>
       <button data-sec="storage"><svg class="ico" viewBox="0 0 24 24"><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M5 13l2-8h10l2 8"/><path d="M7 16.5h.01M10 16.5h.01"/></svg>Storage</button>
       <hr class="nav-split">
@@ -395,9 +395,13 @@
     </section>
 
     <section class="sec hidden" data-sec="games">
-      <h2>Games</h2>
-      <p class="lead">Games from Steam, Epic, GOG, Ubisoft, EA, Battle.net, Riot and Xbox, plus Minecraft. With "Only games" or "Games + screen", clipping starts by itself while one of these is open. Switch a game off to never clip it, or add any other app.</p>
-      <div class="set-tools"><input type="search" id="game-filter" placeholder="Filter games…"><button id="add-game">Add running app…</button></div>
+      <h2>Games &amp; apps</h2>
+      <p class="lead">Clipping starts by itself while one of these is open (with "Only games" or "Games + screen"). Switch one off to never clip it.</p>
+      <div class="set-tools"><input type="search" id="game-filter" placeholder="Filter…"></div>
+      <h3>Apps <span class="hint">added by you</span></h3>
+      <div class="group" id="apps-list"></div>
+      <div class="set-tools"><span class="hint">Any program, like a browser or Discord.</span><span class="spacer"></span><button id="add-game">Add running app…</button></div>
+      <h3>Games <span class="hint">found on this PC</span></h3>
       <div class="group" id="games"></div>
     </section>
 

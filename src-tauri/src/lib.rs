@@ -1646,21 +1646,23 @@ async fn watch_events(app: AppHandle) {
                 if state == "OBS_WEBSOCKET_OUTPUT_STARTED" {
                     let st = app.state::<AppState>();
                     let game = st.status.lock().await.game.clone();
-                    let folder = match game {
+                    // All recordings go to "Recordings", named after what was recorded.
+                    let name = match game {
                         Some(g) if !st.screen.load(Ordering::SeqCst) => g,
-                        _ => clips::DESKTOP_RECORDING.into(),
+                        _ => clips::DESKTOP.into(),
                     };
-                    *st.rec_folder.lock().unwrap() = Some(folder);
+                    *st.rec_folder.lock().unwrap() = Some(name);
                     let key = st.user.lock().await.record_hotkey.label();
                     notify::info(&app, "Recording", format!("{key} stops it"));
                 }
                 if state == "OBS_WEBSOCKET_OUTPUT_STOPPED" {
                     let st = app.state::<AppState>();
                     if let Some(src) = d["outputPath"].as_str() {
-                        let folder = st.rec_folder.lock().unwrap().take().unwrap_or_else(|| clips::DESKTOP_RECORDING.into());
-                        let (app, src, dir) = (app.clone(), src.to_string(), st.clips_dir());
+                        let name = st.rec_folder.lock().unwrap().take().unwrap_or_else(|| clips::DESKTOP.into());
+                        let (app, src, dir) = (app.clone(), PathBuf::from(src), st.clips_dir());
                         tauri::async_runtime::spawn(async move {
-                            match adopt_blocking(&src, dir, Some(folder)).await {
+                            let adopted = tauri::async_runtime::spawn_blocking(move || clips::adopt_into(&src, &dir, clips::RECORDINGS, &name)).await;
+                            match adopted.map_err(anyhow::Error::from).and_then(|r| r) {
                                 Ok(p) => {
                                     clog!("recording saved: {}", p.display());
                                     notify::toast(&app, true, "Recording saved", p.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());

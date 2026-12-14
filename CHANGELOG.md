@@ -4,6 +4,11 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.5.20
+- Games and apps are apart: the apps you added (Discord, a browser…) have their own filter in the library (an "Apps" menu once there are more than two), and Settings → Games & apps lists them separately from the games found on your PC.
+- All recordings (Record), of a game or your desktop, now go into one "Recordings" folder instead of the game's folder or "Desktop recording"; your old desktop recordings move along by themselves.
+- The count above your clips shows clips, recordings and screenshots separately.
+
 ## 0.5.19
 - A nicer trash can icon, and icons in small buttons are a bit bigger and sharper.
 - The Select button moved to the filter row, next to the folder button.
