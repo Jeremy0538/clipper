@@ -244,7 +244,8 @@ mod win {
     use windows::Win32::{
         Foundation::HWND,
         UI::WindowsAndMessaging::{
-            GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, HWND_TOPMOST,
+            GetWindowLongPtrW, SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, HWND_TOPMOST,
+            WDA_EXCLUDEFROMCAPTURE,
             SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, WS_EX_NOACTIVATE,
             WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_EX_LAYERED,
         },
@@ -256,6 +257,11 @@ mod win {
             let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
             let add = (WS_EX_NOACTIVATE.0 | WS_EX_TOOLWINDOW.0 | WS_EX_TRANSPARENT.0 | WS_EX_LAYERED.0) as isize;
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | add);
+            // Never in a clip, recording or screenshot of the desktop (Windows 10 2004+;
+            // older Windows just ignores it).
+            if let Err(e) = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) {
+                crate::clog!("toast: could not keep it out of captures: {e}");
+            }
         }
     }
 

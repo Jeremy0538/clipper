@@ -4,6 +4,17 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.5.18
+- Clicking a screenshot opens it big inside Clipper (← → for the next one, Esc to close) instead of showing it in its folder.
+- A date filter (today, last 7 days, a month or a year) appears next to the folder button once you have clips from more than one month.
+- Games whose program only has an engine's default icon (Unreal games like RV There Yet?, and Unity, Godot or GameMaker games without their own) show their Steam icon instead.
+- Clipper's pop-ups no longer show up in clips, recordings or screenshots of your desktop.
+- Bottom bar: Save clip (with its key) and a round Record button sit centred above the clip bar; messages float above it.
+- The Copy button's size is now set in Settings → General; the arrow copies in another size just once. The default has a ✓, and sizes made before are marked "Ready" (copied right away, kept for a week).
+- All delete buttons are trash cans (click twice, or Shift+click).
+- Settings tabs have icons. The folder button sits at the end of the filter row; the settings gear is a plain icon.
+- Editor: audio track names are shown in full, with the volume slider below them.
+
 ## 0.5.17
 - Clip names in Clipper leave out the date and time (it is already on the line below); the files keep their full names.
 - Shorter, clearer pop-ups: "Clipper on/off" for the main switch, "Clipping <game>" or "Clipping desktop" when clipping starts, "Recording" when a recording starts. One message instead of two, and "Game detected" keeps its buttons instead of being replaced a second later.

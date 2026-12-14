@@ -230,6 +230,15 @@ fn page_ready(app: AppHandle, width: f64, height: f64, dpr: f64) {
     clog!("page {width:.0}x{height:.0} CSS px, pixel ratio {dpr:.2}");
 }
 
+/// What the Copy button makes of a clip (0 = the original file).
+#[tauri::command]
+async fn set_share_mb(state: tauri::State<'_, AppState>, mb: u32) -> Result<(), String> {
+    let mb = if [20, 50, 1000].contains(&mb) { mb } else { 0 };
+    let mut u = state.user.lock().await;
+    u.share_mb = mb;
+    u.save(&state.settings_file).map_err(|e| e.to_string())
+}
+
 /// Interface size: 0 = automatic, otherwise a fixed zoom.
 #[tauri::command]
 async fn set_ui_scale(app: AppHandle, state: tauri::State<'_, AppState>, scale: f64) -> Result<(), String> {
@@ -522,6 +531,7 @@ struct SettingsView {
     test_builds: bool,
     theme: String,
     ui_scale: f64,
+    share_mb: u32,
     screen_monitor: String,
     quality: String,
     version: String,
@@ -599,6 +609,7 @@ async fn get_settings(state: tauri::State<'_, AppState>) -> Result<SettingsView,
         test_builds: u.test_builds,
         theme: u.theme.clone(),
         ui_scale: u.ui_scale,
+        share_mb: u.share_mb,
         screen_monitor: u.screen_monitor.clone(),
         quality: u.quality.clone(),
         version: env!("CARGO_PKG_VERSION").to_string(),
@@ -1060,7 +1071,7 @@ fn delete_clip(state: tauri::State<'_, AppState>, path: String) -> Result<(), St
 
 /// Share = put a file on the clipboard to paste in Discord. With a size limit
 /// (MB) the clip is made to fit first, unless it already does. Fitted copies go
-/// to `<data>/share` (not the library) and are cleaned up after a day.
+/// to `<data>/share` (not the library) and are cleaned up after a week without use.
 /// Returns what was copied: "original" or "fitted".
 #[tauri::command]
 async fn share_clip(app: AppHandle, path: String, max_mb: Option<f64>) -> Result<String, String> {
@@ -1077,7 +1088,7 @@ async fn share_clip(app: AppHandle, path: String, max_mb: Option<f64>) -> Result
             if cached.is_file() {
                 clog!("share: reusing {}", cached.display());
                 let _ = std::fs::File::options().append(true).open(&cached)
-                    .and_then(|f| f.set_modified(std::time::SystemTime::now())); // keep it another day
+                    .and_then(|f| f.set_modified(std::time::SystemTime::now())); // keep it another week
                 tauri::async_runtime::spawn_blocking(move || clips::copy_file(&cached))
                     .await
                     .map_err(|e| e.to_string())??;
@@ -1122,13 +1133,22 @@ fn share_name(clip: &std::path::Path, mb: f64) -> String {
     format!("{stem} (Discord {mb} MB) {hash}.mp4")
 }
 
-/// Fitted share copies older than a day (the clipboard has long moved on).
+/// Which Discord sizes of this clip were made before and can be copied again
+/// without waiting (the Copy menu marks them "Ready").
+#[tauri::command]
+async fn shared_sizes(state: tauri::State<'_, AppState>, path: String) -> Result<Vec<u32>, String> {
+    let p = clips::checked_in(&state.clip_dirs(), &path)?;
+    let dir = state.obs.data_dir.join("share");
+    Ok([20u32, 50, 1000].into_iter().filter(|mb| dir.join(share_name(&p, *mb as f64)).is_file()).collect())
+}
+
+/// Fitted share copies not used for a week (each copy renews the date).
 fn clean_share_dir(data_dir: &std::path::Path) {
     let Ok(dir) = std::fs::read_dir(data_dir.join("share")) else { return };
     for e in dir.flatten() {
         let old = e.metadata().and_then(|m| m.modified()).ok()
             .and_then(|t| t.elapsed().ok())
-            .is_some_and(|age| age > std::time::Duration::from_secs(24 * 3600));
+            .is_some_and(|age| age > std::time::Duration::from_secs(7 * 24 * 3600));
         if old {
             let _ = std::fs::remove_file(e.path());
         }
@@ -1363,12 +1383,15 @@ async fn game_icons(state: tauri::State<'_, AppState>) -> Result<std::collection
         let (steam_png, steam_jpg): (Vec<_>, Vec<_>) = games::steam_icons().into_iter().partition(|(_, p)| is_png(p));
         let have: std::collections::HashSet<String> = steam_png.iter().map(|(n, _)| n.clone()).collect();
         let mut from_exe = std::collections::HashSet::new();
-        for (name, png) in games::exe_icons(&have) {
+        let exe_icons = games::exe_icons(&have);
+        // An engine's default icon is not the game's: Steam's JPG is better there.
+        let untrusted = games::engine_default_icons(&exe_icons);
+        for (name, png) in exe_icons {
             out.insert(clips::sanitize(&name), games::data_url(&png, "image/png"));
             out.insert(name.clone(), games::data_url(&png, "image/png"));
             from_exe.insert(name);
         }
-        for (name, p) in steam_png.into_iter().chain(steam_jpg.into_iter().filter(|(n, _)| !from_exe.contains(n))) {
+        for (name, p) in steam_png.into_iter().chain(steam_jpg.into_iter().filter(|(n, _)| !from_exe.contains(n) || untrusted.contains(n))) {
             if let Ok(b) = std::fs::read(&p) {
                 let mime = if is_png(&p) { "image/png" } else { "image/jpeg" };
                 // By the folder name too: that is how the library knows a game.
@@ -1758,7 +1781,7 @@ pub fn run() {
             editor_open, editor_export, editor_close, editor_track, editor_thumbs, editor_frame, ui_log, set_frame_color,
             screenshot, rename_clip, set_favorite, set_storage_limit, combine_clips, finish_setup,
             set_report_token, report_problem, report_github, share_clip, pick_folder, set_clips_dir, whats_new,
-            set_clipping_enabled, set_clip_mode, toast_action, set_toast_kind, page_ready, set_ui_scale
+            set_clipping_enabled, set_clip_mode, toast_action, set_toast_kind, page_ready, set_ui_scale, set_share_mb, shared_sizes
         ])
         .setup(move |app| {
             let handle = app.handle().clone();

@@ -105,19 +105,20 @@ async function openEditor(c) {
 }
 
 function renderTracks() {
-  // The same rows as Settings → Audio: name on the left, slider at the end.
+  // Name and volume on one line (the name wraps when long, never cut off),
+  // the slider over the full width below it.
   $("ed-tracks").replaceChildren(...ed.tracks.map((t) => {
-    const row = document.createElement("div"); row.className = "set";
-    const text = document.createElement("div"); text.className = "set-text";
-    const name = document.createElement("b"); name.textContent = t.s.name; name.title = t.s.name; text.append(name);
-    const slider = document.createElement("div"); slider.className = "slider";
-    const r = document.createElement("input");
-    r.type = "range"; r.min = 0; r.max = 500; r.step = 5; r.value = 100;   // 100% = as recorded
+    const row = document.createElement("div"); row.className = "track";
+    const head = document.createElement("div"); head.className = "track-head";
+    const name = document.createElement("b"); name.textContent = t.s.name;
     const out = document.createElement("output");
     out.textContent = "100%";
+    head.append(name, out);
+    const r = document.createElement("input");
+    r.type = "range"; r.min = 0; r.max = 500; r.step = 5; r.value = 100;   // 100% = as recorded
+    r.setAttribute("aria-label", `${t.s.name} volume`);
     r.oninput = () => { t.gain.gain.value = r.value / 100; out.textContent = r.value + "%"; };
-    slider.append(r, out);
-    row.append(text, slider);
+    row.append(head, r);
     return row;
   }));
 }
@@ -401,19 +402,10 @@ $("ed-next").onclick = () => switchClip(1);
 // first, like going through a pile), so clearing out clips needs no trips back
 // to the library. First click arms ("Sure?"), the second deletes; with Shift
 // held one click deletes.
-let delArmed = null;
 $("ed-delete").onclick = async (e) => {
-  const label = $("ed-delete").querySelector("span");
   if (ed.busy || !ed.clip) return;
-  if (!delArmed && !e.shiftKey) {
-    $("ed-delete").classList.add("armed");
-    label.textContent = "Sure?";
-    delArmed = setTimeout(() => { delArmed = null; $("ed-delete").classList.remove("armed"); label.textContent = "Delete"; }, 3000);
-    return;
-  }
-  if (delArmed) clearTimeout(delArmed);
-  delArmed = null;
-  $("ed-delete").classList.remove("armed"); label.textContent = "Delete";
+  if (!e.shiftKey && !armTrash($("ed-delete"))) return;   // first click arms, second deletes
+  disarmTrash($("ed-delete"));
   const gone = ed.clip;
   const { list, i } = neighbour(0);
   const next = list[i - 1] || list[i + 1] || null;   // the older one, else the newer one

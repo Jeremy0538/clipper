@@ -926,7 +926,41 @@ pub fn exe_icon_png(path: &std::path::Path) -> Option<Vec<u8>> {
 /// The icon to show for a detected game or app: the launcher's for Minecraft
 /// and Lunar Client (their process is Java), otherwise the process's own.
 pub fn icon_for(name: &str, pid: u32) -> Option<Vec<u8>> {
-    fixed_icon_exe(name).and_then(|p| exe_icon_png(&p)).or_else(|| icon_png(pid))
+    if let Some(png) = fixed_icon_exe(name).and_then(|p| exe_icon_png(&p)) {
+        return Some(png);
+    }
+    // Unreal games: Steam's icon, their exe often has Unreal's own.
+    if unreal_games().contains(name) {
+        if let Some(b) = steam_icons().into_iter().find(|(n, _)| n == name).and_then(|(_, p)| fs::read(p).ok()) {
+            return Some(b);
+        }
+    }
+    icon_png(pid)
+}
+
+/// Games whose exe icon is most likely an engine's default, not their own:
+/// Unreal games, and any icon that two or more different games share exactly
+/// (Unity's, Godot's, GameMaker's… when a developer never set one).
+pub fn engine_default_icons(icons: &[(String, Vec<u8>)]) -> std::collections::HashSet<String> {
+    let mut seen: std::collections::HashMap<&[u8], Vec<&str>> = std::collections::HashMap::new();
+    for (name, png) in icons {
+        seen.entry(png.as_slice()).or_default().push(name);
+    }
+    let mut out = unreal_games();
+    for names in seen.values().filter(|n| n.len() > 1) {
+        out.extend(names.iter().map(|n| n.to_string()));
+    }
+    out
+}
+
+/// Games made with Unreal Engine (an "Engine" folder in the install folder).
+/// Their exes often carry Unreal's default icon instead of the game's, so a
+/// store's icon wins over the exe's for them.
+pub fn unreal_games() -> std::collections::HashSet<String> {
+    index_all().into_iter()
+        .filter(|g| std::path::Path::new(g.dir.trim_end_matches('/')).join("Engine").is_dir())
+        .map(|g| g.name)
+        .collect()
 }
 
 /// A Minecraft server (run by the user, or a launcher tool) is Java with
@@ -946,6 +980,13 @@ mod server_tests {
         assert!(super::is_minecraft_server("java -jar fabric-server-launch.jar net.fabricmc.loader.impl.launch.knot.KnotServer"));
         assert!(!super::is_minecraft_server("javaw -cp ... net.fabricmc.loader.impl.launch.knot.KnotClient --gameDir C:/minecraft"));
         assert!(!super::is_minecraft_server("javaw net.minecraft.client.main.Main --version 1.21"));
+    }
+
+    #[test]
+    fn shared_icons_are_engine_defaults() {
+        let icons = vec![("A".to_string(), vec![1u8, 2]), ("B".to_string(), vec![1, 2]), ("C".to_string(), vec![3])];
+        let bad = super::engine_default_icons(&icons);
+        assert!(bad.contains("A") && bad.contains("B") && !bad.contains("C"));
     }
 
     #[test]
