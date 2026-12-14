@@ -4,6 +4,12 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.5.21
+- New icons for Keys, Games & apps and Storage in Settings.
+- Start a recording while clipping and it begins with what the buffer already holds, so the moment that made you press Record is in it.
+- Recordings say so in their name ("Cyberpunk 2077 recording", "Desktop recording"); ones saved without it are renamed by themselves.
+- A frame saved in the editor (P) is now an ordinary screenshot: it goes where a screenshot of that moment would go (the game's folder, or Screenshots for the desktop), without "(frame)" in its name.
+
 ## 0.5.20
 - Games and apps are apart: the apps you added (Discord, a browser…) have their own filter in the library (an "Apps" menu once there are more than two), and Settings → Games & apps lists them separately from the games found on your PC.
 - All recordings (Record), of a game or your desktop, now go into one "Recordings" folder instead of the game's folder or "Desktop recording"; your old desktop recordings move along by themselves.

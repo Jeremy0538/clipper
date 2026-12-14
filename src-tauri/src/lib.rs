@@ -88,6 +88,8 @@ pub struct AppState {
     pub last_game: std::sync::Mutex<Option<String>>,
     /// Folder for the recording that is running (decided when it starts).
     pub rec_folder: std::sync::Mutex<Option<String>>,
+    /// The buffer saved at the start of a recording, to go in front of it.
+    pub rec_lead: std::sync::Mutex<RecLead>,
     /// A setting that needs an OBS restart changed while clipping/recording:
     /// restart as soon as both have stopped.
     pub restart_pending: AtomicBool,
@@ -441,6 +443,16 @@ async fn start_buffer(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 async fn stop_buffer(app: AppHandle) -> Result<(), String> {
     modes::stop_clipping(&app).await
+}
+
+/// Record while clipping: the buffer up to that moment becomes the start of
+/// the recording (owner, 2026-12-14).
+#[derive(Debug)]
+pub enum RecLead {
+    None,
+    /// SaveReplayBuffer was sent; the next saved replay is the lead, not a clip.
+    Waiting,
+    Ready(PathBuf),
 }
 
 #[tauri::command]
@@ -1181,7 +1193,11 @@ async fn recover_leftovers(app: AppHandle, started: std::time::SystemTime) {
     let all = st.clip_dirs();
     let data = st.obs.data_dir.clone();
     let renamed = tauri::async_runtime::spawn_blocking(move || {
-        let moves: Vec<_> = all.iter().flat_map(|d| clips::rename_old_desktop_folders(d)).collect();
+        let moves: Vec<_> = all.iter().flat_map(|d| {
+            let mut m = clips::rename_old_desktop_folders(d);
+            m.extend(clips::name_recordings(d));
+            m
+        }).collect();
         if !moves.is_empty() {
             clips::Favorites::new(&data).moved_many(&moves);
             clips::Recorded::new(&data).moved_many(&moves);
@@ -1607,6 +1623,14 @@ async fn watch_events(app: AppHandle) {
             "ReplayBufferSaved" => {
                 let Some(src) = ev["eventData"]["savedReplayPath"].as_str() else { continue };
                 let st = app.state::<AppState>();
+                {
+                    let mut lead = st.rec_lead.lock().unwrap();
+                    if matches!(*lead, RecLead::Waiting) {
+                        clog!("buffer saved as the start of the recording: {src}");
+                        *lead = RecLead::Ready(PathBuf::from(src));
+                        continue;
+                    }
+                }
                 // The desktop in view (also "Always the screen" while a game runs): Desktop.
                 let game = match st.status.lock().await.game.clone() {
                     _ if st.screen.load(Ordering::SeqCst) => Some(clips::DESKTOP.to_string()),
@@ -1659,9 +1683,17 @@ async fn watch_events(app: AppHandle) {
                     let st = app.state::<AppState>();
                     if let Some(src) = d["outputPath"].as_str() {
                         let name = st.rec_folder.lock().unwrap().take().unwrap_or_else(|| clips::DESKTOP.into());
+                        let lead = match std::mem::replace(&mut *st.rec_lead.lock().unwrap(), RecLead::None) {
+                            RecLead::Ready(p) => Some(p),
+                            _ => None,
+                        };
                         let (app, src, dir) = (app.clone(), PathBuf::from(src), st.clips_dir());
                         tauri::async_runtime::spawn(async move {
-                            let adopted = tauri::async_runtime::spawn_blocking(move || clips::adopt_into(&src, &dir, clips::RECORDINGS, &name)).await;
+                            let src = match lead {
+                                Some(lead) => join_lead(&app, lead, src, &dir, &name).await,
+                                None => src,
+                            };
+                            let adopted = tauri::async_runtime::spawn_blocking(move || clips::adopt_into(&src, &dir, clips::RECORDINGS, &clips::recording_name(&name))).await;
                             match adopted.map_err(anyhow::Error::from).and_then(|r| r) {
                                 Ok(p) => {
                                     clog!("recording saved: {}", p.display());
@@ -1741,6 +1773,33 @@ async fn restart_if_pending(app: &AppHandle) {
 }
 
 /// Moving a clip in can be a multi-GB copy (other drive): not on the event loop.
+/// Buffer + recording as one file (stream copy: same encoder and tracks).
+/// When that fails, the recording stays as it is and the buffer becomes a clip.
+async fn join_lead(app: &AppHandle, lead: PathBuf, rec: PathBuf, dir: &std::path::Path, name: &str) -> PathBuf {
+    let out = rec.with_file_name(format!("{}-full.mp4", rec.file_stem().unwrap_or_default().to_string_lossy()));
+    let joined = match tools_for(app).await {
+        Ok(tools) => editor::join_copy(&tools, &[lead.clone(), rec.clone()], &out).await.map_err(|e| format!("{e:#}")),
+        Err(e) => Err(e),
+    };
+    match joined {
+        Ok(()) => {
+            clog!("recording starts with the buffer ({})", lead.display());
+            let _ = std::fs::remove_file(&lead);
+            let _ = std::fs::remove_file(&rec);
+            out
+        }
+        Err(e) => {
+            clog!("ERROR joining buffer and recording: {e}");
+            let _ = std::fs::remove_file(&out);
+            // `name` is the game or "Desktop": the clip's own folder.
+            if let Ok(p) = adopt_blocking(&lead.to_string_lossy(), dir.to_path_buf(), Some(name.to_string())).await {
+                let _ = app.emit("clip-saved", p.to_string_lossy());
+            }
+            rec
+        }
+    }
+}
+
 async fn adopt_blocking(src: &str, clips_dir: PathBuf, game: Option<String>) -> anyhow::Result<PathBuf> {
     let src = PathBuf::from(src);
     tauri::async_runtime::spawn_blocking(move || clips::adopt(&src, &clips_dir, game.as_deref())).await?
@@ -1901,6 +1960,7 @@ pub fn run() {
                 screen: AtomicBool::new(false),
                 last_game: std::sync::Mutex::new(None),
                 rec_folder: std::sync::Mutex::new(None),
+                rec_lead: std::sync::Mutex::new(RecLead::None),
                 restart_pending: AtomicBool::new(false),
                 buffer_changing: AtomicBool::new(false),
                 editor_seq: AtomicU64::new(0),

@@ -204,7 +204,23 @@ pub async fn toggle_recording(app: &AppHandle) -> Result<(), String> {
         // or the recording would be of the screen, filed under the game.
         leave_screen(app).await?;
     }
-    obs.call("StartRecord", json!({})).await.map_err(|e| e.to_string())?;
+    // Clipping: the buffer up to now goes in front of the recording.
+    let buffer = st.status.lock().await.buffer;
+    if buffer {
+        *st.rec_lead.lock().unwrap() = crate::RecLead::Waiting;
+        if let Err(e) = obs.call("SaveReplayBuffer", json!({})).await {
+            clog!("recording: could not save the buffer first: {e}");
+            *st.rec_lead.lock().unwrap() = crate::RecLead::None;
+        }
+    }
+    if let Err(e) = obs.call("StartRecord", json!({})).await {
+        // A buffer already on its way becomes a normal clip.
+        let mut lead = st.rec_lead.lock().unwrap();
+        if let crate::RecLead::Waiting = *lead {
+            *lead = crate::RecLead::None;
+        }
+        return Err(e.to_string());
+    }
     Ok(())
 }
 

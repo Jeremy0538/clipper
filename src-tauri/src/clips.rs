@@ -51,8 +51,8 @@ pub const SCREENSHOTS: &str = "Screenshots";
 /// 0.5.16 "Screen" / "Screen recording", until 0.5.19 "Desktop recording".
 const OLD_DESKTOP: [((&str, &str), (&str, &str)); 3] = [
     (("Screen", "Screen"), (DESKTOP, DESKTOP)),
-    (("Screen recording", "Screen recording"), (RECORDINGS, DESKTOP)),
-    (("Desktop recording", "Desktop recording"), (RECORDINGS, DESKTOP)),
+    (("Screen recording", "Screen recording"), (RECORDINGS, "Desktop recording")),
+    (("Desktop recording", "Desktop recording"), (RECORDINGS, "Desktop recording")),
 ];
 
 /// Moves clips out of the old "Screen" folders into "Desktop" ones, file names
@@ -111,6 +111,46 @@ fn symlink(p: &Path) -> bool {
 /// "<clips>/<Game>/<Game> YYYY-MM-DD HH-MM-SS.mp4".
 pub fn adopt(src: &Path, clips_dir: &Path, game: Option<&str>) -> Result<PathBuf> {
     adopt_into(src, clips_dir, game.unwrap_or("Clip"), game.unwrap_or("Clip"))
+}
+
+/// A recording's file name says it is one: "<what> recording <date>".
+pub fn recording_name(what: &str) -> String {
+    format!("{what} recording")
+}
+
+/// Recordings saved by 0.5.20 are named "<what> <date>": they get "recording"
+/// in their name too. Returns (fav_key of the old path, new path) per file.
+pub fn name_recordings(dir: &Path) -> Vec<(String, PathBuf)> {
+    let mut moves = vec![];
+    let rec = dir.join(RECORDINGS);
+    if !is_ours(dir) || !rec.is_dir() {
+        return moves;
+    }
+    let _lock = FOLDERS.lock().unwrap_or_else(|e| e.into_inner());
+    for e in fs::read_dir(&rec).into_iter().flatten().flatten() {
+        let p = e.path();
+        if !p.is_file() || symlink(&p) {
+            continue;
+        }
+        let stem = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        // Only Clipper's own names: "<what> YYYY-MM-DD HH-MM-SS".
+        let Some(cut) = stem.char_indices().rev().nth(18).map(|(i, _)| i).filter(|&i| i > 1) else { continue };
+        let (what, stamp) = (stem[..cut].trim_end(), &stem[cut..]);
+        let dated = stamp.chars().enumerate().all(|(i, c)| match i {
+            4 | 7 | 13 | 16 => c == '-',
+            10 => c == ' ',
+            _ => c.is_ascii_digit(),
+        });
+        if !dated || what.is_empty() || what.ends_with(" recording") || what.contains(" (") {
+            continue;
+        }
+        let ext = p.extension().map(|s| s.to_string_lossy().into_owned());
+        let dst = free_name(&rec, &format!("{} {stamp}", recording_name(what)), ext.as_deref());
+        if fs::rename(&p, &dst).is_ok() {
+            moves.push((fav_key(&p.to_string_lossy()), dst));
+        }
+    }
+    moves
 }
 
 /// Like adopt, into "<clips>/<folder>/" with "<name> <date>" as file name
@@ -845,8 +885,16 @@ mod desktop_folder_tests {
         // A name already in use gets a free one; the new clip stays as it was.
         assert_eq!(fs::read_to_string(root.join("Desktop").join("Desktop 1.mp4")).unwrap(), "new");
         assert!(moves.iter().any(|(_, p)| p.parent() == Some(&root.join("Desktop")) && p != &root.join("Desktop").join("Desktop 1.mp4")));
-        assert!(root.join("Recordings").join("Desktop 2.mp4").is_file());
-        assert!(root.join("Recordings").join("Desktop 3.mp4").is_file());
+        assert!(root.join("Recordings").join("Desktop recording 2.mp4").is_file());
+        assert!(root.join("Recordings").join("Desktop recording 3.mp4").is_file());
+        // A 0.5.20 recording gets "recording" in its name; others stay as they are.
+        let r = root.join("Recordings");
+        fs::write(r.join("Cyberpunk 2077 2026-12-14 10-00-00.mp4"), "z").unwrap();
+        fs::write(r.join("My best run.mp4"), "z").unwrap();
+        assert_eq!(name_recordings(&root).len(), 1);
+        assert!(r.join("Cyberpunk 2077 recording 2026-12-14 10-00-00.mp4").is_file());
+        assert!(r.join("My best run.mp4").is_file());
+        assert!(name_recordings(&root).is_empty());
         let _ = fs::remove_dir_all(&root);
     }
 }
