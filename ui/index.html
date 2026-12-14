@@ -15,19 +15,6 @@
       <button id="win-close" class="close" title="Close to tray"><svg viewBox="0 0 10 10"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7"/></svg></button>
     </div>
   </header>
-  <div class="toolbar-main">
-    <button class="tab home active hidden" data-view="clips" title="Clips">Clips</button>
-    <span class="spacer"></span>
-    <div class="actions">
-      <button id="toggle" title="Keep the last minutes ready so you can save a clip">Start clipping</button>
-      <button id="record" title="Record until you press stop">● Record</button>
-      <button id="save" class="primary">Save clip</button>
-    </div>
-    <button class="tab icon" data-view="settings" id="tab-settings" title="Settings" aria-label="Settings">
-      <svg viewBox="0 0 24 24"><path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.6 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.6-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg>
-      <i class="dot"></i>
-    </button>
-  </div>
 
   <main id="view-clips" class="view">
     <div class="toolbar"><span id="clip-count"></span><span class="spacer"></span>
@@ -37,7 +24,12 @@
       <button id="sel-delete" class="small danger hidden" title="Move the selected clips to the recycle bin (Shift+click: no question)">Delete</button>
       <button id="sel-clear" class="small hidden">Clear</button>
       <button id="sel-mode" class="small" title="Pick clips to combine into one video">Select</button>
-      <button id="open-folder" class="small iconbtn" title="Open the clips folder" aria-label="Open the clips folder"><svg class="ico" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg></button></div>
+      <button id="open-folder" class="small iconbtn" title="Open the clips folder" aria-label="Open the clips folder"><svg class="ico" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg></button>
+      <button class="tab icon small" data-view="settings" id="tab-settings" title="Settings" aria-label="Settings">
+      <svg viewBox="0 0 24 24"><path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.6 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.6-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg>
+      <i class="dot"></i>
+      </button>
+      <button class="tab home active hidden" data-view="clips" title="Clips">Clips</button></div>
     <div id="folders" class="chips"></div>
     <div id="clips"></div>
   </main>
@@ -276,32 +268,52 @@
       <label class="head-switch" for="opt-clipping" title="Main switch: off means nothing is clipped, not even with Start clipping"><span id="opt-clipping-text">Clipping on</span><input type="checkbox" class="switch" id="opt-clipping"></label><button id="set-x" class="iconbtn" title="Cancel (Esc)" aria-label="Cancel"><svg class="ico" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header>
     <div class="set-main">
     <nav class="set-nav">
-      <button class="active" data-sec="recording">Recording</button>
-      <button data-sec="storage">Storage</button>
-      <button data-sec="games">Games</button>
+      <button class="active" data-sec="general">General</button>
+      <button data-sec="clipping">Clipping</button>
+      <button data-sec="keys">Keys</button>
       <button data-sec="audio">Audio</button>
-      <button data-sec="general">General</button>
+      <button data-sec="games">Games</button>
+      <button data-sec="notifications">Notifications</button>
+      <button data-sec="storage">Storage</button>
+      <hr class="nav-split">
       <button data-sec="updates">Updates <i class="dot"></i></button>
       <button data-sec="help">Help</button>
     </nav>
     <div class="set-body">
 
-    <section class="sec" data-sec="recording">
-      <h2>Recording</h2>
-      <h3>Clipping</h3>
+    <section class="sec" data-sec="general">
+      <h2>General</h2>
+      <h3>Startup and window</h3>
+      <div class="group">
+        <div class="set"><label class="set-text" for="opt-autostart"><b>Start with Windows</b><small>Clipper opens when you sign in to Windows.</small></label><input type="checkbox" class="switch" id="opt-autostart"></div>
+        <div class="set"><label class="set-text" for="opt-autostart_tray"><b>Start minimized to the tray</b><small>Only the tray icon at startup; the window stays closed.</small></label><input type="checkbox" class="switch" id="opt-autostart_tray"></div>
+        <div class="set"><label class="set-text" for="opt-close_to_tray"><b>Close button minimizes to the tray</b><small>Off: closing the window quits Clipper.</small></label><input type="checkbox" class="switch" id="opt-close_to_tray"></div>
+      </div>
+      <h3>Appearance</h3>
+      <div class="group">
+        <div class="set"><label class="set-text" for="theme"><b>Theme</b></label><select id="theme">
+          <option value="system">Same as Windows</option><option value="light">Light</option>
+          <option value="dark">Dark</option><option value="oled">OLED black</option>
+        </select></div>
+        <div class="set"><label class="set-text" for="ui-scale"><b>Interface size</b><small>Automatic grows and shrinks with the window and fits Windows display scaling. Pick a size if everything looks too big or too small.</small></label><select id="ui-scale">
+          <option value="0">Automatic</option><option value="0.8">80 %</option><option value="0.9">90 %</option>
+          <option value="1">100 %</option><option value="1.1">110 %</option><option value="1.25">125 %</option><option value="1.5">150 %</option>
+        </select></div>
+      </div>
+      <h3>Setup</h3>
+      <div class="group">
+        <div class="set"><div class="set-text"><b>Setup guide</b><small>Keys, sound and quality step by step, ending with a test clip.</small></div><button id="run-setup">Run again</button></div>
+      </div>
+    </section>
+
+    <section class="sec hidden" data-sec="clipping">
+      <h2>Clipping</h2>
+      <h3>When</h3>
       <div class="group">
         <div class="set"><label class="set-text" for="clip-mode"><b>When to clip</b><small id="clip-mode-hint"></small></label><select id="clip-mode">
           <option value="games">Only games</option><option value="games_screen">Games + screen</option>
           <option value="screen">Always the screen</option><option value="manual">Manual</option>
         </select></div>
-      </div>
-      <h3>Keys</h3>
-      <div class="group">
-        <div class="set"><div class="set-text"><b>Save clip</b><small>Saves the last minutes while clipping is on.</small></div><button id="hotkey" class="keybtn" data-which="clip" title="Click, then press the new key combination">…</button></div>
-        <div class="set"><div class="set-text"><b>Start/stop recording</b></div><button id="record-hotkey" class="keybtn" data-which="record" title="Click, then press the new key combination">…</button></div>
-        <div class="set"><div class="set-text"><b>Screenshot</b></div><button id="screenshot-hotkey" class="keybtn" data-which="screenshot" title="Click, then press the new key combination">…</button></div>
-        <div class="set"><div class="set-text"><b>Turn clipping on/off</b><small>The main switch. No key unless you set one.</small></div><button id="master-hotkey" class="keybtn" data-which="master" title="Click, then press the new key combination. Backspace removes the key.">…</button></div>
-        <div class="set"><div class="set-text"><b>Start/stop clipping</b><small>Same as the Start clipping button. Handy with "Manual".</small></div><button id="buffer-hotkey" class="keybtn" data-which="buffer" title="Click, then press the new key combination. Backspace removes the key.">…</button></div>
       </div>
       <h3>Clips</h3>
       <div class="group">
@@ -320,6 +332,34 @@
       <h3>Desktop</h3>
       <div class="group">
         <div class="set"><label class="set-text" for="screen-monitor"><b>What to record without a game</b><small>Used when no game runs. "Screen I'm using" moves along to the screen where you're working. "Active window" is picked when clipping or recording starts. Screens with another shape get black bars.</small></label><select id="screen-monitor"></select></div>
+      </div>
+    </section>
+
+    <section class="sec hidden" data-sec="keys">
+      <h2>Keys</h2>
+      <p class="lead">Click a key, then press the new key or combination. They work everywhere, also in a game.</p>
+      <div class="group">
+        <div class="set"><div class="set-text"><b>Save clip</b><small>Saves the last minutes while clipping is on.</small></div><button id="hotkey" class="keybtn" data-which="clip" title="Click, then press the new key combination">…</button></div>
+        <div class="set"><div class="set-text"><b>Start/stop recording</b></div><button id="record-hotkey" class="keybtn" data-which="record" title="Click, then press the new key combination">…</button></div>
+        <div class="set"><div class="set-text"><b>Screenshot</b></div><button id="screenshot-hotkey" class="keybtn" data-which="screenshot" title="Click, then press the new key combination">…</button></div>
+        <div class="set"><div class="set-text"><b>Turn clipping on/off</b><small>The main switch. No key unless you set one.</small></div><button id="master-hotkey" class="keybtn" data-which="master" title="Click, then press the new key combination. Backspace removes the key.">…</button></div>
+        <div class="set"><div class="set-text"><b>Start/stop clipping</b><small>Same as the Start clipping button. Handy with "Manual".</small></div><button id="buffer-hotkey" class="keybtn" data-which="buffer" title="Click, then press the new key combination. Backspace removes the key.">…</button></div>
+      </div>
+    </section>
+
+    <section class="sec hidden" data-sec="notifications">
+      <h2>Notifications</h2>
+      <div class="group">
+        <div class="set"><label class="set-text" for="opt-sound"><b>Sound when a clip is saved</b></label><input type="checkbox" class="switch" id="opt-sound"></div>
+        <div class="set"><label class="set-text" for="opt-toast"><b>Pop-up notifications</b><small>A small message in the corner when clipping turns on, a clip is saved or something goes wrong.</small></label><input type="checkbox" class="switch" id="opt-toast"></div>
+        <div class="set sub" id="toast-kinds"><div class="set-text"><b>Show pop-ups for</b><small>Updates and "still running" messages always show.</small></div>
+          <div class="checks">
+            <label><input type="checkbox" data-kind="saved"> Clip, recording or screenshot saved</label>
+            <label><input type="checkbox" data-kind="game"> Game detected</label>
+            <label><input type="checkbox" data-kind="clipping"> Clipping on/off, recording started</label>
+            <label><input type="checkbox" data-kind="problems"> Problems</label>
+            <label><input type="checkbox" data-kind="other"> Other (storage limit, …)</label>
+          </div></div>
       </div>
     </section>
 
@@ -382,44 +422,6 @@
       </div>
     </section>
 
-    <section class="sec hidden" data-sec="general">
-      <h2>General</h2>
-      <h3>Startup and window</h3>
-      <div class="group">
-        <div class="set"><label class="set-text" for="opt-autostart"><b>Start with Windows</b><small>Clipper opens when you sign in to Windows.</small></label><input type="checkbox" class="switch" id="opt-autostart"></div>
-        <div class="set"><label class="set-text" for="opt-autostart_tray"><b>Start minimized to the tray</b><small>Only the tray icon at startup; the window stays closed.</small></label><input type="checkbox" class="switch" id="opt-autostart_tray"></div>
-        <div class="set"><label class="set-text" for="opt-close_to_tray"><b>Close button minimizes to the tray</b><small>Off: closing the window quits Clipper.</small></label><input type="checkbox" class="switch" id="opt-close_to_tray"></div>
-      </div>
-      <h3>Notifications</h3>
-      <div class="group">
-        <div class="set"><label class="set-text" for="opt-sound"><b>Sound when a clip is saved</b></label><input type="checkbox" class="switch" id="opt-sound"></div>
-        <div class="set"><label class="set-text" for="opt-toast"><b>Pop-up notifications</b><small>A small message in the corner when clipping turns on, a clip is saved or something goes wrong.</small></label><input type="checkbox" class="switch" id="opt-toast"></div>
-        <div class="set sub" id="toast-kinds"><div class="set-text"><b>Show pop-ups for</b><small>Updates and "still running" messages always show.</small></div>
-          <div class="checks">
-            <label><input type="checkbox" data-kind="saved"> Clip, recording or screenshot saved</label>
-            <label><input type="checkbox" data-kind="game"> Game detected</label>
-            <label><input type="checkbox" data-kind="clipping"> Clipping on/off, recording started</label>
-            <label><input type="checkbox" data-kind="problems"> Problems</label>
-            <label><input type="checkbox" data-kind="other"> Other (storage limit, …)</label>
-          </div></div>
-      </div>
-      <h3>Appearance</h3>
-      <div class="group">
-        <div class="set"><label class="set-text" for="theme"><b>Theme</b></label><select id="theme">
-          <option value="system">Same as Windows</option><option value="light">Light</option>
-          <option value="dark">Dark</option><option value="oled">OLED black</option>
-        </select></div>
-        <div class="set"><label class="set-text" for="ui-scale"><b>Interface size</b><small>Automatic grows and shrinks with the window and fits Windows display scaling. Pick a size if everything looks too big or too small.</small></label><select id="ui-scale">
-          <option value="0">Automatic</option><option value="0.8">80 %</option><option value="0.9">90 %</option>
-          <option value="1">100 %</option><option value="1.1">110 %</option><option value="1.25">125 %</option><option value="1.5">150 %</option>
-        </select></div>
-      </div>
-      <h3>Setup</h3>
-      <div class="group">
-        <div class="set"><div class="set-text"><b>Setup guide</b><small>Keys, sound and quality step by step, ending with a test clip.</small></div><button id="run-setup">Run again</button></div>
-      </div>
-    </section>
-
     <section class="sec hidden" data-sec="updates">
       <h2>Updates</h2>
       <div class="group">
@@ -461,6 +463,11 @@
     <div class="dock-mid">
       <div class="dock-label"><span id="dock-what"></span><span id="msg"></span></div>
       <div class="dock-bar"><span id="buf-have">0:00</span><div class="bar" id="buf-bar"><i></i></div><span id="buf-len">2:00</span></div>
+    </div>
+    <div class="dock-actions">
+      <button id="toggle" title="Keep the last minutes ready so you can save a clip">Start clipping</button>
+      <button id="record" title="Record until you press stop">● Record</button>
+      <button id="save" class="primary">Save clip</button>
     </div>
     <div class="dock-quick">
       <button id="q-mic" class="qbtn" title="Record my microphone"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/><path class="off" d="M4 4l16 16"/></svg></button>

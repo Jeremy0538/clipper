@@ -267,7 +267,7 @@ pub async fn run(app: AppHandle) {
                     clog!("buffer start failed: {msg}");
                     // Usually the GPU encoder (old driver, unsupported card): retry on the CPU.
                     if st.obs.fall_back_to_cpu() {
-                        crate::notify::info(&app, "Using CPU encoding", "The GPU encoder could not start");
+                        crate::notify::info(&app, "Using CPU encoding", "GPU encoder didn't start");
                     } else {
                         report_error(&app, format!("Could not start clipping: {e:#}"));
                         // Don't retry (and report) every 2 s; the next game or Start clipping tries again.

@@ -4,6 +4,15 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.5.17
+- Clip names in Clipper leave out the date and time (it is already on the line below); the files keep their full names.
+- Shorter, clearer pop-ups: "Clipper on/off" for the main switch, "Clipping <game>" or "Clipping desktop" when clipping starts, "Recording" when a recording starts. One message instead of two, and "Game detected" keeps its buttons instead of being replaced a second later.
+- Save clip and Record moved to the bar at the bottom, next to the clip bar; the settings gear sits next to the folder button.
+- The Games filter opens a list under the button instead of over the buttons next to it, and the button no longer moves when you click it.
+- Settings has a clearer order: General first, then Clipping, Keys, Audio, Games, Notifications and Storage; Updates and Help sit apart at the bottom. Keys and Notifications have their own page now.
+- The star is a bigger, proper button: outline when off, filled gold when starred, and hovering no longer makes a starred clip look unstarred.
+- Copy copies right away in your default size; the arrow next to it (now a separate part of the button) picks another size, which becomes the default.
+
 ## 0.5.16
 - Clips and recordings of your desktop now go into "Desktop" and "Desktop recording" (were "Screen" and "Screen recording"); your old ones move along by themselves.
 - Clipping your screen while a game runs ("Always the screen") no longer files the clip, recording or screenshot under that game.

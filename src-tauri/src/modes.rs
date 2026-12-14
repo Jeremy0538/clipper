@@ -140,8 +140,25 @@ pub async fn set_clipping_enabled(app: &AppHandle, on: bool) -> Result<(), Strin
     st.user_stopped.store(false, Ordering::SeqCst);
     set_status(app, |s| s.clipping_enabled = on).await;
     clog!("clipping {}", if on { "turned on" } else { "turned off" });
-    crate::notify::info(app, if on { "Clipping turned on" } else { "Clipping turned off" },
-        if on { "" } else { "Nothing is recorded until you turn it on again" });
+    // One message that says what happens now; the buffer's own toast is skipped after it.
+    let (mode, key) = { let u = st.user.lock().await; (u.mode(), u.hotkey.label()) };
+    let (game, buffer) = { let s = st.status.lock().await; (s.game.clone(), s.buffer) };
+    // Only when the buffer is about to start or stop: its own toast is then skipped.
+    let follows = if on { mode != ClipMode::Manual && (mode != ClipMode::Games || game.is_some()) } else { buffer };
+    let detail = if on {
+        match (mode, game) {
+            (ClipMode::Manual, _) => "Press Start clipping".to_string(),
+            (ClipMode::Screen, _) | (ClipMode::GamesScreen, None) => format!("Clipping desktop · {key} saves"),
+            (_, Some(g)) => format!("Clipping {g} · {key} saves"),
+            (ClipMode::Games, None) => "Waiting for a game".to_string(),
+        }
+    } else {
+        String::new()
+    };
+    if follows {
+        crate::notify::mark_lead();
+    }
+    crate::notify::info(app, if on { "Clipper on" } else { "Clipper off" }, detail);
     if !on && st.status.lock().await.buffer {
         stop_buffer(app).await?;
     }

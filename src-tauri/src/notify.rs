@@ -43,6 +43,25 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
 
 static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+/// When the last toast that already says what happens next was shown ("Clipper
+/// on", "Game detected"). The buffer's own start/stop toast is skipped for a
+/// while after it: one message instead of two, and the buttons of "Game
+/// detected" aren't replaced a second later.
+static LEAD: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+const LEAD_COVERS: std::time::Duration = std::time::Duration::from_secs(12);
+
+pub fn mark_lead() {
+    *LEAD.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now());
+}
+
+/// Did a toast just say this already? (Clears it: it covers one follow-up.)
+pub fn covered_by_lead() -> bool {
+    let mut l = LEAD.lock().unwrap_or_else(|e| e.into_inner());
+    let hit = l.is_some_and(|t| t.elapsed() < LEAD_COVERS);
+    *l = None;
+    hit
+}
+
 /// Fire-and-forget toast (+ chime on success).
 pub fn toast(app: &AppHandle, ok: bool, title: impl Into<String>, detail: impl Into<String>) {
     let (app, title, detail) = (app.clone(), title.into(), detail.into());
@@ -67,16 +86,18 @@ pub fn notice(app: &AppHandle, title: impl Into<String>, detail: impl Into<Strin
 pub fn game_detected(app: &AppHandle, game: &str) {
     let (app, game) = (app.clone(), game.to_string());
     tauri::async_runtime::spawn(async move {
-        let theme = {
+        let (theme, key) = {
             let st = app.state::<crate::AppState>();
             let u = st.user.lock().await;
             if !u.toast || u.toast_off.iter().any(|k| k == "game") {
                 return;
             }
-            u.theme.clone()
+            (u.theme.clone(), u.hotkey.label())
         };
+        // Says that clipping starts: the buffer's own toast is not needed after it.
+        mark_lead();
         let _ = app.emit_to(TOAST, "toast", json!({
-            "kind": "info", "title": "Game detected", "detail": format!("{game}: clipping starts"), "theme": theme,
+            "kind": "info", "title": format!("Clipping {game}"), "detail": format!("{key} saves a clip"), "theme": theme,
             "context": game, "actions": [["not_now", "Not now"], ["never", "Never for this game"]],
         }));
         present(&app, ASK_H, ASK_MS, true).await;
@@ -109,8 +130,9 @@ pub fn kind_of(title: &str) -> &'static str {
     match title {
         "Clip saved" | "Recording saved" | "Screenshot saved" | "Clips combined" => "saved",
         "Game detected" => "game",
-        "Clipping is on" | "Clipping stopped" | "Clipping turned on" | "Clipping turned off" | "Recording started" => "clipping",
-        "Clipper problem" | "OBS problem" | "Using CPU encoding" => "problems",
+        "Clipper on" | "Clipper off" | "Recording" => "clipping",
+        t if t.starts_with("Clipping") => "clipping",
+        "Clipper problem" | "Recorder problem" | "Using CPU encoding" => "problems",
         _ => "other",
     }
 }
@@ -267,8 +289,9 @@ mod tests {
 
     #[test]
     fn every_pop_up_has_a_kind() {
-        for (t, k) in [("Clip saved", "saved"), ("Game detected", "game"), ("Clipping turned off", "clipping"),
-                       ("OBS problem", "problems"), ("Storage limit", "other")] {
+        for (t, k) in [("Clip saved", "saved"), ("Game detected", "game"), ("Clipper off", "clipping"),
+                       ("Clipping your desktop", "clipping"), ("Clipping stopped", "clipping"),
+                       ("Recorder problem", "problems"), ("Old clips deleted", "other")] {
             assert_eq!(super::kind_of(t), k, "{t}");
         }
     }

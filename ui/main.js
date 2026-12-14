@@ -264,7 +264,7 @@ $("q-mode").onclick = (e) => {
   menu.style.bottom = `${innerHeight - r.top + 8}px`;
 };
 $("q-toast").onclick = () => setOption("toast", !settings.toast).then(syncQuick, say);
-// Pop-ups per kind (Settings → General); only shown while pop-ups are on.
+// Pop-ups per kind (Settings → Notifications); only shown while pop-ups are on.
 function syncToastKinds() {
   if (!settings) return;
   $("toast-kinds").classList.toggle("hidden", !settings.toast);
@@ -472,8 +472,8 @@ function clipCard(c) {
   const isImg = c.kind === "image";
   el.innerHTML = `<div class="thumb" title="${isImg ? "Show in folder" : "Play and edit"}">${isImg ? "<img alt=''>" : "<video muted preload='metadata'></video><span class='dur'></span>"}</div>
     <div class="meta"><div><div class="name-row"><div class="name" title="Double-click to rename"></div></div><div class="sub"></div></div>
-      <button class="star" title="Star: never deleted by the storage limit">★</button></div>
-    <div class="actions"><button data-a="share" class="primary" title="Copy it to paste in Discord (Ctrl+V)"><svg class="ico" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2.5"/><path d="M16 8V5.5A2.5 2.5 0 0 0 13.5 3h-7A2.5 2.5 0 0 0 4 5.5v9A2.5 2.5 0 0 0 6.5 17H8"/></svg>Copy <span class="caret">▾</span></button>
+      <button class="star iconbtn" aria-label="Star"><svg class="ico" viewBox="0 0 24 24"><path d="m12 3.2 2.7 5.6 6.1.8-4.5 4.2 1.1 6.1L12 17l-5.4 2.9 1.1-6.1-4.5-4.2 6.1-.8Z"/></svg></button></div>
+    <div class="actions"><span class="split"><button data-a="share" class="primary" title="Copy it to paste in Discord (Ctrl+V)"><svg class="ico" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2.5"/><path d="M16 8V5.5A2.5 2.5 0 0 0 13.5 3h-7A2.5 2.5 0 0 0 4 5.5v9A2.5 2.5 0 0 0 6.5 17H8"/></svg>Copy</button>${isImg ? "" : `<button data-a="share-more" class="primary" title="Copy in another size (for Discord)" aria-label="Other sizes"><svg class="ico" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>`}</span>
       <button data-a="reveal" class="iconbtn" title="Show in folder" aria-label="Show in folder"><svg class="ico" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg></button><span class="spacer"></span>
       <button data-a="delete" class="danger">Delete</button></div>`;
   if (isImg) {
@@ -485,16 +485,18 @@ function clipCard(c) {
     lazy.observe(v);
   }
   const nameEl = el.querySelector(".name");
-  nameEl.textContent = c.name;
+  const shown = shortName(c.name);
+  nameEl.textContent = shown;
+  nameEl.title = `${c.name}\nDouble-click to rename`;
   if (c.folder) { const ic = iconImg(folderIcon(c.folder), "clip-icon"); ic.title = c.folder; nameEl.before(ic); }
   nameEl.ondblclick = () => {
     const inp = document.createElement("input");
-    inp.className = "rename"; inp.value = c.name;
+    inp.className = "rename"; inp.value = shown;
     nameEl.replaceWith(inp); inp.focus(); inp.select();
     let done = false;
     const finish = async (save) => {
       if (done) return; done = true;
-      if (save && inp.value.trim() && inp.value.trim() !== c.name) {
+      if (save && inp.value.trim() && inp.value.trim() !== shown) {
         try { await invoke("rename_clip", { path: c.path, name: inp.value.trim() }); say("Renamed."); }
         catch (err) { say(err); }
       }
@@ -505,13 +507,19 @@ function clipCard(c) {
     inp.onblur = () => finish(true);
   };
   const star = el.querySelector(".star");
-  star.classList.toggle("on", !!c.favorite);
+  const showStar = (on) => {
+    star.classList.toggle("on", on);
+    star.setAttribute("aria-pressed", String(on));
+    star.title = on ? "Starred: never deleted by the storage limit. Click to remove the star."
+      : "Star it: the storage limit never deletes it";
+  };
+  showStar(!!c.favorite);
   star.onclick = () => {
     const on = !c.favorite;
-    star.classList.toggle("on", on);
+    showStar(on);
     invoke("set_favorite", { path: c.path, on })
       .then(() => { c.favorite = on; say(on ? "Starred: the storage limit never deletes it." : "Star removed."); loadClips(); },
-        (err) => { star.classList.toggle("on", !on); say(err); }); // not stored: don't show it as starred
+        (err) => { showStar(!on); say(err); }); // not stored: don't show it as starred
   };
   const when = (t) => new Date(t * 1000).toLocaleString();
   const sub = el.querySelector(".sub");
@@ -535,7 +543,10 @@ function clipCard(c) {
   thumb.onkeydown = (e) => {
     if (e.target === thumb && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); thumb.click(); }
   };
-  el.querySelector('[data-a="share"]').onclick = (e) => { e.stopPropagation(); openShare(e.currentTarget, c, isImg); };
+  const copyBtn = el.querySelector('[data-a="share"]');
+  copyBtn.onclick = (e) => { e.stopPropagation(); closeShare(); shareClip(copyBtn, c, isImg ? null : shareDefault()); };
+  const more = el.querySelector('[data-a="share-more"]');
+  if (more) more.onclick = (e) => { e.stopPropagation(); openShare(more, copyBtn, c); };
   el.querySelector('[data-a="reveal"]').onclick = () => invoke("reveal_clip", { path: c.path }).catch(say);
   const del = el.querySelector('[data-a="delete"]');
   del.title = "Move to the recycle bin (Shift+click: no question)";
@@ -570,30 +581,40 @@ function closeShare() { document.querySelector(".share-menu")?.remove(); }
 document.addEventListener("click", (e) => { if (!e.target.closest(".share-menu")) closeShare(); });
 window.addEventListener("keydown", (e) => { if (e.key === "Escape") closeShare(); });
 
-function openShare(btn, c, isImg) {
+// The size Copy uses: the one last picked under ▾, at first the original file.
+function shareDefault() {
+  let v = null;
+  try { v = localStorage.getItem("share-mb"); } catch {}
+  return v && v !== "null" && SHARE.some((o) => String(o.mb) === v) ? Number(v) : null;
+}
+
+// ▾ next to Copy: copy in another size; that size becomes the default.
+function openShare(anchor, btn, c) {
   const open = document.querySelector(".share-menu");
   closeShare();
   if (open?.dataset.path === c.path) return;   // second click closes it
-  if (isImg) return shareClip(btn, c, null);
-  let last = null;
-  try { last = localStorage.getItem("share-mb"); } catch {}
+  const def = shareDefault();
   const menu = document.createElement("div");
   menu.className = "share-menu";
   menu.dataset.path = c.path;
   const head = document.createElement("div");
   head.className = "share-head";
-  head.textContent = "Copy for…";
+  head.textContent = "Copy for… (becomes the default)";
   menu.append(head, ...SHARE.map((o) => {
     const b = document.createElement("button");
     const fits = o.mb === null || c.size <= o.mb * 1e6 * 0.97;
     b.innerHTML = `<b></b><small></small>`;
-    b.querySelector("b").textContent = o.label + (String(o.mb) === last ? "  ✓" : "");
+    b.querySelector("b").textContent = o.label + (o.mb === def ? "  ✓ default" : "");
     b.querySelector("small").textContent = o.sub + (o.mb && !fits ? " · made smaller" : "");
-    b.onclick = (e) => { e.stopPropagation(); closeShare(); shareClip(btn, c, o.mb); };
+    b.onclick = (e) => {
+      e.stopPropagation(); closeShare();
+      try { localStorage.setItem("share-mb", String(o.mb)); } catch {}
+      shareClip(btn, c, o.mb);
+    };
     return b;
   }));
   document.body.append(menu);
-  const r = btn.getBoundingClientRect(), m = menu.getBoundingClientRect();
+  const r = anchor.parentElement.getBoundingClientRect(), m = menu.getBoundingClientRect();
   const top = r.bottom + 4 + m.height > innerHeight ? r.top - 4 - m.height : r.bottom + 4;
   menu.style.top = Math.max(4, top) + "px";
   menu.style.left = Math.max(4, Math.min(r.left, innerWidth - m.width - 4)) + "px";
@@ -602,8 +623,7 @@ function openShare(btn, c, isImg) {
 async function shareClip(btn, c, mb) {
   if (shareBusy) return say("Still preparing the previous clip…");
   shareBusy = true;
-  try { localStorage.setItem("share-mb", String(mb)); } catch {}
-  const html = btn.innerHTML;   // icon + "Copy ▾", put back afterwards
+  const html = btn.innerHTML;   // icon + "Copy", put back afterwards
   btn.disabled = true;
   const needsFit = mb !== null && c.size > mb * 1e6 * 0.97;
   btn.textContent = needsFit ? "Preparing…" : "Copying…";
@@ -628,6 +648,13 @@ const STARRED = "\u0000starred";   // filter value for "only starred clips"
 // Cards are reused while their clip is unchanged: rebuilding every card (and
 // its <video> thumbnail) on each star, rename or saved clip was slow with many clips.
 const cardCache = new Map();
+// Shown name of a clip: the file name without the date and time Clipper puts in
+// it ("Cyberpunk 2077 2026-12-14 19-15-15" → "Cyberpunk 2077"); the date is on
+// the line below. The file keeps its full name.
+function shortName(name) {
+  const s = name.replace(/ ?\d{4}-\d{2}-\d{2} \d{2}-\d{2}-\d{2}/, "").replace(/\s+/g, " ").trim();
+  return s || name;
+}
 const cardKey = (c) => [c.path, c.name, c.modified, c.recorded, c.edited, c.size, !!c.favorite, c.folder].join("\u0001");
 // One load at a time; calls during a load ask for one more run afterwards, so
 // an older answer can never be drawn over a newer one.
@@ -644,41 +671,34 @@ function closeGamesMenu() {
   const m = document.querySelector(".games-menu");
   if (!m) return false;
   m.owner.classList.remove("open");
+  m.owner.setAttribute("aria-expanded", "false");
   m.remove();
   return true;
 }
-// The menu grows out of the chip: one panel laid exactly over it, with the
-// chip's own label as its first row and the games below. No step where a
-// narrow button meets a wider list, and the chips next to it don't move.
+// The games list opens under the chip as its own card (like Copy's menu). The
+// chip itself stays exactly where and how it is: nothing next to it moves or is covered.
 function openGamesMenu(btn, games) {
   if (closeGamesMenu()) return;   // a second click closes it
   const menu = document.createElement("div");
   menu.className = "games-menu";
   menu.setAttribute("role", "listbox");
   menu.owner = btn;
-  const head = document.createElement("button");
-  head.className = "gm-head";
-  head.append(...[...btn.childNodes].map((n) => n.cloneNode(true)));
-  head.onclick = () => closeGamesMenu();
-  const list = document.createElement("div");
-  list.className = "gm-list";
   for (const f of ["", ...games]) {
     const item = document.createElement("button");
     item.setAttribute("role", "option");
     item.classList.toggle("on", f === folderFilter || (!f && !games.includes(folderFilter)));
     item.append(iconImg(f ? folderIcon(f) : "icons/game.svg", "chip-icon"), f || "All games");
     item.onclick = () => { closeGamesMenu(); folderFilter = f; loadClips(); };
-    list.append(item);
+    menu.append(item);
   }
-  menu.append(head, list);
   document.body.append(menu);
-  const r = btn.getBoundingClientRect();
-  menu.style.left = `${r.left}px`;
-  menu.style.top = `${r.top}px`;
-  menu.style.minWidth = `${Math.max(r.width, 220)}px`;
-  head.style.height = `${r.height - 2}px`;   // minus the panel's border: the label stays in place
+  const r = btn.getBoundingClientRect(), m = menu.getBoundingClientRect();
+  menu.style.left = `${Math.max(4, Math.min(r.left, innerWidth - m.width - 4))}px`;
+  menu.style.top = `${r.bottom + 4}px`;
+  menu.style.maxHeight = `${Math.max(120, innerHeight - r.bottom - 16)}px`;
   btn.classList.add("open");
-  list.querySelector(".on")?.scrollIntoView({ block: "nearest" });
+  btn.setAttribute("aria-expanded", "true");
+  menu.querySelector(".on")?.scrollIntoView({ block: "nearest" });
 }
 document.addEventListener("click", (e) => { if (!e.target.closest?.(".games-menu")) closeGamesMenu(); });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeGamesMenu(); });

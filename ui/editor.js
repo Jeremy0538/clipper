@@ -55,7 +55,8 @@ async function openEditor(c) {
   ed.clip = c;   // the library entry (its star moves to the edited copy when the original goes)
   const stale = () => gen !== ed.opening;
   showView("editor");
-  $("ed-title").textContent = c.name;
+  $("ed-title").textContent = shortName(c.name);
+  $("ed-title").title = c.name;
   syncNav();
   edv.pause();   // switching clips: stop the old one while the new one loads
   $("ed-status").textContent = "Opening…";

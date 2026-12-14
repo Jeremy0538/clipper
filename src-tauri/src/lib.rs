@@ -377,7 +377,7 @@ async fn after_new_file(app: &AppHandle) {
     let (dirs, favs) = (st.clip_dirs(), clips::Favorites::new(&st.obs.data_dir));
     let n = tauri::async_runtime::spawn_blocking(move || clips::enforce_limit(&dirs, limit, &favs)).await.unwrap_or(0);
     if n > 0 {
-        notify::info(app, "Storage limit", format!("Deleted {n} old clip(s)"));
+        notify::info(app, "Old clips deleted", format!("{n} · storage limit reached"));
     }
 }
 
@@ -649,7 +649,7 @@ async fn set_hotkey(state: tauri::State<'_, AppState>, hotkey: hotkey::Hotkey, w
     Ok(label)
 }
 
-/// One kind of pop-up on or off (Settings → General).
+/// One kind of pop-up on or off (Settings → Notifications).
 #[tauri::command]
 async fn set_toast_kind(state: tauri::State<'_, AppState>, kind: String, on: bool) -> Result<(), String> {
     let mut u = state.user.lock().await;
@@ -1552,12 +1552,22 @@ async fn watch_events(app: AppHandle) {
                 hotkey::set_armed(active);
                 let state = ev["eventData"]["outputState"].as_str().unwrap_or("?");
                 clog!("buffer {}", state.trim_start_matches("OBS_WEBSOCKET_OUTPUT_").to_lowercase());
-                if state == "OBS_WEBSOCKET_OUTPUT_STARTED" {
-                    let key = app.state::<AppState>().user.lock().await.hotkey.label();
-                    notify::info(&app, "Clipping is on", format!("Press {key} to save a clip"));
+                // Skipped right after "Clipper on/off" or "Game detected": they said it already.
+                if state == "OBS_WEBSOCKET_OUTPUT_STARTED" && !notify::covered_by_lead() {
+                    let st = app.state::<AppState>();
+                    let key = st.user.lock().await.hotkey.label();
+                    let game = st.status.lock().await.game.clone();
+                    let title = match game {
+                        Some(g) if !st.screen.load(Ordering::SeqCst) => format!("Clipping {g}"),
+                        _ => "Clipping desktop".into(),
+                    };
+                    notify::info(&app, title, format!("{key} saves a clip"));
                 }
-                if state == "OBS_WEBSOCKET_OUTPUT_STOPPED" {
-                    notify::info(&app, "Clipping stopped", "");
+                if state == "OBS_WEBSOCKET_OUTPUT_STOPPED" && !notify::covered_by_lead() {
+                    let st = app.state::<AppState>();
+                    let (on, mode) = { let u = st.user.lock().await; (u.clipping_enabled, u.mode()) };
+                    let detail = if on && mode == settings::ClipMode::Games { "Waiting for the next game" } else { "" };
+                    notify::info(&app, "Clipping stopped", detail);
                 }
                 set_status(&app, |s| {
                     if active != s.buffer {
@@ -1618,7 +1628,8 @@ async fn watch_events(app: AppHandle) {
                         _ => clips::DESKTOP_RECORDING.into(),
                     };
                     *st.rec_folder.lock().unwrap() = Some(folder);
-                    notify::info(&app, "Recording started", "");
+                    let key = st.user.lock().await.record_hotkey.label();
+                    notify::info(&app, "Recording", format!("{key} stops it"));
                 }
                 if state == "OBS_WEBSOCKET_OUTPUT_STOPPED" {
                     let st = app.state::<AppState>();
@@ -1941,7 +1952,7 @@ pub fn run() {
                     clog!("OBS: {state}");
                 }
                 if state.starts_with("error") {
-                    notify::toast(&h, false, "OBS problem", state.clone());
+                    notify::toast(&h, false, "Recorder problem", state.trim_start_matches("error:").trim().to_string());
                 }
                 if state == "ready" {
                     let st = h.state::<AppState>();
@@ -1963,7 +1974,7 @@ pub fn run() {
                 let h = handle.clone();
                 tauri::async_runtime::spawn(async move {
                     tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-                    notify::info(&h, "Clipper is installed", "You can delete the downloaded file");
+                    notify::info(&h, "Clipper installed", "The downloaded file can go");
                     let _ = h.emit("error", "Clipper is installed: start it from the Start menu or desktop from now on. The downloaded file can be deleted.");
                 });
             }
@@ -1977,7 +1988,7 @@ pub fn run() {
                     Ok(Some(u)) => {
                         clog!("update available: {}", u.version);
                         // Once per start, also with pop-ups off: easy to miss otherwise.
-                        notify::notice(&h, "Update available", format!("Clipper {}: Settings → Updates", u.version));
+                        notify::notice(&h, "Update available", format!("Clipper {}", u.version));
                         let _ = h.emit("update-available", u);
                     }
                     Ok(None) => clog!("no update"),
@@ -2043,13 +2054,13 @@ pub fn run() {
                         return;
                     }
                     let _ = window.hide();
-                    notify::notice(window.app_handle(), "Still recording", "Clipper stays in the tray until you stop the recording");
+                    notify::notice(window.app_handle(), "Still recording", "Stop it from the tray");
                     return;
                 }
                 let _ = window.hide();
                 static TOLD: AtomicBool = AtomicBool::new(false);
                 if window.label() == "main" && !TOLD.swap(true, Ordering::SeqCst) {
-                    notify::info(window.app_handle(), "Clipper is still running", "Find it in the tray; Quit from its menu");
+                    notify::info(window.app_handle(), "Clipper runs in the tray", "");
                 }
             }
         })
