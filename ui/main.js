@@ -386,7 +386,7 @@ const byAge = (a, b) => (clipTime.get(a) ?? 0) - (clipTime.get(b) ?? 0) || a.loc
 const isImage = (path) => /\.(png|jpe?g)$/i.test(path);
 // Delete buttons are trash cans. The first click arms one: it turns red and
 // says "Sure?"; a second click within 3 s deletes. Returns whether it was armed.
-const TRASH = '<svg class="ico" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13M10 11v6M14 11v6"/></svg>';
+const TRASH = '<svg class="ico" viewBox="0 0 24 24"><path d="M3.5 6.5h17"/><path d="M8.5 6.5V5a1.5 1.5 0 0 1 1.5-1.5h4A1.5 1.5 0 0 1 15.5 5v1.5"/><path d="M5.5 6.5l.9 12.6a2 2 0 0 0 2 1.9h7.2a2 2 0 0 0 2-1.9l.9-12.6"/><path d="M10 11v5.5M14 11v5.5"/></svg>';
 function armTrash(btn, text = "Sure?") {
   if (btn.classList.contains("armed")) return true;
   btn.classList.add("armed");
@@ -486,7 +486,7 @@ function clipCard(c) {
     <div class="meta"><div><div class="name-row"><div class="name" title="Double-click to rename"></div></div><div class="sub"></div></div>
       <button class="star iconbtn" aria-label="Star"><svg class="ico" viewBox="0 0 24 24"><path d="m12 3.2 2.7 5.6 6.1.8-4.5 4.2 1.1 6.1L12 17l-5.4 2.9 1.1-6.1-4.5-4.2 6.1-.8Z"/></svg></button></div>
     <div class="actions"><span class="split"><button data-a="share" class="primary" title="Copy it to paste in Discord (Ctrl+V)"><svg class="ico" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2.5"/><path d="M16 8V5.5A2.5 2.5 0 0 0 13.5 3h-7A2.5 2.5 0 0 0 4 5.5v9A2.5 2.5 0 0 0 6.5 17H8"/></svg>Copy</button>${isImg ? "" : `<button data-a="share-more" class="primary" title="Copy in another size (for Discord)" aria-label="Other sizes"><svg class="ico" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>`}</span>
-      <button data-a="reveal" class="iconbtn" title="Show in folder" aria-label="Show in folder"><svg class="ico" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg></button><span class="spacer"></span>
+      <button data-a="reveal" class="iconbtn" title="Show in folder" aria-label="Show in folder"><svg class="ico" viewBox="0 0 24 24"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5h3.6l2.2 2.2h7.2A2.5 2.5 0 0 1 21 9.7v7.8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5Z"/></svg></button><span class="spacer"></span>
       <button data-a="delete" class="danger iconbtn trash" aria-label="Delete">${TRASH}</button></div>`;
   if (isImg) {
     el.querySelector("img").src = convertFileSrc(c.path);

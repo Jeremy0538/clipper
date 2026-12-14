@@ -167,7 +167,9 @@ input.switch:disabled { opacity:.4; cursor:default; }
 .len-custom { width:110px; }
 .len-custom.dock-len { width:72px; height:30px; font-size:12.5px; padding:0 6px; }
 .iconbtn { display:inline-flex; align-items:center; justify-content:center; padding:0 !important; width:30px; }
-.iconbtn svg.ico { width:16px; height:16px; }
+/* Icons in small square buttons: big enough to fill the button evenly, and a
+   line heavy enough to stay sharp at any Windows scaling. */
+.iconbtn svg.ico { width:18px; height:18px; stroke-width:1.9; }
 
 .view { flex:1; overflow:auto; min-height:0; }
 
@@ -198,7 +200,7 @@ body.selecting .thumb:hover::after { content:"+"; }
 .viewer-bar { display:flex; align-items:center; gap:8px; padding:4px; border-radius:var(--r-lg); background:var(--surface); border:1px solid var(--ctl-border); }
 .viewer-bar button { width:32px; height:32px; background:transparent; border-color:transparent; }
 .viewer-bar button:hover:not(:disabled) { background:var(--ctl-hover); }
-#viewer-name { padding:0 8px; font-weight:600; font-size:13px; max-width:50vw; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+#viewer-name { padding:0 8px; width:clamp(160px, 30vw, 360px); text-align:center; font-weight:600; font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .thumb .order { position:absolute; left:8px; top:8px; min-width:26px; height:26px; border-radius:13px; display:grid; place-items:center;
   background:var(--accent); color:var(--on-accent); font-weight:700; font-size:13px; }
 .clip .meta { display:flex; align-items:flex-start; gap:6px; padding:10px 12px 8px; }
@@ -335,7 +337,10 @@ body.in-setup #tab-settings, body.in-setup .dock-btns { visibility:hidden; }
 .ed-head { flex:none; display:grid; grid-template-columns:1fr auto 1fr; align-items:center; gap:12px; padding:10px 16px; border-bottom:1px solid var(--line); }
 .ed-head #ed-back { justify-self:start; }
 .ed-nav { display:flex; align-items:center; gap:8px; min-width:0; }
-.ed-name { display:flex; flex-direction:column; align-items:center; min-width:0; max-width:420px; line-height:1.2; }
+/* Fixed width: the ◀ ▶ buttons never move when the next clip has a longer or
+   shorter name, so you can click through without moving the mouse. */
+.ed-name { display:flex; flex-direction:column; align-items:center; width:clamp(180px, 34vw, 420px); min-width:0; line-height:1.2; }
+.ed-name > * { max-width:100%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 #ed-title { font-size:15px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:100%; }
 #ed-pos { color:var(--dim); font-size:12px; font-weight:500; }
 .ed-right { justify-self:end; display:flex; align-items:center; gap:12px; min-width:0; }
@@ -515,6 +520,7 @@ details[open]::details-content { height:auto; }
 /* Filters on the left, the folder button at the right end of the same line. */
 .chip-row { display:flex; align-items:flex-start; gap:8px; margin-bottom:14px; }
 .chip-row .chips { flex:1; min-width:0; margin-bottom:0; }
+.chip-tools { display:flex; align-items:center; gap:8px; margin-left:auto; flex:none; }
 /* Trash buttons: red outline icon; armed (first click) it fills red and says "Sure?". */
 button.trash { gap:5px; }
 button.trash.armed, button.trash.armed:hover:not(:disabled) { width:auto; padding:0 9px !important; background:var(--danger); border-color:var(--danger); color:var(--on-danger); }

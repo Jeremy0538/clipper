@@ -4,6 +4,12 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.5.19
+- A nicer trash can icon, and icons in small buttons are a bit bigger and sharper.
+- The Select button moved to the filter row, next to the folder button.
+- The ◀ ▶ buttons in the editor and the screenshot viewer stay in place whatever the clip's name, so you can click through without moving the mouse.
+- A full clip is now at least as long as your clip length (it could be up to a second short).
+
 ## 0.5.18
 - Clicking a screenshot opens it big inside Clipper (← → for the next one, Esc to close) instead of showing it in its folder.
 - A date filter (today, last 7 days, a month or a year) appears next to the folder button once you have clips from more than one month.

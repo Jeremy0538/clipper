@@ -11,6 +11,14 @@ use std::{
 pub const PROFILE: &str = "Clipper";
 pub const COLLECTION: &str = "Clipper";
 pub const SCENE: &str = "Clipper";
+/// OBS keeps whole keyframe groups in the replay buffer and drops the oldest
+/// one at a time, so a buffer of N s holds N minus up to one keyframe interval
+/// (1 s, `keyint_sec`). One second more makes a clip at least the length the
+/// user picked (and at most a second longer).
+pub const RB_MARGIN_SECS: u32 = 1;
+pub fn rb_time(secs: u32) -> u32 {
+    secs + RB_MARGIN_SECS
+}
 pub const WS_PORT: u16 = 4466; // not the default 4455, so a user's own OBS doesn't clash
 
 #[derive(Clone, Debug)]
@@ -175,7 +183,7 @@ pub fn write_all(paths: &ObsPaths, s: &Settings, incoming: &Path, password: &str
             rec = ini_path(incoming),
             tracks = super::setup::track_mask(&s.audio),
             encoder = vendor(s).obs_encoder(),
-            secs = s.buffer_secs,
+            secs = rb_time(s.buffer_secs),
             w = s.width,
             h = s.height,
             fps = s.fps,
@@ -306,7 +314,7 @@ mod tests {
         assert_eq!(ini_value(&user, "Profile"), PROFILE);
 
         let basic = fs::read_to_string(c.join("basic/profiles").join(PROFILE).join("basic.ini")).unwrap();
-        assert_eq!(ini_value(&basic, "RecRBTime"), "90");
+        assert_eq!(ini_value(&basic, "RecRBTime"), "91"); // 90 + the keyframe margin
         assert_eq!(ini_value(&basic, "BaseCX"), "2560");
         assert_eq!(ini_value(&basic, "OutputCY"), "1440");
         assert_eq!(ini_value(&basic, "FPSCommon"), "144");

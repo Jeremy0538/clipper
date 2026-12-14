@@ -743,7 +743,7 @@ async fn set_buffer(app: AppHandle, state: tauri::State<'_, AppState>, secs: u32
         }
     }
     obs.call("SetProfileParameter", json!({
-        "parameterCategory": "AdvOut", "parameterName": "RecRBTime", "parameterValue": secs.to_string(),
+        "parameterCategory": "AdvOut", "parameterName": "RecRBTime", "parameterValue": obs::config::rb_time(secs).to_string(),
     }))
     .await
     .map_err(err)?;
