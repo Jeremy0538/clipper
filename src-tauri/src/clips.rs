@@ -41,6 +41,65 @@ pub fn sanitize(s: &str) -> String {
     if trimmed.chars().all(|c| c == '.') { "Clip".into() } else { trimmed }
 }
 
+/// Folders for what is captured from the desktop instead of a game.
+pub const DESKTOP: &str = "Desktop";
+pub const DESKTOP_RECORDING: &str = "Desktop recording";
+pub const SCREENSHOTS: &str = "Screenshots";
+/// Before 0.5.16 the desktop folders were called "Screen" and "Screen recording".
+const OLD_DESKTOP: [(&str, &str); 2] = [("Screen", DESKTOP), ("Screen recording", DESKTOP_RECORDING)];
+
+/// Moves clips out of the old "Screen" folders into "Desktop" ones, file names
+/// included ("Screen 2026-…" → "Desktop 2026-…"), and removes the emptied old
+/// folder. Only in Clipper's own clips folders. Returns (fav_key of the old
+/// path, new path) per file, for the stars and recording times.
+pub fn rename_old_desktop_folders(dir: &Path) -> Vec<(String, PathBuf)> {
+    let mut moves = vec![];
+    if !is_ours(dir) {
+        return moves;
+    }
+    let _lock = FOLDERS.lock().unwrap_or_else(|e| e.into_inner());
+    for (old, new) in OLD_DESKTOP {
+        let from = dir.join(old);
+        if !from.is_dir() || symlink(&from) {
+            continue;
+        }
+        let to = dir.join(new);
+        if fs::create_dir_all(&to).is_err() {
+            continue;
+        }
+        for e in fs::read_dir(&from).into_iter().flatten().flatten() {
+            let p = e.path();
+            let name = e.file_name().to_string_lossy().into_owned();
+            if !p.is_file() || symlink(&p) || name.eq_ignore_ascii_case("desktop.ini") {
+                continue;
+            }
+            let stem = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            let ext = p.extension().map(|s| s.to_string_lossy().into_owned());
+            let stem = match stem.strip_prefix(&format!("{old} ")) {
+                Some(rest) => format!("{new} {rest}"),
+                None => stem,
+            };
+            let dst = free_name(&to, &stem, ext.as_deref());
+            if fs::rename(&p, &dst).is_ok() {
+                moves.push((fav_key(&p.to_string_lossy()), dst));
+            }
+        }
+        // Gone once only Windows' desktop.ini is left.
+        let rest: Vec<_> = fs::read_dir(&from).into_iter().flatten().flatten().collect();
+        if rest.iter().all(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case("desktop.ini")) {
+            for e in rest {
+                let _ = fs::remove_file(e.path());
+            }
+            let _ = fs::remove_dir(&from);
+        }
+    }
+    moves
+}
+
+fn symlink(p: &Path) -> bool {
+    fs::symlink_metadata(p).map_or(true, |m| m.file_type().is_symlink())
+}
+
 /// Move a replay from OBS's incoming folder into the game's own folder:
 /// "<clips>/<Game>/<Game> YYYY-MM-DD HH-MM-SS.mp4".
 pub fn adopt(src: &Path, clips_dir: &Path, game: Option<&str>) -> Result<PathBuf> {
@@ -740,6 +799,37 @@ mod empty_folder_tests {
         fs::create_dir_all(&other).unwrap();
         remove_empty_folder(&other.join("x.mp4"), &roots);
         assert!(other.exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+}
+
+#[cfg(test)]
+mod desktop_folder_tests {
+    use super::*;
+
+    #[test]
+    fn old_screen_folders_become_desktop() {
+        let root = std::env::temp_dir().join(format!("clipper-desktop-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let (old, rec) = (root.join("Screen"), root.join("Screen recording"));
+        fs::create_dir_all(&old).unwrap();
+        fs::create_dir_all(&rec).unwrap();
+        fs::create_dir_all(root.join("Desktop")).unwrap();
+        fs::write(root.join("Desktop").join("Desktop 1.mp4"), "new").unwrap();
+        fs::write(old.join("Screen 1.mp4"), "old").unwrap();
+        fs::write(old.join("desktop.ini"), "").unwrap();
+        fs::write(rec.join("Screen recording 2.mp4"), "x").unwrap();
+        // Not Clipper's folder: nothing happens.
+        assert!(rename_old_desktop_folders(&root).is_empty());
+        mark(&root).unwrap();
+
+        let moves = rename_old_desktop_folders(&root);
+        assert_eq!(moves.len(), 2);
+        assert!(!old.exists() && !rec.exists());
+        // A name already in use gets a free one; the new clip stays as it was.
+        assert_eq!(fs::read_to_string(root.join("Desktop").join("Desktop 1.mp4")).unwrap(), "new");
+        assert!(moves.iter().any(|(_, p)| p.parent() == Some(&root.join("Desktop")) && p != &root.join("Desktop").join("Desktop 1.mp4")));
+        assert!(root.join("Desktop recording").join("Desktop recording 2.mp4").is_file());
         let _ = fs::remove_dir_all(&root);
     }
 }

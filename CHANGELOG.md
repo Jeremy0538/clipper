@@ -4,6 +4,10 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.5.16
+- Clips and recordings of your desktop now go into "Desktop" and "Desktop recording" (were "Screen" and "Screen recording"); your old ones move along by themselves.
+- Clipping your screen while a game runs ("Always the screen") no longer files the clip, recording or screenshot under that game.
+
 ## 0.5.15
 - The Clipper icon is back to the original blue one.
 - The interface now really scales with the window and with Windows display scaling. New in Settings → General: Interface size (Automatic, or 80 % to 150 %).

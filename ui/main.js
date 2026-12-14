@@ -362,7 +362,7 @@ $("open-folder").onclick = () => invoke("open_clips_folder", { folder: folderFil
 
 // ---- icons: games/apps (Steam's or the program's own), the desktop, screenshots ----
 let icons = {}, lastIconGame;
-const FOLDER_ICONS = { "Screen": "icons/desktop.svg", "Screen recording": "icons/desktop.svg", "Screenshots": "icons/screenshot.svg" };
+const FOLDER_ICONS = { "Desktop": "icons/desktop.svg", "Desktop recording": "icons/desktop.svg", "Screenshots": "icons/screenshot.svg" };
 const folderIcon = (f) => icons[f] || FOLDER_ICONS[f] || "icons/game.svg";
 function iconImg(src, cls) {
   const i = document.createElement("img");
@@ -692,7 +692,7 @@ async function loadClipsNow() {
   const folders = [...new Set(all.map((c) => c.folder).filter(Boolean))].sort((a, b) => a.localeCompare(b));
   const anyStar = all.some((c) => c.favorite);
   if (folderFilter === STARRED ? !anyStar : folderFilter && !folders.includes(folderFilter)) folderFilter = "";
-  // Screen folders stay chips; many games go into one menu, or the row gets very long.
+  // Desktop folders stay chips; many games go into one menu, or the row gets very long.
   const gameFolders = folders.filter((f) => !FOLDER_ICONS[f]);
   const asMenu = gameFolders.length > 4;
   const chips = ["", ...(anyStar ? [STARRED] : []), ...folders.filter((f) => !asMenu || FOLDER_ICONS[f])];
@@ -1211,6 +1211,7 @@ listen("status", (e) => { status = e.payload; render(); });
 // Changed outside the page (tray menu, a toast button): show the new values.
 listen("settings-changed", () => { loadSettings().then(() => { syncClipping(); if (games.length) loadGames(); }); });
 listen("clip-saved", (e) => { say("Saved: " + e.payload); loadClips(); });
+listen("clips-changed", () => loadClips());
 listen("error", (e) => say(e.payload));
 
 // ---------- what's new after an update ----------

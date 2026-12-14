@@ -336,7 +336,11 @@ pub(crate) async fn take_screenshot(app: &AppHandle) -> Result<(), String> {
         entered = true;
         tokio::time::sleep(std::time::Duration::from_millis(600)).await; // let a frame render
     }
-    let folder = game.unwrap_or_else(|| "Screenshots".into());
+    // The desktop in view (also "Always the screen" while a game runs): Screenshots.
+    let folder = match game {
+        Some(g) if !entered && !st.screen.load(Ordering::SeqCst) => g,
+        _ => clips::SCREENSHOTS.into(),
+    };
     let dir = st.clips_dir().join(clips::sanitize(&folder));
     let _ = std::fs::create_dir_all(&dir);
     let file = dir.join(format!("{} {}.png", clips::sanitize(&folder), chrono::Local::now().format("%Y-%m-%d %H-%M-%S")));
@@ -1153,6 +1157,21 @@ fn incoming_dir(clips_dir: &std::path::Path) -> PathBuf {
 /// Only files from before this start, so nothing OBS is writing now.
 async fn recover_leftovers(app: AppHandle, started: std::time::SystemTime) {
     let st = app.state::<AppState>();
+    // "Screen" folders from before 0.5.16 become "Desktop" ones.
+    let all = st.clip_dirs();
+    let data = st.obs.data_dir.clone();
+    let renamed = tauri::async_runtime::spawn_blocking(move || {
+        let moves: Vec<_> = all.iter().flat_map(|d| clips::rename_old_desktop_folders(d)).collect();
+        if !moves.is_empty() {
+            clips::Favorites::new(&data).moved_many(&moves);
+            clips::Recorded::new(&data).moved_many(&moves);
+        }
+        moves.len()
+    }).await.unwrap_or(0);
+    if renamed > 0 {
+        clog!("moved {renamed} files from the old Screen folders to Desktop");
+        let _ = app.emit("clips-changed", ());
+    }
     let clips_dir = st.clips_dir();
     let mut dirs = vec![st.obs.data_dir.join("incoming"), clips_dir.join(clips::INCOMING)];
     dirs.extend(st.clip_dirs().iter().map(|d| d.join(clips::INCOMING)));
@@ -1555,9 +1574,10 @@ async fn watch_events(app: AppHandle) {
             "ReplayBufferSaved" => {
                 let Some(src) = ev["eventData"]["savedReplayPath"].as_str() else { continue };
                 let st = app.state::<AppState>();
+                // The desktop in view (also "Always the screen" while a game runs): Desktop.
                 let game = match st.status.lock().await.game.clone() {
+                    _ if st.screen.load(Ordering::SeqCst) => Some(clips::DESKTOP.to_string()),
                     Some(g) => Some(g),
-                    None if st.screen.load(Ordering::SeqCst) => Some("Screen".to_string()),
                     // The game closed a moment ago: still its clip.
                     None => st.last_game.lock().unwrap().clone(),
                 };
@@ -1592,14 +1612,18 @@ async fn watch_events(app: AppHandle) {
                 .await;
                 if state == "OBS_WEBSOCKET_OUTPUT_STARTED" {
                     let st = app.state::<AppState>();
-                    let folder = st.status.lock().await.game.clone().unwrap_or_else(|| "Screen recording".into());
+                    let game = st.status.lock().await.game.clone();
+                    let folder = match game {
+                        Some(g) if !st.screen.load(Ordering::SeqCst) => g,
+                        _ => clips::DESKTOP_RECORDING.into(),
+                    };
                     *st.rec_folder.lock().unwrap() = Some(folder);
                     notify::info(&app, "Recording started", "");
                 }
                 if state == "OBS_WEBSOCKET_OUTPUT_STOPPED" {
                     let st = app.state::<AppState>();
                     if let Some(src) = d["outputPath"].as_str() {
-                        let folder = st.rec_folder.lock().unwrap().take().unwrap_or_else(|| "Screen recording".into());
+                        let folder = st.rec_folder.lock().unwrap().take().unwrap_or_else(|| clips::DESKTOP_RECORDING.into());
                         let (app, src, dir) = (app.clone(), src.to_string(), st.clips_dir());
                         tauri::async_runtime::spawn(async move {
                             match adopt_blocking(&src, dir, Some(folder)).await {
