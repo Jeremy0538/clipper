@@ -1406,9 +1406,53 @@ function inline(t) {
   t.split("**").forEach((part, i) => span.append(i % 2 ? Object.assign(document.createElement("b"), { textContent: part }) : part));
   return span;
 }
+// Releases that come with pictures: slides above the list (files in ui/whatsnew/<version>/).
+const WHATS_NEW_MEDIA = {
+  "0.6.0": [
+    { video: "intro.mp4", caption: "Clipper 0.6 in 15 seconds" },
+    { img: "library.jpg", caption: "Clips, recordings and screenshots in one place" },
+    { img: "clipping.jpg", caption: "Choose when Clipper clips (Settings → Clipping)" },
+    { img: "editor.jpg", caption: "Trim, cut and share in the editor" },
+  ],
+};
+function whatsNewSlides(entries) {
+  const version = entries.map((e) => e.version).find((v) => WHATS_NEW_MEDIA[v]);
+  const box = $("wn-slides"), dots = $("wn-dots");
+  $("whatsnew-media").classList.toggle("hidden", !version);
+  $("whatsnew").querySelector(".picker-box").classList.toggle("wide", !!version);
+  if (!version) return;
+  const items = WHATS_NEW_MEDIA[version];
+  box.replaceChildren(...items.map((s) => {
+    const fig = document.createElement("figure");
+    const m = document.createElement(s.video ? "video" : "img");
+    m.src = `whatsnew/${version}/${s.video || s.img}`;
+    if (s.video) Object.assign(m, { muted: true, loop: true, autoplay: true, playsInline: true });
+    else m.alt = s.caption;
+    const cap = document.createElement("figcaption");
+    cap.textContent = s.caption;
+    fig.append(m, cap);
+    return fig;
+  }));
+  const go = (k) => box.children[k]?.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "start" });
+  dots.replaceChildren(...items.map((s, k) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.setAttribute("aria-label", `Picture ${k + 1}: ${s.caption}`);
+    b.classList.toggle("on", k === 0);
+    b.onclick = () => go(k);
+    return b;
+  }));
+  const cur = () => Math.round(box.scrollLeft / Math.max(1, box.clientWidth));
+  box.onscroll = () => [...dots.children].forEach((d, k) => d.classList.toggle("on", k === cur()));
+  $("whatsnew").onkeydown = (e) => {
+    if (e.key === "ArrowRight") go(Math.min(items.length - 1, cur() + 1));
+    if (e.key === "ArrowLeft") go(Math.max(0, cur() - 1));
+  };
+}
 async function showWhatsNew() {
   const entries = await invoke("whats_new").catch(() => []);
   if (!entries.length) return;
+  whatsNewSlides(entries);
   $("whatsnew-list").replaceChildren(...entries.flatMap((e) => {
     const h = document.createElement("h3");
     h.textContent = "Version " + e.version;
@@ -1418,7 +1462,10 @@ async function showWhatsNew() {
   }));
   $("whatsnew").classList.remove("hidden");
 }
-$("whatsnew-close").onclick = () => $("whatsnew").classList.add("hidden");
+$("whatsnew-close").onclick = () => {
+  $("whatsnew").classList.add("hidden");
+  $("wn-slides").querySelectorAll("video").forEach((v) => v.pause());
+};
 
 loadSettings().then(() => invoke("get_status")).then((s) => { status = s; render(); }).then(showWhatsNew);
 // Scrollbars show while scrolling and fade from view a moment after (see style.css).

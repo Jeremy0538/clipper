@@ -59,6 +59,9 @@ scripts/release.sh 0.3.1 "What changed, in plain English for the tester"   # bui
   (written for players, in English) in the same commit. The exe embeds it and shows the entries
   since the last seen version after an update (`changelog.rs`, `whats_new`); a unit test fails
   when the current version has no entry.
+  A release can add pictures to that window: files in `ui/whatsnew/<version>/` plus an entry in
+  `WHATS_NEW_MEDIA` (ui/main.js) show as slides above the list (0.6.0 has an intro video + screenshots,
+  copies for the GitHub release notes in `docs/release/0.6.0/`).
 - **Version rule (owner, 2026-11-06): `X.Y.0` is a stable release, every `X.Y.N` with N > 0 is a
   test build (pre-release).** `release.sh` picks stable/pre-release from the version itself (no
   `--stable` flag any more) and `promote.sh` only accepts `X.Y.0`. Fixes go out as the next patch
