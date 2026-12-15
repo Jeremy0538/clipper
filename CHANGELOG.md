@@ -4,6 +4,17 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.5.23
+- "Always the screen": Record while a game runs now records your screen, like the clips, instead of an empty game picture.
+- "Always the screen": Stop clipping stays stopped when a game starts or closes, and switching to this mode during a game no longer stops screen clipping when that game closes.
+- Screen clipping falls back to CPU encoding when the graphics card's encoder won't start, as game clipping already did.
+- When a game closes and Clipper can't switch to your screen, it stops clipping instead of saving black clips.
+- "Active window only" follows the window you're using, also when clipping started on its own (at startup or after a game).
+- A recording that fails to start no longer leaves its saved buffer to be glued in front of a later recording: that buffer is saved as a normal clip.
+- "Everything except my music" removes the sound of programs that have closed, so a game started later still gets its sound.
+- Stars and recording times stay when old folders are renamed, also on network or linked drives.
+- If you had Minecraft switched off, Minecraft for Windows and Lunar Client are now off too, and games you switched off from a pop-up show up in Settings → Games & apps so you can switch them on again.
+
 ## 0.5.22
 - The Keys page in Settings is now called Shortcuts, with a shortcut icon.
 

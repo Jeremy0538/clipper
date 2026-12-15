@@ -900,6 +900,13 @@ async fn list_games(state: tauri::State<'_, AppState>) -> Result<Vec<GameEntry>,
         .map(|g| GameEntry { enabled: enabled(&g.name), name: g.name.clone(), custom: true, store: String::new() })
         .collect();
     out.extend(names.into_iter().map(|(name, store)| GameEntry { enabled: enabled(&name), name, custom: false, store }));
+    // Switched off but not in the list (Bedrock, a game uninstalled since, a
+    // "Never for this game" from the pop-up): listed so it can be switched on again.
+    for d in &u.disabled_games {
+        if !out.iter().any(|g| g.name.eq_ignore_ascii_case(d)) {
+            out.push(GameEntry { enabled: false, name: d.clone(), custom: false, store: String::new() });
+        }
+    }
     Ok(out)
 }
 
@@ -1631,29 +1638,8 @@ async fn watch_events(app: AppHandle) {
                         continue;
                     }
                 }
-                // The desktop in view (also "Always the screen" while a game runs): Desktop.
-                let game = match st.status.lock().await.game.clone() {
-                    _ if st.screen.load(Ordering::SeqCst) => Some(clips::DESKTOP.to_string()),
-                    Some(g) => Some(g),
-                    // The game closed a moment ago: still its clip.
-                    None => st.last_game.lock().unwrap().clone(),
-                };
                 clog!("OBS wrote {src}");
-                // Moving the file can take a while (another drive): never hold up
-                // the event follower with it.
-                let (app, src, dir) = (app.clone(), src.to_string(), st.clips_dir());
-                tauri::async_runtime::spawn(async move {
-                    match adopt_blocking(&src, dir, game).await {
-                        Ok(p) => {
-                            clog!("clip saved: {}", p.display());
-                            let name = p.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                            notify::toast(&app, true, "Clip saved", name);
-                            let _ = app.emit("clip-saved", p.to_string_lossy());
-                            after_new_file(&app).await;
-                        }
-                        Err(e) => report_error(&app, format!("Could not store clip: {e:#}")),
-                    }
-                });
+                store_clip(&app, src.to_string()).await;
             }
             "RecordStateChanged" => {
                 let d = &ev["eventData"];
@@ -1681,6 +1667,9 @@ async fn watch_events(app: AppHandle) {
                 }
                 if state == "OBS_WEBSOCKET_OUTPUT_STOPPED" {
                     let st = app.state::<AppState>();
+                    if d["outputPath"].as_str().is_none() {
+                        release_rec_lead(&app).await;
+                    }
                     if let Some(src) = d["outputPath"].as_str() {
                         let name = st.rec_folder.lock().unwrap().take().unwrap_or_else(|| clips::DESKTOP.into());
                         let lead = match std::mem::replace(&mut *st.rec_lead.lock().unwrap(), RecLead::None) {
@@ -1743,6 +1732,8 @@ async fn watch_events(app: AppHandle) {
             DISCONNECTED => {
                 clog!("OBS websocket disconnected");
                 hotkey::set_armed(false);
+                // A buffer saved for a recording that won't come: a clip after all.
+                release_rec_lead(&app).await;
                 app.state::<AppState>().screen.store(false, Ordering::SeqCst);
                 set_status(&app, |s| {
                     s.buffer = false;
@@ -1797,6 +1788,43 @@ async fn join_lead(app: &AppHandle, lead: PathBuf, rec: PathBuf, dir: &std::path
             }
             rec
         }
+    }
+}
+
+/// File a replay OBS wrote as a clip. The desktop in view (also "Always the
+/// screen" while a game runs): Desktop. Moving the file can take a while
+/// (another drive): never holds up the event follower.
+async fn store_clip(app: &AppHandle, src: String) {
+    let st = app.state::<AppState>();
+    let game = match st.status.lock().await.game.clone() {
+        _ if st.screen.load(Ordering::SeqCst) => Some(clips::DESKTOP.to_string()),
+        Some(g) => Some(g),
+        // The game closed a moment ago: still its clip.
+        None => st.last_game.lock().unwrap().clone(),
+    };
+    let (app, dir) = (app.clone(), st.clips_dir());
+    tauri::async_runtime::spawn(async move {
+        match adopt_blocking(&src, dir, game).await {
+            Ok(p) => {
+                clog!("clip saved: {}", p.display());
+                let name = p.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                notify::toast(&app, true, "Clip saved", name);
+                let _ = app.emit("clip-saved", p.to_string_lossy());
+                after_new_file(&app).await;
+            }
+            Err(e) => report_error(&app, format!("Could not store clip: {e:#}")),
+        }
+    });
+}
+
+/// The recording the saved buffer was meant for didn't start or ended without
+/// a file (StartRecord failed, OBS went away): the buffer becomes a normal clip
+/// instead of waiting to be put in front of a later, unrelated recording.
+pub async fn release_rec_lead(app: &AppHandle) {
+    let lead = std::mem::replace(&mut *app.state::<AppState>().rec_lead.lock().unwrap(), RecLead::None);
+    if let RecLead::Ready(p) = lead {
+        clog!("recording didn't come: the buffer is a clip after all");
+        store_clip(app, p.to_string_lossy().into_owned()).await;
     }
 }
 

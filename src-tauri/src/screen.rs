@@ -17,7 +17,7 @@ pub const ALL: &str = "all";
 pub const PRIMARY: &str = "primary";
 /// The screen the active window is on, picked when recording/clipping starts.
 pub const FOCUSED: &str = "focused";
-/// Only the active window (window capture), picked when recording/clipping starts.
+/// Only the active window (window capture); follows the window in use (`follow`).
 pub const WINDOW: &str = "window";
 
 #[derive(Serialize, Clone, Debug)]
@@ -92,6 +92,15 @@ struct Follow {
     pending: Option<(usize, std::time::Instant)>,
 }
 static FOLLOW: std::sync::Mutex<Option<Follow>> = std::sync::Mutex::new(None);
+/// "Active window only": the window captured now ("" = none yet) and a switch
+/// waiting to be sure. The automatic modes build the scene at any moment
+/// (Clipper start, a game closing), so the capture follows the window in use.
+struct WinFollow {
+    window: String,
+    pending: Option<(String, std::time::Instant)>,
+}
+static WIN_FOLLOW: std::sync::Mutex<Option<WinFollow>> = std::sync::Mutex::new(None);
+const WINDOW_INPUT: &str = "Screen window";
 /// How long the active window must stay on another screen before the capture follows.
 const FOLLOW_AFTER: std::time::Duration = std::time::Duration::from_millis(900);
 
@@ -199,6 +208,7 @@ async fn prepare_follow(obs: &ObsClient, monitors: &[Monitor], audio_inputs: &[&
 /// FOLLOW_AFTER. Called often while in screen mode; does nothing for the
 /// other screen choices.
 pub async fn follow(obs: &ObsClient) -> Result<()> {
+    follow_window(obs).await?;
     let Some(active) = crate::games::active_window().map(|a| a.monitor) else { return Ok(()) };
     let switch = {
         let mut f = FOLLOW.lock().unwrap();
@@ -232,10 +242,49 @@ pub async fn follow(obs: &ObsClient) -> Result<()> {
     Ok(())
 }
 
+/// "Active window only": point the capture at the window in use once it has
+/// been in front for FOLLOW_AFTER (Clipper itself is never picked).
+async fn follow_window(obs: &ObsClient) -> Result<()> {
+    if WIN_FOLLOW.lock().unwrap().is_none() {
+        return Ok(());
+    }
+    let Some(active) = crate::games::active_window().map(|a| a.window) else { return Ok(()) };
+    let switch = {
+        let mut f = WIN_FOLLOW.lock().unwrap();
+        let Some(f) = f.as_mut() else { return Ok(()) };
+        if active == f.window {
+            f.pending = None;
+            false
+        } else {
+            match &f.pending {
+                Some((p, since)) if *p == active && (since.elapsed() >= FOLLOW_AFTER || f.window.is_empty()) => {
+                    f.window = active.clone();
+                    f.pending = None;
+                    true
+                }
+                Some((p, _)) if *p == active => false,
+                _ => {
+                    f.pending = Some((active.clone(), std::time::Instant::now()));
+                    false
+                }
+            }
+        }
+    };
+    if switch {
+        if cfg!(windows) {
+            obs.call("SetInputSettings", json!({ "inputName": WINDOW_INPUT, "inputSettings": { "window": active } })).await?;
+        }
+        // No title in the log (reports).
+        crate::clog!("screen: now capturing another window");
+    }
+    Ok(())
+}
+
 /// An empty Screen scene without the capture inputs of an earlier start
 /// (the monitor layout or the window may have changed).
 async fn reset_scene(obs: &ObsClient) -> Result<()> {
     *FOLLOW.lock().unwrap() = None;
+    *WIN_FOLLOW.lock().unwrap() = None;
     let scenes = obs.call("GetSceneList", json!({})).await?;
     let exists = scenes["scenes"].as_array().into_iter().flatten().any(|s| s["sceneName"] == SCREEN_SCENE);
     if exists {
@@ -271,22 +320,24 @@ async fn add_audio(obs: &ObsClient, audio_inputs: &[&str]) -> Result<()> {
 }
 
 /// Screen scene with only the active window (window capture, WGC), fitted
-/// into the canvas. The window is chosen now; it doesn't follow focus later.
+/// into the canvas. `follow` moves the capture to another window once that
+/// one is in use; with no window in front yet (Clipper starting at login)
+/// the capture starts empty and follow fills it in.
 async fn prepare_window(obs: &ObsClient, audio_inputs: &[&str], (w, h): (u32, u32)) -> Result<()> {
-    let a = crate::games::active_window()
-        .context("No window to record: click the window you want, then press the key again")?;
+    let a = crate::games::active_window();
     reset_scene(obs).await?;
+    let window = a.as_ref().map(|a| a.window.clone()).unwrap_or_default();
     let settings = if cfg!(windows) {
         // priority 2 (same exe, closest title): browsers change their title with
         // every tab, and OBS matches Chrome-type windows by exact title otherwise.
-        json!({ "method": 2, "window": a.window, "priority": 2, "cursor": true, "client_area": true, "capture_audio": false })
+        json!({ "method": 2, "window": window, "priority": 2, "cursor": true, "client_area": true, "capture_audio": false })
     } else {
         json!({ "width": w, "height": h, "color": 4281545523u32 })
     };
     let kind = if cfg!(windows) { "window_capture" } else { "color_source_v3" };
     let id = obs
         .call("CreateInput", json!({
-            "sceneName": SCREEN_SCENE, "inputName": "Screen window", "inputKind": kind,
+            "sceneName": SCREEN_SCENE, "inputName": WINDOW_INPUT, "inputKind": kind,
             "inputSettings": settings, "sceneItemEnabled": true,
         }))
         .await
@@ -304,7 +355,11 @@ async fn prepare_window(obs: &ObsClient, audio_inputs: &[&str], (w, h): (u32, u3
     .await?;
     add_audio(obs, audio_inputs).await?;
     // No title in the log: it can name tabs or documents, and logs go into reports.
-    crate::clog!("screen: active window ({}x{} in {w}x{h})", a.size.0, a.size.1);
+    match &a {
+        Some(a) => crate::clog!("screen: active window ({}x{} in {w}x{h})", a.size.0, a.size.1),
+        None => crate::clog!("screen: active window (none in front yet; follows the next one)"),
+    }
+    *WIN_FOLLOW.lock().unwrap() = Some(WinFollow { window, pending: None });
     Ok(())
 }
 

@@ -98,9 +98,36 @@ pub async fn start_clipping(app: &AppHandle) -> Result<(), String> {
     if mode == ClipMode::Screen || st.status.lock().await.game.is_none() {
         enter_screen(app).await?;
     }
-    st.obs.client.call("StartReplayBuffer", json!({})).await.map_err(|e| e.to_string())?;
-    Ok(())
+    start_replay_buffer(app).await
 }
+
+/// StartReplayBuffer, with the same GPU → CPU fallback as a game start: a
+/// refused start is usually the GPU encoder (old driver, unsupported card).
+/// After the fallback OBS restarts on x264 and the caller's mode starts the
+/// buffer again (the automatic modes by themselves, Manual by Start clipping).
+pub async fn start_replay_buffer(app: &AppHandle) -> Result<(), String> {
+    let st = app.state::<AppState>();
+    let Err(e) = st.obs.client.call("StartReplayBuffer", json!({})).await else { return Ok(()) };
+    let msg = format!("{e:#}");
+    if msg.contains("not connected") || msg.contains("did not answer") || msg.contains("connection closed") {
+        return Err(msg);
+    }
+    let running = st.obs.client.call("GetReplayBufferStatus", json!({})).await
+        .map(|v| v["outputActive"] == true).unwrap_or(false);
+    if running {
+        return Ok(()); // started at the same moment elsewhere ("already active")
+    }
+    clog!("buffer start failed: {msg}");
+    if st.obs.fall_back_to_cpu() {
+        crate::notify::info(app, "Using CPU encoding", "GPU encoder didn't start");
+        return Err(CPU_FALLBACK.into());
+    }
+    Err(msg)
+}
+
+/// The error of a start that switched to CPU encoding (OBS restarts): not a
+/// failure to report, the start is tried again once OBS is back.
+pub const CPU_FALLBACK: &str = "The GPU encoder didn't start, so Clipper switched to CPU encoding. Start clipping again in a moment.";
 
 /// "Stop clipping" by hand: stays stopped until Start clipping, the next game
 /// (in the game modes), the main switch or a mode change.
@@ -124,8 +151,7 @@ pub async fn stop_buffer(app: &AppHandle) -> Result<(), String> {
 /// The modes that clip the screen by themselves start it here.
 pub async fn start_screen_buffer(app: &AppHandle) -> Result<(), String> {
     enter_screen(app).await?;
-    app.state::<AppState>().obs.client.call("StartReplayBuffer", json!({})).await.map_err(|e| e.to_string())?;
-    Ok(())
+    start_replay_buffer(app).await
 }
 
 /// The main switch. Off stops the buffer and keeps it from starting (by hand,
@@ -197,7 +223,10 @@ pub async fn toggle_recording(app: &AppHandle) -> Result<(), String> {
         return Ok(());
     }
     // Same canvas for both scenes: switching never needs clipping to stop.
-    if st.status.lock().await.game.is_none() {
+    // "Always the screen" records the screen also while a game runs (the game
+    // capture isn't pointed at the game in that mode).
+    let mode = st.user.lock().await.mode();
+    if mode == ClipMode::Screen || st.status.lock().await.game.is_none() {
         enter_screen(app).await?;
     } else if st.screen.load(Ordering::SeqCst) {
         // A game runs but OBS still shows the screen: back to the game first,
@@ -214,11 +243,14 @@ pub async fn toggle_recording(app: &AppHandle) -> Result<(), String> {
         }
     }
     if let Err(e) = obs.call("StartRecord", json!({})).await {
-        // A buffer already on its way becomes a normal clip.
-        let mut lead = st.rec_lead.lock().unwrap();
-        if let crate::RecLead::Waiting = *lead {
-            *lead = crate::RecLead::None;
+        // A buffer already on its way becomes a normal clip; one already saved too.
+        {
+            let mut lead = st.rec_lead.lock().unwrap();
+            if let crate::RecLead::Waiting = *lead {
+                *lead = crate::RecLead::None;
+            }
         }
+        crate::release_rec_lead(app).await;
         return Err(e.to_string());
     }
     Ok(())

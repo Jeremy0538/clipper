@@ -87,8 +87,10 @@ pub fn rename_old_desktop_folders(dir: &Path) -> Vec<(String, PathBuf)> {
                 None => stem,
             };
             let dst = free_name(&to, &stem, ext.as_deref());
+            // The key before the move: canonicalize needs the file to be there.
+            let key = fav_key(&p.to_string_lossy());
             if fs::rename(&p, &dst).is_ok() {
-                moves.push((fav_key(&p.to_string_lossy()), dst));
+                moves.push((key, dst));
             }
         }
         // Gone once only Windows' desktop.ini is left.
@@ -146,8 +148,10 @@ pub fn name_recordings(dir: &Path) -> Vec<(String, PathBuf)> {
         }
         let ext = p.extension().map(|s| s.to_string_lossy().into_owned());
         let dst = free_name(&rec, &format!("{} {stamp}", recording_name(what)), ext.as_deref());
+        // The key before the move: canonicalize needs the file to be there.
+        let key = fav_key(&p.to_string_lossy());
         if fs::rename(&p, &dst).is_ok() {
-            moves.push((fav_key(&p.to_string_lossy()), dst));
+            moves.push((key, dst));
         }
     }
     moves

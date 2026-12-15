@@ -55,9 +55,13 @@ pub async fn run(app: AppHandle) {
                     clog!("{}: now pid {} (window \"{}\")", g.name, g.pid, g.obs_window);
                     current = Some(g);
                 } else if current.as_ref().map(|c| c.pid) != Some(g.pid) {
-                    st.user_stopped.store(false, Ordering::SeqCst);
                     clog!("game detected: {} (pid {}, window \"{}\")", g.name, g.pid, g.obs_window);
                     let (enabled, mode) = { let u = st.user.lock().await; (u.clipping_enabled, u.mode()) };
+                    // A new game undoes Stop clipping only in the game modes: in
+                    // "Always the screen" or Manual a stop stays a stop.
+                    if matches!(mode, ClipMode::Games | ClipMode::GamesScreen) {
+                        st.user_stopped.store(false, Ordering::SeqCst);
+                    }
                     if enabled && matches!(mode, ClipMode::Games | ClipMode::GamesScreen) {
                         // Clipping starts for it: offer to skip it right there.
                         notify::game_detected(&app, &g.name);
@@ -100,11 +104,13 @@ pub async fn run(app: AppHandle) {
                     })
                     .await;
                     targeted = None;
-                    st.user_stopped.store(false, Ordering::SeqCst);
+                    let mode = st.user.lock().await.mode();
+                    if matches!(mode, ClipMode::Games | ClipMode::GamesScreen) {
+                        st.user_stopped.store(false, Ordering::SeqCst);
+                    }
                     // Also a buffer started by hand during the game: in game mode
                     // it would go on recording an empty capture.
                     let screen = st.screen.load(Ordering::SeqCst);
-                    let mode = st.user.lock().await.mode();
                     let (buffer, recording) = { let s = st.status.lock().await; (s.buffer, s.recording) };
                     if mode != ClipMode::Games && buffer && !screen && !recording {
                         // Games + screen, or Manual (clipping turned on by hand): it goes on with the screen.
@@ -113,8 +119,14 @@ pub async fn run(app: AppHandle) {
                         st.buffer_changing.store(false, Ordering::SeqCst);
                         if let Err(e) = r {
                             report_error(&app, format!("Could not go on clipping the screen: {e}"));
+                            // Never go on with the empty game capture: stop instead.
+                            if let Err(e) = crate::modes::stop_buffer(&app).await {
+                                clog!("ERROR could not stop the buffer: {e}");
+                                pending_stop = true;
+                            }
                         }
-                    } else if (auto_started || !screen) && buffer {
+                    } else if ((auto_started && mode != ClipMode::Screen) || !screen) && buffer {
+                        // (A screen buffer that "Always the screen" runs is never the game's to stop.)
                         if let Err(e) = st.obs.client.call("StopReplayBuffer", json!({})).await {
                             report_error(&app, format!("Could not stop the buffer: {e:#}"));
                             pending_stop = true;
@@ -143,7 +155,14 @@ pub async fn run(app: AppHandle) {
             let s = st.status.lock().await.clone();
             if s.obs == "ready" && !s.buffer && !s.recording {
                 match crate::modes::start_screen_buffer(&app).await {
-                    Ok(()) => clog!("buffer started for the screen ({mode:?})"),
+                    Ok(()) => {
+                        // This buffer is the screen's: a game closing later doesn't stop it.
+                        auto_started = false;
+                        clog!("buffer started for the screen ({mode:?})");
+                    }
+                    // OBS restarts on the CPU encoder; the next tick tries again.
+                    Err(e) if e == crate::modes::CPU_FALLBACK => {}
+                    Err(e) if e.contains("not connected") || e.contains("did not answer") || e.contains("connection closed") => {}
                     Err(e) => {
                         report_error(&app, format!("Could not start clipping the screen: {e}"));
                         // Not again every 2 s; Start clipping or a mode change tries again.

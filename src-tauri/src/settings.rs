@@ -74,6 +74,11 @@ pub struct UserSettings {
     /// Earlier clips folders that may still hold clips (not moved, a move
     /// that could not finish). Their clips stay in the library.
     pub old_clips_dirs: Vec<String>,
+    /// Since 0.5.23: a "Minecraft" switched off before Bedrock and Lunar Client
+    /// got names of their own (0.5.10/0.5.11) has been carried over to them.
+    /// Missing in older files (false); new installs have nothing to carry over.
+    #[serde(default)]
+    pub minecraft_split: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Default)]
@@ -140,7 +145,7 @@ impl Default for AudioSettings {
 
 impl Default for UserSettings {
     fn default() -> Self {
-        Self { hotkey: Hotkey::default(), record_hotkey: Hotkey::default_record(), screenshot_hotkey: Hotkey::default_screenshot(), storage_limit_gb: 0.0, buffer_secs: 120, sound: true, toast: true, toast_off: vec![], auto_clip: true, clipping_enabled: true, clip_mode: None, master_hotkey: Hotkey::none(), buffer_hotkey: Hotkey::none(), audio: AudioSettings::default(), disabled_games: vec![], custom_games: vec![], autostart: true, autostart_tray: true, close_to_tray: true, test_builds: false, theme: "system".into(), ui_scale: 0.0, share_mb: 0, screen_monitor: "primary".into(), quality: "balanced".into(), setup_done: false, clips_dir: String::new(), last_version: String::new(), old_clips_dirs: vec![] }
+        Self { hotkey: Hotkey::default(), record_hotkey: Hotkey::default_record(), screenshot_hotkey: Hotkey::default_screenshot(), storage_limit_gb: 0.0, buffer_secs: 120, sound: true, toast: true, toast_off: vec![], auto_clip: true, clipping_enabled: true, clip_mode: None, master_hotkey: Hotkey::none(), buffer_hotkey: Hotkey::none(), audio: AudioSettings::default(), disabled_games: vec![], custom_games: vec![], autostart: true, autostart_tray: true, close_to_tray: true, test_builds: false, theme: "system".into(), ui_scale: 0.0, share_mb: 0, screen_monitor: "primary".into(), quality: "balanced".into(), setup_done: false, clips_dir: String::new(), last_version: String::new(), old_clips_dirs: vec![], minecraft_split: true }
     }
 }
 
@@ -186,7 +191,24 @@ impl UserSettings {
             s.screenshot_hotkey = Hotkey::default_screenshot();
         }
         s.buffer_secs = s.buffer_secs.clamp(MIN_BUFFER_SECS, MAX_BUFFER_SECS);
+        s.split_minecraft();
         s
+    }
+
+    /// Bedrock and Lunar Client were detected as "Minecraft" before: someone
+    /// who switched Minecraft off doesn't want them clipped either.
+    fn split_minecraft(&mut self) {
+        if self.minecraft_split {
+            return;
+        }
+        self.minecraft_split = true;
+        if self.disabled_games.iter().any(|d| d.eq_ignore_ascii_case("Minecraft")) {
+            for n in ["Minecraft for Windows", "Lunar Client"] {
+                if !self.disabled_games.iter().any(|d| d.eq_ignore_ascii_case(n)) {
+                    self.disabled_games.push(n.to_string());
+                }
+            }
+        }
     }
 
     /// Write to a temp file and rename it over the old one, so a crash or power
@@ -204,6 +226,23 @@ mod tests {
 
     fn dir(name: &str) -> crate::testutil::TempDir {
         crate::testutil::TempDir::new(&format!("settings-{name}"))
+    }
+
+    #[test]
+    fn minecraft_off_carries_over_once() {
+        let d = dir("mcsplit");
+        let f = d.join("settings.json");
+        std::fs::write(&f, r#"{"disabled_games":["minecraft"]}"#).unwrap();
+        let mut s = UserSettings::load(&f);
+        assert_eq!(s.disabled_games, ["minecraft", "Minecraft for Windows", "Lunar Client"]);
+        // Bedrock switched back on stays on.
+        s.disabled_games.retain(|g| g != "Minecraft for Windows");
+        s.save(&f).unwrap();
+        assert_eq!(UserSettings::load(&f).disabled_games, ["minecraft", "Lunar Client"]);
+        // New installs and files without Minecraft off: nothing added.
+        std::fs::write(&f, r#"{"disabled_games":["Portal 2"]}"#).unwrap();
+        assert_eq!(UserSettings::load(&f).disabled_games, ["Portal 2"]);
+        assert!(UserSettings::default().minecraft_split);
     }
 
     #[test]

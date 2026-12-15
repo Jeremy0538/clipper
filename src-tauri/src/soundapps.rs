@@ -12,6 +12,9 @@ pub const PREFIX: &str = "Sound: ";
 const TICK: Duration = Duration::from_secs(3);
 /// More programs than this with sound at once is unusual; keeps OBS light.
 const MAX_INPUTS: usize = 16;
+/// Scans a program may be missing (no session, no window for a moment)
+/// before its source is removed.
+const GONE_AFTER: u32 = 3;
 
 /// Music players left out by default (exe names, case ignored).
 pub fn default_music_apps() -> Vec<String> {
@@ -35,6 +38,8 @@ fn wanted(found: Vec<(String, String)>, a: &AudioSettings) -> Vec<(String, Strin
 }
 
 pub async fn run(app: AppHandle) {
+    // Per "Sound:" input: scans in a row its program wasn't wanted.
+    let mut missing = std::collections::HashMap::new();
     loop {
         tokio::time::sleep(TICK).await;
         let st = app.state::<AppState>();
@@ -42,13 +47,13 @@ pub async fn run(app: AppHandle) {
             continue;
         }
         let audio = st.obs.settings.lock().unwrap().audio.clone();
-        if let Err(e) = sync(&app, &audio).await {
+        if let Err(e) = sync(&app, &audio, &mut missing).await {
             clog!("sound sources: {e:#}");
         }
     }
 }
 
-async fn sync(app: &AppHandle, a: &AudioSettings) -> anyhow::Result<()> {
+async fn sync(app: &AppHandle, a: &AudioSettings, missing: &mut std::collections::HashMap<String, u32>) -> anyhow::Result<()> {
     let obs = &app.state::<AppState>().obs.client;
     let list = obs.call("GetInputList", json!({})).await?;
     let have: Vec<String> = list["inputs"].as_array().into_iter().flatten()
@@ -64,21 +69,23 @@ async fn sync(app: &AppHandle, a: &AudioSettings) -> anyhow::Result<()> {
     }
     let found = tokio::task::spawn_blocking(sessions).await.unwrap_or_default();
     let want = wanted(found, a);
-    // A program that became a music app (list changed) loses its source.
-    for n in &have {
-        if !want.iter().any(|(exe, _)| format!("{PREFIX}{exe}") == *n) && is_music(n, a) {
-            obs.call("RemoveInput", json!({ "inputName": n })).await?;
-        }
+    let mut have = have;
+    for (n, gone) in stale(&have, &want, a, missing) {
+        obs.call("RemoveInput", json!({ "inputName": n })).await?;
+        missing.remove(&n);
+        have.retain(|h| *h != n);
+        clog!("sound source removed: {} ({gone})", n.trim_start_matches(PREFIX));
     }
     let mut added = false;
     for (exe, window) in want {
         let name = format!("{PREFIX}{exe}");
-        if have.contains(&name) {
+        if have.iter().any(|h| h.eq_ignore_ascii_case(&name)) {
             continue;
         }
         if have.len() >= MAX_INPUTS {
             break;
         }
+        have.push(name.clone());
         // priority 2: any window of the same exe (titles change).
         obs.call("CreateInput", json!({
             "sceneName": SCENE, "inputName": name, "inputKind": "wasapi_process_output_capture",
@@ -97,9 +104,31 @@ async fn sync(app: &AppHandle, a: &AudioSettings) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn is_music(input: &str, a: &AudioSettings) -> bool {
-    let exe = input.trim_start_matches(PREFIX).to_lowercase();
-    a.music_apps.iter().any(|m| m.trim().to_lowercase() == exe)
+/// "Sound:" inputs to remove, with why: a program that is now a music app,
+/// Discord or an extra app (its own source; kept, it was in the Mix twice) at
+/// once; a program that has closed or lost its audio session after GONE_AFTER
+/// scans, so the slots free up for the next game. Counts misses in `missing`.
+fn stale(have: &[String], want: &[(String, String)], a: &AudioSettings, missing: &mut std::collections::HashMap<String, u32>) -> Vec<(String, &'static str)> {
+    let mut out = vec![];
+    missing.retain(|n, _| have.contains(n));
+    for n in have {
+        let exe = n.trim_start_matches(PREFIX).to_lowercase();
+        if want.iter().any(|(w, _)| w.to_lowercase() == exe) {
+            missing.remove(n);
+            continue;
+        }
+        let own_source = exe == "discord.exe"
+            || a.music_apps.iter().any(|m| m.trim().to_lowercase() == exe)
+            || a.apps.iter().any(|app| app.exe.to_lowercase() == exe);
+        let k = missing.entry(n.clone()).or_insert(0);
+        *k += 1;
+        if own_source {
+            out.push((n.clone(), "left out now"));
+        } else if *k >= GONE_AFTER {
+            out.push((n.clone(), "no sound session any more"));
+        }
+    }
+    out
 }
 
 /// Volume of all "Sound:" inputs follows the game volume slider.
@@ -164,6 +193,27 @@ fn sessions() -> Vec<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stale_sources_are_removed() {
+        let mut a = AudioSettings::default();
+        a.apps.push(crate::games::AppRef { name: "Chrome".into(), exe: "chrome.exe".into(), window: "x:y:chrome.exe".into() });
+        let have: Vec<String> = ["Sound: Game.exe", "Sound: chrome.exe", "Sound: Spotify.exe", "Sound: old.exe"].map(String::from).to_vec();
+        let want = vec![("game.exe".to_string(), "w".to_string())];
+        let mut missing = std::collections::HashMap::new();
+        let names = |v: Vec<(String, &str)>| v.into_iter().map(|x| x.0).collect::<Vec<_>>();
+        // Now an extra app or a music app: at once. A closed program: after GONE_AFTER scans.
+        assert_eq!(names(stale(&have, &want, &a, &mut missing)), ["Sound: chrome.exe", "Sound: Spotify.exe"]);
+        let have: Vec<String> = ["Sound: Game.exe", "Sound: old.exe"].map(String::from).to_vec();
+        assert!(stale(&have, &want, &a, &mut missing).is_empty());
+        assert_eq!(names(stale(&have, &want, &a, &mut missing)), ["Sound: old.exe"]);
+        // Back in time: the count starts over.
+        let mut missing = std::collections::HashMap::new();
+        stale(&have, &want, &a, &mut missing);
+        stale(&have, &[("old.exe".into(), "w".into())], &a, &mut missing);
+        stale(&have, &want, &a, &mut missing);
+        assert!(stale(&have, &want, &a, &mut missing).is_empty());
+    }
 
     #[test]
     fn music_discord_and_extra_apps_are_left_out() {
