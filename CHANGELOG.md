@@ -4,6 +4,9 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.5.22
+- The Keys page in Settings is now called Shortcuts, with a shortcut icon.
+
 ## 0.5.21
 - New icons for Keys, Games & apps and Storage in Settings.
 - Start a recording while clipping and it begins with what the buffer already holds, so the moment that made you press Record is in it.
