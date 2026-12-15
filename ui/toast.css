@@ -38,3 +38,14 @@ html, body { margin:0; background:transparent; overflow:hidden;
 .t i { width:8px; height:8px; border-radius:50%; background:var(--edge); flex:none; }
 .d { color:var(--dim); font-size:13px; margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:250px; }
 .d:empty { display:none; }
+
+/* With buttons (game detected): taller, stays longer (notify.rs ASK_MS). */
+.card.ask { height:auto; min-height:72px; padding-top:12px; padding-bottom:12px; align-items:flex-start; }
+.card.ask.show { animation:in .18s ease-out forwards, out .3s ease-in 7.6s forwards; }
+.acts { display:flex; gap:8px; margin-top:10px; }
+.acts:empty { display:none; }
+.acts button { font:600 12.5px "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; height:28px; padding:0 12px; border-radius:7px;
+  border:1px solid var(--line); background:transparent; color:var(--fg); cursor:pointer; white-space:nowrap; transition:scale .15s ease-out; }
+.acts button:hover { background:color-mix(in srgb, var(--fg) 8%, transparent); }
+.acts button:active { scale:.97; }
+.acts button:first-child { background:var(--accent); border-color:var(--accent); color:var(--card); }

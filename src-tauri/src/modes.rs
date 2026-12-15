@@ -1,68 +1,57 @@
 //! Game mode vs screen mode, and recording.
 //!
-//! Game mode: the "Clipper" scene (game capture), canvas = primary monitor.
-//! Screen mode: the "Screen" scene (chosen monitor(s)), canvas = their size.
-//! The canvas can only change while nothing is being written, so mode switches
-//! wait for clipping/recording to stop first.
+//! Game mode: the "Clipper" scene (game capture). Screen mode: the "Screen"
+//! scene (chosen monitor(s) or window). Both use the same canvas (the game
+//! canvas, since 0.5.12), so switching is only a scene change and a running
+//! clip buffer or recording keeps going through it.
 
-use crate::{clog, obs::config::SCENE, screen, set_status, AppState};
+use crate::{clog, obs::config::SCENE, screen, set_status, settings::ClipMode, AppState};
 use serde_json::json;
 use std::{sync::atomic::Ordering, time::Duration};
 use tauri::{AppHandle, Manager};
 
-async fn outputs_idle(app: &AppHandle) -> bool {
-    let obs = &app.state::<AppState>().obs.client;
-    for _ in 0..50 {
-        // No answer is not "idle": only OBS saying outputActive: false counts.
-        let rb = obs.call("GetReplayBufferStatus", json!({})).await.map(|v| v["outputActive"] != false).unwrap_or(true);
-        let rec = obs.call("GetRecordStatus", json!({})).await.map(|v| v["outputActive"] != false).unwrap_or(true);
-        if !rb && !rec {
-            return true;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    false
-}
-
 pub async fn enter_screen(app: &AppHandle) -> Result<(), String> {
     let st = app.state::<AppState>();
     if st.screen.load(Ordering::SeqCst) {
-        return Ok(());
+        // Prepared earlier but no output uses it (a start that OBS refused):
+        // build it again, the active window or screen may have changed.
+        let s = st.status.lock().await.clone();
+        if s.buffer || s.recording {
+            return Ok(());
+        }
     }
     let obs = &st.obs.client;
     let choice = st.user.lock().await.screen_monitor.clone();
-    if !outputs_idle(app).await {
-        return Err("Stop clipping first".into());
-    }
+    let canvas = {
+        let s = st.obs.settings.lock().unwrap();
+        (s.width, s.height)
+    };
     let audio = screen::audio_inputs(obs).await.map_err(|e| format!("{e:#}"))?;
     let audio: Vec<&str> = audio.iter().map(String::as_str).collect();
-    // prepare() changes the canvas first: on any failure put it and the game
-    // scene back, or game clips would come out at the screen's size.
-    let restore = || async {
-        let (gw, gh) = {
-            let s = st.obs.settings.lock().unwrap();
-            (s.width, s.height)
-        };
-        let _ = screen::set_canvas(obs, gw, gh).await;
-        if let Err(e) = st.obs.apply_audio().await {
-            clog!("refit game scene: {e:#}");
-        }
-    };
-    let (w, h) = match screen::prepare(obs, &choice, &audio).await {
-        Ok(v) => v,
-        Err(e) => {
-            restore().await;
-            return Err(format!("{e:#}"));
-        }
-    };
-    if let Err(e) = screen::use_scene(obs, screen::SCREEN_SCENE).await {
-        restore().await;
-        return Err(format!("{e:#}"));
-    }
+    screen::prepare(obs, &choice, &audio, canvas).await.map_err(|e| format!("{e:#}"))?;
+    screen::use_scene(obs, screen::SCREEN_SCENE).await.map_err(|e| format!("{e:#}"))?;
     st.screen.store(true, Ordering::SeqCst);
-    clog!("screen mode ({choice}, {w}x{h})");
+    clog!("screen mode ({choice})");
     set_status(app, |s| s.screen = true).await;
     Ok(())
+}
+
+/// Build the Screen scene again with the current choice (Settings changed
+/// while the screen is shown). A running buffer keeps going.
+pub async fn refresh_screen(app: &AppHandle) -> Result<(), String> {
+    let st = app.state::<AppState>();
+    if !st.screen.load(Ordering::SeqCst) {
+        return Ok(());
+    }
+    let choice = st.user.lock().await.screen_monitor.clone();
+    let canvas = {
+        let s = st.obs.settings.lock().unwrap();
+        (s.width, s.height)
+    };
+    let obs = &st.obs.client;
+    let audio = screen::audio_inputs(obs).await.map_err(|e| format!("{e:#}"))?;
+    let audio: Vec<&str> = audio.iter().map(String::as_str).collect();
+    screen::prepare(obs, &choice, &audio, canvas).await.map_err(|e| format!("{e:#}"))
 }
 
 pub async fn leave_screen(app: &AppHandle) -> Result<(), String> {
@@ -71,19 +60,7 @@ pub async fn leave_screen(app: &AppHandle) -> Result<(), String> {
         return Ok(());
     }
     let obs = &st.obs.client;
-    if !outputs_idle(app).await {
-        return Err("Still writing a clip or recording".into());
-    }
-    let (w, h) = {
-        let s = st.obs.settings.lock().unwrap();
-        (s.width, s.height)
-    };
-    screen::set_canvas(obs, w, h).await.map_err(|e| format!("{e:#}"))?;
-    // The canvas changes rescaled the game scene too: put it back in place.
-    if let Err(e) = st.obs.apply_audio().await {
-        clog!("refit game scene: {e:#}");
-    }
-    // Let the game detector retarget the captures (cheap, and safe after a canvas change).
+    // Let the game detector retarget the captures.
     st.obs_session.fetch_add(1, Ordering::SeqCst);
     screen::use_scene(obs, SCENE).await.map_err(|e| format!("{e:#}"))?;
     st.screen.store(false, Ordering::SeqCst);
@@ -92,20 +69,76 @@ pub async fn leave_screen(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-/// "Start clipping" by hand: with a game running that's the game, otherwise the screen.
-pub async fn start_clipping(app: &AppHandle) -> Result<(), String> {
-    let st = app.state::<AppState>();
-    st.user_stopped.store(false, Ordering::SeqCst);
-    if st.status.lock().await.game.is_none() {
-        enter_screen(app).await?;
-    }
-    st.obs.client.call("StartReplayBuffer", json!({})).await.map_err(|e| e.to_string())?;
-    Ok(())
+/// Follow the active window to another screen while the screen is clipped or
+/// recorded ("Screen I'm using"). Runs for the whole session.
+pub fn spawn_follow(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            let st = app.state::<AppState>();
+            if !st.screen.load(Ordering::SeqCst) {
+                continue;
+            }
+            if let Err(e) = screen::follow(&st.obs.client).await {
+                clog!("screen follow: {e:#}");
+            }
+        }
+    });
 }
 
-pub async fn stop_clipping(app: &AppHandle) -> Result<(), String> {
+/// "Start clipping" by hand: with a game running that's the game (unless the
+/// mode is "Always screen"), otherwise the screen.
+pub async fn start_clipping(app: &AppHandle) -> Result<(), String> {
     let st = app.state::<AppState>();
-    st.user_stopped.store(true, Ordering::SeqCst);
+    let (enabled, mode) = { let u = st.user.lock().await; (u.clipping_enabled, u.mode()) };
+    if !enabled {
+        return Err("Clipping is turned off. Turn it on first.".into());
+    }
+    st.user_stopped.store(false, Ordering::SeqCst);
+    if mode == ClipMode::Screen || st.status.lock().await.game.is_none() {
+        enter_screen(app).await?;
+    }
+    start_replay_buffer(app).await
+}
+
+/// StartReplayBuffer, with the same GPU → CPU fallback as a game start: a
+/// refused start is usually the GPU encoder (old driver, unsupported card).
+/// After the fallback OBS restarts on x264 and the caller's mode starts the
+/// buffer again (the automatic modes by themselves, Manual by Start clipping).
+pub async fn start_replay_buffer(app: &AppHandle) -> Result<(), String> {
+    let st = app.state::<AppState>();
+    let Err(e) = st.obs.client.call("StartReplayBuffer", json!({})).await else { return Ok(()) };
+    let msg = format!("{e:#}");
+    if msg.contains("not connected") || msg.contains("did not answer") || msg.contains("connection closed") {
+        return Err(msg);
+    }
+    let running = st.obs.client.call("GetReplayBufferStatus", json!({})).await
+        .map(|v| v["outputActive"] == true).unwrap_or(false);
+    if running {
+        return Ok(()); // started at the same moment elsewhere ("already active")
+    }
+    clog!("buffer start failed: {msg}");
+    if st.obs.fall_back_to_cpu() {
+        crate::notify::info(app, "Using CPU encoding", "GPU encoder didn't start");
+        return Err(CPU_FALLBACK.into());
+    }
+    Err(msg)
+}
+
+/// The error of a start that switched to CPU encoding (OBS restarts): not a
+/// failure to report, the start is tried again once OBS is back.
+pub const CPU_FALLBACK: &str = "The GPU encoder didn't start, so Clipper switched to CPU encoding. Start clipping again in a moment.";
+
+/// "Stop clipping" by hand: stays stopped until Start clipping, the next game
+/// (in the game modes), the main switch or a mode change.
+pub async fn stop_clipping(app: &AppHandle) -> Result<(), String> {
+    app.state::<AppState>().user_stopped.store(true, Ordering::SeqCst);
+    stop_buffer(app).await
+}
+
+/// Stop the buffer and go back to game mode (the canvas of the game scene).
+pub async fn stop_buffer(app: &AppHandle) -> Result<(), String> {
+    let st = app.state::<AppState>();
     // Back to game mode even when the stop fails (the buffer had already
     // stopped): otherwise OBS stays in screen mode with a screen-sized canvas.
     let r = st.obs.client.call("StopReplayBuffer", json!({})).await.map_err(|e| e.to_string());
@@ -113,6 +146,72 @@ pub async fn stop_clipping(app: &AppHandle) -> Result<(), String> {
         let _ = leave_screen(app).await;
     }
     r.map(|_| ())
+}
+
+/// The modes that clip the screen by themselves start it here.
+pub async fn start_screen_buffer(app: &AppHandle) -> Result<(), String> {
+    enter_screen(app).await?;
+    start_replay_buffer(app).await
+}
+
+/// The main switch. Off stops the buffer and keeps it from starting (by hand,
+/// by key or by itself); on lets the mode decide again.
+pub async fn set_clipping_enabled(app: &AppHandle, on: bool) -> Result<(), String> {
+    let st = app.state::<AppState>();
+    {
+        let mut u = st.user.lock().await;
+        u.clipping_enabled = on;
+        u.save(&st.settings_file).map_err(|e| e.to_string())?;
+    }
+    st.user_stopped.store(false, Ordering::SeqCst);
+    set_status(app, |s| s.clipping_enabled = on).await;
+    clog!("clipping {}", if on { "turned on" } else { "turned off" });
+    // One message that says what happens now; the buffer's own toast is skipped after it.
+    let (mode, key) = { let u = st.user.lock().await; (u.mode(), u.hotkey.label()) };
+    let (game, buffer) = { let s = st.status.lock().await; (s.game.clone(), s.buffer) };
+    // Only when the buffer is about to start or stop: its own toast is then skipped.
+    let follows = if on { mode != ClipMode::Manual && (mode != ClipMode::Games || game.is_some()) } else { buffer };
+    let detail = if on {
+        match (mode, game) {
+            (ClipMode::Manual, _) => "Press Start clipping".to_string(),
+            (ClipMode::Screen, _) | (ClipMode::GamesScreen, None) => format!("Clipping desktop · {key} saves"),
+            (_, Some(g)) => format!("Clipping {g} · {key} saves"),
+            (ClipMode::Games, None) => "Waiting for a game".to_string(),
+        }
+    } else {
+        String::new()
+    };
+    if follows {
+        crate::notify::mark_lead();
+    }
+    crate::notify::info(app, if on { "Clipper on" } else { "Clipper off" }, detail);
+    if !on && st.status.lock().await.buffer {
+        stop_buffer(app).await?;
+    }
+    Ok(())
+}
+
+/// A new mode: a running buffer that the new mode wouldn't run stops; the
+/// detector starts whatever the new mode wants on its next scan.
+pub async fn set_clip_mode(app: &AppHandle, mode: ClipMode) -> Result<(), String> {
+    let st = app.state::<AppState>();
+    {
+        let mut u = st.user.lock().await;
+        u.clip_mode = Some(mode);
+        u.save(&st.settings_file).map_err(|e| e.to_string())?;
+    }
+    st.user_stopped.store(false, Ordering::SeqCst);
+    clog!("clip mode: {mode:?}");
+    let (buffer, screen, game) = { let s = st.status.lock().await; (s.buffer, st.screen.load(Ordering::SeqCst), s.game.is_some()) };
+    let wrong = match mode {
+        ClipMode::Screen => buffer && !screen,            // a game buffer: the screen takes over
+        ClipMode::Games => buffer && screen && !game,     // games only: no screen clipping
+        ClipMode::GamesScreen | ClipMode::Manual => false,
+    };
+    if wrong {
+        stop_buffer(app).await?;
+    }
+    Ok(())
 }
 
 /// Start or stop a normal recording: of the game when one runs, else the screen.
@@ -123,21 +222,46 @@ pub async fn toggle_recording(app: &AppHandle) -> Result<(), String> {
         obs.call("StopRecord", json!({})).await.map_err(|e| e.to_string())?;
         return Ok(());
     }
-    if st.status.lock().await.game.is_none() {
-        let clipping = st.status.lock().await.buffer;
-        if clipping && !st.screen.load(Ordering::SeqCst) {
-            return Err("Stop clipping first".into());
-        }
+    // Same canvas for both scenes: switching never needs clipping to stop.
+    // "Always the screen" records the screen also while a game runs (the game
+    // capture isn't pointed at the game in that mode).
+    let mode = st.user.lock().await.mode();
+    if mode == ClipMode::Screen || st.status.lock().await.game.is_none() {
         enter_screen(app).await?;
     } else if st.screen.load(Ordering::SeqCst) {
         // A game runs but OBS still shows the screen: back to the game first,
         // or the recording would be of the screen, filed under the game.
-        if st.status.lock().await.buffer {
-            return Err("Stop clipping first".into());
-        }
         leave_screen(app).await?;
     }
-    obs.call("StartRecord", json!({})).await.map_err(|e| e.to_string())?;
+    // Clipping: the buffer up to now goes in front of the recording.
+    let buffer = st.status.lock().await.buffer;
+    if buffer {
+        *st.rec_lead.lock().unwrap() = crate::RecLead::Waiting;
+        if let Err(e) = obs.call("SaveReplayBuffer", json!({})).await {
+            clog!("recording: could not save the buffer first: {e}");
+            *st.rec_lead.lock().unwrap() = crate::RecLead::None;
+        }
+    }
+    if let Err(e) = obs.call("StartRecord", json!({})).await {
+        // A buffer already on its way becomes a normal clip; one already saved too.
+        {
+            let mut lead = st.rec_lead.lock().unwrap();
+            if let crate::RecLead::Waiting = *lead {
+                *lead = crate::RecLead::None;
+            }
+        }
+        crate::release_rec_lead(app).await;
+        return Err(e.to_string());
+    }
+    Ok(())
+}
+
+/// The game closed while the mode keeps clipping (Games + screen, Manual):
+/// the buffer goes on with the screen without stopping, so a clip saved just
+/// after still has the end of the game.
+pub async fn game_closed_keep_clipping(app: &AppHandle) -> Result<(), String> {
+    enter_screen(app).await?;
+    clog!("game closed: clipping goes on with the screen (buffer kept)");
     Ok(())
 }
 
@@ -151,8 +275,6 @@ pub async fn game_started(app: &AppHandle) -> bool {
     if st.status.lock().await.recording {
         return false; // don't cut a screen recording short
     }
-    if st.status.lock().await.buffer {
-        let _ = st.obs.client.call("StopReplayBuffer", json!({})).await;
-    }
+    // A running screen buffer simply goes on with the game.
     leave_screen(app).await.is_ok()
 }

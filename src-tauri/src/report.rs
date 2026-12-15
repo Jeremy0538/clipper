@@ -1,7 +1,9 @@
 //! "Report a problem".
 //! - Everyone: a GitHub issue on the Clipper repo, opened in the browser with the
-//!   description and a status summary filled in; the end of clipper.log goes
-//!   on the clipboard to paste in. Issues
+//!   description and a status summary filled in. The logs (clipper.log, the
+//!   newest OBS logs, OBS crash reports) go into a zip in Downloads, shown in
+//!   Explorer, to drag into the issue; the end of clipper.log is also on the
+//!   clipboard. Issues
 //!   are public, so personal details are removed first (`redact`).
 //! - The owner: with a Todoist API token set, the report (with the full log
 //!   tails) goes to their Todoist Inbox instead. The repo is public, so no key
@@ -46,7 +48,7 @@ async fn post(token: &str, path: &str, body: Value) -> Result<Value> {
     let code = r.status();
     let text = r.text().await.unwrap_or_default();
     if code == reqwest::StatusCode::UNAUTHORIZED || code == reqwest::StatusCode::FORBIDDEN {
-        bail!("Todoist did not accept the token. Paste it again in Settings → Troubleshooting.");
+        bail!("Todoist did not accept the token. Paste it again in Settings → Help.");
     }
     if !code.is_success() {
         bail!("Todoist answered {code}: {}", text.chars().take(200).collect::<String>());
@@ -107,7 +109,7 @@ fn block(title: &str, body: &str) -> String {
 /// Create the task and attach the logs as comments. Returns the task URL.
 pub async fn send(data_dir: &Path, text: &str, summary: &str) -> Result<String> {
     let Some(token) = token(data_dir) else {
-        bail!("Add your Todoist token first (Settings → Troubleshooting).");
+        bail!("Add your Todoist token first (Settings → Help).");
     };
     let text = text.trim();
     let first_line = text.lines().next().unwrap_or("").chars().take(120).collect::<String>();
@@ -205,18 +207,22 @@ fn error_lines(log: &str, max_lines: usize) -> String {
 /// The "new issue" URL (description, recent errors and status, redacted,
 /// short enough for every browser) and the end of clipper.log (redacted) to
 /// paste into it.
-pub fn github_issue(text: &str, summary: &str) -> (String, String) {
+pub fn github_issue(text: &str, summary: &str, zip_name: Option<&str>) -> (String, String) {
     let log = crate::log::path().and_then(|p| tail(p, LOG_MAX)).map(|t| redact(&t));
-    github_issue_with(text, summary, log)
+    github_issue_with(text, summary, log, zip_name)
 }
 
-fn github_issue_with(text: &str, summary: &str, log: Option<String>) -> (String, String) {
+fn github_issue_with(text: &str, summary: &str, log: Option<String>, zip_name: Option<&str>) -> (String, String) {
     let text = redact(text.trim());
     let errors = log.as_deref().map(|l| error_lines(l, 8)).unwrap_or_default();
     let first = text.lines().next().unwrap_or("").chars().take(80).collect::<String>();
     let title = url_encode(&format!("{}: {}", env!("CARGO_PKG_VERSION"), if first.is_empty() { "problem report" } else { &first }));
     let summary = redact(summary);
-    let paste = "**End of clipper.log**\nClipper copied it to your clipboard: click on this line and press Ctrl+V.\n";
+    // The step people skip: say it plainly, and give the file as the easy way.
+    let paste = match zip_name {
+        Some(z) => format!("**Logs: please attach**\nDrag `{z}` (Clipper opened your Downloads folder with it selected) into this box, then press Create.\nNo file? Click on this line and press Ctrl+V to paste the end of the log.\n"),
+        None => "**End of clipper.log: please paste**\nClipper copied it to your clipboard: click on this line and press Ctrl+V.\n".to_string(),
+    };
     // Never more than fits anyway (each char is at least 3 URL bytes when
     // encoded, often more), then shorten in big steps.
     let (mut text_len, mut summary_len) = (text.chars().count().min(URL_MAX / 2), summary.chars().count().min(URL_MAX / 2));
@@ -250,6 +256,57 @@ fn github_issue_with(text: &str, summary: &str, log: Option<String>) -> (String,
     let log = log.unwrap_or_else(|| "(clipper.log could not be read)".into());
     let clip = format!("```\n{}\n```\n(names, paths and window titles removed)\n", log.trim_end());
     (url, clip)
+}
+
+/// The newest `n` files with extension `ext` in `dir`.
+fn newest(dir: &Path, ext: &str, n: usize) -> Vec<PathBuf> {
+    let mut v: Vec<_> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case(ext)))
+        .filter_map(|e| Some((e.metadata().and_then(|m| m.modified()).ok()?, e.path())))
+        .collect();
+    v.sort_by(|a, b| b.0.cmp(&a.0));
+    v.into_iter().take(n).map(|x| x.1).collect()
+}
+
+/// Everything a GitHub report needs in one zip, redacted like the issue:
+/// the status, clipper.log, the 3 newest OBS logs and OBS crash reports.
+/// Written to Downloads (else the data folder), where it is easy to drag from.
+pub fn report_zip(data_dir: &Path, summary: &str) -> Result<PathBuf> {
+    let downloads = std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join("Downloads")).filter(|p| p.is_dir());
+    report_zip_in(&downloads.unwrap_or_else(|| data_dir.join("reports")), data_dir, summary)
+}
+
+fn report_zip_in(dir: &Path, data_dir: &Path, summary: &str) -> Result<PathBuf> {
+    use std::io::Write;
+    std::fs::create_dir_all(dir)?;
+    let file = dir.join(format!("Clipper report {}.zip", chrono::Local::now().format("%Y-%m-%d %H-%M-%S")));
+    let obs = crate::obs::config::ObsPaths::resolve(data_dir).config;
+    let mut parts: Vec<(String, String)> = vec![("status.txt".into(), redact(summary))];
+    if let Some(log) = crate::log::path().and_then(|p| tail(p, 2_000_000)) {
+        parts.push(("clipper.log".into(), redact(&log)));
+    }
+    for p in newest(&obs.join("logs"), "txt", 3) {
+        if let Some(t) = tail(&p, 1_000_000) {
+            parts.push((format!("obs-logs/{}", p.file_name().unwrap_or_default().to_string_lossy()), redact(&t)));
+        }
+    }
+    for p in newest(&obs.join("crashes"), "txt", 3) {
+        if let Some(t) = tail(&p, 1_000_000) {
+            parts.push((format!("obs-crashes/{}", p.file_name().unwrap_or_default().to_string_lossy()), redact(&t)));
+        }
+    }
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(&file).with_context(|| format!("could not write {}", file.display()))?);
+    let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    for (name, text) in &parts {
+        zip.start_file(name.as_str(), opts)?;
+        zip.write_all(text.as_bytes())?;
+    }
+    zip.finish()?;
+    crate::clog!("report zip: {} files", parts.len());
+    Ok(file)
 }
 
 /// Open a URL in the default browser (no shell, so "&" in the URL is safe).
@@ -305,29 +362,46 @@ mod tests {
     #[test]
     fn issue_url_fits() {
         for (text, summary) in [("x".repeat(20_000), "Version 1".to_string()), ("é".repeat(3000), "s".repeat(5000)), ("short".into(), "Version 1".into())] {
-            let (u, _) = super::github_issue(&text, &summary);
+            let (u, _) = super::github_issue(&text, &summary, Some("Clipper report 2026-12-13 15-30-54.zip"));
             assert!(u.len() <= super::URL_MAX, "{}", u.len());
             assert!(u.starts_with("https://github.com/Jeremy0538/clipper/issues/new?title="));
         }
-        let (u, _) = super::github_issue("short", "Version 1");
+        let (u, _) = super::github_issue("short", "Version 1", None);
         assert!(u.contains("short") && u.contains("Version%201"));
     }
 
     #[test]
     fn issue_has_recent_errors() {
         let log = "a ok\nb ERROR old one\nc fine\nd ERROR could not move x to the recycle bin\n".to_string();
-        let (u, _) = super::github_issue_with("it won't delete", "Version 1", Some(log));
+        let (u, _) = super::github_issue_with("it won't delete", "Version 1", Some(log), Some("Clipper report 2026-12-13 15-30-54.zip"));
         assert!(u.contains(&super::url_encode("Recent errors")));
         assert!(u.contains(&super::url_encode("could not move x to the recycle bin")));
         assert!(!u.contains(&super::url_encode("a ok")));
         // A huge error list still fits, keeping the newest error.
         let many = (0..200).map(|i| format!("{i} ERROR {}", "y".repeat(200))).collect::<Vec<_>>().join("\n") + "\nZ ERROR newest";
-        let (u, _) = super::github_issue_with("x", &"s".repeat(3000), Some(many));
+        let (u, _) = super::github_issue_with("x", &"s".repeat(3000), Some(many), None);
         assert!(u.len() <= super::URL_MAX, "{}", u.len());
         assert!(u.contains(&super::url_encode("newest")), "newest error dropped");
     }
 
     use super::*;
+
+    #[test]
+    fn report_zip_holds_redacted_status() {
+        let d = crate::testutil::TempDir::new("report-zip");
+        let z = super::report_zip_in(&d.join("out"), &d.join("data"), r"clips in C:\Users\stann\Videos").unwrap();
+        let mut a = zip::ZipArchive::new(std::fs::File::open(&z).unwrap()).unwrap();
+        let mut status = String::new();
+        std::io::Read::read_to_string(&mut a.by_name("status.txt").unwrap(), &mut status).unwrap();
+        assert!(status.contains(r"C:\Users\<user>\Videos") && !status.contains("stann"), "{status}");
+    }
+
+    #[test]
+    fn issue_asks_for_the_zip() {
+        let (u, _) = super::github_issue_with("x", "Version 1", None, Some("Clipper report 1.zip"));
+        assert!(u.contains("Clipper%20report%201.zip"));
+        assert!(u.len() <= super::URL_MAX);
+    }
 
     #[test]
     fn tail_starts_at_a_line() {

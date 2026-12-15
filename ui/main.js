@@ -4,7 +4,15 @@ const $ = (id) => document.getElementById(id);
 let status = { obs: "", buffer: false, game: null };
 let settings = null;
 
-function say(t) { $("msg").textContent = t; }
+// Short messages in the status line fade out after a while; they aren't a log.
+let sayTimer;
+function say(t) {
+  const m = $("msg");
+  m.textContent = t;
+  m.classList.remove("fade");
+  clearTimeout(sayTimer);
+  if (t) sayTimer = setTimeout(() => m.classList.add("fade"), 6000);
+}
 const uiLog = (m) => invoke("ui_log", { msg: String(m) }).catch(() => {});
 window.addEventListener("error", (e) => uiLog(`error: ${e.message} @ ${e.filename}:${e.lineno}`));
 window.addEventListener("unhandledrejection", (e) => uiLog(`unhandled: ${e.reason}`));
@@ -12,38 +20,327 @@ window.addEventListener("unhandledrejection", (e) => uiLog(`unhandled: ${e.reaso
 // ---------- tabs ----------
 for (const tab of document.querySelectorAll(".tab")) {
   tab.onclick = () => {
+    // Settings is a window over the app: the gear opens it, or cancels it when open.
+    if (tab.dataset.view === "settings") return settingsOpen() ? cancelSettings() : openSettings();
+    if (settingsOpen()) closeSettings();
     if (ed.info) closeEditor();
     document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t === tab));
-    document.querySelectorAll(".view").forEach((v) => v.classList.toggle("hidden", v.id !== "view-" + tab.dataset.view));
-    if (tab.dataset.view === "settings") { loadDevices(); loadGames(); loadMonitors(); }
-    meters(tab.dataset.view === "settings");
+    document.querySelectorAll(".view:not(#view-settings)").forEach((v) => v.classList.toggle("hidden", v.id !== "view-" + tab.dataset.view));
   };
 }
 
+// ---------- settings window ----------
+// Changes apply as they are made (so theme and audio can be tried out); Save
+// keeps them, Cancel puts back what was there when the window opened.
+// Not undone: a moved clips folder (the files have moved) and a removed added app.
+let settingsSnap = null;
+const settingsOpen = () => !$("view-settings").classList.contains("hidden");
+async function openSettings() {
+  settingsSnap = null;
+  $("view-settings").classList.remove("hidden");
+  $("tab-settings").classList.add("active");
+  loadDevices(); loadGames(); loadMonitors();
+  meters(true);
+  try {
+    const [s, g] = await Promise.all([invoke("get_settings"), invoke("list_games")]);
+    settingsSnap = { s, games: g };
+  } catch (err) { uiLog("settings snapshot: " + err); }
+}
+function closeSettings() {
+  $("view-settings").classList.add("hidden");
+  $("tab-settings").classList.remove("active");
+  meters(false);
+  settingsSnap = null;
+}
+$("set-save").onclick = () => closeSettings();   // every change is stored already
+$("set-cancel").onclick = $("set-x").onclick = () => cancelSettings();
+let cancelling = false;
+async function cancelSettings() {
+  const snap = settingsSnap;
+  if (cancelling) return;
+  if (!snap) return closeSettings();
+  cancelling = true;
+  const o = snap.s;
+  let undone = 0;
+  const run = async (cmd, args) => { undone++; await invoke(cmd, args).catch((e) => uiLog(`undo ${cmd}: ${e}`)); };
+  try {
+    const now = await invoke("get_settings");
+    for (const k of ["sound", "toast", "autostart", "autostart_tray", "close_to_tray", "test_builds"]) {
+      if (now[k] !== o[k]) await run("set_option", { name: k, value: o[k] });
+    }
+    if (now.clipping_enabled !== o.clipping_enabled) await run("set_clipping_enabled", { on: o.clipping_enabled });
+    if (now.clip_mode !== o.clip_mode) await run("set_clip_mode", { mode: o.clip_mode });
+    if ((now.ui_scale || 0) !== (o.ui_scale || 0)) await run("set_ui_scale", { scale: o.ui_scale || 0 });
+    if ((now.share_mb || 0) !== (o.share_mb || 0)) await run("set_share_mb", { mb: o.share_mb || 0 });
+    for (const kind of ["saved", "game", "clipping", "problems", "other"]) {
+      const was = !(o.toast_off || []).includes(kind);
+      if (was !== !(now.toast_off || []).includes(kind)) await run("set_toast_kind", { kind, on: was });
+    }
+    if (now.buffer_secs !== o.buffer_secs) await run("set_buffer", { secs: o.buffer_secs });
+    if (now.quality !== o.quality) await run("set_quality", { quality: o.quality });
+    if (now.screen_monitor !== o.screen_monitor) await run("set_screen_monitor", { monitor: o.screen_monitor });
+    if (now.storage_limit_gb !== o.storage_limit_gb) await run("set_storage_limit", { gb: o.storage_limit_gb });
+    if (now.theme !== o.theme) { await run("set_theme", { theme: o.theme }); applyTheme(o.theme); }
+    if (JSON.stringify(now.audio) !== JSON.stringify(o.audio)) await run("set_audio", { audio: o.audio });
+    for (const [which, key] of [["clip", "hotkey"], ["record", "record_hotkey"], ["screenshot", "screenshot_hotkey"],
+      ["master", "master_hotkey"], ["buffer", "buffer_hotkey"]]) {
+      if (JSON.stringify(now[key]) !== JSON.stringify(o[key])) await run("set_hotkey", { hotkey: o[key], which });
+    }
+    const was = new Map(snap.games.map((g) => [g.name, g]));
+    for (const g of await invoke("list_games")) {
+      const old = was.get(g.name);
+      if (!old && g.custom) await run("remove_custom_game", { name: g.name });
+      else if (old && old.enabled !== g.enabled) await run("set_game_enabled", { name: g.name, enabled: old.enabled });
+    }
+  } catch (err) { say(err); }
+  cancelling = false;
+  closeSettings();
+  await loadSettings();
+  loadGames();
+  if (undone) say("Changes undone.");
+}
+window.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || !settingsOpen() || listening || !$("picker").classList.contains("hidden")) return;
+  if (document.querySelector(".share-menu:not(.hidden)")) return;
+  cancelSettings();
+});
+
+// ---------- settings sections ----------
+function showSection(name) {
+  for (const b of document.querySelectorAll(".set-nav button")) b.classList.toggle("active", b.dataset.sec === name);
+  for (const s of document.querySelectorAll(".sec")) s.classList.toggle("hidden", s.dataset.sec !== name);
+  document.querySelector(".set-body").scrollTop = 0;
+}
+for (const b of document.querySelectorAll(".set-nav button")) b.onclick = () => showSection(b.dataset.sec);
+
+// "What to record without a game": the same choices in Settings and the setup guide.
+function screenOptions(mons) {
+  return [new Option("Main screen", "primary"), new Option("Screen I'm using (follows the active window)", "focused"),
+    new Option("Active window only", "window"), new Option("All screens together", "all"),
+    ...mons.map((m) => new Option(`${m.name.split(":")[0]} (${m.w}×${m.h})`, m.id))];
+}
+
 // ---------- status ----------
+const fmtClock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+// Sizes in the unit that fits: 512 KB, 84 MB, 1.2 GB, 2.05 TB.
+function fmtSize(b) {
+  const u = ["B", "KB", "MB", "GB", "TB"];
+  let i = 0;
+  while (b >= 1000 && i < u.length - 1) { b /= 1000; i++; }
+  return `${i < 2 ? Math.round(b) : b < 10 ? b.toFixed(1) : Math.round(b)} ${u[i]}`;
+}
+
 function render() {
   const ready = status.obs === "ready";
   const err = (status.obs || "").startsWith("error");
-  $("obs").textContent = "OBS: " + (err ? "error" : status.obs || "…");
-  $("obs").title = "OBS: " + (status.obs || "…");
-  $("obs").classList.toggle("on", ready);
-  $("obs").classList.toggle("bad", err);
   if (err) say("OBS problem: " + status.obs.replace(/^error:\s*/, ""));
-  $("game").title = status.game || "No game";
-  $("game").textContent = status.game || "No game";
-  $("game").classList.toggle("on", !!status.game);
-  $("buffer").textContent = "Clipping: " + (status.buffer ? "on" : "off");
-  $("buffer").classList.toggle("on", status.buffer);
+  // Left of the dock: what Clipper follows (game/app with its own icon, or the desktop) and its state.
+  const desk = status.screen && !status.game;
+  const busy = status.buffer || status.recording;
+  const on = status.clipping_enabled !== false;
+  // Turned off: a cross. On but waiting: Clipper's own symbol, not a game controller.
+  $("game-icon").src = desk ? "icons/desktop.svg" : status.game ? status.game_icon || "icons/game.svg"
+    : busy ? "icons/desktop.svg" : on ? "icons/idle.svg" : "icons/off.svg";
+  const mode = settings?.clip_mode || "games";
+  // Clipper also clips apps and the desktop: no "No game running" while it is simply off.
+  $("game-name").textContent = desk ? "Desktop" : status.game || (busy ? "Your screen" : on ? "Not clipping" : "Clipping is off");
+  $("game-kind").textContent = !ready ? (err ? "Recorder problem" : status.obs.startsWith("downloading") ? "Downloading the recorder…" : "Starting the recorder…")
+    : status.recording ? "Recording" : status.buffer ? "Active" : !on ? "Turned off: nothing is clipped"
+    : mode === "games" && !status.game ? "Turns on when a game starts" : "Press Start clipping";
+  if (status.game !== lastIconGame) { lastIconGame = status.game; if (status.game) loadIcons(); }
+  $("game").classList.toggle("live", !!(ready && busy));
+  $("game").classList.toggle("bad", err);
   $("toggle").textContent = status.buffer ? "Stop clipping" : "Start clipping";
-  $("toggle").disabled = !ready;
-  $("record").textContent = status.recording ? "■ Stop recording" : "● Record";
+  $("toggle").disabled = !ready || (!on && !status.buffer);
+  // The main switch and the mode cover the other modes; only Manual needs the button.
+  $("toggle").classList.toggle("hidden", mode !== "manual");
+  $("toggle").title = !on ? "Clipping is turned off (bottom bar or Settings)" : "Keep the last minutes ready so you can save a clip";
+  const recKey = settings?.record_hotkey_label;
+  $("record").title = (status.recording ? "Stop recording" : "Record") + (recKey ? ` (${recKey})` : "");
+  $("record").setAttribute("aria-label", status.recording ? "Stop recording" : "Record");
   $("record").classList.toggle("rec", !!status.recording);
+  $("save-key").textContent = settings?.hotkey_label || "";
+  $("save").title = `Save the last ${fmtLen(settings?.buffer_secs || 120)}`;
   $("record").disabled = !ready;
   $("save").disabled = !status.buffer;
-  if (status.screen && !status.game) { $("game").textContent = "Screen"; $("game").classList.add("on"); }
+  tickDock();
   // Once per OBS start (each call creates probe inputs in OBS); "Refresh" retries by hand.
   if (ready && settings && !devicesLoaded && !devicesTried) { devicesTried = true; loadDevices(); }
   if (!ready) devicesTried = false;
+}
+
+// Middle of the dock: how much of the clip length is already in the buffer
+// (a clip saved now is that long), or how long the recording runs.
+function tickDock() {
+  const len = settings?.buffer_secs || 120;
+  const now = Date.now();
+  const rec = status.recording && status.recording_since;
+  const have = rec ? (now - status.recording_since) / 1000
+    : status.buffer && status.buffer_since ? Math.min(len, (now - status.buffer_since) / 1000) : 0;
+  $("buf-have").textContent = fmtClock(have);
+  $("buf-len").textContent = rec ? "" : fmtClock(len);
+  $("buf-bar").classList.toggle("rec", !!rec);
+  $("buf-bar").querySelector("i").style.width = rec ? "100%" : (have / len * 100) + "%";
+  document.querySelector(".dock-bar").classList.toggle("idle", !status.buffer && !rec);
+}
+setInterval(() => { if (status.buffer || status.recording) tickDock(); }, 500);
+
+// Right of the dock: quick settings, the same values as in Settings.
+function syncQuick() {
+  if (!settings) return;
+  $("q-mic").classList.toggle("on", settings.audio.mic_enabled);
+  $("q-discord").classList.toggle("on", settings.audio.discord_enabled);
+  $("q-mic").title = settings.audio.mic_enabled ? "Microphone: recorded (click to stop)" : "Microphone: not recorded (click to record)";
+  $("q-discord").title = settings.audio.discord_enabled ? "Discord audio: recorded (click to stop)" : "Discord audio: not recorded (click to record)";
+  $("q-mode").classList.toggle("on", settings.clipping_enabled);
+  $("q-mode").title = (settings.clipping_enabled ? "Clipping on: " + MODE_NAMES[settings.clip_mode] : "Clipping is turned off") + " (click to change)";
+  $("q-toast").classList.toggle("on", settings.toast);
+  syncToastKinds();
+  $("q-toast").title = settings.toast ? "Pop-up notifications: on (click to turn off)" : "Pop-up notifications: off (click to turn on)";
+  syncLen();
+}
+// ---- clipping: the main switch and when to clip (same values as in Settings) ----
+const MODE_NAMES = { games: "Only games", games_screen: "Games + screen", screen: "Always the screen", manual: "Manual" };
+const MODE_HINTS = {
+  games: "Clipping starts when a game opens and stops when it closes.",
+  games_screen: "Always clipping: the game while one runs, otherwise your screen.",
+  screen: "Always clipping your screen, also during games.",
+  manual: "Only when you press Start clipping (or its key). It stays on until you stop it.",
+};
+async function setClipping(on) {
+  try { await invoke("set_clipping_enabled", { on }); settings.clipping_enabled = on; } catch (err) { say(err); }
+  syncClipping();
+}
+async function setMode(mode) {
+  try { await invoke("set_clip_mode", { mode }); settings.clip_mode = mode; } catch (err) { say(err); }
+  syncClipping();
+}
+function syncClipping() {
+  if (!settings) return;
+  $("opt-clipping").checked = settings.clipping_enabled;
+  $("opt-clipping-text").textContent = settings.clipping_enabled ? "Clipping on" : "Clipping off";
+  $("clip-mode").value = settings.clip_mode;
+  $("clip-mode-hint").textContent = MODE_HINTS[settings.clip_mode] || "";
+  syncQuick();
+  render();
+}
+$("opt-clipping").onchange = (e) => setClipping(e.target.checked);
+$("clip-mode").onchange = (e) => setMode(e.target.value);
+// The bottom bar's power button: a small menu with the switch and the modes.
+$("q-mode").onclick = (e) => {
+  e.stopPropagation();
+  const open = document.querySelector(".share-menu");
+  closeShare();
+  if (open?.dataset.for === "mode") return;
+  const menu = document.createElement("div");
+  menu.className = "share-menu mode-menu";
+  menu.dataset.for = "mode";
+  const modes = Object.entries(MODE_NAMES).map(([m, name]) => {
+    const b = document.createElement("button");
+    b.className = "mode-opt" + (m === settings.clip_mode ? " on" : "");
+    b.disabled = !settings.clipping_enabled;
+    b.innerHTML = `<b></b><small></small>`;
+    b.querySelector("b").textContent = name;
+    b.querySelector("small").textContent = MODE_HINTS[m];
+    b.onclick = () => { closeShare(); setMode(m); };
+    return b;
+  });
+  // The on/off switch sits at the bottom, right above the power button: a
+  // quick off is one short move. The menu stays open to show the result.
+  const bar = document.createElement("label");
+  bar.className = "mode-switch";
+  bar.innerHTML = `<span><b>Clipping</b><small></small></span><input type="checkbox" class="switch">`;
+  const box = bar.querySelector("input");
+  const sync = () => {
+    box.checked = settings.clipping_enabled;
+    bar.querySelector("small").textContent = settings.clipping_enabled ? "On" : "Off: nothing is clipped";
+    for (const b of modes) b.disabled = !settings.clipping_enabled;
+  };
+  box.onchange = async () => { await setClipping(box.checked); sync(); };
+  bar.onclick = (ev) => ev.stopPropagation();
+  sync();
+  menu.append(...modes, document.createElement("hr"), bar);
+  document.body.append(menu);
+  const r = e.currentTarget.getBoundingClientRect();
+  menu.style.right = `${Math.max(8, innerWidth - r.right)}px`;
+  menu.style.bottom = `${innerHeight - r.top + 8}px`;
+};
+$("q-toast").onclick = () => setOption("toast", !settings.toast).then(syncQuick, say);
+// Pop-ups per kind (Settings → Notifications); only shown while pop-ups are on.
+function syncToastKinds() {
+  if (!settings) return;
+  $("toast-kinds").classList.toggle("hidden", !settings.toast);
+  for (const c of document.querySelectorAll("#toast-kinds [data-kind]")) c.checked = !(settings.toast_off || []).includes(c.dataset.kind);
+}
+for (const c of document.querySelectorAll("#toast-kinds [data-kind]")) {
+  c.onchange = async () => {
+    try {
+      await invoke("set_toast_kind", { kind: c.dataset.kind, on: c.checked });
+      settings.toast_off = (settings.toast_off || []).filter((k) => k !== c.dataset.kind).concat(c.checked ? [] : [c.dataset.kind]);
+    } catch (err) { say(err); syncToastKinds(); }
+  };
+}
+$("q-mic").onclick = () => { $("a-mic-enabled").checked = !settings.audio.mic_enabled; saveAudio(); };
+$("q-discord").onclick = () => { $("a-discord-enabled").checked = !settings.audio.discord_enabled; saveAudio(); };
+
+// ---- clip length: fixed choices plus "Custom…" (a seconds field in place of the menu) ----
+const MIN_LEN = 10;
+const fmtLen = (s) => s < 60 ? `${s} s` : s % 60 ? `${fmtClock(s)} min` : `${s / 60} min`;
+// Both menus (dock and Settings) show the current length, also when it is no fixed choice.
+function syncLen() {
+  const v = settings.buffer_secs;
+  for (const sel of [$("q-buffer"), $("buffer-len")]) {
+    for (const o of [...sel.options]) if (o.dataset.extra && +o.value !== v) o.remove();
+    if (![...sel.options].some((o) => o.value === String(v))) {
+      const o = new Option(fmtLen(v), v);
+      o.dataset.extra = "1";
+      sel.insertBefore(o, [...sel.options].find((x) => x.value === "custom" || +x.value > v) || null);
+    }
+    sel.value = String(v);
+  }
+}
+async function setLen(secs) {
+  try {
+    settings.buffer_secs = await invoke("set_buffer", { secs });
+    say(status.buffer ? "Clip length changed (clipping restarted)." : "Clip length saved.");
+  } catch (err) { say(err); }
+  syncLen();
+  tickDock();
+}
+function customLen(sel) {
+  const max = settings.max_buffer_secs || 300;
+  const inp = document.createElement("input");
+  inp.type = "number"; inp.min = MIN_LEN; inp.max = max; inp.step = 1;
+  inp.value = settings.buffer_secs;
+  inp.className = "len-custom " + (sel.id === "q-buffer" ? "dock-len" : "");
+  inp.title = `Clip length in seconds (${MIN_LEN} to ${max}). Enter to save, Esc to cancel.`;
+  sel.hidden = true;
+  sel.after(inp);
+  inp.focus(); inp.select();
+  let done = false;
+  const finish = (save) => {
+    if (done) return; done = true;
+    const v = Math.round(+inp.value);
+    inp.remove(); sel.hidden = false;
+    if (save && v > 0) {
+      const c = Math.min(max, Math.max(MIN_LEN, v));
+      if (c !== v) say(`A clip can be ${MIN_LEN} to ${max} seconds: set to ${c} s.`);
+      setLen(c);
+    } else syncLen();
+  };
+  inp.onkeydown = (e) => {
+    e.stopPropagation();
+    if (e.key === "Escape") return finish(false);
+    if (e.key !== "Enter") return;
+    const v = Math.round(+inp.value);
+    if (v >= MIN_LEN && v <= max) return finish(true);
+    say(`A clip can be ${MIN_LEN} to ${max} seconds.`);
+    inp.classList.remove("shake"); void inp.offsetWidth; inp.classList.add("shake");
+  };
+  inp.onblur = () => finish(true);
+}
+for (const id of ["q-buffer", "buffer-len"]) {
+  $(id).onchange = (e) => e.target.value === "custom" ? customLen(e.target) : setLen(+e.target.value);
 }
 
 $("toggle").onclick = () => invoke(status.buffer ? "stop_buffer" : "start_buffer").catch(say);
@@ -51,7 +348,6 @@ $("record").onclick = () => invoke("toggle_recording").catch(say);
 $("save").onclick = () => invoke("save_clip").catch(say);
 
 // ---------- clips ----------
-const fmtDur = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
 // Thumbnails only load when the card scrolls into view (big clips are heavy).
 const lazy = new IntersectionObserver((entries) => {
@@ -63,17 +359,52 @@ const lazy = new IntersectionObserver((entries) => {
   }
 }, { rootMargin: "200px" });
 
-$("open-folder").onclick = () => invoke("open_clips_folder").catch(say);
+// Opens the filtered game's folder (All and Starred: the clips folder).
+$("open-folder").onclick = () => invoke("open_clips_folder", { folder: folderFilter && folderFilter[0] !== "\u0000" ? folderFilter : null }).catch(say);
+
+// ---- icons: games/apps (Steam's or the program's own), the desktop, screenshots ----
+let icons = {}, lastIconGame;
+const FOLDER_ICONS = { "Desktop": "icons/desktop.svg", "Recordings": "icons/recording.svg", "Screenshots": "icons/screenshot.svg" };
+const folderIcon = (f) => icons[f] || FOLDER_ICONS[f] || (appFolders.has(f) ? "icons/app.svg" : "icons/game.svg");
+function iconImg(src, cls) {
+  const i = document.createElement("img");
+  i.className = cls; i.alt = ""; i.src = src;
+  i.onerror = () => { i.onerror = null; i.src = "icons/game.svg"; };
+  return i;
+}
+async function loadIcons() {
+  try { icons = await invoke("game_icons"); } catch (err) { return uiLog("icons: " + err); }
+  cardCache.clear();
+  loadClips();
+  if (games.length) renderGames();
+}
 
 // ---- select clips: combine (order = oldest first) or delete ----
 let selecting = false, selected = [];
 const clipTime = new Map(); // path -> recorded (s): edits keep the original's time
 const byAge = (a, b) => (clipTime.get(a) ?? 0) - (clipTime.get(b) ?? 0) || a.localeCompare(b);
 const isImage = (path) => /\.(png|jpe?g)$/i.test(path);
+// Delete buttons are trash cans. The first click arms one: it turns red and
+// says "Sure?"; a second click within 3 s deletes. Returns whether it was armed.
+const TRASH = '<svg class="ico" viewBox="0 0 24 24"><path d="M3.5 6.5h17"/><path d="M8.5 6.5V5a1.5 1.5 0 0 1 1.5-1.5h4A1.5 1.5 0 0 1 15.5 5v1.5"/><path d="M5.5 6.5l.9 12.6a2 2 0 0 0 2 1.9h7.2a2 2 0 0 0 2-1.9l.9-12.6"/><path d="M10 11v5.5M14 11v5.5"/></svg>';
+function armTrash(btn, text = "Sure?") {
+  if (btn.classList.contains("armed")) return true;
+  btn.classList.add("armed");
+  const s = document.createElement("span");
+  s.className = "sure"; s.textContent = text;
+  btn.append(s);
+  btn.armTimer = setTimeout(() => disarmTrash(btn), 3000);
+  return false;
+}
+function disarmTrash(btn) {
+  clearTimeout(btn.armTimer);
+  btn.classList.remove("armed");
+  btn.querySelector(".sure")?.remove();
+}
 function disarmDelete() {
   const d = $("sel-delete");
-  d.classList.remove("armed");
-  d.textContent = selected.length ? `Delete ${selected.length}` : "Delete";
+  disarmTrash(d);
+  d.title = `Move the ${selected.length || ""} selected clips to the recycle bin (Shift+click: no question)`.replace("  ", " ");
 }
 function syncSelection() {
   selected.sort(byAge);
@@ -116,17 +447,11 @@ function releaseMedia(path) {
     }
   }
 }
-let delTimer;
-$("sel-delete").onclick = async () => {
+// Deleting always asks first ("Sure?", click again), unless Shift is held.
+$("sel-delete").onclick = async (e) => {
   const d = $("sel-delete");
-  if (!d.classList.contains("armed")) {   // first click arms, second deletes
-    d.classList.add("armed");
-    d.textContent = `Sure? Delete ${selected.length}`;
-    clearTimeout(delTimer);
-    delTimer = setTimeout(disarmDelete, 3000);
-    return;
-  }
-  clearTimeout(delTimer);
+  if (!e.shiftKey && !armTrash(d, `Sure? Delete ${selected.length}`)) return;   // first click arms, second deletes
+  disarmTrash(d);
   d.disabled = true;
   let ok = 0;
   const failed = [];
@@ -157,30 +482,33 @@ function clipCard(c) {
   const el = document.createElement("div");
   el.className = "clip";
   const isImg = c.kind === "image";
-  el.innerHTML = `<div class="thumb" title="${isImg ? "Show in folder" : "Play and edit"}">${isImg ? "<img alt=''>" : "<video muted preload='metadata'></video><span class='dur'></span>"}</div>
-    <div class="meta"><div><div class="name" title="Double-click to rename"></div><div class="sub"></div></div>
-      <button class="star" title="Star: never deleted by the storage limit">★</button></div>
-    <div class="actions"><button data-a="share" class="primary" title="Copy it to paste in Discord (Ctrl+V)">Share ▾</button>
-      <button data-a="reveal" title="Show in folder">Folder</button><span class="spacer"></span>
-      <button data-a="delete" class="danger">Delete</button></div>`;
+  el.innerHTML = `<div class="thumb${isImg ? " img" : ""}" title="${isImg ? "View" : "Play and edit"}">${isImg ? "<img alt=''>" : "<video muted preload='metadata'></video><span class='dur'></span>"}</div>
+    <div class="meta"><div><div class="name-row"><div class="name" title="Double-click to rename"></div></div><div class="sub"></div></div>
+      <button class="star iconbtn" aria-label="Star"><svg class="ico" viewBox="0 0 24 24"><path d="m12 3.2 2.7 5.6 6.1.8-4.5 4.2 1.1 6.1L12 17l-5.4 2.9 1.1-6.1-4.5-4.2 6.1-.8Z"/></svg></button></div>
+    <div class="actions"><span class="split"><button data-a="share" class="primary" title="Copy it to paste in Discord (Ctrl+V)"><svg class="ico" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2.5"/><path d="M16 8V5.5A2.5 2.5 0 0 0 13.5 3h-7A2.5 2.5 0 0 0 4 5.5v9A2.5 2.5 0 0 0 6.5 17H8"/></svg>Copy</button>${isImg ? "" : `<button data-a="share-more" class="primary" title="Copy in another size (for Discord)" aria-label="Other sizes"><svg class="ico" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>`}</span>
+      <button data-a="reveal" class="iconbtn" title="Show in folder" aria-label="Show in folder"><svg class="ico" viewBox="0 0 24 24"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5h3.6l2.2 2.2h7.2A2.5 2.5 0 0 1 21 9.7v7.8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5Z"/></svg></button><span class="spacer"></span>
+      <button data-a="delete" class="danger iconbtn trash" aria-label="Delete">${TRASH}</button></div>`;
   if (isImg) {
     el.querySelector("img").src = convertFileSrc(c.path);
   } else {
     const v = el.querySelector("video");
     v.dataset.src = convertFileSrc(c.path);
-    v.onloadedmetadata = () => { el.querySelector(".dur").textContent = fmtDur(v.duration); };
+    v.onloadedmetadata = () => { el.querySelector(".dur").textContent = fmtClock(v.duration); };
     lazy.observe(v);
   }
   const nameEl = el.querySelector(".name");
-  nameEl.textContent = c.name;
+  const shown = shortName(c.name);
+  nameEl.textContent = shown;
+  nameEl.title = `${c.name}\nDouble-click to rename`;
+  if (c.folder) { const ic = iconImg(folderIcon(c.folder), "clip-icon"); ic.title = c.folder; nameEl.before(ic); }
   nameEl.ondblclick = () => {
     const inp = document.createElement("input");
-    inp.className = "rename"; inp.value = c.name;
+    inp.className = "rename"; inp.value = shown;
     nameEl.replaceWith(inp); inp.focus(); inp.select();
     let done = false;
     const finish = async (save) => {
       if (done) return; done = true;
-      if (save && inp.value.trim() && inp.value.trim() !== c.name) {
+      if (save && inp.value.trim() && inp.value.trim() !== shown) {
         try { await invoke("rename_clip", { path: c.path, name: inp.value.trim() }); say("Renamed."); }
         catch (err) { say(err); }
       }
@@ -191,18 +519,24 @@ function clipCard(c) {
     inp.onblur = () => finish(true);
   };
   const star = el.querySelector(".star");
-  star.classList.toggle("on", !!c.favorite);
+  const showStar = (on) => {
+    star.classList.toggle("on", on);
+    star.setAttribute("aria-pressed", String(on));
+    star.title = on ? "Starred: never deleted by the storage limit. Click to remove the star."
+      : "Star it: the storage limit never deletes it";
+  };
+  showStar(!!c.favorite);
   star.onclick = () => {
     const on = !c.favorite;
-    star.classList.toggle("on", on);
+    showStar(on);
     invoke("set_favorite", { path: c.path, on })
       .then(() => { c.favorite = on; say(on ? "Starred: the storage limit never deletes it." : "Star removed."); loadClips(); },
-        (err) => { star.classList.toggle("on", !on); say(err); }); // not stored: don't show it as starred
+        (err) => { showStar(!on); say(err); }); // not stored: don't show it as starred
   };
   const when = (t) => new Date(t * 1000).toLocaleString();
   const sub = el.querySelector(".sub");
   sub.textContent = (c.edited ? `Edited ${when(c.modified)}` : when(c.modified))
-    + ` · ${(c.size / 1e6).toFixed(c.size < 1e7 ? 1 : 0)} MB`;
+    + ` · ${fmtSize(c.size)}`;
   sub.title = c.edited ? `Recorded ${when(c.recorded)}\nEdited ${when(c.modified)}` : `Recorded ${when(c.modified)}`;
   el.dataset.path = c.path;
   const thumb = el.querySelector(".thumb");
@@ -212,25 +546,25 @@ function clipCard(c) {
       if (i >= 0) selected.splice(i, 1); else selected.push(c.path);
       return syncSelection();
     }
-    isImg ? invoke("reveal_clip", { path: c.path }).catch(say) : openEditor(c, true);
+    isImg ? openViewer(c) : openEditor(c);
   };
   // Reachable with Tab, opened with Enter or Space, like a button.
   thumb.tabIndex = 0;
   thumb.setAttribute("role", "button");
-  thumb.setAttribute("aria-label", `${isImg ? "Show in folder" : "Play and edit"}: ${c.name}`);
+  thumb.setAttribute("aria-label", `${isImg ? "View" : "Play and edit"}: ${c.name}`);
   thumb.onkeydown = (e) => {
     if (e.target === thumb && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); thumb.click(); }
   };
-  el.querySelector('[data-a="share"]').onclick = (e) => { e.stopPropagation(); openShare(e.currentTarget, c, isImg); };
+  const copyBtn = el.querySelector('[data-a="share"]');
+  copyBtn.onclick = (e) => { e.stopPropagation(); closeShare(); shareClip(copyBtn, c, isImg ? null : shareDefault()); };
+  const more = el.querySelector('[data-a="share-more"]');
+  if (more) more.onclick = (e) => { e.stopPropagation(); openShare(more, copyBtn, c); };
   el.querySelector('[data-a="reveal"]').onclick = () => invoke("reveal_clip", { path: c.path }).catch(say);
   const del = el.querySelector('[data-a="delete"]');
-  del.onclick = async () => {
-    if (!del.classList.contains("armed")) {   // first click arms, second deletes
-      del.classList.add("armed");
-      del.textContent = "Sure?";
-      setTimeout(() => { del.classList.remove("armed"); del.textContent = "Delete"; }, 3000);
-      return;
-    }
+  del.title = "Move to the recycle bin (Shift+click: no question)";
+  del.onclick = async (e) => {
+    if (!e.shiftKey && !armTrash(del)) return;   // first click arms, second deletes
+    disarmTrash(del);
     releaseMedia(c.path);
     try {
       await invoke("delete_clip", { path: c.path });
@@ -255,13 +589,18 @@ function closeShare() { document.querySelector(".share-menu")?.remove(); }
 document.addEventListener("click", (e) => { if (!e.target.closest(".share-menu")) closeShare(); });
 window.addEventListener("keydown", (e) => { if (e.key === "Escape") closeShare(); });
 
-function openShare(btn, c, isImg) {
+// The size Copy uses (Settings → General → Copy button); null = the original file.
+function shareDefault() {
+  const mb = settings?.share_mb || 0;
+  return SHARE.some((o) => o.mb === mb) ? mb : null;
+}
+
+// ▾ next to Copy: copy once in another size. The default (✓) is set in Settings.
+function openShare(anchor, btn, c) {
   const open = document.querySelector(".share-menu");
   closeShare();
   if (open?.dataset.path === c.path) return;   // second click closes it
-  if (isImg) return shareClip(btn, c, null);
-  let last = null;
-  try { last = localStorage.getItem("share-mb"); } catch {}
+  const def = shareDefault();
   const menu = document.createElement("div");
   menu.className = "share-menu";
   menu.dataset.path = c.path;
@@ -271,14 +610,32 @@ function openShare(btn, c, isImg) {
   menu.append(head, ...SHARE.map((o) => {
     const b = document.createElement("button");
     const fits = o.mb === null || c.size <= o.mb * 1e6 * 0.97;
-    b.innerHTML = `<b></b><small></small>`;
-    b.querySelector("b").textContent = o.label + (String(o.mb) === last ? "  ✓" : "");
+    b.className = "share-opt";
+    b.innerHTML = `<span><b></b><small></small></span>`;
+    b.querySelector("b").textContent = o.label;
+    if (o.mb === def) {
+      const tick = document.createElement("i");
+      tick.className = "tick"; tick.textContent = "✓"; tick.title = "Default (Settings → General)";
+      b.append(tick);
+    }
     b.querySelector("small").textContent = o.sub + (o.mb && !fits ? " · made smaller" : "");
     b.onclick = (e) => { e.stopPropagation(); closeShare(); shareClip(btn, c, o.mb); };
+    b.dataset.mb = String(o.mb);
     return b;
   }));
+  // Sizes made before: copied again right away, no waiting.
+  invoke("shared_sizes", { path: c.path }).then((ready) => {
+    for (const mb of ready) {
+      const small = menu.querySelector(`[data-mb="${mb}"] small`);
+      if (!small || small.querySelector(".ready")) continue;
+      const tag = document.createElement("em");
+      tag.className = "ready"; tag.textContent = "Ready"; tag.title = "Made before: copied right away";
+      small.append(tag);
+      small.firstChild.textContent = small.firstChild.textContent.replace(" · made smaller", "");
+    }
+  }).catch(() => {});
   document.body.append(menu);
-  const r = btn.getBoundingClientRect(), m = menu.getBoundingClientRect();
+  const r = anchor.parentElement.getBoundingClientRect(), m = menu.getBoundingClientRect();
   const top = r.bottom + 4 + m.height > innerHeight ? r.top - 4 - m.height : r.bottom + 4;
   menu.style.top = Math.max(4, top) + "px";
   menu.style.left = Math.max(4, Math.min(r.left, innerWidth - m.width - 4)) + "px";
@@ -287,8 +644,7 @@ function openShare(btn, c, isImg) {
 async function shareClip(btn, c, mb) {
   if (shareBusy) return say("Still preparing the previous clip…");
   shareBusy = true;
-  try { localStorage.setItem("share-mb", String(mb)); } catch {}
-  const text = btn.textContent;
+  const html = btn.innerHTML;   // icon + "Copy", put back afterwards
   btn.disabled = true;
   const needsFit = mb !== null && c.size > mb * 1e6 * 0.97;
   btn.textContent = needsFit ? "Preparing…" : "Copying…";
@@ -298,10 +654,10 @@ async function shareClip(btn, c, mb) {
     const how = await invoke("share_clip", { path: c.path, maxMb: mb });
     say(how === "reused" ? "Copied (already prepared earlier)! Paste it in Discord with Ctrl+V." : "Copied! Paste it in Discord with Ctrl+V.");
     btn.textContent = "Copied ✓";
-    setTimeout(() => { btn.textContent = text; }, 2500);
+    setTimeout(() => { btn.innerHTML = html; }, 2500);
   } catch (err) {
     say(err);
-    btn.textContent = text;
+    btn.innerHTML = html;
   }
   un();
   btn.disabled = false;
@@ -309,10 +665,21 @@ async function shareClip(btn, c, mb) {
 }
 
 let folderFilter = "";
+const GROUP_GAMES = "\u0000games", GROUP_APPS = "\u0000apps";   // filter values for "all games" / "all apps"
+// Folders of the apps the user added (their names as Clipper writes folder names).
+let appFolders = new Set();
+const folderName = (n) => n.replace(/[™®©]/g, "").replace(/[<>:"/\\|?*\u0000-\u001f]/g, " ").split(/\s+/).filter(Boolean).join(" ");
 const STARRED = "\u0000starred";   // filter value for "only starred clips"
 // Cards are reused while their clip is unchanged: rebuilding every card (and
 // its <video> thumbnail) on each star, rename or saved clip was slow with many clips.
 const cardCache = new Map();
+// Shown name of a clip: the file name without the date and time Clipper puts in
+// it ("Cyberpunk 2077 2026-12-14 19-15-15" → "Cyberpunk 2077"); the date is on
+// the line below. The file keeps its full name.
+function shortName(name) {
+  const s = name.replace(/ ?\d{4}-\d{2}-\d{2} \d{2}-\d{2}-\d{2}/, "").replace(/\s+/g, " ").trim();
+  return s || name;
+}
 const cardKey = (c) => [c.path, c.name, c.modified, c.recorded, c.edited, c.size, !!c.favorite, c.folder].join("\u0001");
 // One load at a time; calls during a load ask for one more run afterwards, so
 // an older answer can never be drawn over a newer one.
@@ -325,6 +692,45 @@ function loadClips() {
   });
   return clipsLoading;
 }
+function closeGamesMenu() {
+  const m = document.querySelector(".games-menu");
+  if (!m) return false;
+  m.owner.classList.remove("open");
+  m.owner.setAttribute("aria-expanded", "false");
+  m.remove();
+  return true;
+}
+// The games list opens under the chip as its own card (like Copy's menu). The
+// chip itself stays exactly where and how it is: nothing next to it moves or is covered.
+function openGamesMenu(btn, games, kind = "games") {
+  const group = kind === "apps" ? GROUP_APPS : GROUP_GAMES;
+  if (closeGamesMenu()) return;   // a second click closes it
+  const menu = document.createElement("div");
+  menu.className = "games-menu";
+  menu.setAttribute("role", "listbox");
+  menu.owner = btn;
+  for (const f of [group, ...games]) {
+    const item = document.createElement("button");
+    item.setAttribute("role", "option");
+    item.classList.toggle("on", f === folderFilter);
+    item.append(iconImg(f !== group ? folderIcon(f) : kind === "apps" ? "icons/app.svg" : "icons/game.svg", "chip-icon"),
+      f !== group ? f : kind === "apps" ? "All apps" : "All games");
+    item.onclick = () => { closeGamesMenu(); folderFilter = f; loadClips(); };
+    menu.append(item);
+  }
+  document.body.append(menu);
+  const r = btn.getBoundingClientRect(), m = menu.getBoundingClientRect();
+  menu.style.left = `${Math.max(4, Math.min(r.left, innerWidth - m.width - 4))}px`;
+  menu.style.top = `${r.bottom + 4}px`;
+  menu.style.maxHeight = `${Math.max(120, innerHeight - r.bottom - 16)}px`;
+  btn.classList.add("open");
+  btn.setAttribute("aria-expanded", "true");
+  menu.querySelector(".on")?.scrollIntoView({ block: "nearest" });
+}
+document.addEventListener("click", (e) => { if (!e.target.closest?.(".games-menu")) closeGamesMenu(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeGamesMenu(); });
+window.addEventListener("resize", closeGamesMenu);
+$("clips")?.addEventListener("scroll", closeGamesMenu);
 let shownClips = [];   // the clips under the current filter (the editor's ◀ ▶ walks these)
 async function loadClipsNow() {
   const all = await invoke("list_clips");
@@ -332,18 +738,52 @@ async function loadClipsNow() {
   for (const c of all) clipTime.set(c.path, c.recorded ?? c.modified);
   const folders = [...new Set(all.map((c) => c.folder).filter(Boolean))].sort((a, b) => a.localeCompare(b));
   const anyStar = all.some((c) => c.favorite);
-  if (folderFilter === STARRED ? !anyStar : folderFilter && !folders.includes(folderFilter)) folderFilter = "";
-  const chips = ["", ...(anyStar ? [STARRED] : []), ...folders];
-  $("folders").replaceChildren(...chips.map((f) => {
+  // Games and the apps the user added (Settings → Games & apps) apart.
+  const isApp = (f) => appFolders.has(f);
+  const gameFolders = folders.filter((f) => !FOLDER_ICONS[f] && !isApp(f));
+  const apps = folders.filter(isApp);
+  const valid = folderFilter === STARRED ? anyStar : folderFilter === GROUP_GAMES ? gameFolders.length
+    : folderFilter === GROUP_APPS ? apps.length : !folderFilter || folders.includes(folderFilter);
+  if (!valid) folderFilter = "";
+  const chip = (f) => {
     const b = document.createElement("button");
-    b.textContent = f === STARRED ? "★ Starred" : f || "All";
+    if (f && f !== STARRED) b.append(iconImg(folderIcon(f), "chip-icon"));
+    b.append(f === STARRED ? "★ Starred" : f || "All");
     b.classList.toggle("active", f === folderFilter);
     b.onclick = () => { folderFilter = f; loadClips(); };
     return b;
-  }));
-  $("folders").classList.toggle("hidden", chips.length < 3 && !anyStar);
-  const clips = folderFilter === STARRED ? all.filter((c) => c.favorite)
+  };
+  // Many games (or apps) go into one menu, or the row gets very long. Own menu
+  // instead of a <select>: Windows draws those itself (no icons, its own colours).
+  const group = (list, kind, max) => {
+    if (list.length <= max) return list.map(chip);
+    const all = kind === "apps" ? GROUP_APPS : GROUP_GAMES;
+    const on = list.includes(folderFilter) || folderFilter === all;
+    const b = document.createElement("button");
+    b.className = "chip-menu" + (on ? " active" : "");
+    b.title = kind === "apps" ? "Show the clips of one app" : "Show the clips of one game";
+    b.setAttribute("aria-haspopup", "listbox");
+    const one = list.includes(folderFilter);
+    if (one) b.append(iconImg(folderIcon(folderFilter), "chip-icon"));
+    else b.append(iconImg(kind === "apps" ? "icons/app.svg" : "icons/game.svg", "chip-icon"));
+    b.append(one ? folderFilter : folderFilter === all ? (kind === "apps" ? "All apps" : "All games")
+      : `${kind === "apps" ? "Apps" : "Games"} (${list.length})`);
+    const caret = document.createElement("span");
+    caret.className = "caret";
+    caret.textContent = "▾";
+    b.append(caret);
+    b.onclick = (e) => { e.stopPropagation(); openGamesMenu(b, list, kind); };
+    return [b];
+  };
+  const els = [chip(""), ...(anyStar ? [chip(STARRED)] : []), ...group(gameFolders, "games", 4), ...group(apps, "apps", 2),
+    ...folders.filter((f) => FOLDER_ICONS[f]).map(chip)];
+  $("folders").replaceChildren(...els);
+  $("folders").classList.toggle("hidden", folders.length < 2 && !anyStar);
+  const inFolder = folderFilter === STARRED ? all.filter((c) => c.favorite)
+    : folderFilter === GROUP_GAMES ? all.filter((c) => gameFolders.includes(c.folder))
+    : folderFilter === GROUP_APPS ? all.filter((c) => apps.includes(c.folder))
     : folderFilter ? all.filter((c) => c.folder === folderFilter) : all;
+  const clips = renderDateFilter(all, inFolder);
   shownClips = clips;
   const fresh = new Map();
   const cards = clips.map((c) => {
@@ -357,9 +797,128 @@ async function loadClipsNow() {
   $("clips").replaceChildren(...cards);
   selected = selected.filter((p) => all.some((c) => c.path === p));
   syncSelection();
-  const gb = clips.reduce((n, c) => n + c.size, 0) / 1e9;
-  $("clip-count").textContent = clips.length ? `${clips.length} clips · ${gb.toFixed(1)} GB`
+  const bytes = clips.reduce((n, c) => n + c.size, 0);
+  // "12 clips · 3 recordings · 5 screenshots": each kind counted on its own.
+  const imgs = clips.filter((c) => c.kind === "image").length;
+  const recs = clips.filter((c) => c.kind !== "image" && c.folder === "Recordings").length;
+  const noun = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+  const parts = [[clips.length - imgs - recs, "clip"], [recs, "recording"], [imgs, "screenshot"]].filter(([n]) => n);
+  const what = parts.map(([n, w]) => noun(n, w)).join(" · ");
+  $("open-folder").title = folderFilter && folderFilter[0] !== "\u0000" ? `Open the ${folderFilter} folder` : "Open the clips folder";
+  $("clip-count").textContent = clips.length ? `${what} · ${fmtSize(bytes)}`
     : "No clips yet: start a game and press " + (settings?.hotkey_label || "the clip key");
+}
+
+// ---------- screenshot viewer ----------
+// A screenshot opens big over the app; ← → go through the screenshots shown.
+let viewing = null;
+function viewList() { return shownClips.filter((c) => c.kind === "image"); }
+function openViewer(c) {
+  viewing = c;
+  $("viewer-img").src = convertFileSrc(c.path);
+  $("viewer-name").textContent = shortName(c.name);
+  $("viewer-name").title = c.name;
+  const list = viewList(), i = list.findIndex((x) => x.path === c.path);
+  $("viewer-prev").disabled = i <= 0;
+  $("viewer-next").disabled = i < 0 || i >= list.length - 1;
+  $("viewer").classList.remove("hidden");
+}
+function closeViewer() {
+  viewing = null;
+  $("viewer").classList.add("hidden");
+  $("viewer-img").removeAttribute("src");
+}
+function stepViewer(d) {
+  const list = viewList(), i = list.findIndex((x) => x.path === viewing?.path);
+  const next = list[i + d];
+  if (next) openViewer(next);
+}
+$("viewer-prev").onclick = (e) => { e.stopPropagation(); stepViewer(-1); };
+$("viewer-next").onclick = (e) => { e.stopPropagation(); stepViewer(1); };
+$("viewer-close").onclick = (e) => { e.stopPropagation(); closeViewer(); };
+$("viewer").onclick = (e) => { if (e.target === $("viewer")) closeViewer(); };
+window.addEventListener("keydown", (e) => {
+  if (!viewing) return;
+  if (e.key === "Escape") { e.stopImmediatePropagation(); closeViewer(); }
+  else if (e.key === "ArrowLeft") stepViewer(-1);
+  else if (e.key === "ArrowRight") stepViewer(1);
+}, true);
+
+// ---------- date filter ----------
+// Only there when it helps: clips from more than one month, or a lot of them.
+// Picks today, the last 7 days, a month or a year (local time, recording date).
+let dateFilter = "";   // "", "today", "week", "m:2026-12", "y:2026"
+const clipDate = (c) => new Date((c.recorded ?? c.modified) * 1000);
+const monthKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+const monthName = (key) => { const [y, m] = key.split("-"); return new Date(+y, +m - 1, 1).toLocaleString("en-GB", { month: "long", year: "numeric" }); };
+function dateMatch(c, f) {
+  if (!f) return true;
+  const d = clipDate(c), now = new Date();
+  if (f === "today") return d.toDateString() === now.toDateString();
+  if (f === "week") return now - d < 7 * 864e5;
+  if (f.startsWith("m:")) return monthKey(d) === f.slice(2);
+  if (f.startsWith("y:")) return String(d.getFullYear()) === f.slice(2);
+  return true;
+}
+const dateLabel = (f) => !f ? "All dates" : f === "today" ? "Today" : f === "week" ? "Last 7 days"
+  : f.startsWith("m:") ? monthName(f.slice(2)) : f.slice(2);
+function renderDateFilter(all, list) {
+  const btn = $("date-filter");
+  const months = new Set(all.map((c) => monthKey(clipDate(c))));
+  const useful = months.size > 1 || all.length >= 40;
+  btn.classList.toggle("hidden", !useful);
+  if (!useful) dateFilter = "";
+  let shown = list.filter((c) => dateMatch(c, dateFilter));
+  if (dateFilter && !shown.length) { dateFilter = ""; shown = list; }   // nothing left under another folder
+  btn.classList.toggle("active", !!dateFilter);
+  btn.replaceChildren();
+  btn.insertAdjacentHTML("afterbegin", '<svg class="ico" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>');
+  const caret = document.createElement("span");
+  caret.className = "caret"; caret.textContent = "▾";
+  btn.append(dateLabel(dateFilter), caret);
+  btn.onclick = (e) => { e.stopPropagation(); openDateMenu(btn, list); };
+  return shown;
+}
+function openDateMenu(btn, list) {
+  if (closeGamesMenu()) return;   // same kind of list; a second click closes it
+  const count = (f) => list.filter((c) => dateMatch(c, f)).length;
+  const rows = [["", "All dates", list.length]];
+  for (const f of ["today", "week"]) { const n = count(f); if (n) rows.push([f, dateLabel(f), n]); }
+  const byYear = new Map();
+  for (const c of list) {
+    const d = clipDate(c), y = String(d.getFullYear());
+    if (!byYear.has(y)) byYear.set(y, new Map());
+    const m = byYear.get(y), k = monthKey(d);
+    m.set(k, (m.get(k) || 0) + 1);
+  }
+  const years = [...byYear.keys()].sort().reverse();
+  for (const y of years) {
+    if (years.length > 1) rows.push(["y:" + y, y, count("y:" + y), "year"]);
+    for (const [k, n] of [...byYear.get(y)].sort().reverse()) rows.push(["m:" + k, monthName(k), n, years.length > 1 ? "sub" : ""]);
+  }
+  const menu = document.createElement("div");
+  menu.className = "games-menu date-menu";
+  menu.setAttribute("role", "listbox");
+  menu.owner = btn;
+  for (const [f, label, n, kind] of rows) {
+    const item = document.createElement("button");
+    item.setAttribute("role", "option");
+    if (kind) item.classList.add(kind);
+    item.classList.toggle("on", f === dateFilter);
+    const name = document.createElement("span"); name.textContent = label;
+    const num = document.createElement("small"); num.textContent = n;
+    item.append(name, num);
+    item.onclick = () => { closeGamesMenu(); dateFilter = f; loadClips(); };
+    menu.append(item);
+  }
+  document.body.append(menu);
+  const r = btn.getBoundingClientRect(), m = menu.getBoundingClientRect();
+  menu.style.left = `${Math.max(4, Math.min(r.right - m.width, innerWidth - m.width - 4))}px`;   // right-aligned under it
+  menu.style.top = `${r.bottom + 4}px`;
+  menu.style.maxHeight = `${Math.max(120, innerHeight - r.bottom - 16)}px`;
+  btn.classList.add("open");
+  btn.setAttribute("aria-expanded", "true");
+  menu.querySelector(".on")?.scrollIntoView({ block: "nearest" });
 }
 
 // ---------- settings: recording ----------
@@ -375,17 +934,20 @@ async function loadSettings() {
   sl.value = String(settings.storage_limit_gb);
   $("quality").value = settings.quality;
   loadMonitors();
-  const sel = $("buffer-len");
-  if (![...sel.options].some((o) => +o.value === settings.buffer_secs)) {
-    sel.add(new Option(`${settings.buffer_secs} seconds`, settings.buffer_secs));
-  }
-  sel.value = String(settings.buffer_secs);
+  syncLen();
   $("opt-sound").checked = settings.sound;
   $("opt-toast").checked = settings.toast;
+  syncClipping();
+  $("ui-scale").value = String(settings.ui_scale || 0);
+  $("share-mb").value = String(settings.share_mb || 0);
   $("opt-autostart").checked = settings.autostart;
+  $("opt-autostart_tray").checked = settings.autostart_tray;
+  $("opt-close_to_tray").checked = settings.close_to_tray;
+  syncStartup();
   $("opt-test_builds").checked = settings.test_builds;
   $("version").textContent = settings.version;
   applyTheme(settings.theme);
+  syncQuick();
   showAudio(settings.audio);
   syncClipsDir();
 }
@@ -433,7 +995,8 @@ for (const p of ["", "su-"]) {
 }
 
 function syncKeyLabels() {
-  const labels = { clip: settings.hotkey_label, record: settings.record_hotkey_label, screenshot: settings.screenshot_hotkey_label };
+  const labels = { clip: settings.hotkey_label, record: settings.record_hotkey_label, screenshot: settings.screenshot_hotkey_label,
+    master: settings.master_hotkey_label, buffer: settings.buffer_hotkey_label };
   for (const b of document.querySelectorAll(".keybtn")) b.textContent = labels[b.dataset.which];
 }
 let listenTimer;
@@ -465,25 +1028,38 @@ window.addEventListener("keydown", async (e) => {
   clearTimeout(listenTimer);
   btn.classList.remove("listening");
   if (e.code === "Escape") return loadSettings();
+  // Backspace removes the key of the optional actions (on/off, start/stop).
+  const optional = ["master", "buffer"].includes(btn.dataset.which);
+  const clear = optional && e.code === "Backspace" && !e.shiftKey && !e.ctrlKey && !e.altKey;
   try {
     const label = await invoke("set_hotkey", {
-      hotkey: { code: e.code, shift: e.shiftKey, ctrl: e.ctrlKey, alt: e.altKey }, which: btn.dataset.which,
+      hotkey: clear ? { code: "", shift: false, ctrl: false, alt: false } : { code: e.code, shift: e.shiftKey, ctrl: e.ctrlKey, alt: e.altKey },
+      which: btn.dataset.which,
     });
-    settings[{ clip: "hotkey_label", record: "record_hotkey_label", screenshot: "screenshot_hotkey_label" }[btn.dataset.which]] = label;
+    settings[{ clip: "hotkey_label", record: "record_hotkey_label", screenshot: "screenshot_hotkey_label",
+      master: "master_hotkey_label", buffer: "buffer_hotkey_label" }[btn.dataset.which]] = label;
     syncKeyLabels();
     document.dispatchEvent(new Event("keys-changed"));
-    say("Key saved.");
+    say(clear ? "Key removed." : "Key saved.");
   } catch (err) { say(err); loadSettings(); }
 });
 
-$("buffer-len").onchange = async (e) => {
+// Settings and the setup guide show the same options: keep both in step.
+function syncStartup() {
+  for (const p of ["opt-", "su-"]) $(p + "autostart_tray").disabled = !settings.autostart;
+  $("win-close").title = settings.close_to_tray ? "Close to tray" : "Quit Clipper";
+}
+async function setOption(name, value) {
   try {
-    await invoke("set_buffer", { secs: +e.target.value });
-    say(status.buffer ? "Clip length changed (clipping restarted)." : "Clip length saved.");
-  } catch (err) { say(err); }
-};
-for (const name of ["sound", "toast", "autostart", "test_builds"]) {
-  $("opt-" + name).onchange = (e) => invoke("set_option", { name, value: e.target.checked }).catch(say);
+    await invoke("set_option", { name, value });
+    settings[name] = value;
+    for (const p of ["opt-", "su-"]) { const el = $(p + name); if (el) el.checked = value; }
+    syncStartup();
+    syncQuick();
+  } catch (err) { loadSettings(); throw err; }
+}
+for (const name of ["sound", "toast", "autostart", "autostart_tray", "close_to_tray", "test_builds"]) {
+  $("opt-" + name).onchange = (e) => setOption(name, e.target.checked).catch(say);
 }
 $("logs").onclick = () => invoke("open_log_folder").catch(say);
 
@@ -516,7 +1092,7 @@ $("report-send").onclick = async () => {
       $("report-status").textContent = "Sent to your Todoist Inbox, with the logs.";
     } else {
       await invoke("report_github", { text });
-      $("report-status").textContent = "Opened in your browser. The log is on your clipboard: paste it (Ctrl+V) in the report, then press Create.";
+      $("report-status").textContent = "Opened in your browser. Drag the \"Clipper report\" file from the Downloads window into the report, then press Create.";
     }
     $("report-text").value = "";
   } catch (err) { $("report-status").textContent = "Not sent: " + err; }
@@ -531,7 +1107,10 @@ $("win-close").onclick = () => win.close();   // the app hides to the tray
 
 // ---------- appearance ----------
 function applyTheme(t) {
-  document.documentElement.dataset.theme = t;
+  const root = document.documentElement;
+  root.classList.add("theme-switching");
+  root.dataset.theme = t;
+  requestAnimationFrame(() => requestAnimationFrame(() => root.classList.remove("theme-switching")));
   $("theme").value = t;
   try { localStorage.setItem("theme", t); } catch {}
   syncFrame();
@@ -544,6 +1123,13 @@ async function syncFrame() {
 }
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", syncFrame);
 try { const t = localStorage.getItem("theme"); if (t) document.documentElement.dataset.theme = t; } catch {}
+$("share-mb").onchange = (e) => invoke("set_share_mb", { mb: +e.target.value }).then(() => { settings.share_mb = +e.target.value; }, say);
+$("ui-scale").onchange = (e) => invoke("set_ui_scale", { scale: +e.target.value }).then(() => { settings.ui_scale = +e.target.value; }, say);
+// Ask for the zoom again once the page is there (WebView2 resets it on load),
+// and report what the page got (goes into the log for reports).
+const pageReady = () => invoke("page_ready", { width: innerWidth, height: innerHeight, dpr: devicePixelRatio }).catch(() => {});
+pageReady();
+setTimeout(pageReady, 1500);
 $("theme").onchange = (e) => { applyTheme(e.target.value); invoke("set_theme", { theme: e.target.value }).catch(say); };
 
 // ---------- updates ----------
@@ -552,7 +1138,8 @@ function showUpdate(u) {
   pendingUpdate = u;
   $("update-text").textContent = u ? `Version ${u.version} is available` : "You have the latest version";
   $("install-update").classList.toggle("hidden", !u);
-  document.querySelector('[data-view="settings"]').textContent = u ? "Settings •" : "Settings";
+  $("tab-settings").classList.toggle("has-update", !!u);
+  document.querySelector('.set-nav [data-sec="updates"]').classList.toggle("has-update", !!u);
 }
 $("check-update").onclick = async () => {
   $("update-text").textContent = "Checking…";
@@ -570,35 +1157,54 @@ $("install-update").onclick = async () => {
 };
 listen("update-available", (e) => {
   showUpdate(e.payload);
-  say(`Clipper ${e.payload.version} is available: Settings → Updates → Install.`);
+  say(`Clipper ${e.payload.version} is available: Settings → Updates.`);
 });
 listen("update-progress", (e) => { $("update-text").textContent = `Downloading… ${e.payload}%`; });
 
 // ---------- settings: games ----------
 let games = [];
 async function loadGames() {
-  try { games = await invoke("list_games"); renderGames(); } catch (err) { say(err); }
+  try {
+    games = await invoke("list_games");
+    const apps = new Set(games.filter((g) => g.custom).map((g) => folderName(g.name)));
+    const changed = apps.size !== appFolders.size || [...apps].some((a) => !appFolders.has(a));
+    appFolders = apps;
+    renderGames();
+    if (changed) loadClips();   // the library splits games and apps
+  } catch (err) { say(err); }
 }
 function renderGames() {
   const f = $("game-filter").value.trim().toLowerCase();
-  $("games").replaceChildren(...games.filter((g) => g.name.toLowerCase().includes(f)).map((g) => {
+  const rows = games.filter((g) => g.name.toLowerCase().includes(f)).map((g) => {
     const l = document.createElement("label");
+    l.className = "set";
     const cb = document.createElement("input");
     cb.type = "checkbox";
+    cb.className = "switch";
     cb.checked = g.enabled;
     cb.onchange = () => {
       g.enabled = cb.checked;
       invoke("set_game_enabled", { name: g.name, enabled: cb.checked }).catch(say);
     };
-    l.append(cb, document.createTextNode(g.name));
+    l.append(iconImg(icons[g.name] || (g.custom ? "icons/app.svg" : "icons/game.svg"), "game-icon"));
+    const text = document.createElement("span"); text.className = "set-text";   // a label holds no div
+    const name = document.createElement("b"); name.textContent = g.name;
+    text.append(name);
+    l.append(text);
+    if (g.store) { const tag = document.createElement("small"); tag.textContent = g.store; text.append(tag); }
     if (g.custom) {
-      const tag = document.createElement("span"); tag.className = "custom-tag"; tag.textContent = "added by you";
-      const rm = document.createElement("button"); rm.className = "remove"; rm.textContent = "Remove";
+      const rm = document.createElement("button"); rm.className = "small"; rm.textContent = "Remove";
       rm.onclick = (ev) => { ev.preventDefault(); invoke("remove_custom_game", { name: g.name }).then(loadGames, say); };
-      l.append(tag, rm);
+      l.append(rm);
     }
+    l.append(cb);
+    l.custom = g.custom;
     return l;
-  }));
+  });
+  const apps = rows.filter((l) => l.custom), found = rows.filter((l) => !l.custom);
+  $("apps-list").replaceChildren(...apps);
+  $("apps-list").classList.toggle("hidden", !apps.length);
+  $("games").replaceChildren(...found);
 }
 $("game-filter").oninput = renderGames;
 
@@ -618,15 +1224,14 @@ async function loadMonitors() {
   const want = settings?.screen_monitor || "primary";
   try {
     const mons = status.obs === "ready" ? await invoke("list_monitors") : [];
-    sel.replaceChildren(new Option("Main screen", "primary"), new Option("All screens", "all"),
-      ...mons.map((m) => new Option(`${m.name.split(":")[0]} (${m.w}×${m.h})`, m.id)));
+    sel.replaceChildren(...screenOptions(mons));
   } catch (err) { say(err); }
   if (![...sel.options].some((o) => o.value === want)) sel.add(new Option(want, want));
   sel.value = want;
 }
 $("storage-limit").onchange = (e) => invoke("set_storage_limit", { gb: +e.target.value })
   .then(() => say(+e.target.value ? "Storage limit saved." : "No storage limit."), say);
-$("screen-monitor").onchange = (e) => invoke("set_screen_monitor", { monitor: e.target.value }).then(() => say("Screen saved."), say);
+$("screen-monitor").onchange = (e) => invoke("set_screen_monitor", { monitor: e.target.value }).then(() => say("Saved."), say);
 
 // ---------- app picker ----------
 function pickApp(title) {
@@ -673,18 +1278,19 @@ const meters = (on) => invoke("set_meters", { on }).catch(() => {});
 function renderAudioApps(a) {
   $("audio-apps").replaceChildren(...a.apps.map((app, i) => {
     const row = document.createElement("div");
-    row.className = "row";
-    const name = document.createElement("span"); name.textContent = app.name;
+    row.className = "set";
+    const name = document.createElement("div"); name.className = "set-text";
+    const nb = document.createElement("b"); nb.textContent = app.name; name.append(nb);
     const r = document.createElement("input");
     r.type = "range"; r.min = 0; r.max = 300; r.step = 5; r.value = Math.round((a.app_volumes[i] ?? 1) * 100);
     const out = document.createElement("output"); out.textContent = r.value + "%";
     r.oninput = () => { out.textContent = r.value + "%"; settings.audio.app_volumes[i] = r.value / 100; saveAudio(); };
     const meter = document.createElement("div"); meter.className = "meter"; meter.dataset.inputs = `App ${i + 1}`;
     meter.append(document.createElement("i"));
-    meter.style.maxWidth = "120px";
     const rm = document.createElement("button"); rm.textContent = "Remove"; rm.className = "small";
     rm.onclick = () => { settings.audio.apps.splice(i, 1); settings.audio.app_volumes.splice(i, 1); saveAudio(); renderAudioApps(settings.audio); };
-    row.append(name, r, out, meter, rm);
+    const slider = document.createElement("div"); slider.className = "slider"; slider.append(r, out);
+    row.append(name, slider, meter, rm);
     return row;
   }));
   $("add-audio-app").disabled = a.apps.length >= 2;
@@ -700,6 +1306,7 @@ $("add-audio-app").onclick = async () => {
 
 function showAudio(a) {
   $("a-game-mode").value = a.game_mode;
+  $("a-music-apps").value = (a.music_apps || []).join(", ");
   $("a-discord-enabled").checked = a.discord_enabled;
   $("a-mic-enabled").checked = a.mic_enabled;
   $("a-mic-noise").checked = a.mic_noise_suppression;
@@ -718,6 +1325,7 @@ function showAudio(a) {
 
 function syncAudioRows() {
   $("row-desktop").classList.toggle("hidden", $("a-game-mode").value !== "desktop");
+  $("row-music").classList.toggle("hidden", $("a-game-mode").value !== "except_music");
   $("a-game-volume").disabled = $("a-game-mode").value === "off";
   $("a-discord-volume").disabled = !$("a-discord-enabled").checked;
   for (const id of ["a-mic-device", "a-mic-volume", "a-mic-noise", "a-mic-mono", "a-mic-boost"]) $(id).disabled = !$("a-mic-enabled").checked;
@@ -767,14 +1375,16 @@ function saveAudio() {
     mic_boost_db: +$("a-mic-boost").value,
     apps: settings.audio.apps || [],
     app_volumes: settings.audio.app_volumes || [],
+    music_apps: $("a-music-apps").value.split(",").map((x) => x.trim()).filter(Boolean),
   };
   settings.audio = a;
+  syncQuick();
   syncAudioRows();
   clearTimeout(audioTimer);
   // Sliders fire continuously: apply once they settle.
   audioTimer = setTimeout(() => invoke("set_audio", { audio: a }).then(() => say("Audio settings saved."), say), 250);
 }
-for (const id of ["a-game-mode", "a-desktop-device", "a-discord-enabled", "a-mic-enabled", "a-mic-device", "a-mic-noise", "a-mic-mono"]) {
+for (const id of ["a-game-mode", "a-desktop-device", "a-discord-enabled", "a-mic-enabled", "a-mic-device", "a-mic-noise", "a-mic-mono", "a-music-apps"]) {
   $(id).onchange = saveAudio;
 }
 $("a-mic-boost").oninput = (e) => { e.target.nextElementSibling.textContent = "+" + e.target.value + " dB"; saveAudio(); };
@@ -784,7 +1394,10 @@ for (const id of Object.keys(VOLUMES)) {
 
 // ---------- events ----------
 listen("status", (e) => { status = e.payload; render(); });
+// Changed outside the page (tray menu, a toast button): show the new values.
+listen("settings-changed", () => { loadSettings().then(() => { syncClipping(); if (games.length) loadGames(); }); });
 listen("clip-saved", (e) => { say("Saved: " + e.payload); loadClips(); });
+listen("clips-changed", () => loadClips());
 listen("error", (e) => say(e.payload));
 
 // ---------- what's new after an update ----------
@@ -793,9 +1406,53 @@ function inline(t) {
   t.split("**").forEach((part, i) => span.append(i % 2 ? Object.assign(document.createElement("b"), { textContent: part }) : part));
   return span;
 }
+// Releases that come with pictures: slides above the list (files in ui/whatsnew/<version>/).
+const WHATS_NEW_MEDIA = {
+  "0.6.0": [
+    { video: "intro.mp4", caption: "Clipper 0.6 in 15 seconds" },
+    { img: "library.jpg", caption: "Clips, recordings and screenshots in one place" },
+    { img: "clipping.jpg", caption: "Choose when Clipper clips (Settings → Clipping)" },
+    { img: "editor.jpg", caption: "Trim, cut and share in the editor" },
+  ],
+};
+function whatsNewSlides(entries) {
+  const version = entries.map((e) => e.version).find((v) => WHATS_NEW_MEDIA[v]);
+  const box = $("wn-slides"), dots = $("wn-dots");
+  $("whatsnew-media").classList.toggle("hidden", !version);
+  $("whatsnew").querySelector(".picker-box").classList.toggle("wide", !!version);
+  if (!version) return;
+  const items = WHATS_NEW_MEDIA[version];
+  box.replaceChildren(...items.map((s) => {
+    const fig = document.createElement("figure");
+    const m = document.createElement(s.video ? "video" : "img");
+    m.src = `whatsnew/${version}/${s.video || s.img}`;
+    if (s.video) Object.assign(m, { muted: true, loop: true, autoplay: true, playsInline: true });
+    else m.alt = s.caption;
+    const cap = document.createElement("figcaption");
+    cap.textContent = s.caption;
+    fig.append(m, cap);
+    return fig;
+  }));
+  const go = (k) => box.children[k]?.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "start" });
+  dots.replaceChildren(...items.map((s, k) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.setAttribute("aria-label", `Picture ${k + 1}: ${s.caption}`);
+    b.classList.toggle("on", k === 0);
+    b.onclick = () => go(k);
+    return b;
+  }));
+  const cur = () => Math.round(box.scrollLeft / Math.max(1, box.clientWidth));
+  box.onscroll = () => [...dots.children].forEach((d, k) => d.classList.toggle("on", k === cur()));
+  $("whatsnew").onkeydown = (e) => {
+    if (e.key === "ArrowRight") go(Math.min(items.length - 1, cur() + 1));
+    if (e.key === "ArrowLeft") go(Math.max(0, cur() - 1));
+  };
+}
 async function showWhatsNew() {
   const entries = await invoke("whats_new").catch(() => []);
   if (!entries.length) return;
+  whatsNewSlides(entries);
   $("whatsnew-list").replaceChildren(...entries.flatMap((e) => {
     const h = document.createElement("h3");
     h.textContent = "Version " + e.version;
@@ -805,7 +1462,32 @@ async function showWhatsNew() {
   }));
   $("whatsnew").classList.remove("hidden");
 }
-$("whatsnew-close").onclick = () => $("whatsnew").classList.add("hidden");
+$("whatsnew-close").onclick = () => {
+  $("whatsnew").classList.add("hidden");
+  $("wn-slides").querySelectorAll("video").forEach((v) => v.pause());
+};
 
 loadSettings().then(() => invoke("get_status")).then((s) => { status = s; render(); }).then(showWhatsNew);
+// Scrollbars show while scrolling and fade from view a moment after (see style.css).
+document.addEventListener("scroll", (e) => {
+  const el = e.target === document ? document.scrollingElement : e.target;
+  if (!el?.classList) return;
+  el.classList.add("scrolling");
+  clearTimeout(el.scrollHide);
+  el.scrollHide = setTimeout(() => el.classList.remove("scrolling"), 1200);
+}, { capture: true, passive: true });
+
+// Scroll edges: fade the top/bottom where more content is hidden, so it doesn't look cut off.
+function scrollEdges(el) {
+  const fade = (px) => `${Math.min(28, Math.max(0, px))}px`;
+  el.style.setProperty("--ft", fade(el.scrollTop));
+  el.style.setProperty("--fb", fade(el.scrollHeight - el.clientHeight - el.scrollTop));
+}
+for (const el of document.querySelectorAll(".view:not(#view-settings), .set-body, .ed-side, .picker-box")) {
+  el.addEventListener("scroll", () => scrollEdges(el), { passive: true });
+  new ResizeObserver(() => scrollEdges(el)).observe(el);
+  new MutationObserver(() => scrollEdges(el)).observe(el, { childList: true, subtree: true });
+}
 loadClips();
+loadIcons();
+loadGames();

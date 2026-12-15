@@ -11,6 +11,9 @@ const TOAST_W: f64 = 340.0;
 const TOAST_H: f64 = 84.0;
 const MARGIN: f64 = 24.0;
 const SHOW_MS: u64 = 2600;
+/// A toast with buttons stays longer and is taller.
+const ASK_MS: u64 = 8000;
+const ASK_H: f64 = 122.0;
 
 /// Create the (hidden) toast window. Windows only; on Linux this is a no-op.
 pub fn setup(app: &AppHandle) -> tauri::Result<()> {
@@ -40,6 +43,25 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
 
 static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+/// When the last toast that already says what happens next was shown ("Clipper
+/// on", "Game detected"). The buffer's own start/stop toast is skipped for a
+/// while after it: one message instead of two, and the buttons of "Game
+/// detected" aren't replaced a second later.
+static LEAD: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+const LEAD_COVERS: std::time::Duration = std::time::Duration::from_secs(12);
+
+pub fn mark_lead() {
+    *LEAD.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now());
+}
+
+/// Did a toast just say this already? (Clears it: it covers one follow-up.)
+pub fn covered_by_lead() -> bool {
+    let mut l = LEAD.lock().unwrap_or_else(|e| e.into_inner());
+    let hit = l.is_some_and(|t| t.elapsed() < LEAD_COVERS);
+    *l = None;
+    hit
+}
+
 /// Fire-and-forget toast (+ chime on success).
 pub fn toast(app: &AppHandle, ok: bool, title: impl Into<String>, detail: impl Into<String>) {
     let (app, title, detail) = (app.clone(), title.into(), detail.into());
@@ -59,6 +81,68 @@ pub fn notice(app: &AppHandle, title: impl Into<String>, detail: impl Into<Strin
     tauri::async_runtime::spawn(async move { show(&app, true, &title, &detail, false, true).await });
 }
 
+/// "Game detected" with "Not now" / "Never for this game" (toast_action in lib.rs).
+/// The toast takes clicks while these buttons show, but still never takes focus.
+pub fn game_detected(app: &AppHandle, game: &str) {
+    let (app, game) = (app.clone(), game.to_string());
+    tauri::async_runtime::spawn(async move {
+        let (theme, key) = {
+            let st = app.state::<crate::AppState>();
+            let u = st.user.lock().await;
+            if !u.toast || u.toast_off.iter().any(|k| k == "game") {
+                return;
+            }
+            (u.theme.clone(), u.hotkey.label())
+        };
+        // Says that clipping starts: the buffer's own toast is not needed after it.
+        mark_lead();
+        let _ = app.emit_to(TOAST, "toast", json!({
+            "kind": "info", "title": format!("Clipping {game}"), "detail": format!("{key} saves a clip"), "theme": theme,
+            "context": game, "actions": [["not_now", "Not now"], ["never", "Never for this game"]],
+        }));
+        present(&app, ASK_H, ASK_MS, true).await;
+    });
+}
+
+/// Hide the toast now (a button in it was used).
+pub fn hide(app: &AppHandle) {
+    GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    if let Some(w) = app.get_webview_window(TOAST) {
+        let _ = w.hide();
+        set_clickable(&w, false);
+    }
+}
+
+#[cfg_attr(not(windows), allow(unused_variables))]
+fn set_clickable(w: &tauri::WebviewWindow, on: bool) {
+    #[cfg(windows)]
+    {
+        let _ = w.set_ignore_cursor_events(!on);
+        if let Ok(hwnd) = w.hwnd() {
+            win::set_click_through(windows::Win32::Foundation::HWND(hwnd.0), !on);
+        }
+    }
+}
+
+/// Which kind of pop-up a title is, for the per-kind switches in Settings.
+/// Every title in the app is listed here (the test below checks the kinds).
+pub fn kind_of(title: &str) -> &'static str {
+    match title {
+        "Clip saved" | "Recording saved" | "Screenshot saved" | "Clips combined" => "saved",
+        "Game detected" => "game",
+        "Clipper on" | "Clipper off" | "Recording" => "clipping",
+        t if t.starts_with("Clipping") => "clipping",
+        "Clipper problem" | "Recorder problem" | "Using CPU encoding" => "problems",
+        _ => "other",
+    }
+}
+
+async fn kind_shown(app: &AppHandle, title: &str) -> bool {
+    let st = app.state::<crate::AppState>();
+    let u = st.user.lock().await;
+    !u.toast_off.iter().any(|k| k == kind_of(title))
+}
+
 /// `ok` = success styling; `title` big line, `detail` small line.
 async fn show(app: &AppHandle, ok: bool, title: &str, detail: &str, with_sound: bool, always: bool) {
     let (toast_on, sound_on, theme) = {
@@ -69,16 +153,23 @@ async fn show(app: &AppHandle, ok: bool, title: &str, detail: &str, with_sound: 
     if sound_on && with_sound {
         chime();
     }
-    if !toast_on && !always {
+    if !always && (!toast_on || !kind_shown(app, title).await) {
         return;
     }
     // saved = green edge (with chime), info = accent, error = red; same theme as the app.
     let kind = if !ok { "error" } else if with_sound { "saved" } else { "info" };
     let _ = app.emit_to(TOAST, "toast", json!({ "kind": kind, "title": title, "detail": detail, "theme": theme }));
+    present(app, TOAST_H, SHOW_MS, false).await;
+}
 
+/// Show the toast window in the corner for `ms`, then hide it (unless a newer toast came).
+#[cfg_attr(not(windows), allow(unused_variables))]
+async fn present(app: &AppHandle, height: f64, ms: u64, clickable: bool) {
     #[cfg(windows)]
     if let Some(w) = app.get_webview_window(TOAST) {
         use std::sync::atomic::Ordering;
+        let _ = w.set_size(tauri::LogicalSize::new(TOAST_W, height));
+        set_clickable(&w, clickable);
         if let Ok(Some(m)) = w.primary_monitor() {
             let s = m.scale_factor();
             let x = m.position().x as f64 + m.size().width as f64 - (TOAST_W + MARGIN) * s;
@@ -89,9 +180,10 @@ async fn show(app: &AppHandle, ok: bool, title: &str, detail: &str, with_sound: 
             win::show_no_activate(windows::Win32::Foundation::HWND(hwnd.0));
         }
         let gen = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
-        tokio::time::sleep(std::time::Duration::from_millis(SHOW_MS)).await;
+        tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
         if GENERATION.load(Ordering::SeqCst) == gen {
             let _ = w.hide();
+            set_clickable(&w, false);
         }
     }
 }
@@ -152,7 +244,8 @@ mod win {
     use windows::Win32::{
         Foundation::HWND,
         UI::WindowsAndMessaging::{
-            GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, HWND_TOPMOST,
+            GetWindowLongPtrW, SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, HWND_TOPMOST,
+            WDA_EXCLUDEFROMCAPTURE,
             SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, WS_EX_NOACTIVATE,
             WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_EX_LAYERED,
         },
@@ -164,6 +257,21 @@ mod win {
             let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
             let add = (WS_EX_NOACTIVATE.0 | WS_EX_TOOLWINDOW.0 | WS_EX_TRANSPARENT.0 | WS_EX_LAYERED.0) as isize;
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | add);
+            // Never in a clip, recording or screenshot of the desktop (Windows 10 2004+;
+            // older Windows just ignores it).
+            if let Err(e) = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) {
+                crate::clog!("toast: could not keep it out of captures: {e}");
+            }
+        }
+    }
+
+    /// Clicks pass through (normal toasts) or reach the buttons (game detected).
+    /// WS_EX_NOACTIVATE stays either way: a click never takes focus from a game.
+    pub fn set_click_through(hwnd: HWND, through: bool) {
+        unsafe {
+            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            let t = WS_EX_TRANSPARENT.0 as isize;
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, if through { ex | t } else { ex & !t });
         }
     }
 
@@ -183,5 +291,14 @@ mod tests {
         assert_eq!(&w[0..4], b"RIFF");
         assert_eq!(u32::from_le_bytes(w[4..8].try_into().unwrap()) as usize, w.len() - 8);
         assert_eq!(u32::from_le_bytes(w[40..44].try_into().unwrap()) as usize, w.len() - 44);
+    }
+
+    #[test]
+    fn every_pop_up_has_a_kind() {
+        for (t, k) in [("Clip saved", "saved"), ("Game detected", "game"), ("Clipper off", "clipping"),
+                       ("Clipping your desktop", "clipping"), ("Clipping stopped", "clipping"),
+                       ("Recorder problem", "problems"), ("Old clips deleted", "other")] {
+            assert_eq!(super::kind_of(t), k, "{t}");
+        }
     }
 }

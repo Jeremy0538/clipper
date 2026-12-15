@@ -117,6 +117,26 @@ async fn run(mut c: tokio::process::Command) -> Result<std::process::Output> {
     Ok(out)
 }
 
+/// Join files with the same streams into one, without re-encoding.
+pub async fn join_copy(tools: &Tools, parts: &[PathBuf], out: &Path) -> Result<()> {
+    let list = out.with_extension("txt");
+    let text: String = parts
+        .iter()
+        .map(|p| format!("file '{}'\n", p.to_string_lossy().replace('\\', "/").replace('\'', "'\\''")))
+        .collect();
+    std::fs::write(&list, text).context("could not write the join list")?;
+    let mut c = command(&tools.ffmpeg);
+    c.args(["-hide_banner", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i"])
+        .arg(&list)
+        .args(["-map", "0", "-c", "copy", "-movflags", "+faststart"])
+        .arg(out);
+    let done = run(c).await.map(|_| ());
+    let _ = std::fs::remove_file(&list);
+    done?;
+    anyhow::ensure!(out.metadata().map(|m| m.len() > 0).unwrap_or(false), "the joined file is empty");
+    Ok(())
+}
+
 /// The name a track was given, if any.
 fn tag_name(tags: &serde_json::Value) -> Option<String> {
     // OBS writes the track name as "name"; our own exports as title/handler_name.
@@ -206,12 +226,39 @@ fn parse_rate(r: &str) -> Option<f64> {
     (v.is_finite() && v > 1.0 && v < 1000.0).then_some(v)
 }
 
-/// Save the frame at `time` as a PNG next to the clip ("<Game> (frame) <stamp>.png").
+/// A frame saved from a clip is a screenshot like any other: it goes where a
+/// screenshot of that moment would go. The game's (or app's) folder for its
+/// clips and recordings, "Screenshots" for the desktop. Returns (folder, name).
+pub fn screenshot_place(src: &Path, stem: &str) -> Option<(PathBuf, String)> {
+    use crate::clips::{sanitize, DESKTOP, RECORDINGS, SCREENSHOTS};
+    let folder_dir = src.parent()?;
+    let root = folder_dir.parent()?;
+    let folder = folder_dir.file_name()?.to_string_lossy().into_owned();
+    let mut what = if folder == RECORDINGS { base_name(stem) } else { folder };
+    // "Cyberpunk 2077 (edit)" → "Cyberpunk 2077".
+    while let Some(i) = what.rfind(" (").filter(|_| what.ends_with(')')) {
+        what.truncate(i);
+    }
+    if let Some(w) = what.strip_suffix(" recording") {
+        what = w.to_string();
+    }
+    let what = sanitize(what.trim());
+    let what = if what.is_empty() || [DESKTOP, SCREENSHOTS, RECORDINGS, "Recovered", "Clip"].contains(&what.as_str()) {
+        SCREENSHOTS.to_string()
+    } else {
+        what
+    };
+    Some((root.join(&what), what))
+}
+
+/// Save the frame at `time` as a PNG, as a screenshot (see screenshot_place).
 pub async fn save_frame(tools: &Tools, info: &ClipInfo, time: f64) -> Result<PathBuf> {
     let src = Path::new(&info.path);
-    let dir = src.parent().context("clip has no folder")?;
+    let (dir, name) = screenshot_place(src, &info.name).context("clip has no folder")?;
+    let dir = dir.as_path();
+    std::fs::create_dir_all(dir).context("could not make the screenshot folder")?;
     let stamp = chrono::Local::now().format("%Y-%m-%d %H-%M-%S");
-    let out = crate::clips::free_name(dir, &format!("{} (frame) {stamp}", base_name(&info.name)), Some("png"));
+    let out = crate::clips::free_name(dir, &format!("{name} {stamp}"), Some("png"));
     // Own temp name per save: two saves in the same second pick the same `out`.
     static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -640,6 +687,21 @@ async fn test_env() -> (Tools, PathBuf, ClipInfo) {
     let tools = crate::tools::ensure(&out, |_| {}).await.unwrap();
     let info = open(&tools, &out.join("cache"), &clip).await.unwrap();
     (tools, out, info)
+}
+
+#[cfg(test)]
+mod screenshot_place_tests {
+    use std::path::Path;
+    #[test]
+    fn frames_go_where_screenshots_go() {
+        let at = |p: &str, stem: &str| super::screenshot_place(Path::new(p), stem).map(|(d, n)| (d.to_string_lossy().replace('\\', "/"), n)).unwrap();
+        let s = |d: &str, n: &str| (d.to_string(), n.to_string());
+        assert_eq!(at("/v/Clipper/Cyberpunk 2077/Cyberpunk 2077 2026-12-14 10-00-00.mp4", "Cyberpunk 2077 2026-12-14 10-00-00"), s("/v/Clipper/Cyberpunk 2077", "Cyberpunk 2077"));
+        assert_eq!(at("/v/Clipper/Desktop/Desktop 2026-12-14 10-00-00.mp4", "Desktop 2026-12-14 10-00-00"), s("/v/Clipper/Screenshots", "Screenshots"));
+        assert_eq!(at("/v/Clipper/Recordings/Cyberpunk 2077 (edit) 2026-12-14 10-00-00.mp4", "Cyberpunk 2077 (edit) 2026-12-14 10-00-00"), s("/v/Clipper/Cyberpunk 2077", "Cyberpunk 2077"));
+        assert_eq!(at("/v/Clipper/Recordings/Desktop recording 2026-12-14 10-00-00.mp4", "Desktop recording 2026-12-14 10-00-00"), s("/v/Clipper/Screenshots", "Screenshots"));
+        assert_eq!(at("/v/Clipper/Recordings/Cyberpunk 2077 recording 2026-12-14 10-00-00.mp4", "Cyberpunk 2077 recording 2026-12-14 10-00-00"), s("/v/Clipper/Cyberpunk 2077", "Cyberpunk 2077"));
+    }
 }
 
 #[cfg(test)]

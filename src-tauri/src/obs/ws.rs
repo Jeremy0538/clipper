@@ -136,6 +136,12 @@ impl ObsClient {
 
     /// Send a request; returns `responseData` (or Null) or an error with OBS's comment.
     pub async fn call(&self, request: &str, data: Value) -> Result<Value> {
+        self.call_timeout(request, data, Duration::from_secs(10)).await
+    }
+
+    /// `call` with its own wait for the answer, for requests that OBS can take
+    /// long over (a video reset at 4K with a hardware encoder).
+    pub async fn call_timeout(&self, request: &str, data: Value, wait: Duration) -> Result<Value> {
         let tx = self.tx.lock().await.clone().ok_or_else(|| anyhow!("OBS is not connected"))?;
         let id = self.next_id.fetch_add(1, Ordering::Relaxed).to_string();
         let (s, r) = oneshot::channel();
@@ -145,7 +151,7 @@ impl ObsClient {
             self.pending.lock().await.remove(&id);
             return Err(e.into());
         }
-        let d = match tokio::time::timeout(Duration::from_secs(10), r).await {
+        let d = match tokio::time::timeout(wait, r).await {
             Ok(r) => r.map_err(|_| anyhow!("{request}: connection closed"))?,
             Err(_) => {
                 self.pending.lock().await.remove(&id);

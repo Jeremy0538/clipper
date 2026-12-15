@@ -57,6 +57,9 @@ impl Hotkey {
     }
 
     pub fn label(&self) -> String {
+        if self.is_none() {
+            return "Not set".into();
+        }
         let c = self.code.as_str();
         let key = c
             .strip_prefix("Key")
@@ -85,9 +88,22 @@ pub enum Slot {
     Clip = 0,
     Record = 1,
     Screenshot = 2,
+    /// Turn clipping on/off (the main switch).
+    Master = 3,
+    /// Start/stop the buffer.
+    Buffer = 4,
 }
 
+pub const SLOTS: [Slot; 5] = [Slot::Clip, Slot::Record, Slot::Screenshot, Slot::Master, Slot::Buffer];
+
 impl Hotkey {
+    /// No key assigned (the optional slots start like this).
+    pub fn none() -> Self {
+        Self { code: String::new(), shift: false, ctrl: false, alt: false }
+    }
+    pub fn is_none(&self) -> bool {
+        self.code.is_empty()
+    }
     /// Default record key: F9 (Alt+F9/F10 are NVIDIA's overlay keys).
     pub fn default_record() -> Self {
         Self { code: "F9".into(), shift: false, ctrl: false, alt: false }
@@ -100,15 +116,20 @@ impl Hotkey {
 
 // What the hook compares against (atomics: the hook callback can't lock).
 static ARMED: AtomicBool = AtomicBool::new(false);
-static VK: [AtomicU32; 3] = [AtomicU32::new(0x46), AtomicU32::new(0x78), AtomicU32::new(0x79)];
+/// 0 = no key on that slot (no real key has virtual-key code 0).
+static VK: [AtomicU32; 5] = [AtomicU32::new(0x46), AtomicU32::new(0x78), AtomicU32::new(0x79), AtomicU32::new(0), AtomicU32::new(0)];
 /// Required modifiers: bit 0 shift, 1 ctrl, 2 alt.
-static MODS: [AtomicU32; 3] = [AtomicU32::new(1), AtomicU32::new(4), AtomicU32::new(4)];
+static MODS: [AtomicU32; 5] = [AtomicU32::new(1), AtomicU32::new(4), AtomicU32::new(4), AtomicU32::new(0), AtomicU32::new(0)];
 
 pub fn set_armed(on: bool) {
     ARMED.store(on, Ordering::SeqCst);
 }
 
 pub fn apply(slot: Slot, h: &Hotkey) -> Result<(), String> {
+    if h.is_none() && matches!(slot, Slot::Master | Slot::Buffer) {
+        VK[slot as usize].store(0, Ordering::SeqCst);
+        return Ok(());
+    }
     let vk = h.vk().ok_or_else(|| format!("{} can't be used as a key", h.code))?;
     VK[slot as usize].store(vk, Ordering::SeqCst);
     MODS[slot as usize].store(h.shift as u32 | (h.ctrl as u32) << 1 | (h.alt as u32) << 2, Ordering::SeqCst);
@@ -156,16 +177,16 @@ fn now_ms() -> u64 {
 /// (or repeat) come. Returns true for a new press, false for auto-repeat.
 #[cfg_attr(not(windows), allow(dead_code))]
 struct Held {
-    down: [AtomicBool; 3],
-    last: [std::sync::atomic::AtomicU64; 3],
+    down: [AtomicBool; 5],
+    last: [std::sync::atomic::AtomicU64; 5],
 }
 #[cfg_attr(not(windows), allow(dead_code))]
 impl Held {
     const fn new() -> Self {
         use std::sync::atomic::AtomicU64;
         Self {
-            down: [AtomicBool::new(false), AtomicBool::new(false), AtomicBool::new(false)],
-            last: [AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0)],
+            down: [const { AtomicBool::new(false) }; 5],
+            last: [const { AtomicU64::new(0) }; 5],
         }
     }
     fn key_down(&self, i: usize, now: u64) -> bool {
@@ -187,8 +208,9 @@ impl Held {
 fn key_down(vk: u32, mods: u32, via: &'static str) -> Option<(Slot, &'static str)> {
     // Exactly these modifiers: F8 must not fire on Ctrl+F8, and with F8 and
     // Shift+F8 on two slots only one of them fires.
-    let slot = [Slot::Clip, Slot::Record, Slot::Screenshot].into_iter().find(|s| {
-        VK[*s as usize].load(Ordering::SeqCst) == vk && MODS[*s as usize].load(Ordering::SeqCst) == mods
+    let slot = SLOTS.into_iter().find(|s| {
+        let k = VK[*s as usize].load(Ordering::SeqCst);
+        k != 0 && k == vk && MODS[*s as usize].load(Ordering::SeqCst) == mods
     })?;
     if slot == Slot::Clip && !ARMED.load(Ordering::SeqCst) {
         return None;
@@ -405,6 +427,23 @@ pub fn start(app: tauri::AppHandle) {
                     tauri::async_runtime::spawn(async move {
                         if let Err(e) = crate::modes::toggle_recording(&app).await {
                             crate::report_error(&app, format!("Recording: {e}"));
+                        }
+                    });
+                }
+                Slot::Master => {
+                    tauri::async_runtime::spawn(async move {
+                        let on = !tauri::Manager::state::<crate::AppState>(&app).user.lock().await.clipping_enabled;
+                        if let Err(e) = crate::modes::set_clipping_enabled(&app, on).await {
+                            crate::report_error(&app, format!("Clipping: {e}"));
+                        }
+                    });
+                }
+                Slot::Buffer => {
+                    tauri::async_runtime::spawn(async move {
+                        let running = tauri::Manager::state::<crate::AppState>(&app).status.lock().await.buffer;
+                        let r = if running { crate::modes::stop_clipping(&app).await } else { crate::modes::start_clipping(&app).await };
+                        if let Err(e) = r {
+                            crate::report_error(&app, format!("Clipping: {e}"));
                         }
                     });
                 }

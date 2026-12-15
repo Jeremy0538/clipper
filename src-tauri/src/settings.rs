@@ -22,18 +22,46 @@ pub struct UserSettings {
     pub sound: bool,
     /// Small corner pop-ups (clip saved, clipping on, game detected, errors).
     pub toast: bool,
+    /// Kinds of pop-ups switched off one by one (notify::Kind names: saved,
+    /// game, clipping, problems, other). Empty = all of them on.
+    #[serde(default)]
+    pub toast_off: Vec<String>,
+    /// Before 0.5.11: the "Auto-clipping" switch. Only read to pick the
+    /// first `clip_mode` (on = games, off = manual).
+    pub auto_clip: bool,
+    /// Main switch: off = no buffer at all, not even with Start clipping.
+    pub clipping_enabled: bool,
+    /// When the buffer runs (None in files from before 0.5.11: see `mode()`).
+    pub clip_mode: Option<ClipMode>,
+    /// Turn clipping on/off (the main switch). Empty code = no key.
+    pub master_hotkey: Hotkey,
+    /// Start/stop the buffer (mostly for Manual). Empty code = no key.
+    pub buffer_hotkey: Hotkey,
     pub audio: AudioSettings,
     /// Games the user switched off: no buffer while they run.
     pub disabled_games: Vec<String>,
     /// Apps the user added as clip applications (treated like games).
     pub custom_games: Vec<AppRef>,
-    /// Start hidden in the tray when Windows starts.
+    /// Start Clipper when Windows starts.
     pub autostart: bool,
+    /// With autostart: start hidden in the tray instead of opening the window.
+    pub autostart_tray: bool,
+    /// The window's close button keeps Clipper running in the tray (off: it quits).
+    pub close_to_tray: bool,
     /// Offer test builds (pre-releases) as updates.
     pub test_builds: bool,
     /// "system" | "light" | "dark" | "oled"
     pub theme: String,
-    /// Screen mode: "primary", "all" or an OBS monitor id.
+    /// Size of the whole interface: 0 = automatic (scales with the window),
+    /// otherwise a fixed zoom (0.8 to 1.5).
+    #[serde(default)]
+    pub ui_scale: f64,
+    /// What the Copy button makes of a clip: 0 = the original file, else
+    /// fitted to this many MB (Discord 20 / 50 / 1000).
+    #[serde(default)]
+    pub share_mb: u32,
+    /// Screen mode: "primary", "focused" (the screen with the active window),
+    /// "window" (only the active window), "all" or an OBS monitor id.
     pub screen_monitor: String,
     /// "high" | "balanced" | "small"
     pub quality: String,
@@ -46,6 +74,11 @@ pub struct UserSettings {
     /// Earlier clips folders that may still hold clips (not moved, a move
     /// that could not finish). Their clips stay in the library.
     pub old_clips_dirs: Vec<String>,
+    /// Since 0.5.23: a "Minecraft" switched off before Bedrock and Lunar Client
+    /// got names of their own (0.5.10/0.5.11) has been carried over to them.
+    /// Missing in older files (false); new installs have nothing to carry over.
+    #[serde(default)]
+    pub minecraft_split: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Default)]
@@ -56,6 +89,9 @@ pub enum GameAudioMode {
     Game,
     /// Everything the chosen output device plays.
     Desktop,
+    /// Every program with sound except music players (one source per program).
+    #[serde(rename = "except_music")]
+    ExceptMusic,
     Off,
 }
 
@@ -82,6 +118,8 @@ pub struct AudioSettings {
     pub apps: Vec<AppRef>,
     /// Volume per entry in `apps` (1.0 = as played).
     pub app_volumes: Vec<f64>,
+    /// Exe names left out by "Everything except my music".
+    pub music_apps: Vec<String>,
 }
 
 impl Default for AudioSettings {
@@ -100,17 +138,36 @@ impl Default for AudioSettings {
             mic_mono: false,
             apps: vec![],
             app_volumes: vec![],
+            music_apps: crate::soundapps::default_music_apps(),
         }
     }
 }
 
 impl Default for UserSettings {
     fn default() -> Self {
-        Self { hotkey: Hotkey::default(), record_hotkey: Hotkey::default_record(), screenshot_hotkey: Hotkey::default_screenshot(), storage_limit_gb: 0.0, buffer_secs: 120, sound: true, toast: true, audio: AudioSettings::default(), disabled_games: vec![], custom_games: vec![], autostart: true, test_builds: false, theme: "system".into(), screen_monitor: "primary".into(), quality: "balanced".into(), setup_done: false, clips_dir: String::new(), last_version: String::new(), old_clips_dirs: vec![] }
+        Self { hotkey: Hotkey::default(), record_hotkey: Hotkey::default_record(), screenshot_hotkey: Hotkey::default_screenshot(), storage_limit_gb: 0.0, buffer_secs: 120, sound: true, toast: true, toast_off: vec![], auto_clip: true, clipping_enabled: true, clip_mode: None, master_hotkey: Hotkey::none(), buffer_hotkey: Hotkey::none(), audio: AudioSettings::default(), disabled_games: vec![], custom_games: vec![], autostart: true, autostart_tray: true, close_to_tray: true, test_builds: false, theme: "system".into(), ui_scale: 0.0, share_mb: 0, screen_monitor: "primary".into(), quality: "balanced".into(), setup_done: false, clips_dir: String::new(), last_version: String::new(), old_clips_dirs: vec![], minecraft_split: true }
     }
 }
 
+/// When the replay buffer runs.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ClipMode {
+    /// Starts with a game, stops when it closes.
+    Games,
+    /// Always: the game while one runs, otherwise the screen.
+    GamesScreen,
+    /// Always the screen, also during games.
+    Screen,
+    /// Only Start/Stop clipping (and its key).
+    Manual,
+}
+
 impl UserSettings {
+    pub fn mode(&self) -> ClipMode {
+        self.clip_mode.unwrap_or(if self.auto_clip { ClipMode::Games } else { ClipMode::Manual })
+    }
+
     pub fn load(file: &Path) -> Self {
         let mut s: Self = match std::fs::read_to_string(file) {
             Err(_) => Self::default(), // first start
@@ -134,7 +191,24 @@ impl UserSettings {
             s.screenshot_hotkey = Hotkey::default_screenshot();
         }
         s.buffer_secs = s.buffer_secs.clamp(MIN_BUFFER_SECS, MAX_BUFFER_SECS);
+        s.split_minecraft();
         s
+    }
+
+    /// Bedrock and Lunar Client were detected as "Minecraft" before: someone
+    /// who switched Minecraft off doesn't want them clipped either.
+    fn split_minecraft(&mut self) {
+        if self.minecraft_split {
+            return;
+        }
+        self.minecraft_split = true;
+        if self.disabled_games.iter().any(|d| d.eq_ignore_ascii_case("Minecraft")) {
+            for n in ["Minecraft for Windows", "Lunar Client"] {
+                if !self.disabled_games.iter().any(|d| d.eq_ignore_ascii_case(n)) {
+                    self.disabled_games.push(n.to_string());
+                }
+            }
+        }
     }
 
     /// Write to a temp file and rename it over the old one, so a crash or power
@@ -155,6 +229,23 @@ mod tests {
     }
 
     #[test]
+    fn minecraft_off_carries_over_once() {
+        let d = dir("mcsplit");
+        let f = d.join("settings.json");
+        std::fs::write(&f, r#"{"disabled_games":["minecraft"]}"#).unwrap();
+        let mut s = UserSettings::load(&f);
+        assert_eq!(s.disabled_games, ["minecraft", "Minecraft for Windows", "Lunar Client"]);
+        // Bedrock switched back on stays on.
+        s.disabled_games.retain(|g| g != "Minecraft for Windows");
+        s.save(&f).unwrap();
+        assert_eq!(UserSettings::load(&f).disabled_games, ["minecraft", "Lunar Client"]);
+        // New installs and files without Minecraft off: nothing added.
+        std::fs::write(&f, r#"{"disabled_games":["Portal 2"]}"#).unwrap();
+        assert_eq!(UserSettings::load(&f).disabled_games, ["Portal 2"]);
+        assert!(UserSettings::default().minecraft_split);
+    }
+
+    #[test]
     fn first_start_gives_defaults() {
         let d = dir("first");
         let s = UserSettings::load(&d.join("settings.json"));
@@ -163,7 +254,21 @@ mod tests {
         assert_eq!(s.record_hotkey.code, "F9");
         assert_eq!(s.screenshot_hotkey.code, "F10");
         assert!(s.sound && s.toast && !s.test_builds && !s.setup_done);
+        assert!(s.autostart && s.autostart_tray && s.close_to_tray);
         assert_eq!(s.audio, AudioSettings::default());
+    }
+
+    #[test]
+    fn clip_mode_comes_from_the_old_auto_clipping_switch() {
+        let d = dir("mode");
+        let f = d.join("settings.json");
+        let fresh = UserSettings::load(&f);
+        assert_eq!(fresh.mode(), ClipMode::Games);
+        assert!(fresh.clipping_enabled && fresh.master_hotkey.is_none() && fresh.buffer_hotkey.is_none());
+        std::fs::write(&f, r#"{"auto_clip": false}"#).unwrap();
+        assert_eq!(UserSettings::load(&f).mode(), ClipMode::Manual);
+        std::fs::write(&f, r#"{"auto_clip": false, "clip_mode": "games_screen"}"#).unwrap();
+        assert_eq!(UserSettings::load(&f).mode(), ClipMode::GamesScreen);
     }
 
     #[test]

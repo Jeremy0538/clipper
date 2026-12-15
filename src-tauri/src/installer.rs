@@ -46,6 +46,20 @@ pub fn handle_start() -> Action {
     }
 }
 
+/// Once per version, from the installed exe: rewrite the Clipper shortcuts that
+/// exist (Start menu, desktop, pinned to the taskbar) and make Explorer drop its
+/// cached icon. An update puts the new exe at the same path, so without this
+/// Windows keeps showing the old icon. Runs in the background.
+pub fn refresh_shortcuts(data_dir: &std::path::Path) {
+    #[cfg(windows)]
+    {
+        let data_dir = data_dir.to_path_buf();
+        std::thread::spawn(move || win::refresh_shortcuts(&data_dir));
+    }
+    #[cfg(not(windows))]
+    let _ = data_dir;
+}
+
 /// A newer version was installed over this running one: start it (it waits
 /// until this one is gone) and quit.
 pub fn replace_with_installed(app: &tauri::AppHandle) {
@@ -90,10 +104,50 @@ mod win {
         if let Some(a) = std::env::var_os("APPDATA") {
             v.push(PathBuf::from(a).join("Microsoft\\Windows\\Start Menu\\Programs\\Clipper.lnk"));
         }
-        if let Some(u) = std::env::var_os("USERPROFILE") {
-            v.push(PathBuf::from(u).join("Desktop\\Clipper.lnk"));
+        if let Some(d) = desktop_dir() {
+            v.push(d.join("Clipper.lnk"));
         }
         v
+    }
+
+    /// The real desktop folder (often moved into OneDrive), not just %USERPROFILE%\\Desktop.
+    fn desktop_dir() -> Option<PathBuf> {
+        use windows::Win32::System::Com::CoTaskMemFree;
+        use windows::Win32::UI::Shell::{FOLDERID_Desktop, SHGetKnownFolderPath, KF_FLAG_DEFAULT};
+        let known = unsafe { SHGetKnownFolderPath(&FOLDERID_Desktop, KF_FLAG_DEFAULT, None) }.ok().and_then(|p| {
+            let s = unsafe { p.to_string() }.ok();
+            unsafe { CoTaskMemFree(Some(p.0 as *const _)) };
+            s.map(PathBuf::from)
+        });
+        known.or_else(|| std::env::var_os("USERPROFILE").map(|u| PathBuf::from(u).join("Desktop")))
+    }
+
+    pub fn refresh_shortcuts(data_dir: &Path) {
+        use windows::Win32::UI::Shell::{SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNF_IDLIST};
+        let version = env!("CARGO_PKG_VERSION");
+        let marker = data_dir.join("shortcuts-version");
+        if std::fs::read_to_string(&marker).is_ok_and(|v| v.trim() == version) {
+            return;
+        }
+        let (Some(target), Ok(me)) = (installed_exe(), std::env::current_exe()) else { return };
+        if !same_file(&me, &target) {
+            return; // a portable or development copy: its shortcuts aren't ours to touch
+        }
+        let mut lnks = shortcut_paths();
+        if let Some(a) = std::env::var_os("APPDATA") {
+            lnks.push(PathBuf::from(a).join("Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar\\Clipper.lnk"));
+        }
+        // Only the ones that exist: a shortcut the user deleted stays deleted.
+        let mut n = 0;
+        for lnk in lnks.iter().filter(|l| l.is_file()) {
+            make_shortcut(lnk, &target);
+            n += 1;
+        }
+        unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
+        // Rebuilds Explorer's icon cache for the current user (Windows 10/11).
+        let _ = Command::new("ie4uinit.exe").arg("-show").creation_flags(NO_WINDOW).status();
+        let _ = std::fs::write(&marker, version);
+        crate::clog!("shortcuts refreshed for {version} ({n} found)");
     }
 
     fn same_file(a: &Path, b: &Path) -> bool {

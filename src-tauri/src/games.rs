@@ -1,4 +1,5 @@
-//! Detects a running Steam game or Minecraft.
+//! Detects a running game: from the Steam, Epic, GOG, Ubisoft, EA, Battle.net,
+//! Riot and Xbox libraries (by install folder), Minecraft or Lunar Client.
 
 use std::{
     collections::HashSet,
@@ -23,9 +24,16 @@ const NOT_GAMES: &[&str] = &["steamworks shared", "steam controller configs", "p
                               "steamvr", "wallpaper_engine", "soundpad"];
 
 struct SteamGame {
-    /// "<library>/steamapps/common/<installdir>/", lowercase, forward slashes.
+    /// The install folder ("<library>/steamapps/common/<installdir>/" for
+    /// Steam), lowercase, forward slashes, ending in "/".
     dir: String,
     name: String,
+    /// Steam only (for its library icon); empty for other stores.
+    appid: String,
+    /// Where it comes from, shown in Settings → Games.
+    store: &'static str,
+    /// The program file its store names (for the icon), when it names one.
+    exe: Option<PathBuf>,
 }
 
 fn norm(s: &str) -> String {
@@ -81,12 +89,181 @@ fn library_paths() -> Vec<PathBuf> {
 
 /// Every game Clipper can record on this PC (installed Steam games + Minecraft),
 /// sorted by name.
-pub fn installed_games() -> Vec<String> {
-    let mut names: Vec<String> = index_steam().into_iter().map(|g| g.name).collect();
-    names.push("Minecraft".into());
-    names.sort_by_key(|n| n.to_lowercase());
-    names.dedup();
+/// Name and store of each.
+pub fn installed_games() -> Vec<(String, String)> {
+    let mut names: Vec<(String, String)> = index_all().into_iter().map(|g| (g.name, g.store.to_string())).collect();
+    names.push(("Minecraft".into(), "Java Edition".into()));
+    if fixed_icon_exe("Lunar Client").is_some() {
+        names.push(("Lunar Client".into(), "Minecraft client".into()));
+    }
+    names.sort_by_key(|n| n.0.to_lowercase());
+    names.dedup_by(|a, b| a.0.eq_ignore_ascii_case(&b.0));
     names
+}
+
+/// Games of every store, the deepest folders first (a game inside another's folder wins).
+fn index_all() -> Vec<SteamGame> {
+    let mut all = index_steam();
+    all.extend(index_other());
+    // A folder like "C:/Games/" would claim every program under it.
+    all.retain(|g| g.dir.trim_end_matches('/').split('/').filter(|s| !s.is_empty()).count() >= 3);
+    all.sort_by_key(|g| std::cmp::Reverse(g.dir.len()));
+    all
+}
+
+/// A store's exe or icon path ("C:\\x\\game.exe,0", quoted or not) as a path, if the file is there.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn icon_path(raw: &str) -> Option<PathBuf> {
+    let t = raw.trim().trim_matches('"');
+    let t = match t.rsplit_once(',') {
+        Some((p, n)) if n.trim().trim_start_matches('-').chars().all(|c| c.is_ascii_digit()) => p.trim().trim_matches('"'),
+        _ => t,
+    };
+    // Epic writes "/" inside its relative paths; Windows' icon API wants "\\".
+    let t = if cfg!(windows) { t.replace('/', "\\") } else { t.to_string() };
+    let p = PathBuf::from(&t);
+    (!t.is_empty() && p.is_file()).then_some(p)
+}
+
+#[cfg_attr(not(windows), allow(dead_code))] // used by the Windows stores (and the tests)
+fn lib_game(name: &str, dir: &str, store: &'static str) -> Option<SteamGame> {
+    let (name, dir) = (name.trim(), dir.trim().trim_matches('"'));
+    if name.is_empty() || dir.is_empty() {
+        return None;
+    }
+    let dir = norm(dir);
+    Some(SteamGame { dir: format!("{}/", dir.trim_end_matches('/')), name: name.to_string(), appid: String::new(), store, exe: None })
+}
+
+/// Games from the other launchers (Windows only).
+fn index_other() -> Vec<SteamGame> {
+    #[cfg(windows)]
+    {
+        let mut out = index_epic();
+        out.extend(index_registry());
+        out.extend(index_xbox());
+        out
+    }
+    #[cfg(not(windows))]
+    {
+        vec![]
+    }
+}
+
+/// Epic Games: one JSON manifest per installed item.
+#[cfg(windows)]
+fn index_epic() -> Vec<SteamGame> {
+    let base = std::env::var_os("ProgramData").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("C:\\ProgramData"));
+    let dir = base.join("Epic").join("EpicGamesLauncher").join("Data").join("Manifests");
+    let mut out = vec![];
+    for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+        if e.path().extension().is_none_or(|x| x != "item") {
+            continue;
+        }
+        let Ok(v) = fs::read_to_string(e.path()).map_err(|_| ()).and_then(|t| serde_json::from_str::<serde_json::Value>(&t).map_err(|_| ())) else { continue };
+        // Engines and tools are items too: only "games".
+        if let Some(cats) = v["AppCategories"].as_array() {
+            if !cats.iter().any(|c| c.as_str().is_some_and(|c| c.contains("games"))) {
+                continue;
+            }
+        }
+        if let (Some(n), Some(d)) = (v["DisplayName"].as_str(), v["InstallLocation"].as_str()) {
+            // LaunchExecutable is relative ("FortniteGame/Binaries/Win64/FortniteLauncher.exe").
+            let exe = v["LaunchExecutable"].as_str().and_then(|x| icon_path(&PathBuf::from(d).join(x).to_string_lossy()));
+            out.extend(lib_game(n, d, "Epic Games").map(|g| SteamGame { exe, ..g }));
+        }
+    }
+    out
+}
+
+/// GOG and Ubisoft keep their own registry keys; EA, Battle.net and Riot
+/// games are found by publisher among the installed programs.
+#[cfg(windows)]
+fn index_registry() -> Vec<SteamGame> {
+    use winreg::{enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE}, RegKey};
+    let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
+    let mut out = vec![];
+    let subkeys = |root: &RegKey, path: &str| -> Vec<RegKey> {
+        root.open_subkey(path).map(|k| k.enum_keys().flatten().filter_map(|n| k.open_subkey(n).ok()).collect()).unwrap_or_default()
+    };
+    let val = |k: &RegKey, n: &str| k.get_value::<String, _>(n).unwrap_or_default();
+    for k in subkeys(&hklm, "SOFTWARE\\WOW6432Node\\GOG.com\\Games") {
+        let exe = icon_path(&val(&k, "exe"));
+        out.extend(lib_game(&val(&k, "gameName"), &val(&k, "path"), "GOG").map(|g| SteamGame { exe, ..g }));
+    }
+    for k in subkeys(&hklm, "SOFTWARE\\WOW6432Node\\Ubisoft\\Launcher\\Installs") {
+        let d = val(&k, "InstallDir");
+        // Ubisoft stores no name: the folder's own name ("Assassin's Creed Valhalla").
+        let name = d.replace('\\', "/").trim_end_matches('/').rsplit('/').next().unwrap_or("").to_string();
+        out.extend(lib_game(&name, &d, "Ubisoft Connect"));
+    }
+    const PUBLISHERS: &[(&str, &str)] = &[("electronic arts", "EA"), ("blizzard", "Battle.net"), ("riot games", "Riot")];
+    // The launchers themselves are no games.
+    const NOT: &[&str] = &["ea app", "origin", "battle.net", "riot client", "ea desktop"];
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    for (root, path) in [(&hklm, "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall"),
+                         (&hklm, "SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall"),
+                         (&hkcu, "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall")] {
+        for k in subkeys(root, path) {
+            let publisher = val(&k, "Publisher").to_lowercase();
+            let Some((_, store)) = PUBLISHERS.iter().find(|(p, _)| publisher.contains(p)) else { continue };
+            let name = val(&k, "DisplayName");
+            if NOT.iter().any(|n| name.to_lowercase().starts_with(n)) {
+                continue;
+            }
+            let exe = icon_path(&val(&k, "DisplayIcon"));
+            out.extend(lib_game(&name, &val(&k, "InstallLocation"), store).map(|g| SteamGame { exe, ..g }));
+        }
+    }
+    out
+}
+
+/// Xbox app / Game Pass: "<drive>:\\XboxGames\\<Game>\\Content".
+#[cfg(windows)]
+fn index_xbox() -> Vec<SteamGame> {
+    let mut out = vec![];
+    for drive in b'C'..=b'Z' {
+        let root = PathBuf::from(format!("{}:\\XboxGames", drive as char));
+        for e in fs::read_dir(&root).into_iter().flatten().flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let content = e.path().join("Content");
+            if name.to_lowercase().contains("launcher") || name.eq_ignore_ascii_case("GameSave") || !content.is_dir() {
+                continue;
+            }
+            out.extend(lib_game(&name, &content.to_string_lossy(), "Xbox"));
+        }
+    }
+    out
+}
+
+/// Each installed Steam game's small library icon, as Steam caches it:
+/// `appcache/librarycache/<appid>_icon.jpg` (older Steam) or a file named by its
+/// 40-character hash in `appcache/librarycache/<appid>/` (newer Steam).
+pub fn steam_icons() -> Vec<(String, PathBuf)> {
+    let caches: Vec<PathBuf> = steam_roots().into_iter().map(|r| r.join("appcache").join("librarycache")).filter(|c| c.is_dir()).collect();
+    let mut out = vec![];
+    for g in index_steam() {
+        if g.appid.is_empty() {
+            continue;
+        }
+        let found = caches.iter().find_map(|c| {
+            let old = c.join(format!("{}_icon.jpg", g.appid));
+            if old.is_file() {
+                return Some(old);
+            }
+            fs::read_dir(c.join(&g.appid)).ok()?.flatten().map(|e| e.path()).find(|p| is_hash_icon(p))
+        });
+        if let Some(p) = found {
+            out.push((g.name, p));
+        }
+    }
+    out
+}
+
+fn is_hash_icon(p: &std::path::Path) -> bool {
+    let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+    (ext == "jpg" || ext == "png") && stem.len() == 40 && stem.chars().all(|c| c.is_ascii_hexdigit())
 }
 
 fn index_steam() -> Vec<SteamGame> {
@@ -100,10 +277,11 @@ fn index_steam() -> Vec<SteamGame> {
                 continue;
             }
             let Ok(text) = fs::read_to_string(e.path()) else { continue };
-            let (mut name, mut dir) = (None, None);
+            let (mut name, mut dir, mut appid) = (None, None, None);
             for l in text.lines() {
                 name = name.or_else(|| vdf_value(l, "name"));
                 dir = dir.or_else(|| vdf_value(l, "installdir"));
+                appid = appid.or_else(|| vdf_value(l, "appid"));
             }
             let (Some(name), Some(dir)) = (name, dir) else { continue };
             let lower = dir.to_lowercase();
@@ -111,7 +289,7 @@ fn index_steam() -> Vec<SteamGame> {
                 continue;
             }
             let full = apps.join("common").join(&dir);
-            games.push(SteamGame { dir: format!("{}/", norm(&full.to_string_lossy())), name });
+            games.push(SteamGame { dir: format!("{}/", norm(&full.to_string_lossy())), name, appid: appid.unwrap_or_default(), store: "Steam", exe: None });
         }
     }
     games
@@ -140,7 +318,7 @@ impl Detector {
     /// `custom`: apps the user added as clip applications (matched by exe name).
     pub fn detect(&mut self, disabled: &[String], custom: &[AppRef]) -> Option<Game> {
         if self.indexed.is_none_or(|t| t.elapsed() > Duration::from_secs(60)) {
-            self.steam = index_steam();
+            self.steam = index_all();
             self.indexed = Some(Instant::now());
         }
         self.sys.refresh_processes_specifics(
@@ -166,9 +344,11 @@ impl Detector {
                 && cmd.contains("minecraft")
                 && !is_minecraft_server(&cmd)
             {
-                Some("Minecraft")
+                // Lunar Client runs Minecraft too: a game (and folder) of its own.
+                Some(if is_lunar(&cmd) { "Lunar Client" } else { "Minecraft" })
             } else if pname == "minecraft.windows.exe" {
-                Some("Minecraft")
+                // Bedrock: its own game, under the name the Xbox app gives it.
+                Some("Minecraft for Windows")
             } else {
                 // Windows: the exe sits in the game folder. Linux/Proton: the game
                 // path is on the command line of the wine process.
@@ -280,6 +460,53 @@ fn best(candidates: Vec<(i64, Game)>) -> Option<Game> {
     candidates.into_iter().max_by_key(|(area, g)| (!g.custom, *area)).map(|(_, g)| g)
 }
 
+/// The window in front (see `win::active_window`).
+#[derive(Debug, Clone)]
+pub struct Active {
+    /// OBS window string ("title:class:exe").
+    pub window: String,
+    /// The screen it is on: x, y, width, height in desktop pixels.
+    pub monitor: (i32, i32, u32, u32),
+    /// Its client area in pixels.
+    pub size: (u32, u32),
+}
+
+/// A program's biggest visible window: (OBS window string, exe name).
+#[cfg(windows)]
+pub fn window_of(pid: u32) -> Option<(String, String)> {
+    win::main_window(pid).map(|w| (w.obs_string(), w.exe))
+}
+
+/// The program's icon as PNG (None if it has none, and always off Windows).
+pub fn icon_png(pid: u32) -> Option<Vec<u8>> {
+    #[cfg(windows)]
+    {
+        win::icon_png(pid)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = pid;
+        None
+    }
+}
+
+/// Image bytes as a data: URL for the page.
+pub fn data_url(bytes: &[u8], mime: &str) -> String {
+    use base64::Engine;
+    format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes))
+}
+
+#[cfg(windows)]
+pub fn active_window() -> Option<Active> {
+    win::active_window()
+}
+
+/// Development stand-in: a window on the first fake screen.
+#[cfg(not(windows))]
+pub fn active_window() -> Option<Active> {
+    Some(Active { window: "Dev window:dev:dev.exe".into(), monitor: (0, 0, 3440, 1440), size: (1600, 900) })
+}
+
 #[cfg(windows)]
 mod win {
     use windows::core::BOOL;
@@ -338,6 +565,11 @@ mod win {
     }
 
     fn exe_name(pid: u32) -> Option<String> {
+        let full = exe_path(pid)?;
+        full.rsplit(['\\', '/']).next().map(String::from)
+    }
+
+    fn exe_path(pid: u32) -> Option<String> {
         use windows::Win32::System::Threading::{
             OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
         };
@@ -349,9 +581,112 @@ mod win {
             let ok = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, windows::core::PWSTR(buf.as_mut_ptr()), &mut len);
             let _ = CloseHandle(h);
             ok.ok()?;
-            let full = String::from_utf16_lossy(&buf[..len as usize]);
-            full.rsplit(['\\', '/']).next().map(String::from)
+            Some(String::from_utf16_lossy(&buf[..len as usize]))
         }
+    }
+
+    /// The program's own icon (the big one from its exe) as PNG.
+    pub fn icon_png(pid: u32) -> Option<Vec<u8>> {
+        exe_icon_png(&exe_path(pid)?)
+    }
+
+    /// The big icon of an exe file as PNG.
+    pub fn exe_icon_png(path: &str) -> Option<Vec<u8>> {
+        use windows::core::PCWSTR;
+        use windows::Win32::UI::Shell::ExtractIconExW;
+        use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, HICON};
+        let wide: Vec<u16> = path.encode_utf16().chain(Some(0)).collect();
+        let mut large = HICON::default();
+        let n = unsafe { ExtractIconExW(PCWSTR(wide.as_ptr()), 0, Some(&mut large as *mut HICON), None, 1) };
+        if n == 0 || large.is_invalid() {
+            return None;
+        }
+        let rgba = icon_rgba(large);
+        unsafe {
+            let _ = DestroyIcon(large);
+        }
+        let (w, h, px) = rgba?;
+        let mut out = Vec::new();
+        {
+            let mut e = png::Encoder::new(&mut out, w, h);
+            e.set_color(png::ColorType::Rgba);
+            e.set_depth(png::BitDepth::Eight);
+            let mut wr = e.write_header().ok()?;
+            wr.write_image_data(&px).ok()?;
+        }
+        Some(out)
+    }
+
+    fn icon_rgba(icon: windows::Win32::UI::WindowsAndMessaging::HICON) -> Option<(u32, u32, Vec<u8>)> {
+        use std::ffi::c_void;
+        use windows::Win32::Graphics::Gdi::{
+            DeleteObject, GetDC, GetDIBits, GetObjectW, ReleaseDC, BITMAP, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
+        };
+        use windows::Win32::UI::WindowsAndMessaging::{GetIconInfo, ICONINFO};
+        let mut ii = ICONINFO::default();
+        unsafe { GetIconInfo(icon, &mut ii) }.ok()?;
+        let result = (|| {
+            if ii.hbmColor.is_invalid() {
+                return None; // monochrome icon
+            }
+            let mut bm = BITMAP::default();
+            let got = unsafe { GetObjectW(ii.hbmColor.into(), std::mem::size_of::<BITMAP>() as i32, Some(&mut bm as *mut BITMAP as *mut c_void)) };
+            let (w, h) = (bm.bmWidth, bm.bmHeight);
+            if got == 0 || !(1..=256).contains(&w) || !(1..=256).contains(&h) {
+                return None;
+            }
+            let mut bi = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: w,
+                    biHeight: -h, // top-down
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB.0,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let mut px = vec![0u8; (w * h * 4) as usize];
+            let lines = unsafe {
+                let dc = GetDC(None);
+                let n = GetDIBits(dc, ii.hbmColor, 0, h as u32, Some(px.as_mut_ptr() as *mut c_void), &mut bi, DIB_RGB_COLORS);
+                ReleaseDC(None, dc);
+                n
+            };
+            if lines == 0 {
+                return None;
+            }
+            // BGRA → RGBA. Old icons without alpha keep their transparency in
+            // the AND mask (white = see-through): without it their corners
+            // came out black.
+            let no_alpha = px.chunks(4).all(|p| p[3] == 0);
+            let mask = if no_alpha && !ii.hbmMask.is_invalid() {
+                let mut m = vec![0u8; (w * h * 4) as usize];
+                let n = unsafe {
+                    let dc = GetDC(None);
+                    let n = GetDIBits(dc, ii.hbmMask, 0, h as u32, Some(m.as_mut_ptr() as *mut c_void), &mut bi, DIB_RGB_COLORS);
+                    ReleaseDC(None, dc);
+                    n
+                };
+                (n != 0).then_some(m)
+            } else {
+                None
+            };
+            for (i, p) in px.chunks_mut(4).enumerate() {
+                p.swap(0, 2);
+                if no_alpha {
+                    let see_through = mask.as_ref().is_some_and(|m| m[i * 4] != 0);
+                    p[3] = if see_through { 0 } else { 255 };
+                }
+            }
+            Some((w as u32, h as u32, px))
+        })();
+        unsafe {
+            let _ = DeleteObject(ii.hbmColor.into());
+            let _ = DeleteObject(ii.hbmMask.into());
+        }
+        result
     }
 
     struct All {
@@ -401,6 +736,51 @@ mod win {
         })
     }
 
+    /// The window the user is working in, its screen (x, y, w, h) and its
+    /// client size. When Clipper itself is in front (Record clicked in its
+    /// window), the next real window below it counts instead.
+    pub fn active_window() -> Option<super::Active> {
+        use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+        use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, GetForegroundWindow, GW_HWNDNEXT};
+        let own = std::process::id();
+        let mut hwnd = unsafe { GetForegroundWindow() };
+        // The window in front counts as it is (also a small one or a dialog);
+        // only windows looked at behind Clipper need to be a real app window.
+        let mut first = true;
+        for _ in 0..500 {
+            if hwnd.0.is_null() {
+                return None;
+            }
+            let mut pid = 0u32;
+            unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+            let mut c = [0u16; 256];
+            let cn = unsafe { GetClassNameW(hwnd, &mut c) };
+            let class = String::from_utf16_lossy(&c[..cn.max(0) as usize]);
+            let shell = matches!(class.as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd");
+            let mut r = RECT::default();
+            let front = first && pid != own;
+            first = false;
+            let usable = pid != own && !shell
+                && unsafe { IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool() }
+                && (front || unsafe { GetWindow(hwnd, GW_OWNER) }.map(|o| o.0.is_null()).unwrap_or(true))
+                && unsafe { GetClientRect(hwnd, &mut r) }.is_ok()
+                && if front { r.right >= 16 && r.bottom >= 16 } else { r.right >= 200 && r.bottom >= 150 };
+            if usable {
+                let mon = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
+                let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+                let m = if unsafe { GetMonitorInfoW(mon, &mut mi) }.as_bool() { mi.rcMonitor } else { RECT::default() };
+                let win = describe(hwnd, pid, r.right as i64 * r.bottom as i64)?;
+                return Some(super::Active {
+                    window: win.obs_string(),
+                    monitor: (m.left, m.top, (m.right - m.left).max(0) as u32, (m.bottom - m.top).max(0) as u32),
+                    size: (r.right as u32, r.bottom as u32),
+                });
+            }
+            hwnd = unsafe { GetWindow(hwnd, GW_HWNDNEXT) }.unwrap_or_default();
+        }
+        None
+    }
+
     pub fn main_window(pid: u32) -> Option<Win> {
         let mut s = Search { pid, best: None };
         unsafe {
@@ -445,6 +825,144 @@ mod tests {
     }
 }
 
+/// Lunar Client's Minecraft: its own launcher folder or classes on the command line.
+fn is_lunar(cmd: &str) -> bool {
+    ["lunarclient", "lunar client", "moonsworth", ".lunarclient"].iter().any(|k| cmd.contains(k))
+}
+
+/// Programs whose process is not the one with the right icon (Minecraft runs as
+/// javaw.exe): the icon comes from their launcher's exe instead.
+pub fn fixed_icon_exe(name: &str) -> Option<PathBuf> {
+    let env = |k: &str| std::env::var_os(k).map(PathBuf::from);
+    let candidates: Vec<PathBuf> = match name {
+        "Minecraft" => [
+            env("ProgramFiles(x86)").map(|p| p.join("Minecraft Launcher").join("MinecraftLauncher.exe")),
+            env("ProgramFiles").map(|p| p.join("Minecraft Launcher").join("MinecraftLauncher.exe")),
+            Some(PathBuf::from("C:\\XboxGames\\Minecraft Launcher\\Content\\Minecraft.exe")),
+            env("LOCALAPPDATA").map(|p| p.join("Programs").join("Prism Launcher").join("prismlauncher.exe")),
+        ].into_iter().flatten().collect(),
+        "Lunar Client" => [
+            env("LOCALAPPDATA").map(|p| p.join("Programs").join("lunarclient").join("Lunar Client.exe")),
+            env("LOCALAPPDATA").map(|p| p.join("Programs").join("Lunar Client").join("Lunar Client.exe")),
+        ].into_iter().flatten().collect(),
+        _ => vec![],
+    };
+    candidates.into_iter().find(|p| p.is_file())
+}
+
+/// The exe in a Steam game's install folder (or one folder down) that most
+/// likely is the game: the biggest one that isn't a helper.
+fn steam_game_exe(dir: &std::path::Path) -> Option<PathBuf> {
+    const HELPERS: &[&str] = &["unins", "crash", "setup", "redist", "vcredist", "vc_redist", "dxsetup", "dotnet", "report",
+                               "helper", "eac", "easyanticheat", "battleye", "be_service", "cefprocess", "webhelper", "update"];
+    fn look(d: &std::path::Path, best: &mut Option<(u64, PathBuf)>) {
+        for e in fs::read_dir(d).into_iter().flatten().flatten() {
+            let name = e.file_name().to_string_lossy().to_lowercase();
+            if !name.ends_with(".exe") || HELPERS.iter().any(|h| name.contains(h)) {
+                continue;
+            }
+            let size = e.metadata().map(|m| m.len()).unwrap_or(0);
+            if best.as_ref().is_none_or(|(s, _)| size > *s) {
+                *best = Some((size, e.path()));
+            }
+        }
+    }
+    // The game's own folder first, then deeper, level by level (Unreal games keep
+    // theirs in "<Game>/Binaries/Win64"), at most three folders down.
+    const SKIP_DIRS: &[&str] = &["_commonredist", "redist", "directx", "support", "engine", "launcher", "installers", "__installer"];
+    let mut best = None;
+    let mut level = vec![dir.to_path_buf()];
+    for _ in 0..4 {
+        for d in &level {
+            look(d, &mut best);
+        }
+        if best.is_some() {
+            break;
+        }
+        level = level.iter().flat_map(|d| fs::read_dir(d).into_iter().flatten().flatten())
+            .filter(|e| e.path().is_dir())
+            .filter(|e| !SKIP_DIRS.contains(&e.file_name().to_string_lossy().to_lowercase().as_str()))
+            .map(|e| e.path())
+            .take(200)
+            .collect();
+    }
+    best.map(|(_, p)| p)
+}
+
+/// Icons from program files for the games that Steam has no library icon for:
+/// the game's exe in its install folder, or a fixed exe (Minecraft, Lunar Client).
+pub fn exe_icons(skip: &std::collections::HashSet<String>) -> Vec<(String, Vec<u8>)> {
+    let mut out = vec![];
+    for name in ["Minecraft", "Lunar Client"] {
+        if let Some(png) = fixed_icon_exe(name).and_then(|p| exe_icon_png(&p)) {
+            out.push((name.to_string(), png));
+        }
+    }
+    for g in index_all() {
+        if skip.contains(&g.name) {
+            continue;
+        }
+        let exe = g.exe.clone().or_else(|| steam_game_exe(std::path::Path::new(g.dir.trim_end_matches('/'))));
+        if let Some(png) = exe.and_then(|p| exe_icon_png(&p)) {
+            out.push((g.name, png));
+        }
+    }
+    out
+}
+
+/// The big icon of an exe file as PNG (always None off Windows).
+pub fn exe_icon_png(path: &std::path::Path) -> Option<Vec<u8>> {
+    #[cfg(windows)]
+    {
+        win::exe_icon_png(&path.to_string_lossy())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        None
+    }
+}
+
+/// The icon to show for a detected game or app: the launcher's for Minecraft
+/// and Lunar Client (their process is Java), otherwise the process's own.
+pub fn icon_for(name: &str, pid: u32) -> Option<Vec<u8>> {
+    if let Some(png) = fixed_icon_exe(name).and_then(|p| exe_icon_png(&p)) {
+        return Some(png);
+    }
+    // Unreal games: Steam's icon, their exe often has Unreal's own.
+    if unreal_games().contains(name) {
+        if let Some(b) = steam_icons().into_iter().find(|(n, _)| n == name).and_then(|(_, p)| fs::read(p).ok()) {
+            return Some(b);
+        }
+    }
+    icon_png(pid)
+}
+
+/// Games whose exe icon is most likely an engine's default, not their own:
+/// Unreal games, and any icon that two or more different games share exactly
+/// (Unity's, Godot's, GameMaker's… when a developer never set one).
+pub fn engine_default_icons(icons: &[(String, Vec<u8>)]) -> std::collections::HashSet<String> {
+    let mut seen: std::collections::HashMap<&[u8], Vec<&str>> = std::collections::HashMap::new();
+    for (name, png) in icons {
+        seen.entry(png.as_slice()).or_default().push(name);
+    }
+    let mut out = unreal_games();
+    for names in seen.values().filter(|n| n.len() > 1) {
+        out.extend(names.iter().map(|n| n.to_string()));
+    }
+    out
+}
+
+/// Games made with Unreal Engine (an "Engine" folder in the install folder).
+/// Their exes often carry Unreal's default icon instead of the game's, so a
+/// store's icon wins over the exe's for them.
+pub fn unreal_games() -> std::collections::HashSet<String> {
+    index_all().into_iter()
+        .filter(|g| std::path::Path::new(g.dir.trim_end_matches('/')).join("Engine").is_dir())
+        .map(|g| g.name)
+        .collect()
+}
+
 /// A Minecraft server (run by the user, or a launcher tool) is Java with
 /// "minecraft" on its command line too, but nothing to clip.
 fn is_minecraft_server(cmd: &str) -> bool {
@@ -462,6 +980,30 @@ mod server_tests {
         assert!(super::is_minecraft_server("java -jar fabric-server-launch.jar net.fabricmc.loader.impl.launch.knot.KnotServer"));
         assert!(!super::is_minecraft_server("javaw -cp ... net.fabricmc.loader.impl.launch.knot.KnotClient --gameDir C:/minecraft"));
         assert!(!super::is_minecraft_server("javaw net.minecraft.client.main.Main --version 1.21"));
+    }
+
+    #[test]
+    fn shared_icons_are_engine_defaults() {
+        let icons = vec![("A".to_string(), vec![1u8, 2]), ("B".to_string(), vec![1, 2]), ("C".to_string(), vec![3])];
+        let bad = super::engine_default_icons(&icons);
+        assert!(bad.contains("A") && bad.contains("B") && !bad.contains("C"));
+    }
+
+    #[test]
+    fn store_folders() {
+        let g = super::lib_game(" Fortnite ", "\"D:\\Epic Games\\Fortnite\\\"", "Epic Games").unwrap();
+        assert_eq!((g.name.as_str(), g.dir.as_str()), ("Fortnite", "d:/epic games/fortnite/"));
+        assert!(super::lib_game("X", "", "GOG").is_none());
+        assert!(super::icon_path("\"C:\\nope\\game.exe\",0").is_none());
+        let me = std::env::current_exe().unwrap();
+        assert_eq!(super::icon_path(&format!("\"{}\",0", me.display())), Some(me.clone()));
+        assert_eq!(super::icon_path(&me.display().to_string()), Some(me));
+    }
+
+    #[test]
+    fn lunar_is_its_own_game() {
+        assert!(super::is_lunar("javaw -djava.library.path=c:/users/x/.lunarclient/offline/multiver/natives com.moonsworth.lunar.genesis.genesis"));
+        assert!(!super::is_lunar("javaw net.minecraft.client.main.main --gamedir c:/users/x/appdata/roaming/.minecraft"));
     }
 }
 

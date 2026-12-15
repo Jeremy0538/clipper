@@ -47,15 +47,16 @@ function showView(name) {
   document.querySelectorAll(".view").forEach((v) => v.classList.toggle("hidden", v.id !== "view-" + name));
 }
 
-// Clicking a clip opens it here: the editor is also the player (autoplay = start playing once loaded).
-async function openEditor(c, autoplay = false) {
+// Clicking a clip opens it here, paused on the first frame: playing is up to the user.
+async function openEditor(c) {
   // Each open gets a number; an older open that is still loading stops as soon
   // as it sees a newer one, so tracks of two clips never get mixed.
   const gen = ++ed.opening;
   ed.clip = c;   // the library entry (its star moves to the edited copy when the original goes)
   const stale = () => gen !== ed.opening;
   showView("editor");
-  $("ed-title").textContent = c.name;
+  $("ed-title").textContent = shortName(c.name);
+  $("ed-title").title = c.name;
   syncNav();
   edv.pause();   // switching clips: stop the old one while the new one loads
   $("ed-status").textContent = "Opening…";
@@ -97,7 +98,6 @@ async function openEditor(c, autoplay = false) {
     uiLog(`editor ready: ${ed.tracks.length} tracks decoded (${ed.tracks.map((t) => `${t.s.name} ${t.buf.duration.toFixed(1)}s`).join(", ")})`);
     $("ed-status").textContent = "";
     $("ed-export").disabled = false;
-    if (autoplay) edv.play().catch(() => {});
   } catch (err) {
     if (stale()) return;   // a newer clip took over; its own open reports its errors
     $("ed-status").textContent = String(err); uiLog("editor open failed: " + err);
@@ -105,15 +105,21 @@ async function openEditor(c, autoplay = false) {
 }
 
 function renderTracks() {
-  $("ed-tracks").replaceChildren(...ed.tracks.flatMap((t) => {
-    const name = document.createElement("span");
-    name.textContent = t.s.name;
-    const r = document.createElement("input");
-    r.type = "range"; r.min = 0; r.max = 500; r.step = 5; r.value = 100;   // 100% = as recorded
+  // Name and volume on one line (the name wraps when long, never cut off),
+  // the slider over the full width below it.
+  $("ed-tracks").replaceChildren(...ed.tracks.map((t) => {
+    const row = document.createElement("div"); row.className = "track";
+    const head = document.createElement("div"); head.className = "track-head";
+    const name = document.createElement("b"); name.textContent = t.s.name;
     const out = document.createElement("output");
     out.textContent = "100%";
+    head.append(name, out);
+    const r = document.createElement("input");
+    r.type = "range"; r.min = 0; r.max = 500; r.step = 5; r.value = 100;   // 100% = as recorded
+    r.setAttribute("aria-label", `${t.s.name} volume`);
     r.oninput = () => { t.gain.gain.value = r.value / 100; out.textContent = r.value + "%"; };
-    return [name, r, out];
+    row.append(head, r);
+    return row;
   }));
 }
 
@@ -137,8 +143,8 @@ function startAudio() {
   }
   ed.playingFrom = { video: at, ctx: ed.ctx.currentTime };
 }
-edv.onplay = () => { $("ed-play").textContent = "Pause"; startAudio(); };
-edv.onpause = () => { $("ed-play").textContent = "Play"; stopAudio(); };
+edv.onplay = () => { $("ed-play").classList.add("playing"); $("ed-play").title = "Pause (Space)"; startAudio(); };
+edv.onpause = () => { $("ed-play").classList.remove("playing"); $("ed-play").title = "Play (Space)"; stopAudio(); };
 edv.addEventListener("play", () => $("ed-scrub").classList.remove("on"));
 edv.onseeked = () => { if (!edv.paused) startAudio(); renderTimeline(); };
 setInterval(() => {   // drift correction
@@ -186,8 +192,8 @@ function renderTimeline() {
     if (cur && ed.segs.length > 1) marks.push(mark("ed-cur", cur.a, cur.b));
     $("ed-cuts").replaceChildren(...marks);
   }
-  $("ed-length").textContent = "Length " + fmtT(ed.keptLength);
-  $("ed-remove").textContent = cur && !cur.keep ? "Restore part (Del)" : "Remove part (Del)";
+  $("ed-length").textContent = fmtT(ed.keptLength);
+  $("ed-remove").textContent = cur && !cur.keep ? "Restore part" : "Remove part";
   $("ed-remove").disabled = ed.segs.length < 2;
   $("ed-undo").disabled = !ed.undo.length;
   $("ed-redo").disabled = !ed.redo.length;
@@ -313,7 +319,7 @@ $("ed-speed").onchange = () => {
 };
 
 window.addEventListener("keydown", (e) => {
-  if ($("view-editor").classList.contains("hidden") || listening || !ed.info) return;
+  if ($("view-editor").classList.contains("hidden") || listening || !ed.info || settingsOpen()) return;
   if ((e.target.tagName === "INPUT" && e.target.type !== "checkbox") || e.target.tagName === "SELECT") return;
   const ctrl = e.ctrlKey || e.metaKey, step = e.shiftKey ? 5 : 1;
   if (ctrl && e.code === "KeyZ") { e.preventDefault(); e.shiftKey ? restore(ed.redo, ed.undo) : restore(ed.undo, ed.redo); }
@@ -343,12 +349,17 @@ function dropTracks() {
   ed.tracks = [];
 }
 
-async function closeEditor() {
+// Let go of the open clip (video, audio tracks, the backend's copy): Windows
+// can't move a file to the recycle bin while it is still open.
+async function releaseEditor() {
   ed.opening++;   // a clip that is still loading stops
   edv.pause(); stopAudio();
   edv.removeAttribute("src"); edv.load();
   ed.info = null; dropTracks();
-  invoke("editor_close").catch(() => {});
+  await invoke("editor_close").catch(() => {});
+}
+async function closeEditor() {
+  await releaseEditor();
   showView("clips");
 }
 $("ed-back").onclick = closeEditor;
@@ -382,10 +393,36 @@ function switchClip(dir) {
     return;
   }
   navArmed = 0;
-  openEditor(c, true);
+  openEditor(c);
 }
 $("ed-prev").onclick = () => switchClip(-1);
 $("ed-next").onclick = () => switchClip(1);
+
+// Delete the whole clip from the editor, then go on with the next one (older
+// first, like going through a pile), so clearing out clips needs no trips back
+// to the library. First click arms ("Sure?"), the second deletes; with Shift
+// held one click deletes.
+$("ed-delete").onclick = async (e) => {
+  if (ed.busy || !ed.clip) return;
+  if (!e.shiftKey && !armTrash($("ed-delete"))) return;   // first click arms, second deletes
+  disarmTrash($("ed-delete"));
+  const gone = ed.clip;
+  const { list, i } = neighbour(0);
+  const next = list[i - 1] || list[i + 1] || null;   // the older one, else the newer one
+  await releaseEditor();
+  releaseMedia(gone.path);
+  try {
+    await invoke("delete_clip", { path: gone.path });
+    say("Moved to the recycle bin.");
+  } catch (err) {
+    say(err);
+    return openEditor(gone);   // still there: show it again
+  }
+  await loadClips();
+  const still = next && shownClips.find((c) => c.path === next.path);
+  if (still) openEditor(still);
+  else showView("clips");
+};
 
 // "Delete the original" is remembered on this PC.
 try { $("ed-replace").checked = localStorage.getItem("ed-replace") === "1"; } catch {}
@@ -407,18 +444,30 @@ $("ed-export").onclick = async () => {
       volumes: ed.tracks.map((t) => t.gain.gain.value),
       keep: keptParts(), fade: $("ed-fade").checked ? 0.5 : 0,
     } });
-    // Close only the editor of the clip that was saved, not one opened since.
-    if (ed.info?.path === original) await closeEditor();
+    // The editor stays open, so the next clip is one ← / → away. Only touch
+    // it if it still shows the clip that was saved (not one opened since).
+    const here = ed.info?.path === original;
     if (replace) {
+      if (here) await releaseEditor();
       try {
         releaseMedia(original);
         await invoke("delete_clip", { path: original });
         if (starred) await invoke("set_favorite", { path: out, on: true });
         uiLog("editor: original moved to the recycle bin");
-        say("Saved: " + out + " · the original is in the recycle bin.");
+        say("Saved · the original is in the recycle bin.");
       } catch (err) { say("Saved: " + out + " · could not delete the original: " + err); }
-      loadClips();
-    } else say("Saved: " + out);
+      await loadClips();
+      // Show the saved copy: it keeps the original's time, so ◀ ▶ go on from the same place.
+      if (here) {
+        const copy = shownClips.find((c) => c.path === out);
+        if (copy) await openEditor(copy); else showView("clips");
+      }
+    } else {
+      say("Saved as a new clip.");
+      await loadClips();
+      if (here) { ed.undo = []; ed.redo = []; }   // saved: switching clips needs no warning
+    }
+    if (here) $("ed-status").textContent = "Saved ✓ · ◀ ▶ for the next clip";
   } catch (err) { $("ed-status").textContent = "Save failed: " + err; }
   finally { ed.busy = false; $("ed-export").disabled = !ed.info; }
 };

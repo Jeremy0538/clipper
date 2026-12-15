@@ -8,19 +8,22 @@ UI text and commit messages in English.
 
 ## How we work (read first)
 
+- The full working method (feedback → batch → checks → test build) is in the project skill
+  `.claude/skills/clipper-workflow/SKILL.md`; UI screenshots without Windows: `scripts/ui-preview/shot.sh`.
+
 - **The Windows desktop is the test machine. Development happens elsewhere** (laptop / cloud agent).
   You cannot run the Windows build yourself. Every change reaches the tester as a **GitHub
   pre-release**, and the in-app updater installs it (Settings → Updates, "Include test builds" on).
 - Loop: change code → check that it compiles for Windows → bump the version and publish a
   pre-release → the owner updates in the app and tests → the owner reports back with symptoms and
   the log.
-- **Bug reports come with logs:** Settings → Troubleshooting → "Report a problem". The owner has a
+- **Bug reports come with logs:** Settings → Help → "Report a problem". The owner has a
   Todoist token set, so their reports become a task in their Todoist Inbox (title `Clipper X.Y.Z: …`,
   status/settings summary in the description, the end of clipper.log and of the newest OBS log as
   comments). Read those comments first. Everyone else gets a pre-filled **GitHub issue** (redacted:
   user name, window titles, IPs; `report::redact`), so also check `gh issue list`.
 - Logs on Windows: `%APPDATA%\nl.jeremyklootwijk.clipper\clipper.log`
-  (Settings → Troubleshooting → Open log folder). OBS logs are in `obs\config\obs-studio\logs\`
+  (Settings → Help → Open log folder). OBS logs are in `obs\config\obs-studio\logs\`
   in the same folder. Ask for the relevant lines when a bug report is vague.
 - Bug reports live in the owner's **Todoist Inbox** (in Dutch). If you have Todoist, read the
   whole Inbox for new reports, not only the ones you already know. Do not add test checklists to
@@ -56,6 +59,9 @@ scripts/release.sh 0.3.1 "What changed, in plain English for the tester"   # bui
   (written for players, in English) in the same commit. The exe embeds it and shows the entries
   since the last seen version after an update (`changelog.rs`, `whats_new`); a unit test fails
   when the current version has no entry.
+  A release can add pictures to that window: files in `ui/whatsnew/<version>/` plus an entry in
+  `WHATS_NEW_MEDIA` (ui/main.js) show as slides above the list (0.6.0 has an intro video + screenshots,
+  copies for the GitHub release notes in `docs/release/0.6.0/`).
 - **Version rule (owner, 2026-11-06): `X.Y.0` is a stable release, every `X.Y.N` with N > 0 is a
   test build (pre-release).** `release.sh` picks stable/pre-release from the version itself (no
   `--stable` flag any more) and `promote.sh` only accepts `X.Y.0`. Fixes go out as the next patch
@@ -83,7 +89,7 @@ Tauri v2 (Rust) + plain HTML/JS in `ui/` (no bundler, `withGlobalTauri`).
 | `games.rs` | Steam library scan + Minecraft + user-added apps; picks the game window → OBS window string |
 | `autobuffer.rs` | 2 s tick: starts/stops the replay buffer when a game starts/stops |
 | `hotkey.rs` | Two listeners that never block the key: raw input (WM_INPUT, normally active) and a low-level keyboard hook (takes over only when raw input receives no keys; checked every 5 s). Only one acts at a time, so no dedup is needed; the log says which (`hook`/`raw`). Slots: Clip (only armed while clipping), Record, Screenshot. Defaults F8/F9/F10 |
-| `modes.rs`, `screen.rs` | Recording + screen mode (monitor capture, canvas resize, back to the game scene) |
+| `modes.rs`, `screen.rs` | Recording + screen mode (monitor capture fitted into the game canvas, follow the active screen, back to the game scene) |
 | `clips.rs` | Library: per-game folders in `Videos\Clipper` or a folder the user picked (`settings.clips_dir`); OBS always writes into `<clips>/.incoming` (same drive; since 0.4.9 also for the default folder), and `recover_leftovers` (lib.rs) adopts files left there or in the old `<data>/incoming` into "Recovered" at start. Only folders with the `.clipper-clips` marker are sorted, size-limited or moved out of; the library also lists earlier Clipper folders (`old_clips_dirs`, Videos\Clipper), rename, favorites, storage limit |
 | `editor.rs`, `tools.rs` | Trim, split/cut out parts (`keep` ranges → trim/atrim + concat in one graph), fade, save frame, volumes, export/combine/"Fit for Discord" via ffmpeg (pinned download into `<data>/ffmpeg`) |
 | `gpu.rs` | DXGI vendor → OBS + ffmpeg encoder (NVENC/AMF/QSV/x264), CPU fallback |
@@ -92,9 +98,10 @@ Tauri v2 (Rust) + plain HTML/JS in `ui/` (no bundler, `withGlobalTauri`).
 | `report.rs` | "Report a problem" → Todoist API v1 with the user's own token (`<data>/todoist-token`, never in the repo); otherwise a short pre-filled GitHub issue URL (Windows cuts long URLs) with the redacted log on the clipboard |
 | `ui/main.js` | Clips, Settings, status. `ui/editor.js` editor. `ui/setup.js` first-start setup guide (shown while `setup_done` is false), ending with a 10 s test clip |
 
-Logo: `src-tauri/icons/logo.svg` (32 px and up), `logo-16.svg` (16/24 px: play only), `tray-recording.svg`;
-the PNGs and icon.ico are rendered from them with rsvg-convert + magick. `ui/logo.svg` and the
-copy inline in `ui/toast.html` must stay in step. Toasts use the app's theme colours.
+Logo (since 2026-11-02; the owner went back to it on 2026-12-14 after trying two others): blue gradient tile with a white
+replay arrow and play. `src-tauri/icons/logo.svg` (32 px and up), `logo-16.svg` (16/24 px), `tray-recording.svg`;
+`tray-off.png` and `ui/icons/idle.svg` are grey copies (clipping off / waiting). The PNGs and icon.ico are rendered from the SVGs
+with rsvg-convert + magick. `ui/logo.svg` and the copy inline in `ui/toast.html` must stay in step. Toasts use the app's theme colours.
 
 Audio tracks: 1 Mix, 2 Game, 3 Discord, 4 Mic, 5/6 extra apps. OBS writes track names as the
 stream tag `name`.
@@ -105,8 +112,11 @@ stream tag `name`.
   to 60 s, then restarts OBS. Two OBS processes game-capturing the same game give **black clips**.
   Leftover OBS processes from our own exe are killed before each start.
 - `SetVideoSettings` makes OBS rescale every scene item: set the canvas **before** placing items.
-  `baseWidth` is limited to 4096, so "All screens" is scaled down. Check layouts with
-  `GetSceneItemList` transforms.
+  Since 0.5.12 the canvas never changes after OBS starts: the Screen scene is fitted into the game
+  canvas (`screen::fit_into`, black bars), so game ↔ screen is only `SetCurrentProgramScene` and the
+  replay buffer keeps running through it (owner chose this over a canvas per mode, 2026-12-13).
+  "Screen I'm using" (`focused`) has a capture per monitor and `modes::spawn_follow` shows the one
+  with the active window (after 0.9 s). Check layouts with `GetSceneItemList` transforms.
 - `SetProfileParameter` for RecTracks does **not** apply live: track-mask changes need an OBS
   restart. The buffer length (`AdvOut/RecRBTime`) does work live after stop/start of the buffer.
 - Game Capture can't hook normal apps (Chrome/Discord come out black). Added apps use Window Capture
@@ -127,8 +137,13 @@ stream tag `name`.
   hooks: `CLIPPER_DEV_JS_FILE=<file>` runs JS in the page after 6 s (use `invoke()` and
   `uiLog()`, whose output goes to clipper.log), `CLIPPER_DEV_VIEW=settings`, `CLIPPER_DEV_EDIT=1`.
   `node scripts/obsctl.mjs <data dir> <Request> [json]` drives the private OBS.
-- The page is zoomed with the window (`fit_zoom` in lib.rs, 1100×720 = 1.0, max 1.6), so the CSS is
-  written for the default window size.
+- The page is zoomed with the window (`fit_zoom` in lib.rs, 1100×720 = 1.0, by window area, 0.5 to 1.4; the title bar and window buttons are part of the page and scale too), so the CSS is
+  written for the default window size. Windows display scaling shrinks the logical window: `fit_window` keeps the window (and its
+  minimum size) inside the screen's work area, at start, on show and on a scale change. Every view must work at **960×626 CSS px**
+  (the smallest the zoom leaves): check with `SIZE=960,626 scripts/ui-preview/shot.sh`. WebView2 resets the zoom when the
+  page has loaded: the page calls `page_ready` on load (forces the zoom again and logs the page's CSS size and pixel ratio, so a
+  report shows whether zoom works). Settings → General → Interface size (`ui_scale`, 0 = automatic) fixes the zoom instead.
+  Other screen shapes: check ultrawide (`SIZE=3657,1000`) and vertical (`SIZE=982,1702`) too; the editor stacks below a 1:1 aspect.
 - Security (0.4.0): strict CSP in tauri.conf.json (no inline scripts/styles: `toast.html` uses
   `toast.css`/`toast.js`), and the asset protocol scope is empty in the config; `run()` allows only the
   clips folder and the data folder at runtime. A new place the page loads files from must be added there.
@@ -146,9 +161,9 @@ stream tag `name`.
 - OBS stays invisible. The user should only ever see Clipper.
 - The chime on save is permanent. Corner pop-ups are a normal user option ("Pop-up notifications", 2026-11-02), no longer a debug aid.
 - Default volumes are 100%. Discord and the extra apps are always in the Mix.
-- Clipping starts automatically only for Steam games, Minecraft and apps the user added.
+- When clipping runs is the user's choice since 0.5.11 (owner, 2026-12-13): a main switch `clipping_enabled` (off = no buffer at all, not even Start clipping; tray menu, optional key, Settings header; grey tray icon) and a mode `clip_mode`: `games` (default: buffer starts with a library game (Steam, Epic, GOG, Ubisoft, EA, Battle.net, Riot, Xbox), Minecraft (Java), Lunar Client, Minecraft for Windows (Bedrock) or an added app, stops when it closes), `games_screen` (always: the game, otherwise the screen), `screen` (always the screen, also in games), `manual` (only Start/Stop; stays on after a game closes and goes on with the screen). Old `auto_clip` is only read to pick the first mode (true = games, false = manual). The "Game detected" toast has "Not now" / "Never for this game" buttons (`toast_action`). Unknown fullscreen apps are never detected as games (owner said no, 2026-12-13).
 - Not wanted for now: vertical export, automatic highlights.
-- Screen content stays in three folders on purpose (2026-11-03): "Screen" (clips), "Screen recording", "Screenshots". One folder would be unclear; copying goes through Clipper itself.
+- Folders (owner, 2026-12-14): clips of a game in the game's folder; desktop clips in "Desktop"; **every recording** (Record/F9, game or desktop) in "Recordings", named "<what> recording <date>" ("Cyberpunk 2077 recording …", "Desktop recording …"; `clips::name_recordings` renames 0.5.20's names without "recording"), because recordings aren't clips; screenshots in "Screenshots" (game screenshots in the game's folder). Old "Screen", "Screen recording" and "Desktop recording" folders are moved at start (`clips::rename_old_desktop_folders`). Whatever is captured while the Screen scene is shown counts as desktop, also when a game runs.
 - No webcam overlay (removed in 0.3.1): OBS held the camera, so Discord couldn't use it. Setup
   still removes a leftover "Webcam" input from older installs.
 

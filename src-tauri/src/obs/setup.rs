@@ -76,7 +76,11 @@ fn tracks(own: u8) -> &'static [u8] {
 pub fn track_names(a: &AudioSettings) -> Vec<(u8, String)> {
     let mut v = vec![
         (1, "Mix".to_string()),
-        (2, if a.game_mode == GameAudioMode::Desktop { "Desktop" } else { "Game" }.to_string()),
+        (2, match a.game_mode {
+            GameAudioMode::Desktop => "Desktop",
+            GameAudioMode::ExceptMusic => "Sound (no music)",
+            _ => "Game",
+        }.to_string()),
         (3, "Discord".to_string()),
         (4, "Mic".to_string()),
     ];
@@ -138,7 +142,8 @@ pub fn specs(_dev_dir: &Path, a: &AudioSettings) -> Vec<InputSpec> {
             volume: a.game_volume,
             filters: vec![],
         }),
-        GameAudioMode::Off => {}
+        // One source per program, made and kept up to date by soundapps.rs.
+        GameAudioMode::ExceptMusic | GameAudioMode::Off => {}
     }
     if a.discord_enabled {
         v.push(InputSpec {
