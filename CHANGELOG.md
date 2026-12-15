@@ -4,6 +4,9 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.6.0
+- Clipper 0.6.0: a new look, clip modes (games, games and screen, always the screen, by hand), recordings that start with what the buffer holds, and everything from the test builds since 0.5.0.
+
 ## 0.5.23
 - "Always the screen": Record while a game runs now records your screen, like the clips, instead of an empty game picture.
 - "Always the screen": Stop clipping stays stopped when a game starts or closes, and switching to this mode during a game no longer stops screen clipping when that game closes.
