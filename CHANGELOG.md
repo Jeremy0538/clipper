@@ -4,6 +4,14 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.6.8
+
+- Library: switching a game or app on or off in Settings, a game starting or adding an app no longer reloads every preview. A new clip only adds its own card.
+- Adding an app (to clip or for its sound): the game you're playing and apps that are already in the list are no longer offered.
+- Library: the filters keep their names whenever they fit; only when the window is too narrow do they shrink to icons (also outside Select). The row no longer spills onto a second line.
+- Library → Select: Combine asks first, like Delete (click again to combine). The number selected is shown as a badge, not like a button, and the tools are grouped: Select all and Clear, then Combine and Delete.
+- Every drop-down list (Settings, the setup guide, the clip length at the bottom, the editor's speed) is now Clipper's own menu, in the same style as the other menus, instead of the plain Windows list. Arrow keys, Enter, Esc and typing a letter work in it.
+
 ## 0.6.7
 
 - Clipping the screen: Discord, apps and game sound were sometimes missing from the clip (and their level bars stayed empty) when a sound source changed while the screen scene was made.

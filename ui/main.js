@@ -484,11 +484,23 @@ function iconImg(src, cls) {
   i.onerror = () => { i.onerror = null; i.src = "icons/game.svg"; };
   return i;
 }
+// New icons only update the icons: the cards stay (rebuilding them reloaded every preview,
+// each time a game started or a game was switched on or off in Settings).
 async function loadIcons() {
-  try { icons = await invoke("game_icons"); } catch (err) { return uiLog("icons: " + err); }
-  cardCache.clear();
-  loadClips();
+  let fresh;
+  try { fresh = await invoke("game_icons"); } catch (err) { return uiLog("icons: " + err); }
+  if (JSON.stringify(fresh) === JSON.stringify(icons)) return;
+  icons = fresh;
+  refreshIcons();
   if (games.length) renderGames();
+}
+// Point every game/app icon that is already on screen (cards, chips) at its current picture.
+function refreshIcons() {
+  for (const img of document.querySelectorAll("#clips .clip-icon")) {
+    const want = folderIcon(img.title);
+    if (img.getAttribute("src") !== want) img.src = want;
+  }
+  if (document.querySelector("#folders .chip-icon")) loadClips();   // a chip with a game's icon: redraw the chips (cards are kept)
 }
 
 // ---- select clips: combine (in the order clicked) or delete ----
@@ -518,12 +530,36 @@ function disarmDelete() {
   disarmTrash(d);
   d.title = `Move the ${selected.length || ""} selected clips to the recycle bin (Shift+click: no question)`.replace("  ", " ");
 }
+// The filter chips show their names when they fit on one line next to the tools (Select
+// mode makes those wider); only when they don't, chips with an icon show just it and the count.
+function fitChips() {
+  const f = $("folders");
+  const wraps = () => {
+    // By their middles: the divider is shorter than a chip and centred on the row.
+    const mid = (k) => k.offsetTop + k.offsetHeight / 2;
+    const kids = [...f.children].filter((k) => k.offsetParent);
+    return kids.some((k) => mid(k) > mid(kids[0]) + 10);
+  };
+  // Step 1: chips as icons. Step 2: the selection bar drops its words and dividers too.
+  f.classList.remove("compact");
+  document.body.classList.remove("sel-tight");
+  if (wraps()) f.classList.add("compact");
+  if (wraps()) document.body.classList.add("sel-tight");
+}
+{
+  let w = 0;
+  new ResizeObserver(([e]) => { if (Math.round(e.contentRect.width) !== w) { w = Math.round(e.contentRect.width); fitChips(); } })
+    .observe(document.querySelector(".chip-row"));
+}
+
 // Selected clips stay in the order they were clicked: that is the order Combine joins them
 // in (the number on each card). Before 0.6.7 they were sorted by age, so the numbers jumped.
 function syncSelection() {
   document.body.classList.toggle("selecting", selecting);
   $("sel-mode").textContent = selecting ? "Done" : "Select";
   for (const id of ["sel-info", "sel-clear", "sel-all"]) $(id).classList.toggle("hidden", !selecting);
+  for (const d of document.querySelectorAll(".sel-div")) d.classList.toggle("hidden", !selecting);
+  disarmCombine();
   // Combine is always shown while selecting, so it can be found; it works from two videos.
   const canCombine = selected.length >= 2 && !selected.some(isImage);
   $("sel-combine").classList.toggle("hidden", !selecting);
@@ -532,7 +568,14 @@ function syncSelection() {
     : selected.some(isImage) ? "Screenshots can't be combined: select only videos" : "Select two or more videos to join them into one";
   $("sel-delete").classList.toggle("hidden", !selecting || !selected.length);
   disarmDelete();
-  $("sel-info").textContent = selected.length ? `${selected.length} selected` : "Click clips to select them";
+  // Info, not a button: a count badge and plain text.
+  if (selected.length) {
+    const n = document.createElement("b"); n.className = "sel-count"; n.textContent = selected.length;
+    const t = document.createElement("span"); t.className = "sel-word"; t.textContent = "selected";
+    $("sel-info").replaceChildren(n, t);
+  } else $("sel-info").textContent = "Click clips to select them";
+  $("sel-info").classList.toggle("empty", !selected.length);
+  fitChips();
   for (const el of document.querySelectorAll(".clip")) {
     const i = selected.indexOf(el.dataset.path);
     const was = el.classList.contains("selected");
@@ -569,7 +612,7 @@ function releaseMedia(path) {
 // Deleting always asks first ("Sure?", click again), unless Shift is held.
 $("sel-delete").onclick = async (e) => {
   const d = $("sel-delete");
-  if (!e.shiftKey && !armTrash(d, `Sure? Delete ${selected.length}`)) return;   // first click arms, second deletes
+  if (!e.shiftKey && !armTrash(d, `Delete ${selected.length}?`)) return;   // first click arms, second deletes
   disarmTrash(d);
   d.disabled = true;
   let ok = 0;
@@ -586,7 +629,21 @@ $("sel-delete").onclick = async (e) => {
   say(failed.length ? `Moved ${ok} to the recycle bin; ${failed.length} failed: ${failed[0]}` : `Moved ${ok} to the recycle bin.`);
   loadClips();
 };
-$("sel-combine").onclick = async () => {
+// Combine asks first, like Delete: the first click arms it ("Combine 3?"), a second within 3 s combines.
+function disarmCombine() {
+  const c = $("sel-combine");
+  clearTimeout(c.armTimer);
+  if (c.classList.contains("armed")) { c.classList.remove("armed"); c.textContent = "Combine"; }
+}
+$("sel-combine").onclick = async (e) => {
+  const c = $("sel-combine");
+  if (!e.shiftKey && !c.classList.contains("armed")) {
+    c.classList.add("armed");
+    c.textContent = `Combine ${selected.length}?`;
+    c.armTimer = setTimeout(disarmCombine, 3000);
+    return;
+  }
+  disarmCombine();
   $("sel-combine").disabled = true;
   say("Combining… (first time: downloading ffmpeg)");
   try {
@@ -968,6 +1025,7 @@ async function loadClipsNow() {
     ...kinds, ...(sources.length ? [divider(), ...sources] : []), ...(stars.length ? [divider(), ...stars] : [])];
   $("folders").replaceChildren(...els);
   $("folders").classList.toggle("hidden", !all.length);
+  fitChips();
   const inFolder = all.filter((c) => kindOk(c) && srcOk(c) && starOk(c));
   const clips = renderDateFilter(all, inFolder);
   shownClips = clips;
@@ -980,7 +1038,11 @@ async function loadClipsNow() {
   });
   cardCache.clear();
   for (const [k, el] of fresh) cardCache.set(k, el);
-  $("clips").replaceChildren(...cards);
+  // Only insert, move or drop what changed: a card that is taken out and put back loses its
+  // preview frame (it reloads), so cards that stay where they are are left alone.
+  const box = $("clips");
+  cards.forEach((c, i) => { if (box.children[i] !== c) box.insertBefore(c, box.children[i] || null); });
+  while (box.children.length > cards.length) box.lastElementChild.remove();
   selected = selected.filter((p) => all.some((c) => c.path === p));
   syncSelection();
   const bytes = clips.reduce((n, c) => n + c.size, 0);
@@ -1403,7 +1465,7 @@ async function loadGames() {
     const changed = apps.size !== appFolders.size || [...apps].some((a) => !appFolders.has(a));
     appFolders = apps;
     renderGames();
-    if (changed) loadClips();   // the library splits games and apps
+    if (changed) { refreshIcons(); loadClips(); }   // the library splits games and apps
   } catch (err) { say(err); }
 }
 function renderGames() {
@@ -1469,7 +1531,8 @@ $("storage-limit").onchange = (e) => invoke("set_storage_limit", { gb: +e.target
 $("screen-monitor").onchange = (e) => invoke("set_screen_monitor", { monitor: e.target.value }).then(() => say("Saved."), say);
 
 // ---------- app picker ----------
-function pickApp(title) {
+// `skip`: exe names that are in the list already (not offered again).
+function pickApp(title, skip = []) {
   return new Promise(async (resolve) => {
     $("picker-title").textContent = title;
     $("picker-list").textContent = "Loading…";
@@ -1477,7 +1540,8 @@ function pickApp(title) {
     const done = (v) => { $("picker").classList.add("hidden"); resolve(v); };
     $("picker-close").onclick = () => done(null);
     try {
-      const apps = await invoke("list_running_apps");
+      const have = new Set(skip.map((e) => e.toLowerCase()));
+      const apps = (await invoke("list_running_apps")).filter((a) => !have.has(a.exe.toLowerCase()));
       $("picker-list").replaceChildren(...apps.map((a) => {
         const b = document.createElement("button");
         // The program's own icon and name; the exe name only as a tooltip.
@@ -1492,7 +1556,7 @@ function pickApp(title) {
   });
 }
 $("add-game").onclick = async () => {
-  const a = await pickApp("Add a clip application");
+  const a = await pickApp("Add a clip application", games.filter((g) => g.custom).map((g) => g.exe || ""));
   if (!a) return;
   try { await invoke("add_custom_game", { app: a }); say(`${a.name} will now start clipping like a game.`); loadGames(); loadIcons(); }
   catch (err) { say(err); }
@@ -1539,7 +1603,8 @@ function renderAudioApps(a) {
   $("add-audio-app").disabled = a.apps.length >= 2;
 }
 $("add-audio-app").onclick = async () => {
-  const app = await pickApp("Record the sound of…");
+  // Discord has its own source; apps already added aren't offered twice.
+  const app = await pickApp("Record the sound of…", ["Discord.exe", ...settings.audio.apps.map((x) => x.exe)]);
   if (!app) return;
   settings.audio.apps.push(app);
   settings.audio.app_volumes.push(1);

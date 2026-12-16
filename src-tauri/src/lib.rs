@@ -934,11 +934,24 @@ struct GameEntry {
     custom: bool,
     /// Where it comes from ("Steam", "Epic Games", "Java Edition", …); empty for added apps.
     store: String,
+    /// An added app's exe name (the app picker leaves it out); empty for games.
+    exe: String,
 }
 
 #[tauri::command]
 async fn list_running_apps() -> Result<Vec<games::RunningApp>, String> {
-    tauri::async_runtime::spawn_blocking(games::running_apps).await.map_err(|e| e.to_string())
+    // A game that runs is a game already (Game sound records it, it clips by itself): not
+    // offered as an app (tester, 0.6.7: it showed up under extra apps while playing).
+    tauri::async_runtime::spawn_blocking(|| {
+        let game = games::Detector::new().detect(&[], &[]);
+        let mut apps = games::running_apps();
+        if let Some(g) = game {
+            apps.retain(|a| a.pid == 0 || a.pid != g.pid);
+        }
+        apps
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -981,14 +994,14 @@ async fn list_games(state: tauri::State<'_, AppState>) -> Result<Vec<GameEntry>,
     let mut out: Vec<GameEntry> = u
         .custom_games
         .iter()
-        .map(|g| GameEntry { enabled: enabled(&g.name), name: g.name.clone(), custom: true, store: String::new() })
+        .map(|g| GameEntry { enabled: enabled(&g.name), name: g.name.clone(), custom: true, store: String::new(), exe: g.exe.clone() })
         .collect();
-    out.extend(names.into_iter().map(|(name, store)| GameEntry { enabled: enabled(&name), name, custom: false, store }));
+    out.extend(names.into_iter().map(|(name, store)| GameEntry { enabled: enabled(&name), name, custom: false, store, exe: String::new() }));
     // Switched off but not in the list (Bedrock, a game uninstalled since, a
     // "Never for this game" from the pop-up): listed so it can be switched on again.
     for d in &u.disabled_games {
         if !out.iter().any(|g| g.name.eq_ignore_ascii_case(d)) {
-            out.push(GameEntry { enabled: false, name: d.clone(), custom: false, store: String::new() });
+            out.push(GameEntry { enabled: false, name: d.clone(), custom: false, store: String::new(), exe: String::new() });
         }
     }
     Ok(out)

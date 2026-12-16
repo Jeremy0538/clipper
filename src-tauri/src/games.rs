@@ -395,6 +395,8 @@ pub struct RunningApp {
     #[serde(flatten)]
     pub app: AppRef,
     pub icon: Option<String>,
+    #[serde(skip)]
+    pub pid: u32,
 }
 
 /// Programs that are never offered in the "add an app" lists.
@@ -435,6 +437,7 @@ pub fn running_apps() -> Vec<RunningApp> {
     wins.into_iter()
         .map(|w| RunningApp {
             icon: icon_png(w.pid).map(|p| data_url(&p, "image/png")),
+            pid: w.pid,
             app: AppRef { name: pretty_name(&w.exe), exe: w.exe.clone(), window: w.obs_string() },
         })
         .collect()
@@ -466,7 +469,7 @@ pub fn running_apps() -> Vec<RunningApp> {
     out.sort_by_key(|a| a.name.to_lowercase());
     out.dedup_by(|a, b| a.exe == b.exe);
     out.truncate(60);
-    out.into_iter().map(|app| RunningApp { app, icon: None }).collect()
+    out.into_iter().map(|app| RunningApp { app, icon: None, pid: 0 }).collect()
 }
 
 /// Windows: prefer the process with the biggest window (skips launchers' helper
