@@ -453,8 +453,11 @@ pub fn sort_into_folders(clips_dir: &Path) {
 /// "C:\\...". Everything that stores or compares clip paths uses the plain form.
 fn plain(p: &str) -> String {
     match p.strip_prefix(r"\\?\") {
-        Some(rest) if !rest.starts_with("UNC\\") => rest.to_string(),
-        _ => p.to_string(),
+        // \\?\UNC\server\share → \\server\share: Explorer and other programs
+        // don't understand the long form of a network path.
+        Some(rest) if rest.get(..4).is_some_and(|u| u.eq_ignore_ascii_case("UNC\\")) => format!(r"\\{}", &rest[4..]),
+        Some(rest) => rest.to_string(),
+        None => p.to_string(),
     }
 }
 
@@ -713,7 +716,9 @@ impl Recorded {
         Self(data_dir.join("recorded.json"))
     }
     pub fn load(&self) -> std::collections::HashMap<String, u64> {
-        fs::read_to_string(&self.0).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+        let m: std::collections::HashMap<String, u64> = fs::read_to_string(&self.0).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+        // Keys from before 0.6.4 may hold the long form of a network path.
+        m.into_iter().map(|(k, v)| (plain(&k), v)).collect()
     }
     fn save(&self, m: &std::collections::HashMap<String, u64>) {
         let tmp = self.0.with_extension("json.tmp");
@@ -733,8 +738,10 @@ impl Recorded {
     pub fn set(&self, path: &Path, when: u64) {
         let _g = REC_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let mut m = self.load();
-        // Drop entries of files that are gone (deleted clips).
-        m.retain(|k, _| Path::new(k).exists());
+        // Drop entries of files that are gone (deleted clips), but only where
+        // the folder can be reached: a clip on an unplugged drive or an offline
+        // network folder keeps its entry.
+        m.retain(|k, _| { let p = Path::new(k); p.exists() || !p.parent().is_some_and(|d| d.is_dir()) });
         m.insert(fav_key(&path.to_string_lossy()), when);
         self.save(&m);
     }
@@ -813,7 +820,8 @@ mod plain_tests {
     fn strips_verbatim_prefix() {
         assert_eq!(super::plain(r"\\?\C:\Users\a\Videos\Clipper\x.mp4"), r"C:\Users\a\Videos\Clipper\x.mp4");
         assert_eq!(super::plain(r"C:\x.mp4"), r"C:\x.mp4");
-        assert_eq!(super::plain(r"\\?\UNC\server\x.mp4"), r"\\?\UNC\server\x.mp4");
+        assert_eq!(super::plain(r"\\?\UNC\server\x.mp4"), r"\\server\x.mp4");
+        assert_eq!(super::plain(r"\\?\unc\server\x.mp4"), r"\\server\x.mp4");
         assert_eq!(super::plain("/home/a/x.mp4"), "/home/a/x.mp4");
     }
 

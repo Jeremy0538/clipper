@@ -232,6 +232,11 @@ fn parse_rate(r: &str) -> Option<f64> {
 pub fn screenshot_place(src: &Path, stem: &str) -> Option<(PathBuf, String)> {
     use crate::clips::{sanitize, DESKTOP, RECORDINGS, SCREENSHOTS};
     let folder_dir = src.parent()?;
+    // A clip at the top of a clips folder (or of a drive): its frames go to
+    // that folder's Screenshots, not next to it.
+    if folder_dir.parent().is_none() || folder_dir.join(crate::clips::MARKER).exists() {
+        return Some((folder_dir.join(SCREENSHOTS), SCREENSHOTS.to_string()));
+    }
     let root = folder_dir.parent()?;
     let folder = folder_dir.file_name()?.to_string_lossy().into_owned();
     let mut what = if folder == RECORDINGS { base_name(stem) } else { folder };
@@ -701,6 +706,14 @@ mod screenshot_place_tests {
         assert_eq!(at("/v/Clipper/Recordings/Cyberpunk 2077 (edit) 2026-12-14 10-00-00.mp4", "Cyberpunk 2077 (edit) 2026-12-14 10-00-00"), s("/v/Clipper/Cyberpunk 2077", "Cyberpunk 2077"));
         assert_eq!(at("/v/Clipper/Recordings/Desktop recording 2026-12-14 10-00-00.mp4", "Desktop recording 2026-12-14 10-00-00"), s("/v/Clipper/Screenshots", "Screenshots"));
         assert_eq!(at("/v/Clipper/Recordings/Cyberpunk 2077 recording 2026-12-14 10-00-00.mp4", "Cyberpunk 2077 recording 2026-12-14 10-00-00"), s("/v/Clipper/Cyberpunk 2077", "Cyberpunk 2077"));
+        // At the top of a clips folder (it has the marker) or of a drive.
+        let top = std::env::temp_dir().join(format!("clipper-top-{}", std::process::id()));
+        std::fs::create_dir_all(&top).unwrap();
+        std::fs::write(top.join(crate::clips::MARKER), "").unwrap();
+        let (d, n) = super::screenshot_place(&top.join("Old 2020-01-01 10-00-00.mp4"), "Old 2020-01-01 10-00-00").unwrap();
+        assert_eq!((d, n.as_str()), (top.join("Screenshots"), "Screenshots"));
+        std::fs::remove_dir_all(&top).ok();
+        assert_eq!(at("/Old.mp4", "Old"), s("/Screenshots", "Screenshots"));
     }
 }
 

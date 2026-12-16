@@ -4,6 +4,21 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.6.4
+
+- Library: filter by what it is (Recordings, Clips, Screenshots) and where it came from (Games, Apps, Desktop) at the same time; every filter shows how many items it has, and the top shows the total and size.
+- "Sound (no music)" now also records Chrome, Edge and other browser-like apps. Don't want browser sound? Add chrome, msedge or firefox to "Programs left out" (names work with or without .exe).
+- An offline network drive no longer makes game detection slow.
+- A clip can be deleted right after opening it in the editor.
+- Editor: going to another clip while a save runs works; the progress only shows under the clip being saved.
+- Clips folders on a network drive: "Show in folder" opens the right folder, and saving with "Delete the original" shows the saved copy.
+- Saving a frame of a loose clip at the top of the clips folder puts it in Screenshots.
+- Clips on an unplugged drive keep their "Edited" date.
+- A new clips folder can't be inside an older one Clipper still shows (those clips would disappear).
+- Starting an old downloaded clipper.exe no longer replaces a newer installed Clipper.
+- Clipper checks for updates every 6 hours, and Settings → Updates shows when it last checked.
+- Windows' Installed apps shows the current version; uninstalling names your real clips folder.
+
 ## 0.6.3
 - Every button and clip answers a click with a small press, and deleting a clip makes it shrink away.
 - Editor: the volume of each audio track is now under an Audio button, with long sliders; past 100 % the slider shows the boost in orange. The same sliders are used in Settings → Audio.

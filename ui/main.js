@@ -468,7 +468,7 @@ const lazy = new IntersectionObserver((entries) => {
 }, { rootMargin: "200px" });
 
 // Opens the filtered game's folder (All and Starred: the clips folder).
-$("open-folder").onclick = () => invoke("open_clips_folder", { folder: folderFilter && folderFilter[0] !== "\u0000" ? folderFilter : null }).catch(say);
+$("open-folder").onclick = () => invoke("open_clips_folder", { folder: openFolderTarget() }).catch(say);
 
 // ---- icons: games/apps (Steam's or the program's own), the desktop, screenshots ----
 let icons = {}, lastIconGame;
@@ -778,12 +778,51 @@ async function shareClip(btn, c, mb) {
   shareBusy = false;
 }
 
-let folderFilter = "";
+let folderFilter = "";   // source: "", GROUP_GAMES, GROUP_APPS, "Desktop" or one game/app
+let kindFilter = "";     // "", "recording", "clip", "screenshot"
+let starOnly = false;
+// Line icons for the library chips and the summary (currentColor, so they
+// follow the chip's text colour).
+const SVG_ICONS = {
+  rec: '<rect x="3" y="6.5" width="12" height="11" rx="2.5"/><path d="M15 10.5 21 7.5v9l-6-3"/>',
+  clip: '<circle cx="6.5" cy="6.5" r="2.5"/><circle cx="6.5" cy="17.5" r="2.5"/><path d="M8.6 8 20 18.5M8.6 16 20 5.5"/>',
+  shot: '<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="9" cy="10" r="1.6"/><path d="m20.5 15.5-5-4.5-8 8.5"/>',
+  game: '<path d="M7.5 7.5h9a4.5 4.5 0 0 1 4.4 5.4l-.8 3.9a2.3 2.3 0 0 1-3.9 1.1l-2-2.4h-4.4l-2 2.4a2.3 2.3 0 0 1-3.9-1.1l-.8-3.9a4.5 4.5 0 0 1 4.4-5.4Z"/><path d="M8 10.5v3M6.5 12h3"/><path d="M15.5 11.5h.01M17 13h.01"/>',
+  app: '<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M3.5 9h17"/><path d="M6.5 6.8h.01M8.8 6.8h.01"/>',
+  desk: '<rect x="3" y="4.5" width="18" height="12" rx="2"/><path d="M9 20h6M12 16.5V20"/>',
+  star: '<path d="m12 4 2.4 5 5.4.6-4 3.7 1.1 5.4L12 16l-4.9 2.7 1.1-5.4-4-3.7 5.4-.6Z"/>',
+};
+function svgIcon(name) {
+  const t = document.createElement("template");
+  t.innerHTML = `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${SVG_ICONS[name]}</svg>`;
+  return t.content.firstChild;
+}
+// Where a clip came from. Recordings sit together in "Recordings" and are
+// named "<game|app|Desktop> recording <date>"; screenshots of the desktop sit
+// in "Screenshots"; everything else is in its game's or app's folder.
+function sourceOf(c, gameFolders, apps) {
+  if (c.folder === "Desktop" || c.folder === "Screenshots") return { group: "desktop", name: "Desktop" };
+  if (c.folder === "Recordings") {
+    const m = c.name.match(/^(.*?) recording\b/i);
+    const who = folderName(m ? m[1] : shortName(c.name));
+    if (who === "Desktop" || who === "Screen") return { group: "desktop", name: "Desktop" };
+    return { group: apps.includes(who) || appFolders.has(who) ? "apps" : "games", name: who };
+  }
+  if (apps.includes(c.folder)) return { group: "apps", name: c.folder };
+  if (gameFolders.includes(c.folder)) return { group: "games", name: c.folder };
+  return { group: "", name: c.folder };
+}
+// The folder "Open folder" opens for the current filters.
+function openFolderTarget() {
+  if (folderFilter && folderFilter[0] !== "\u0000" && folderFilter !== "Desktop" && kindFilter !== "recording") return folderFilter;
+  if (kindFilter === "recording") return "Recordings";
+  if (folderFilter === "Desktop") return kindFilter === "screenshot" ? "Screenshots" : "Desktop";
+  return null;
+}
 const GROUP_GAMES = "\u0000games", GROUP_APPS = "\u0000apps";   // filter values for "all games" / "all apps"
 // Folders of the apps the user added (their names as Clipper writes folder names).
 let appFolders = new Set();
 const folderName = (n) => n.replace(/[™®©]/g, "").replace(/[<>:"/\\|?*\u0000-\u001f]/g, " ").split(/\s+/).filter(Boolean).join(" ");
-const STARRED = "\u0000starred";   // filter value for "only starred clips"
 // Cards are reused while their clip is unchanged: rebuilding every card (and
 // its <video> thumbnail) on each star, rename or saved clip was slow with many clips.
 const cardCache = new Map();
@@ -816,7 +855,7 @@ function closeGamesMenu() {
 }
 // The games list opens under the chip as its own card (like Copy's menu). The
 // chip itself stays exactly where and how it is: nothing next to it moves or is covered.
-function openGamesMenu(btn, games, kind = "games") {
+function openGamesMenu(btn, games, kind = "games", countOf = null) {
   const group = kind === "apps" ? GROUP_APPS : GROUP_GAMES;
   if (closeGamesMenu()) return;   // a second click closes it
   const menu = document.createElement("div");
@@ -829,6 +868,7 @@ function openGamesMenu(btn, games, kind = "games") {
     item.classList.toggle("on", f === folderFilter);
     item.append(iconImg(f !== group ? folderIcon(f) : kind === "apps" ? "icons/app.svg" : "icons/game.svg", "chip-icon"),
       f !== group ? f : kind === "apps" ? "All apps" : "All games");
+    if (countOf) { const n = document.createElement("span"); n.className = "count"; n.textContent = countOf(f); item.append(n); item.classList.toggle("empty", !countOf(f)); }
     item.onclick = () => { closeGamesMenu(); folderFilter = f; loadClips(); };
     menu.append(item);
   }
@@ -856,47 +896,68 @@ async function loadClipsNow() {
   const isApp = (f) => appFolders.has(f);
   const gameFolders = folders.filter((f) => !FOLDER_ICONS[f] && !isApp(f));
   const apps = folders.filter(isApp);
-  const valid = folderFilter === STARRED ? anyStar : folderFilter === GROUP_GAMES ? gameFolders.length
-    : folderFilter === GROUP_APPS ? apps.length : !folderFilter || folders.includes(folderFilter);
-  if (!valid) folderFilter = "";
-  const chip = (f) => {
+  // Three filters, combined: what it is (kind), where it came from (source)
+  // and starred. Each chip counts what it would show with the other filters.
+  const KIND = { recording: (c) => c.kind !== "image" && c.folder === "Recordings", screenshot: (c) => c.kind === "image",
+    clip: (c) => c.kind !== "image" && c.folder !== "Recordings" };
+  const src = new Map(all.map((c) => [c.path, sourceOf(c, gameFolders, apps)]));
+  const games = [...new Set(all.map((c) => src.get(c.path)).filter((x) => x.group === "games").map((x) => x.name))].sort((a, b) => a.localeCompare(b));
+  const appNames = [...new Set(all.map((c) => src.get(c.path)).filter((x) => x.group === "apps").map((x) => x.name))].sort((a, b) => a.localeCompare(b));
+  if (!(folderFilter === "" || folderFilter === GROUP_GAMES || folderFilter === GROUP_APPS
+    || folderFilter === "Desktop" || games.includes(folderFilter) || appNames.includes(folderFilter))) folderFilter = "";
+  if (starOnly && !anyStar) starOnly = false;
+  const kindOk = (c, k = kindFilter) => !k || KIND[k](c);
+  const srcOk = (c, f = folderFilter) => {
+    const x = src.get(c.path);
+    return !f || (f === GROUP_GAMES ? x.group === "games" : f === GROUP_APPS ? x.group === "apps"
+      : f === "Desktop" ? x.group === "desktop" : x.name === f && x.group !== "desktop");
+  };
+  const starOk = (c, on = starOnly) => !on || c.favorite;
+  const count = (k, f, st) => all.filter((c) => kindOk(c, k) && srcOk(c, f) && starOk(c, st)).length;
+  const chip = (label, icon, n, active, onclick, cls = "") => {
     const b = document.createElement("button");
-    if (f && f !== STARRED) b.append(iconImg(folderIcon(f), "chip-icon"));
-    b.append(f === STARRED ? "★ Starred" : f || "All");
-    b.classList.toggle("active", f === folderFilter);
-    b.onclick = () => { folderFilter = f; loadClips(); };
+    if (cls) b.className = cls;
+    if (icon) b.append(svgIcon(icon));
+    b.append(label);
+    const i = document.createElement("span"); i.className = "count"; i.textContent = n; b.append(i);
+    b.classList.toggle("active", active);
+    b.onclick = onclick;
     return b;
   };
-  // Many games (or apps) go into one menu, or the row gets very long. Own menu
-  // instead of a <select>: Windows draws those itself (no icons, its own colours).
-  const group = (list, kind, max) => {
-    if (list.length <= max) return list.map(chip);
-    const all = kind === "apps" ? GROUP_APPS : GROUP_GAMES;
-    const on = list.includes(folderFilter) || folderFilter === all;
-    const b = document.createElement("button");
-    b.className = "chip-menu" + (on ? " active" : "");
-    b.title = kind === "apps" ? "Show the clips of one app" : "Show the clips of one game";
+  const kindChip = (k, label, icon) => {
+    const n = count(k, folderFilter, starOnly);
+    if (!n && kindFilter !== k) return [];
+    return [chip(label, icon, n, kindFilter === k, () => { kindFilter = kindFilter === k ? "" : k; loadClips(); })];
+  };
+  // Games (and apps, when more than one) open a menu; one game or app is a plain chip.
+  const srcChip = (kind, list, all_, label, icon) => {
+    const n = count(kindFilter, all_, starOnly);
+    const on = folderFilter === all_ || list.includes(folderFilter);
+    if (!n && !on) return [];
+    const one = list.includes(folderFilter) ? folderFilter : null;
+    if (list.length < 2) return [chip(label, icon, n, on, () => { folderFilter = on ? "" : all_; loadClips(); })];
+    const b = chip(one || label, one ? null : icon, one ? count(kindFilter, one, starOnly) : n, on, (e) => {
+      e.stopPropagation();
+      openGamesMenu(b, list, kind, (f) => count(kindFilter, f, starOnly));
+    }, "chip-menu");
+    if (one) b.prepend(iconImg(folderIcon(one), "chip-icon"));
+    b.title = kind === "apps" ? "Show one app" : "Show one game";
     b.setAttribute("aria-haspopup", "listbox");
-    const one = list.includes(folderFilter);
-    if (one) b.append(iconImg(folderIcon(folderFilter), "chip-icon"));
-    else b.append(iconImg(kind === "apps" ? "icons/app.svg" : "icons/game.svg", "chip-icon"));
-    b.append(one ? folderFilter : folderFilter === all ? (kind === "apps" ? "All apps" : "All games")
-      : `${kind === "apps" ? "Apps" : "Games"} (${list.length})`);
-    const caret = document.createElement("span");
-    caret.className = "caret";
-    caret.textContent = "▾";
-    b.append(caret);
-    b.onclick = (e) => { e.stopPropagation(); openGamesMenu(b, list, kind); };
+    const caret = document.createElement("span"); caret.className = "caret"; caret.textContent = "▾"; b.append(caret);
     return [b];
   };
-  const els = [chip(""), ...(anyStar ? [chip(STARRED)] : []), ...group(gameFolders, "games", 4), ...group(apps, "apps", 2),
-    ...folders.filter((f) => FOLDER_ICONS[f]).map(chip)];
+  const divider = () => { const d = document.createElement("i"); d.className = "chip-div"; return d; };
+  const kinds = [...kindChip("recording", "Recordings", "rec"), ...kindChip("clip", "Clips", "clip"), ...kindChip("screenshot", "Screenshots", "shot")];
+  const sources = [...srcChip("games", games, GROUP_GAMES, "Games", "game"), ...srcChip("apps", appNames, GROUP_APPS, "Apps", "app")];
+  const dn = count(kindFilter, "Desktop", starOnly);
+  if (dn || folderFilter === "Desktop") sources.push(chip("Desktop", "desk", dn, folderFilter === "Desktop", () => { folderFilter = folderFilter === "Desktop" ? "" : "Desktop"; loadClips(); }));
+  const sn = count(kindFilter, folderFilter, true);
+  const stars = sn || starOnly ? [chip("Starred", "star", sn, starOnly, () => { starOnly = !starOnly; loadClips(); })] : [];
+  const els = [chip("All", null, all.length, !kindFilter && !folderFilter && !starOnly, () => { kindFilter = ""; folderFilter = ""; starOnly = false; loadClips(); }),
+    ...kinds, ...(sources.length ? [divider(), ...sources] : []), ...(stars.length ? [divider(), ...stars] : [])];
   $("folders").replaceChildren(...els);
-  $("folders").classList.toggle("hidden", folders.length < 2 && !anyStar);
-  const inFolder = folderFilter === STARRED ? all.filter((c) => c.favorite)
-    : folderFilter === GROUP_GAMES ? all.filter((c) => gameFolders.includes(c.folder))
-    : folderFilter === GROUP_APPS ? all.filter((c) => apps.includes(c.folder))
-    : folderFilter ? all.filter((c) => c.folder === folderFilter) : all;
+  $("folders").classList.toggle("hidden", !all.length);
+  const inFolder = all.filter((c) => kindOk(c) && srcOk(c) && starOk(c));
   const clips = renderDateFilter(all, inFolder);
   shownClips = clips;
   const fresh = new Map();
@@ -912,15 +973,22 @@ async function loadClipsNow() {
   selected = selected.filter((p) => all.some((c) => c.path === p));
   syncSelection();
   const bytes = clips.reduce((n, c) => n + c.size, 0);
-  // "12 clips · 3 recordings · 5 screenshots": each kind counted on its own.
-  const imgs = clips.filter((c) => c.kind === "image").length;
-  const recs = clips.filter((c) => c.kind !== "image" && c.folder === "Recordings").length;
+  // "12 items · 878 MB", below it each kind on its own with its icon.
   const noun = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
-  const parts = [[clips.length - imgs - recs, "clip"], [recs, "recording"], [imgs, "screenshot"]].filter(([n]) => n);
-  const what = parts.map(([n, w]) => noun(n, w)).join(" · ");
-  $("open-folder").title = folderFilter && folderFilter[0] !== "\u0000" ? `Open the ${folderFilter} folder` : "Open the clips folder";
-  $("clip-count").textContent = clips.length ? `${what} · ${fmtSize(bytes)}`
-    : "No clips yet: start a game and press " + (settings?.hotkey_label || "the clip key");
+  const kinds2 = [["rec", "recording", clips.filter(KIND.recording).length], ["clip", "clip", clips.filter(KIND.clip).length],
+    ["shot", "screenshot", clips.filter(KIND.screenshot).length]].filter(([, , n]) => n);
+  $("open-folder").title = openFolderTarget() ? `Open the ${openFolderTarget()} folder` : "Open the clips folder";
+  const total = $("clip-count");
+  if (!clips.length) {
+    total.replaceChildren(all.length ? "Nothing here with these filters"
+      : "No clips yet: start a game and press " + (settings?.hotkey_label || "the clip key"));
+    $("clip-kinds").replaceChildren();
+  } else {
+    total.textContent = `${noun(clips.length, "item")} · ${fmtSize(bytes)}`;
+    $("clip-kinds").replaceChildren(...kinds2.map(([icon, w, n]) => {
+      const sp = document.createElement("span"); sp.append(svgIcon(icon), noun(n, w)); return sp;
+    }));
+  }
 }
 
 // ---------- screenshot viewer ----------
@@ -1289,7 +1357,8 @@ $("theme").onchange = (e) => { applyTheme(e.target.value); invoke("set_theme", {
 let pendingUpdate = null;
 function showUpdate(u) {
   pendingUpdate = u;
-  $("update-text").textContent = u ? `Version ${u.version} is available` : "You have the latest version";
+  const at = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  $("update-text").textContent = u ? `Version ${u.version} is available` : `You have the latest version (checked ${at})`;
   $("install-update").classList.toggle("hidden", !u);
   $("tab-settings").classList.toggle("has-update", !!u);
   document.querySelector('.set-nav [data-sec="updates"]').classList.toggle("has-update", !!u);
@@ -1312,6 +1381,7 @@ listen("update-available", (e) => {
   showUpdate(e.payload);
   say(`Clipper ${e.payload.version} is available: Settings → Updates.`);
 });
+listen("update-checked", () => { if (!pendingUpdate) showUpdate(null); });
 listen("update-progress", (e) => { $("update-text").textContent = `Downloading… ${e.payload}%`; });
 
 // ---------- settings: games ----------

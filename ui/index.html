@@ -17,7 +17,7 @@
   </header>
 
   <main id="view-clips" class="view">
-    <div class="toolbar"><span id="clip-count"></span><span class="spacer"></span>
+    <div class="toolbar"><div class="lib-sum"><b id="clip-count"></b><div id="clip-kinds"></div></div><span class="spacer"></span>
       <span id="sel-info" class="hidden"></span>
       <button id="sel-all" class="small hidden">Select all</button>
       <button id="sel-combine" class="small primary hidden" title="Join the selected videos into one, oldest first">Combine</button>
@@ -424,7 +424,7 @@
           <option value="except_music">Everything except my music</option>
           <option value="off">Off</option>
         </select></div>
-        <div class="set" id="row-music"><label class="set-text" for="a-music-apps"><b>Music apps left out</b><small>Program names, separated by commas. Each other program with sound gets its own source once it plays. Music in a browser tab is recorded.</small></label><input type="text" id="a-music-apps" spellcheck="false"></div>
+        <div class="set" id="row-music"><label class="set-text" for="a-music-apps"><b>Programs left out</b><small>Program names, separated by commas (music players are in it already). Every other program with sound is recorded once it plays. Add chrome, msedge or firefox to leave out browser sound.</small></label><input type="text" id="a-music-apps" spellcheck="false"></div>
         <div class="set" id="row-desktop"><label class="set-text" for="a-desktop-device"><b>Output device</b></label><select id="a-desktop-device"></select></div>
         <div class="set"><div class="set-text"><b>Volume</b></div><div class="slider"><input type="range" class="vol" id="a-game-volume" data-max="300"><output></output></div></div>
         <div class="set"><div class="set-text"><b>Level</b></div><div class="meter" data-inputs="Game Audio,Game Capture"><i></i></div></div>

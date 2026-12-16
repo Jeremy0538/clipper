@@ -103,6 +103,9 @@ pub struct AppState {
     pub rec_busy: AtomicBool,
     /// Bumped by every editor_open: only the newest one sets `editor`.
     editor_seq: AtomicU64,
+    /// ffmpeg work of the open clip (opening, scrub images): stopped when the
+    /// editor closes, so the clip isn't held open (Windows can't delete it then).
+    editor_work: std::sync::Mutex<Vec<tokio::task::AbortHandle>>,
 }
 
 impl AppState {
@@ -1161,7 +1164,14 @@ fn open_log_folder() -> Result<(), String> {
 fn delete_clip(state: tauri::State<'_, AppState>, path: String) -> Result<(), String> {
     let dirs = state.clip_dirs();
     let p = clips::checked_in(&dirs, &path)?;
-    if let Err(e) = clips::trash(&p) {
+    // An ffmpeg just stopped (editor closed) may hold the file a moment longer.
+    let mut r = clips::trash(&p);
+    for _ in 0..6 {
+        if r.is_ok() || !p.exists() { break; }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        r = clips::trash(&p);
+    }
+    if let Err(e) = r {
         clog!("ERROR could not move {} to the recycle bin: {e}", p.display());
         return Err(format!("Could not move it to the recycle bin: {e}"));
     }
@@ -1406,6 +1416,18 @@ async fn change_clips_dir(app: &AppHandle, path: &str, move_clips: bool) -> Resu
     if !same && (canon_new.starts_with(&canon_old) || canon_old.starts_with(&canon_new)) {
         return Err("Pick a folder that is not inside the current clips folder (or the other way around)".into());
     }
+    // Nor inside (or around) an earlier clips folder the library still shows:
+    // those clips would drop out of the library.
+    if !same {
+        let mut others = vec![st.default_clips_dir.clone()];
+        others.extend(st.other_clip_dirs.read().unwrap().iter().cloned());
+        for d in others.into_iter().filter(|d| d.is_dir() && clips::is_ours(d)) {
+            let c = canon(&d);
+            if c != canon_new && c != canon_old && (canon_new.starts_with(&c) || c.starts_with(&canon_new)) {
+                return Err(format!("Pick a folder that is not inside {} (or the other way around): Clipper still shows the clips there", d.display()));
+            }
+        }
+    }
     if canon_new.starts_with(canon(&st.obs.data_dir)) {
         return Err("That is Clipper's own data folder; pick another one".into());
     }
@@ -1454,7 +1476,8 @@ async fn change_clips_dir(app: &AppHandle, path: &str, move_clips: bool) -> Resu
     let (mut moved, mut left) = (0, 0);
     if move_clips && !same {
         (moved, left) = move_clips_now(app, &old, &new).await?;
-    } else if !same {
+    } else if !same && st.clip_dirs().iter().any(|d| canon(d) == canon_old) {
+        // Only when the library still shows the old folder (it is Clipper's).
         left = clips::list(&old).len();
     }
     clog!("clips folder {} → {} (moved {moved}, {left} still in the old folder)", old.display(), new.display());
@@ -1544,9 +1567,12 @@ async fn editor_open(app: AppHandle, path: String) -> Result<editor::ClipInfo, S
     // still being made for a previous clip can't end up in this one.
     let root = st.obs.data_dir.join("editor-cache");
     let cache = root.join(seq.to_string());
-    let info = editor::open(&tools, &cache, &p)
-        .await
-        .map_err(|e| format!("Could not open the clip: {e:#}"))?;
+    let info = {
+        let (t, c, p) = (tools.clone(), cache.clone(), p.clone());
+        editor_job(&st, async move { editor::open(&t, &c, &p).await }).await
+            .ok_or("The editor was closed")?
+            .map_err(|e| format!("Could not open the clip: {e:#}"))?
+    };
     // A slower open of an earlier clip must not replace a newer one.
     let mut ed = st.editor.lock().await;
     if st.editor_seq.load(Ordering::SeqCst) != seq {
@@ -1611,7 +1637,9 @@ async fn editor_thumbs(app: AppHandle) -> Result<Vec<(f64, String)>, String> {
     let tools = tools_for(&app).await?;
     let cache = std::path::PathBuf::from(&info.cache);
     let t0 = std::time::Instant::now();
-    let th = editor::keyframe_thumbs(&tools, std::path::Path::new(&info.path), &cache, info.start).await;
+    let th = editor_job(&st, async move { editor::keyframe_thumbs(&tools, std::path::Path::new(&info.path), &cache, info.start).await })
+        .await
+        .unwrap_or_default();
     clog!("editor: {} scrub images in {:.1} s", th.len(), t0.elapsed().as_secs_f64());
     Ok(th)
 }
@@ -1657,8 +1685,24 @@ async fn combine_clips(app: AppHandle, paths: Vec<String>) -> Result<String, Str
     Ok(out.to_string_lossy().into_owned())
 }
 
+/// Runs editor ffmpeg work as its own task that editor_close can stop
+/// (dropping it kills ffmpeg). None when it was stopped.
+async fn editor_job<T: Send + 'static>(st: &AppState, f: impl std::future::Future<Output = T> + Send + 'static) -> Option<T> {
+    let h = tokio::spawn(f);
+    {
+        let mut w = st.editor_work.lock().unwrap();
+        w.retain(|a| !a.is_finished());
+        w.push(h.abort_handle());
+    }
+    h.await.ok()
+}
+
 #[tauri::command]
 async fn editor_close(state: tauri::State<'_, AppState>) -> Result<(), String> {
+    // An open still running is dropped (seq), and its ffmpeg and the scrub
+    // images' stop, so the clip can be deleted right away.
+    state.editor_seq.fetch_add(1, Ordering::SeqCst);
+    for a in state.editor_work.lock().unwrap().drain(..) { a.abort(); }
     *state.editor.lock().await = None;
     let _ = std::fs::remove_dir_all(state.obs.data_dir.join("editor-cache"));
     Ok(())
@@ -2131,6 +2175,7 @@ pub fn run() {
                 resume_buffer: AtomicBool::new(false),
                 rec_busy: AtomicBool::new(false),
                 editor_seq: AtomicU64::new(0),
+                editor_work: Default::default(),
             });
 
             // Tray
@@ -2250,16 +2295,24 @@ pub fn run() {
             let h = handle.clone();
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(std::time::Duration::from_secs(15)).await;
-                let test = h.state::<AppState>().user.lock().await.test_builds;
-                match updater::check(test).await {
-                    Ok(Some(u)) => {
-                        clog!("update available: {}", u.version);
-                        // Once per start, also with pop-ups off: easy to miss otherwise.
-                        notify::notice(&h, "Update available", format!("Clipper {}", u.version));
-                        let _ = h.emit("update-available", u);
+                // Again every 6 hours: Clipper often runs for days in the tray.
+                let mut told = String::new();
+                loop {
+                    let test = h.state::<AppState>().user.lock().await.test_builds;
+                    match updater::check(test).await {
+                        Ok(Some(u)) => {
+                            clog!("update available: {}", u.version);
+                            // Once per version, also with pop-ups off: easy to miss otherwise.
+                            if told != u.version {
+                                told = u.version.clone();
+                                notify::notice(&h, "Update available", format!("Clipper {}", u.version));
+                                let _ = h.emit("update-available", u);
+                            }
+                        }
+                        Ok(None) => { clog!("no update"); let _ = h.emit("update-checked", ()); }
+                        Err(e) => clog!("update check failed: {e:#}"),
                     }
-                    Ok(None) => clog!("no update"),
-                    Err(e) => clog!("update check failed: {e:#}"),
+                    tokio::time::sleep(std::time::Duration::from_secs(6 * 3600)).await;
                 }
             });
 

@@ -422,7 +422,6 @@ function syncNav() {
 // Unsaved changes (trim, cuts) are lost on a switch: the first press only warns.
 let navArmed = 0;
 function switchClip(dir) {
-  if (ed.busy) return;
   const { c } = neighbour(dir);
   if (!c) return;
   if (ed.info && ed.undo.length && navArmed !== dir) {
@@ -467,8 +466,15 @@ $("ed-delete").onclick = async (e) => {
 try { $("ed-replace").checked = localStorage.getItem("ed-replace") === "1"; } catch {}
 $("ed-replace").onchange = () => { try { localStorage.setItem("ed-replace", $("ed-replace").checked ? "1" : "0"); } catch {} };
 
+// The same file in two spellings (a mapped network drive, a junction or subst
+// drive gives the editor another form of the path than the library).
+const sameFile = (a, b) => {
+  const k = (p) => String(p || "").replace(/^\\\\\?\\(UNC\\)?/i, "").replace(/\//g, "\\").toLowerCase().split("\\").slice(-2).join("\\");
+  return k(a) === k(b);
+};
 $("ed-export").onclick = async () => {
-  if (!ed.info || ed.busy) return;
+  if (!ed.info) return;
+  if (ed.busy) { $("ed-status").textContent = "Still saving the previous clip…"; return; }
   if (keptLength() < 0.1) { $("ed-status").textContent = "Nothing left to save: every part is cut out"; return; }
   ed.busy = true;
   $("ed-export").disabled = true;
@@ -476,7 +482,8 @@ $("ed-export").onclick = async () => {
   $("ed-status").textContent = "Saving…";
   // Fixed when the save starts: the user may tick the box, go back or open
   // another clip while it runs.
-  const original = ed.info.path, starred = !!ed.clip?.favorite, replace = $("ed-replace").checked;
+  const original = ed.info.path, shown = ed.clip?.path, starred = !!ed.clip?.favorite, replace = $("ed-replace").checked;
+  ed.savingPath = original;
   try {
     const out = await invoke("editor_export", { request: {
       path: original, start: ed.start, end: ed.end,
@@ -489,7 +496,7 @@ $("ed-export").onclick = async () => {
     if (replace) {
       if (here) await releaseEditor();
       try {
-        releaseMedia(original);
+        releaseMedia(original); if (shown) releaseMedia(shown);
         await invoke("delete_clip", { path: original });
         if (starred) await invoke("set_favorite", { path: out, on: true });
         uiLog("editor: original moved to the recycle bin");
@@ -498,7 +505,7 @@ $("ed-export").onclick = async () => {
       await loadClips();
       // Show the saved copy: it keeps the original's time, so ◀ ▶ go on from the same place.
       if (here) {
-        const copy = shownClips.find((c) => c.path === out);
+        const copy = shownClips.find((c) => c.path === out) || shownClips.find((c) => sameFile(c.path, out));
         if (copy) await openEditor(copy); else showView("clips");
       }
     } else {
@@ -507,8 +514,12 @@ $("ed-export").onclick = async () => {
       if (here) { ed.undo = []; ed.redo = []; }   // saved: switching clips needs no warning
     }
     if (here) $("ed-status").textContent = "Saved ✓ · ◀ ▶ for the next clip";
-  } catch (err) { $("ed-status").textContent = "Save failed: " + err; }
-  finally { ed.busy = false; $("ed-export").disabled = !ed.info; }
+  } catch (err) {
+    if (ed.info?.path === original) $("ed-status").textContent = "Save failed: " + err;
+    else say("Could not save " + shortName(ed.clip && original === ed.clip.path ? ed.clip.name : original.split(/[\\/]/).pop()) + ": " + err);
+  }
+  finally { ed.busy = false; ed.savingPath = null; $("ed-export").disabled = !ed.info; }
 };
-listen("export-progress", (e) => { if (ed.busy) $("ed-status").textContent = `Saving… ${e.payload}%`; });
+// Progress only under the clip that is being saved.
+listen("export-progress", (e) => { if (ed.busy && ed.info?.path === ed.savingPath) $("ed-status").textContent = `Saving… ${e.payload}%`; });
 listen("tools-progress", (e) => { $("ed-status").textContent = `Downloading ffmpeg (first time only)… ${e.payload}%`; });

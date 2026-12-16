@@ -203,7 +203,20 @@ input.switch:disabled { opacity:.4; cursor:default; }
 .toolbar { display:flex; align-items:center; gap:8px; margin-bottom:10px; color:var(--dim); }
 #sel-info { color:var(--fg); font-weight:600; }
 .chips { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:14px; }
-.chips button { height:28px; padding:0 12px; border-radius:var(--r); font-size:12.5px; }
+.chips { align-items:center; }
+.chips button { height:32px; padding:0 12px; border-radius:var(--r); font-size:13px; }
+.chips button svg.ico { width:16px; height:16px; }
+.chips button .count, .games-menu .count { color:var(--faint); font-size:12px; font-variant-numeric:tabular-nums; }
+.chips button.active .count { color:inherit; opacity:.75; }
+.games-menu .count { margin-left:auto; padding-left:12px; }
+.games-menu button.empty { opacity:.5; }
+.chip-div { flex:none; width:1px; height:22px; margin:0 6px; background:var(--line); }
+.lib-sum { display:flex; flex-direction:column; gap:3px; min-width:0; }
+.lib-sum b { color:var(--fg); font-size:15px; font-weight:600; }
+#clip-kinds { display:flex; flex-wrap:wrap; gap:4px 14px; color:var(--dim); font-size:12.5px; }
+#clip-kinds:empty { display:none; }
+#clip-kinds span { display:inline-flex; align-items:center; gap:5px; }
+#clip-kinds svg.ico { width:15px; height:15px; }
 .chips button.active, .chips button.active:hover:not(:disabled) { background:var(--accent); border-color:var(--accent); color:var(--on-accent); }
 /* At most 4 per row: on a big window the cards grow instead of multiplying. */
 /* Four cards a row on a normal screen; on wide screens (ultrawide, 32:9) more

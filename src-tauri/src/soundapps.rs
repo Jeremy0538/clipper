@@ -24,13 +24,19 @@ pub fn default_music_apps() -> Vec<String> {
         .to_vec()
 }
 
+/// "chrome", "Chrome.exe" and "chrome.exe" are the same program.
+fn same_exe(listed: &str, exe: &str) -> bool {
+    let n = |s: &str| { let s = s.trim().to_lowercase(); s.strip_suffix(".exe").map(str::to_string).unwrap_or(s) };
+    n(listed) == n(exe)
+}
+
 /// Programs to give a source: (exe, OBS window string). Left out: Clipper,
 /// music players, Discord and the extra apps (they have their own track).
 fn wanted(found: Vec<(String, String)>, a: &AudioSettings) -> Vec<(String, String)> {
     let skip = |exe: &str| {
         let exe = exe.to_lowercase();
         exe == "discord.exe" || exe == "clipper.exe" || exe == "obs64.exe"
-            || a.music_apps.iter().any(|m| m.trim().to_lowercase() == exe)
+            || a.music_apps.iter().any(|m| same_exe(m, &exe))
             || a.apps.iter().any(|app| app.exe.to_lowercase() == exe)
     };
     let mut seen = std::collections::HashSet::new();
@@ -118,7 +124,7 @@ fn stale(have: &[String], want: &[(String, String)], a: &AudioSettings, missing:
             continue;
         }
         let own_source = exe == "discord.exe"
-            || a.music_apps.iter().any(|m| m.trim().to_lowercase() == exe)
+            || a.music_apps.iter().any(|m| same_exe(m, &exe))
             || a.apps.iter().any(|app| app.exe.to_lowercase() == exe);
         let k = missing.entry(n.clone()).or_insert(0);
         *k += 1;
@@ -180,9 +186,30 @@ fn sessions() -> Vec<(String, String)> {
             CoUninitialize();
         }
     }
-    pids.into_iter()
-        .filter_map(|pid| crate::games::window_of(pid).map(|w| (w.1, w.0)))
-        .collect()
+    // Chrome, Edge and Electron apps play sound from a helper process without
+    // a window: use the nearest parent (at most 3 up) that has one. OBS's
+    // application audio capture takes the whole process tree.
+    let mut sys = None;
+    let mut out: Vec<(String, String)> = vec![];
+    for pid in pids {
+        let w = crate::games::window_of(pid).or_else(|| {
+            let sys = sys.get_or_insert_with(|| {
+                let mut s = sysinfo::System::new();
+                s.refresh_processes_specifics(sysinfo::ProcessesToUpdate::All, true, sysinfo::ProcessRefreshKind::nothing());
+                s
+            });
+            let mut p = sysinfo::Pid::from_u32(pid);
+            for _ in 0..3 {
+                p = sys.process(p)?.parent()?;
+                if let Some(w) = crate::games::window_of(p.as_u32()) { return Some(w); }
+            }
+            None
+        });
+        if let Some((win, exe)) = w {
+            if !out.iter().any(|(e, _)| e.eq_ignore_ascii_case(&exe)) { out.push((exe, win)); }
+        }
+    }
+    out
 }
 
 #[cfg(not(windows))]
@@ -230,5 +257,9 @@ mod tests {
         ];
         let names: Vec<_> = wanted(found, &a).into_iter().map(|w| w.0).collect();
         assert_eq!(names, ["Game.exe", "firefox.exe"]);
+        // Listed without ".exe" counts too.
+        a.music_apps.push(" Firefox ".into());
+        let names: Vec<_> = wanted(vec![("firefox.exe".into(), "w5".into())], &a).into_iter().map(|w| w.0).collect();
+        assert!(names.is_empty());
     }
 }

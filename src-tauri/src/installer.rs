@@ -133,6 +133,11 @@ mod win {
         if !same_file(&me, &target) {
             return; // a portable or development copy: its shortcuts aren't ours to touch
         }
+        // Installed apps shows the running version, also after in-app updates.
+        if let Ok((key, _)) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(UNINSTALL_KEY) {
+            let _ = key.set_value("DisplayVersion", &version);
+            let _ = key.set_value("EstimatedSize", &(std::fs::metadata(&target).map(|m| m.len() / 1024).unwrap_or(0) as u32));
+        }
         let mut lnks = shortcut_paths();
         if let Some(a) = std::env::var_os("APPDATA") {
             lnks.push(PathBuf::from(a).join("Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar\\Clipper.lnk"));
@@ -195,6 +200,13 @@ mod win {
         if same_file(&me, &target) {
             return Ok(false);
         }
+        // An older download must not replace a newer installed Clipper (it
+        // would also drop settings it doesn't know): start the installed one.
+        if target.is_file() && installed_version().is_some_and(|v| v > crate::updater::current()) {
+            crate::clog!("installed Clipper is newer than this copy: starting that one");
+            Command::new(&target).current_dir(&dir).spawn()?;
+            return Ok(true);
+        }
         std::fs::create_dir_all(&dir)?;
         let mut replaced = false;
         if std::fs::copy(&me, &target).is_err() {
@@ -235,8 +247,27 @@ mod win {
         Ok(true)
     }
 
+    /// The version Windows lists for the installed Clipper (kept current by
+    /// refresh_shortcuts since 0.6.4).
+    fn installed_version() -> Option<semver::Version> {
+        let key = RegKey::predef(HKEY_CURRENT_USER).open_subkey(UNINSTALL_KEY).ok()?;
+        let v: String = key.get_value("DisplayVersion").ok()?;
+        semver::Version::parse(v.trim()).ok()
+    }
+
+    /// The clips folder from settings.json (empty = the default, Videos\Clipper).
+    fn clips_folder_text() -> String {
+        let picked = std::env::var_os("APPDATA")
+            .map(|a| PathBuf::from(a).join("nl.jeremyklootwijk.clipper").join("settings.json"))
+            .and_then(|f| std::fs::read_to_string(f).ok())
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+            .and_then(|v| v["clips_dir"].as_str().map(str::to_string))
+            .filter(|d| !d.is_empty());
+        picked.unwrap_or_else(|| "Videos\\Clipper".into())
+    }
+
     pub fn uninstall() {
-        if !message("Remove Clipper from this PC?\n\nYour clips stay in Videos\\Clipper.", true) {
+        if !message(&format!("Remove Clipper from this PC?\n\nYour clips stay in {}.", clips_folder_text()), true) {
             return;
         }
         let remove_data = message(

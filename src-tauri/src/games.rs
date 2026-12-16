@@ -222,7 +222,14 @@ fn index_registry() -> Vec<SteamGame> {
 #[cfg(windows)]
 fn index_xbox() -> Vec<SteamGame> {
     let mut out = vec![];
+    use windows::core::PCWSTR;
+    use windows::Win32::Storage::FileSystem::GetDriveTypeW;
+    const DRIVE_FIXED: u32 = 3;
     for drive in b'C'..=b'Z' {
+        // Only local fixed drives: an offline network drive or a sleeping
+        // USB/optical drive can block read_dir for many seconds.
+        let letter: Vec<u16> = format!("{}:\\", drive as char).encode_utf16().chain([0]).collect();
+        if unsafe { GetDriveTypeW(PCWSTR(letter.as_ptr())) } != DRIVE_FIXED { continue; }
         let root = PathBuf::from(format!("{}:\\XboxGames", drive as char));
         for e in fs::read_dir(&root).into_iter().flatten().flatten() {
             let name = e.file_name().to_string_lossy().into_owned();

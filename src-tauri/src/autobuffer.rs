@@ -79,7 +79,9 @@ pub async fn run(app: AppHandle) {
                     let name = g.name.clone();
                     *st.last_game.lock().unwrap() = Some(name.clone());
                     // Kept in <data>/icons too: the library shows it next to the game's clips.
-                    let png = crate::games::icon_for(&g.name, g.pid);
+                    // Off the async runtime: it may scan the game libraries.
+                    let png = { let (n, pid) = (g.name.clone(), g.pid);
+                        tokio::task::spawn_blocking(move || crate::games::icon_for(&n, pid)).await.ok().flatten() };
                     if let Some(png) = &png {
                         let dir = st.obs.data_dir.join("icons");
                         let file = dir.join(format!("{}.png", crate::clips::sanitize(&name)));
