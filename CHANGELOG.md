@@ -4,6 +4,11 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.6.9
+
+- Report a problem no longer opens an Explorer window next to the browser. The end of the log is on the clipboard: paste it into the report with Ctrl+V.
+- A report now includes a short check of every sound source (whether it is active, muted, which program it listens to and how loud it was), to find out why a level bar stays empty.
+
 ## 0.6.8
 
 - Library: switching a game or app on or off in Settings, a game starting or adding an app no longer reloads every preview. A new clip only adds its own card.

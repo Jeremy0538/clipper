@@ -1142,22 +1142,76 @@ async fn report_github(app: AppHandle, text: String, pictures: Option<Vec<String
     let zip_name = zip.as_ref().and_then(|z| z.file_name()).map(|n| n.to_string_lossy().into_owned());
     let (url, log) = report::github_issue(&text, &summary, zip_name.as_deref(), n);
     app.clipboard().write_text(log).map_err(|e| format!("Could not copy the log: {e}"))?;
-    match (&folder, &zip) {
-        (Some(d), _) => {
-            let opener = if cfg!(windows) { "explorer" } else { "xdg-open" };
-            let _ = std::process::Command::new(opener).arg(d).spawn();
-        }
-        (None, Some(z)) => { let _ = clips::reveal(z); }
-        _ => {}
-    }
+    // No Explorer window any more (owner, 0.6.8): the issue says where the files are, and
+    // the log is on the clipboard.
+    let _ = &folder;
     tauri::async_runtime::spawn_blocking(move || report::open_in_browser(&url))
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| format!("Could not open the browser: {e}"))
 }
 
+/// Loudest level per input (dB) in the last ~10 s, from every meter event OBS sends: the
+/// "Audio check" in a report shows which sources really give sound.
+static LEVELS: std::sync::Mutex<Vec<(String, f64, std::time::Instant)>> = std::sync::Mutex::new(Vec::new());
+fn record_levels(inputs: &serde_json::Value) {
+    let now = std::time::Instant::now();
+    let mut l = LEVELS.lock().unwrap();
+    for i in inputs.as_array().into_iter().flatten() {
+        let Some(name) = i["inputName"].as_str() else { continue };
+        let peak = i["inputLevelsMul"].as_array().into_iter().flatten().filter_map(|c| c[1].as_f64()).fold(0.0f64, f64::max);
+        let db = if peak > 0.0 { 20.0 * peak.log10() } else { -100.0 };
+        match l.iter_mut().find(|(n, _, _)| n == name) {
+            // A new loudest level, or the old one is over 10 s old: take this one.
+            Some(e) if db >= e.1 || e.2.elapsed() > std::time::Duration::from_secs(10) => { e.1 = db; e.2 = now; }
+            Some(_) => {}
+            None => l.push((name.to_string(), db, now)),
+        }
+    }
+}
+
+/// One line per audio source for a report: kind, active (in the shown scene), in the
+/// Screen scene, muted, its target program (exe only: titles are personal) and its
+/// loudest level. Answers "why does this level bar stay empty" without the log.
+async fn audio_check(state: &AppState) -> String {
+    let obs = &state.obs.client;
+    let call = |r: &'static str, d: serde_json::Value| async move { obs.call(r, d).await.ok() };
+    let Some(list) = call("GetInputList", json!({})).await else { return "Audio check: OBS did not answer".into() };
+    let program = call("GetCurrentProgramScene", json!({})).await
+        .and_then(|v| v["currentProgramSceneName"].as_str().map(String::from)).unwrap_or_default();
+    let screen_items: Vec<String> = call("GetSceneItemList", json!({ "sceneName": screen::SCREEN_SCENE })).await
+        .map(|v| v["sceneItems"].as_array().into_iter().flatten().filter_map(|i| i["sourceName"].as_str().map(String::from)).collect())
+        .unwrap_or_default();
+    let levels = LEVELS.lock().unwrap().clone();
+    let audio = screen::audio_inputs(obs).await.unwrap_or_default();
+    let mut lines = vec![format!("Audio check (scene {program}, {} meter inputs):", levels.len())];
+    for name in &audio {
+        let kind = list["inputs"].as_array().into_iter().flatten().find(|i| i["inputName"] == name.as_str())
+            .and_then(|i| i["inputKind"].as_str()).unwrap_or("?")
+            .replace("wasapi_process_output_capture", "app").replace("wasapi_output_capture", "output").replace("wasapi_input_capture", "input");
+        let active = call("GetSourceActive", json!({ "sourceName": name })).await.map(|v| v["videoActive"].as_bool().unwrap_or(false));
+        let muted = call("GetInputMute", json!({ "inputName": name })).await.and_then(|v| v["inputMuted"].as_bool()).unwrap_or(false);
+        let target = call("GetInputSettings", json!({ "inputName": name })).await
+            .and_then(|v| v["inputSettings"]["window"].as_str().map(|w| w.rsplit(':').next().unwrap_or("").to_string()))
+            .unwrap_or_default();
+        let level = levels.iter().find(|(n, _, _)| n == name).map(|(_, db, t)| format!("{db:.0} dB {}s ago", t.elapsed().as_secs())).unwrap_or("no meter".into());
+        lines.push(format!("  {name}: {kind}{}{}{}{} · {level}",
+            match active { Some(true) => ", active", Some(false) => ", NOT active", None => "" },
+            if screen_items.contains(name) { ", in Screen" } else { ", not in Screen" },
+            if muted { ", MUTED" } else { "" },
+            if target.is_empty() { String::new() } else { format!(", target {target}") }));
+    }
+    lines.join("\n")
+}
+
 /// Version, status and settings for a problem report (no secrets).
 async fn report_summary(state: &AppState) -> String {
+    // Right after the status line: a long report is shortened from the end.
+    let check = audio_check(state).await;
+    report_summary_base(state).await.replacen("\nQuality", &format!("\n{check}\nQuality"), 1)
+}
+
+async fn report_summary_base(state: &AppState) -> String {
     {
         let u = state.user.lock().await;
         let s = state.status.lock().await;
@@ -1895,6 +1949,7 @@ async fn watch_events(app: AppHandle) {
                 }
             }
             "InputVolumeMeters" => {
+                record_levels(&ev["eventData"]["inputs"]);
                 // ~20/s from OBS: forward at most 10/s, only while someone looks.
                 static LAST: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
                 if !app.state::<AppState>().meters.load(Ordering::SeqCst) {

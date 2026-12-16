@@ -1,9 +1,10 @@
 //! "Report a problem".
 //! - Everyone: a GitHub issue on the Clipper repo, opened in the browser with the
 //!   description and a status summary filled in. The logs (clipper.log, the
-//!   newest OBS logs, OBS crash reports) go into a zip in Downloads, shown in
-//!   Explorer, to drag into the issue; the end of clipper.log is also on the
-//!   clipboard. Issues
+//!   newest OBS logs, OBS crash reports) go into a zip in Downloads (no Explorer
+//!   window since 0.6.9); the end of clipper.log is on the clipboard to paste. The
+//!   status summary carries an "Audio check" (per audio source: active, muted,
+//!   target, loudest level), because the log is often not attached. Issues
 //!   are public, so personal details are removed first (`redact`).
 //! - The owner: with a Todoist API token set, the report (with the full log
 //!   tails) goes to their Todoist Inbox instead. The repo is public, so no key
@@ -257,8 +258,8 @@ fn github_issue_with(text: &str, summary: &str, log: Option<String>, zip_name: O
     let summary = redact(summary);
     // The step people skip: say it plainly, and give the file as the easy way.
     let paste = match zip_name {
-        Some(_) if pictures > 0 => format!("**Logs and pictures: please attach**\nClipper opened a folder with the logs and your {}. Select everything in it (Ctrl+A) and drag it into this box, then press Create.\n", if pictures == 1 { "picture".to_string() } else { format!("{pictures} pictures") }),
-        Some(z) => format!("**Logs: please attach**\nDrag `{z}` (Clipper opened your Downloads folder with it selected) into this box, then press Create.\nNo file? Click on this line and press Ctrl+V to paste the end of the log.\n"),
+        Some(z) if pictures > 0 => format!("**Logs and pictures: please attach**\nClick on this line and press Ctrl+V: that pastes the end of the log. Your {} and `{z}` are in a \"Clipper report\" folder in Downloads: drag them into this box, then press Create.\n", if pictures == 1 { "picture".to_string() } else { format!("{pictures} pictures") }),
+        Some(z) => format!("**Log: please paste**\nClick on this line and press Ctrl+V: that pastes the end of the log. (All logs: `{z}` in Downloads.)\n"),
         None => "**End of clipper.log: please paste**\nClipper copied it to your clipboard: click on this line and press Ctrl+V.\n".to_string(),
     };
     // Never more than fits anyway (each char is at least 3 URL bytes when
