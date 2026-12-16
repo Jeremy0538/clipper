@@ -101,6 +101,8 @@ pub fn output_device_kind() -> &'static str {
 /// game detector points it (and Game Capture) at the game's window.
 #[cfg(windows)]
 pub fn specs(_dev_dir: &Path, a: &AudioSettings) -> Vec<InputSpec> {
+    // While app sound is silent (soundapps.rs), game sound comes from the output device.
+    let a = &crate::soundapps::effective(a);
     let mut v = vec![InputSpec {
         name: GAME_CAPTURE,
         kind: "game_capture",

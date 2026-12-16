@@ -5,6 +5,7 @@
 
 use crate::{clog, obs::config::SCENE, settings::{AudioSettings, GameAudioMode}, AppState};
 use serde_json::json;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tauri::{AppHandle, Manager};
 
@@ -48,15 +49,37 @@ fn wanted(found: Vec<(String, String)>, a: &AudioSettings) -> Vec<(String, Strin
 pub async fn run(app: AppHandle) {
     // Per "Sound:" input: scans in a row its program wasn't wanted.
     let mut missing = std::collections::HashMap::new();
+    // Inputs OBS kept after a RemoveInput (until OBS restarts): not tried again.
+    let mut stuck = std::collections::HashSet::new();
+    let mut check = CaptureCheck::default();
+    let data_dir = app.state::<AppState>().obs.data_dir.clone();
+    if mark_valid(&data_dir) {
+        APP_AUDIO_SILENT.store(true, Ordering::SeqCst);
+        clog!("app sound was silent before: recording everything you hear (output device)");
+    }
+    let mut session = u64::MAX;
     loop {
         tokio::time::sleep(TICK).await;
         let st = app.state::<AppState>();
         if st.status.lock().await.obs != "ready" {
             continue;
         }
+        // A new OBS: forget what it kept, and set its sources up for the fallback state.
+        let now = st.obs_session.load(Ordering::SeqCst);
+        if now != session {
+            session = now;
+            stuck.clear();
+            check = CaptureCheck::default();
+            if APP_AUDIO_SILENT.load(Ordering::SeqCst) {
+                if let Err(e) = st.obs.apply_audio().await { clog!("app sound fallback: {e:#}"); }
+            }
+        }
         let audio = st.obs.settings.lock().unwrap().audio.clone();
-        if let Err(e) = sync(&app, &audio, &mut missing).await {
+        if let Err(e) = sync(&app, &effective(&audio), &mut missing, &mut stuck).await {
             clog!("sound sources: {e:#}");
+        }
+        if let Some(silent) = check.tick(&st.obs.client, &audio).await {
+            switch_fallback(&app, silent).await;
         }
         // Every audio source also belongs in the Screen scene, or it is silent there.
         if let Err(e) = crate::screen::mirror_audio(&st.obs.client).await {
@@ -65,7 +88,8 @@ pub async fn run(app: AppHandle) {
     }
 }
 
-async fn sync(app: &AppHandle, a: &AudioSettings, missing: &mut std::collections::HashMap<String, u32>) -> anyhow::Result<()> {
+async fn sync(app: &AppHandle, a: &AudioSettings, missing: &mut std::collections::HashMap<String, u32>,
+              stuck: &mut std::collections::HashSet<String>) -> anyhow::Result<()> {
     let obs = &app.state::<AppState>().obs.client;
     let list = obs.call("GetInputList", json!({})).await?;
     let have: Vec<String> = list["inputs"].as_array().into_iter().flatten()
@@ -75,7 +99,7 @@ async fn sync(app: &AppHandle, a: &AudioSettings, missing: &mut std::collections
         .collect();
     if a.game_mode != GameAudioMode::ExceptMusic {
         for n in &have {
-            obs.call("RemoveInput", json!({ "inputName": n })).await?;
+            if !stuck.contains(n) { remove_input(obs, n, stuck).await; }
         }
         return Ok(());
     }
@@ -83,10 +107,12 @@ async fn sync(app: &AppHandle, a: &AudioSettings, missing: &mut std::collections
     let want = wanted(found, a);
     let mut have = have;
     for (n, gone) in stale(&have, &want, a, missing) {
-        obs.call("RemoveInput", json!({ "inputName": n })).await?;
+        if stuck.contains(&n) { continue; }
         missing.remove(&n);
-        have.retain(|h| *h != n);
-        clog!("sound source removed: {} ({gone})", n.trim_start_matches(PREFIX));
+        if remove_input(obs, &n, stuck).await {
+            have.retain(|h| *h != n);
+            clog!("sound source removed: {} ({gone})", n.trim_start_matches(PREFIX));
+        }
     }
     for (exe, window) in want {
         let name = format!("{PREFIX}{exe}");
@@ -148,6 +174,187 @@ pub async fn set_volume(obs: &crate::obs::ws::ObsClient, volume: f64) {
 
 /// Programs with an audio session on any active output device, with a window
 /// OBS can target: (exe, window string).
+/// Takes a "Sound:" input out of both scenes, removes it and checks that it is gone.
+/// OBS 32 answered RemoveInput with success yet kept some of them (0.6.0-0.6.12 then
+/// "removed" the same inputs every 9 s, 3500 times in two days): one that stays is
+/// logged once and left alone until OBS restarts. True when it is gone.
+async fn remove_input(obs: &crate::obs::ws::ObsClient, name: &str, stuck: &mut std::collections::HashSet<String>) -> bool {
+    for scene in [SCENE, crate::screen::SCREEN_SCENE] {
+        if let Ok(id) = obs.call("GetSceneItemId", json!({ "sceneName": scene, "sourceName": name })).await {
+            let _ = obs.call("RemoveSceneItem", json!({ "sceneName": scene, "sceneItemId": id["sceneItemId"] })).await;
+        }
+    }
+    let _ = obs.call("RemoveInput", json!({ "inputName": name })).await;
+    let gone = match obs.call("GetInputList", json!({})).await {
+        Ok(list) => !list["inputs"].as_array().into_iter().flatten().any(|i| i["inputName"] == name),
+        Err(_) => false,
+    };
+    if !gone {
+        stuck.insert(name.to_string());
+        clog!("sound source {} stays in OBS after removing it: left alone until OBS restarts", name.trim_start_matches(PREFIX));
+    }
+    gone
+}
+
+// ---------- app sound fallback ----------
+//
+// OBS captures one program's sound through Windows' process loopback. On a tester's PC
+// (Windows 26H2, December 2026) that started to give only silence for every program
+// while the speakers ("Everything I hear") still worked. When a program plays sound
+// (Windows' own meter for its audio session) but its OBS source stays silent, Clipper
+// records the output device instead, and says so. It switches back as soon as an app
+// source (Discord's) hears sound again, or after MARK_DAYS (to try again).
+
+pub static APP_AUDIO_SILENT: AtomicBool = AtomicBool::new(false);
+const MARK: &str = "app-sound-silent";
+const MARK_DAYS: u64 = 3;
+/// Scans in a row (3 s each) a playing program stays silent in OBS before switching.
+const SILENT_SCANS: u32 = 5;
+
+/// The audio settings OBS gets: game sound from the output device while app sound is silent.
+pub fn effective(a: &AudioSettings) -> AudioSettings {
+    let mut a = a.clone();
+    if APP_AUDIO_SILENT.load(Ordering::SeqCst) && matches!(a.game_mode, GameAudioMode::Game | GameAudioMode::ExceptMusic) {
+        a.game_mode = GameAudioMode::Desktop;
+    }
+    a
+}
+
+fn mark_valid(data_dir: &std::path::Path) -> bool {
+    let Ok(t) = std::fs::read_to_string(data_dir.join(MARK)) else { return false };
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    t.trim().parse::<u64>().is_ok_and(|at| now.saturating_sub(at) < MARK_DAYS * 86_400)
+}
+
+#[derive(Default)]
+struct CaptureCheck {
+    silent_scans: u32,
+}
+
+impl CaptureCheck {
+    /// Some(true): app sound is silent (switch to the output device); Some(false): it works
+    /// again (switch back); None: nothing to change.
+    async fn tick(&mut self, obs: &crate::obs::ws::ObsClient, a: &AudioSettings) -> Option<bool> {
+        if !cfg!(windows) || !matches!(a.game_mode, GameAudioMode::Game | GameAudioMode::ExceptMusic) {
+            self.silent_scans = 0;
+            return None;
+        }
+        let silent_now = APP_AUDIO_SILENT.load(Ordering::SeqCst);
+        let inputs = process_inputs(obs).await;
+        if inputs.is_empty() { return None; }
+        let playing = tokio::task::spawn_blocking(session_peaks).await.unwrap_or_default();
+        let (mut heard, mut missed) = (false, vec![]);
+        for (input, exe) in &inputs {
+            let Some((db, age)) = crate::obs_level(input) else { continue };
+            // The level is the loudest of the last ~10 s; it only ages past that when OBS
+            // stops metering the input (not in the shown scene).
+            if db > -60.0 && age < Duration::from_secs(11) { heard = true; }
+            if age > Duration::from_secs(3) { continue; }
+            let peak = playing.get(&exe.to_lowercase()).copied().unwrap_or(0.0);
+            if db <= -80.0 && peak > 0.05 { missed.push(format!("{exe} {:.0} dB", 20.0 * peak.log10())); }
+        }
+        if heard {
+            self.silent_scans = 0;
+            return silent_now.then_some(false);
+        }
+        if missed.is_empty() || silent_now { return None; }
+        self.silent_scans += 1;
+        if self.silent_scans == 1 || self.silent_scans == SILENT_SCANS {
+            clog!("app sound check: Windows plays {} but OBS hears nothing ({}/{SILENT_SCANS})", missed.join(", "), self.silent_scans);
+        }
+        (self.silent_scans >= SILENT_SCANS).then_some(true)
+    }
+}
+
+/// OBS's per-program sound inputs and the exe each one follows.
+async fn process_inputs(obs: &crate::obs::ws::ObsClient) -> Vec<(String, String)> {
+    let Ok(list) = obs.call("GetInputList", json!({ "inputKind": "wasapi_process_output_capture" })).await else { return vec![] };
+    let mut out = vec![];
+    for i in list["inputs"].as_array().into_iter().flatten() {
+        let Some(name) = i["inputName"].as_str() else { continue };
+        let Ok(s) = obs.call("GetInputSettings", json!({ "inputName": name })).await else { continue };
+        let exe = s["inputSettings"]["window"].as_str().and_then(|w| w.rsplit(':').next()).unwrap_or("").to_string();
+        if !exe.is_empty() { out.push((name.to_string(), exe)); }
+    }
+    out
+}
+
+async fn switch_fallback(app: &AppHandle, silent: bool) {
+    let st = app.state::<AppState>();
+    APP_AUDIO_SILENT.store(silent, Ordering::SeqCst);
+    let mark = st.obs.data_dir.join(MARK);
+    if silent {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let _ = std::fs::write(&mark, now.to_string());
+        clog!("app sound is silent in OBS: recording everything you hear (output device) instead");
+        crate::notify::toast(app, false, "Recording everything you hear",
+            "Windows gives Clipper no sound from games and apps right now, so clips use the sound of your speakers (music included).");
+    } else {
+        let _ = std::fs::remove_file(&mark);
+        clog!("app sound works again: back to the sound source in Settings");
+    }
+    if let Err(e) = st.obs.apply_audio().await {
+        clog!("app sound fallback: {e:#}");
+    }
+    // Game mode: point Game Audio at the game again.
+    st.obs_session.fetch_add(1, Ordering::SeqCst);
+}
+
+/// Windows' peak level (0..1) per program that has an audio session, keyed by its exe in
+/// lower case. A helper process without a window (Chrome, Electron) also counts for its
+/// parents, since OBS captures a program's whole process tree.
+#[cfg(windows)]
+fn session_peaks() -> std::collections::HashMap<String, f32> {
+    use windows::core::Interface;
+    use windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation;
+    use windows::Win32::Media::Audio::{
+        eRender, AudioSessionStateExpired, IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator, MMDeviceEnumerator,
+        DEVICE_STATE_ACTIVE,
+    };
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED};
+    let mut peaks: Vec<(u32, f32)> = vec![];
+    unsafe {
+        let com = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let _ = (|| -> windows::core::Result<()> {
+            let en: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+            let devices = en.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)?;
+            for d in 0..devices.GetCount()? {
+                let Ok(dev) = devices.Item(d) else { continue };
+                let Ok(mgr) = dev.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) else { continue };
+                let Ok(list) = mgr.GetSessionEnumerator() else { continue };
+                for i in 0..list.GetCount().unwrap_or(0) {
+                    let Ok(c) = list.GetSession(i) else { continue };
+                    if c.GetState().map(|s| s == AudioSessionStateExpired).unwrap_or(true) { continue; }
+                    let Ok(pid) = c.cast::<IAudioSessionControl2>().and_then(|c2| c2.GetProcessId()) else { continue };
+                    let Ok(peak) = c.cast::<IAudioMeterInformation>().and_then(|m| m.GetPeakValue()) else { continue };
+                    if pid != 0 && peak > 0.0 { peaks.push((pid, peak)); }
+                }
+            }
+            Ok(())
+        })();
+        if com.is_ok() { CoUninitialize(); }
+    }
+    let mut out = std::collections::HashMap::new();
+    if peaks.is_empty() { return out; }
+    let mut sys = sysinfo::System::new();
+    sys.refresh_processes_specifics(sysinfo::ProcessesToUpdate::All, true, sysinfo::ProcessRefreshKind::nothing());
+    for (pid, peak) in peaks {
+        let mut p = Some(sysinfo::Pid::from_u32(pid));
+        for _ in 0..4 {
+            let Some(proc_) = p.and_then(|p| sys.process(p)) else { break };
+            let e = out.entry(proc_.name().to_string_lossy().to_lowercase()).or_insert(0.0f32);
+            *e = e.max(peak);
+            p = proc_.parent();
+        }
+    }
+    out
+}
+
+#[cfg(not(windows))]
+fn session_peaks() -> std::collections::HashMap<String, f32> {
+    std::collections::HashMap::new()
+}
+
 #[cfg(windows)]
 fn sessions() -> Vec<(String, String)> {
     use windows::core::Interface;
@@ -220,6 +427,26 @@ fn sessions() -> Vec<(String, String)> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn fallback_uses_the_output_device() {
+        use super::*;
+        let mut a = AudioSettings::default();
+        a.game_mode = GameAudioMode::ExceptMusic;
+        assert_eq!(effective(&a).game_mode, GameAudioMode::ExceptMusic);
+        APP_AUDIO_SILENT.store(true, Ordering::SeqCst);
+        assert_eq!(effective(&a).game_mode, GameAudioMode::Desktop);
+        a.game_mode = GameAudioMode::Off;   // the user's choice to record no game sound stays
+        assert_eq!(effective(&a).game_mode, GameAudioMode::Off);
+        APP_AUDIO_SILENT.store(false, Ordering::SeqCst);
+        let d = crate::testutil::TempDir::new("silent-mark");
+        assert!(!mark_valid(&d));
+        std::fs::write(d.join(MARK), "1").unwrap();   // 1970: expired
+        assert!(!mark_valid(&d));
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        std::fs::write(d.join(MARK), now.to_string()).unwrap();
+        assert!(mark_valid(&d));
+    }
+
     use super::*;
 
     #[test]

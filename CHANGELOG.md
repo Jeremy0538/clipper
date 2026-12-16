@@ -4,6 +4,11 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.6.13
+
+- When Windows gives Clipper no sound from games, apps and Discord, Clipper notices and records everything you hear instead (with a pop-up), so clips are never silent. It switches back by itself once app sound works again.
+- Clipper no longer keeps trying to remove the same old sound sources every few seconds.
+
 ## 0.6.12
 
 - Report a problem opens a window with the logs again, ready to drag into the report.

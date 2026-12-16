@@ -254,7 +254,7 @@ pub async fn run(app: AppHandle) {
         if targeted.as_ref() != Some(&want) && !(cfg!(windows) && game.obs_window.is_empty()) {
             let mut ok = true;
             if cfg!(windows) {
-                let audio = st.obs.settings.lock().unwrap().audio.clone();
+                let audio = crate::soundapps::effective(&st.obs.settings.lock().unwrap().audio);
                 let app_audio = audio.game_mode == crate::settings::GameAudioMode::Game;
                 use crate::obs::setup::{GAME_AUDIO, GAME_CAPTURE, WINDOW_CAPTURE};
                 // Games are hooked (Game Capture); added apps are captured as a window.
