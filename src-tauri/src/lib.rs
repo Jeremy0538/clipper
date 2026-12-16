@@ -960,8 +960,15 @@ async fn remove_custom_game(state: tauri::State<'_, AppState>, name: String) -> 
 
 #[tauri::command]
 fn set_meters(state: tauri::State<'_, AppState>, on: bool) {
+    if on && !state.meters.swap(true, Ordering::SeqCst) {
+        METERS_LOGGED.store(false, Ordering::SeqCst);   // log what OBS reports once per opening
+    }
     state.meters.store(on, Ordering::SeqCst);
 }
+
+/// The level meters log, once each time they are opened, which inputs OBS reports and
+/// their loudest level during the first seconds, so a report shows why a meter stays empty.
+static METERS_LOGGED: AtomicBool = AtomicBool::new(true);
 
 #[tauri::command]
 async fn list_games(state: tauri::State<'_, AppState>) -> Result<Vec<GameEntry>, String> {
@@ -1875,6 +1882,27 @@ async fn watch_events(app: AppHandle) {
                         .filter_map(|c| c[1].as_f64()).fold(0.0f64, f64::max);
                     let db = if peak > 0.0 { 20.0 * peak.log10() } else { -100.0 };
                     levels.insert(name.to_string(), json!((db * 10.0).round() / 10.0));
+                }
+                {
+                    // Loudest level per input over ~3 s after opening, then one log line.
+                    static SEEN: std::sync::Mutex<(Option<std::time::Instant>, Vec<(String, f64)>)> = std::sync::Mutex::new((None, Vec::new()));
+                    if !METERS_LOGGED.load(Ordering::SeqCst) {
+                        let mut s = SEEN.lock().unwrap();
+                        let start = *s.0.get_or_insert_with(std::time::Instant::now);
+                        for (k, v) in &levels {
+                            let v = v.as_f64().unwrap_or(-100.0);
+                            match s.1.iter_mut().find(|(n, _)| n == k) {
+                                Some(e) => e.1 = e.1.max(v),
+                                None => s.1.push((k.clone(), v)),
+                            }
+                        }
+                        if start.elapsed() > std::time::Duration::from_secs(3) {
+                            let list: Vec<String> = s.1.iter().map(|(n, v)| format!("{n} {v:.0} dB")).collect();
+                            clog!("level meters: OBS reports {}", if list.is_empty() { "no inputs".into() } else { list.join(", ") });
+                            METERS_LOGGED.store(true, Ordering::SeqCst);
+                            *s = (None, Vec::new());
+                        }
+                    }
                 }
                 let _ = app.emit("meters", levels);
             }

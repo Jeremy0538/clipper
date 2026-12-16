@@ -3,7 +3,7 @@
 // export through the app (ffmpeg). Loaded after main.js and uses its helpers.
 const ed = { info: null, start: 0, end: 0, tracks: [], ctx: null, playingFrom: null, busy: false, opening: 0,
   // The clip split into parts; a part with keep=false is cut out on save.
-  segs: [], undo: [], redo: [], rate: 1 };
+  segs: [], undo: [], redo: [], rate: 1, view: { a: 0, b: 1 } };
 const edv = $("ed-video");
 // While dragging, show the nearest keyframe image instantly and only seek the
 // real video when the mouse is released (seeking a big clip is slow).
@@ -34,14 +34,42 @@ let seekWanted = null;
 function seekTo(t) {
   ed.shownTime = t;
   if (edv.seeking) { seekWanted = t; return; }
-  edv.currentTime = t;
+  edv.currentTime = t + 0.0005;   // a hair past the frame's start, or the frame before may show
 }
 edv.addEventListener("seeked", () => {
-  if (seekWanted !== null) { const t = seekWanted; seekWanted = null; edv.currentTime = t; }
+  if (seekWanted !== null) { const t = seekWanted; seekWanted = null; edv.currentTime = t + 0.0005; }
   else ed.shownTime = null;
 });
-// Rounded to tenths first: 119.97 s is "2:00.0", not "1:60.0".
-const fmtT = (s) => { const t = Math.round(s * 10) / 10; return `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, "0")}`; };
+// m:ss.cc, rounded to hundredths first: 119.997 s is "2:00.00", not "1:60.00".
+const fmtT = (s) => { const t = Math.round(s * 100) / 100; return `${Math.floor(t / 60)}:${(t % 60).toFixed(2).padStart(5, "0")}`; };
+// Every edit lands on a frame: times are whole frames (frame k starts at k / fps).
+const fps = () => ed.info?.fps || 60;
+const snap = (t) => Math.max(0, Math.min(ed.info.duration, Math.round(t * fps()) / fps()));
+const TRIM_MIN = 0.1;   // shortest trim, seconds
+
+// ---------- timeline view: zoom and scroll ----------
+// ed.view = the part of the clip the timeline shows, in seconds. Zoomed all the way
+// in, a frame is ~24 px wide; zoomed out, the whole clip.
+const tl = () => $("ed-timeline");
+const span = () => ed.view.b - ed.view.a;
+const minSpan = () => Math.min(ed.info.duration, Math.max(0.25, tl().clientWidth / (24 * fps())));
+function setView(a, s) {
+  const d = ed.info.duration;
+  s = Math.max(minSpan(), Math.min(d, s));
+  a = Math.max(0, Math.min(d - s, a));
+  ed.view = { a, b: a + s };
+}
+// Zoom by `f` (>1 = in) keeping time `t` at the same place on screen.
+function zoomBy(f, t = null) {
+  if (!ed.info) return;
+  if (t == null) { const now = edNow(); t = now >= ed.view.a && now <= ed.view.b ? now : (ed.view.a + ed.view.b) / 2; }
+  const frac = (t - ed.view.a) / span();
+  const s = span() / f;
+  setView(t - frac * s, s);
+  renderTimeline();
+}
+const zoomFit = () => { if (ed.info) { setView(0, ed.info.duration); renderTimeline(); } };
+const tlPct = (t) => (100 * (t - ed.view.a) / span()) + "%";
 
 function showView(name) {
   document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.dataset.view === name));
@@ -70,6 +98,7 @@ async function openEditor(c) {
     if (stale()) return;
     stopAudio();
     ed.info = info; ed.start = 0; ed.end = info.duration;
+    ed.view = { a: 0, b: info.duration }; ed.peaks = null; ed.drawKey = null;
     ed.segs = [{ a: 0, b: info.duration, keep: true }]; ed.undo = []; ed.redo = [];
     $("ed-scrub").classList.remove("on");
     // A new source resets playbackRate to defaultPlaybackRate: set both.
@@ -90,13 +119,15 @@ async function openEditor(c) {
     // attached to the speakers.
     for (const t of tracks) t.gain.connect(ed.ctx.destination);
     ed.tracks = tracks;
+    makePeaks(); ed.drawKey = null;
     renderTracks();
     renderTimeline();
     const forPath = info.path;
     invoke("editor_thumbs").then((th) => {
       if (ed.info?.path !== forPath) return;
       ed.info.thumbs = th;
-      for (const [, f] of th.slice(0, 400)) { new Image().src = convertFileSrc(f); }   // warm the cache
+      ed.drawKey = null;   // the filmstrip can show now
+      for (const [, f] of th.slice(0, 400)) thumbImg(f);   // load them all (the cache serves scrubbing too)
     }).catch((e) => uiLog("scrub images: " + e));
     uiLog(`editor ready: ${ed.tracks.length} tracks decoded (${ed.tracks.map((t) => `${t.s.name} ${t.buf.duration.toFixed(1)}s`).join(", ")})`);
     $("ed-status").textContent = "";
@@ -199,22 +230,25 @@ requestAnimationFrame(tick);
 
 function renderTimeline() {
   if (!ed.info) return;
-  const d = ed.info.duration, pct = (x) => (100 * x / d) + "%";
+  const d = ed.info.duration, pct = tlPct;
+  const now = ed.shownTime ?? edv.currentTime ?? 0;   // follow the mouse while seeking
+  // Playing past the right edge of a zoomed view: turn the page.
+  if (!edv.paused && span() < d && (now > ed.view.b || now < ed.view.a)) setView(now - span() * 0.05, span());
+  drawTimeline();
   $("ed-range").style.left = pct(ed.start);
-  $("ed-range").style.width = pct(ed.end - ed.start);
+  $("ed-range").style.width = (100 * (ed.end - ed.start) / span()) + "%";
   $("ed-h-start").style.left = pct(ed.start);
   $("ed-h-end").style.left = pct(ed.end);
-  const now = ed.shownTime ?? edv.currentTime ?? 0;   // follow the mouse while seeking
   $("ed-playhead").style.left = pct(now);
   $("ed-time").textContent = `${fmtT(now)} / ${fmtT(d)}`;
 
   const cur = segAt(now);
   // Rebuilt only when the parts, the trim or the current part change (this runs every frame).
-  const key = `${ed.start}-${ed.end}#` + ed.segs.map((s) => `${s.a}-${s.b}-${s.keep}`).join("|") + "#" + (cur?.a ?? "");
+  const key = `${ed.start}-${ed.end}#` + ed.segs.map((s) => `${s.a}-${s.b}-${s.keep}`).join("|") + "#" + (cur?.a ?? "") + `#${ed.view.a},${ed.view.b}`;
   if (key !== ed.marksKey) {
     ed.marksKey = key;
     ed.keptLength = keptLength();
-    const mark = (cls, a, b) => { const e = document.createElement("div"); e.className = cls; e.style.left = pct(a); if (b != null) e.style.width = pct(b - a); return e; };
+    const mark = (cls, a, b) => { const e = document.createElement("div"); e.className = cls; e.style.left = pct(a); if (b != null) e.style.width = (100 * (b - a) / span()) + "%"; return e; };
     const marks = [];
     for (const s of ed.segs) {
       if (!s.keep) marks.push(mark("ed-cut", s.a, s.b));
@@ -224,11 +258,120 @@ function renderTimeline() {
     $("ed-cuts").replaceChildren(...marks);
   }
   $("ed-length").textContent = fmtT(ed.keptLength);
+  renderScroll();
+  $("ed-zoom-in").disabled = span() <= minSpan() + 1e-6;
+  $("ed-zoom-out").disabled = $("ed-zoom-fit").disabled = span() >= d - 1e-6;
   $("ed-remove").textContent = cur && !cur.keep ? "Restore part" : "Remove part";
   $("ed-remove").disabled = ed.segs.length < 2;
   $("ed-undo").disabled = !ed.undo.length;
   $("ed-redo").disabled = !ed.redo.length;
 }
+
+// Canvas layers (ruler, filmstrip, sound wave): redrawn only when the view, the size,
+// the theme or the material (pictures, sound) changes; renderTimeline runs every frame.
+function canvasFit(c) {
+  const r = window.devicePixelRatio || 1, w = Math.round(c.clientWidth * r), h = Math.round(c.clientHeight * r);
+  if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+  const g = c.getContext("2d");
+  g.setTransform(r, 0, 0, r, 0, 0);
+  g.clearRect(0, 0, c.clientWidth, c.clientHeight);
+  return g;
+}
+function drawTimeline() {
+  const W = tl().clientWidth;
+  const key = [ed.view.a, ed.view.b, W, $("ed-strip").clientHeight, window.devicePixelRatio, document.documentElement.dataset.theme,
+    ed.info.thumbs?.length || 0, ed.thumbsLoaded || 0, ed.peaks ? 1 : 0].join(",");
+  if (key === ed.drawKey || !W) return;
+  ed.drawKey = key;
+  const css = getComputedStyle(document.documentElement);
+  drawRuler(W, css);
+  drawStrip(W);
+  drawWave(W, css);
+}
+// Ticks a label at least ~90 px apart: whole frames when zoomed in, else seconds.
+function rulerStep(W) {
+  const f = fps(), perPx = span() / W;
+  const steps = [1, 2, 5, 10, 15, 30].map((n) => n / f).concat([0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600]);
+  return steps.find((s) => s / perPx >= 90) || 600;
+}
+function rulerLabel(t, step) {
+  const m = Math.floor(t / 60), s = t - m * 60;
+  if (step >= 1) return `${m}:${String(Math.round(s)).padStart(2, "0")}`;
+  if (step >= 0.1 - 1e-9) return `${m}:${s.toFixed(1).padStart(4, "0")}`;
+  return `${m}:${s.toFixed(2).padStart(5, "0")}`;
+}
+function drawRuler(W, css) {
+  const c = $("ed-ruler"), g = canvasFit(c), H = c.clientHeight;
+  const step = rulerStep(W), minor = step / (step / span() * W >= 160 ? 10 : 5), x = (t) => (t - ed.view.a) / span() * W;
+  g.fillStyle = css.getPropertyValue("--faint");
+  for (let t = Math.ceil(ed.view.a / minor) * minor; t <= ed.view.b; t += minor) g.fillRect(Math.round(x(t)), H - 4, 1, 4);
+  g.fillStyle = css.getPropertyValue("--dim");
+  g.font = `500 11px ${getComputedStyle(document.body).fontFamily}`;
+  g.textBaseline = "top";
+  for (let i = Math.ceil(ed.view.a / step - 1e-6); i * step <= ed.view.b + 1e-6; i++) {
+    const t = i * step, px = Math.round(x(t));
+    g.fillRect(px, H - 8, 1, 8);
+    const label = rulerLabel(t, step);
+    if (px + 4 + g.measureText(label).width <= W) g.fillText(label, px + 4, 2);   // no half labels at the right edge
+  }
+}
+// Filmstrip: tiles of the clip's scrub pictures (one per keyframe), each the picture at its middle.
+const thumbImgs = new Map();
+function thumbImg(path) {
+  let img = thumbImgs.get(path);
+  if (!img) {
+    img = new Image();
+    img.onload = () => { ed.thumbsLoaded = (ed.thumbsLoaded || 0) + 1; };   // the next frame redraws
+    img.src = convertFileSrc(path);
+    thumbImgs.set(path, img);
+    if (thumbImgs.size > 600) thumbImgs.delete(thumbImgs.keys().next().value);
+  }
+  return img;
+}
+function drawStrip(W) {
+  const c = $("ed-strip"), g = canvasFit(c), H = c.clientHeight;
+  if (!ed.info.thumbs?.length || !H) return;
+  const tw = Math.max(24, H * 16 / 9), n = Math.ceil(W / tw);
+  for (let i = 0; i < n; i++) {
+    const f = thumbAt(ed.view.a + (i + 0.5) * tw / W * span());
+    const img = f && thumbImg(f);
+    if (!img?.complete || !img.naturalWidth) continue;
+    // Cover the tile (pictures are 16:9-ish; crop the rest).
+    const s = Math.max(tw / img.naturalWidth, H / img.naturalHeight), sw = tw / s, sh = H / s;
+    g.drawImage(img, (img.naturalWidth - sw) / 2, (img.naturalHeight - sh) / 2, sw, sh, i * tw, 0, tw - 1, H);
+  }
+}
+// Sound wave of the Mix track: the loudest sample per 1/200 s, worked out once per clip.
+const PEAKS_PER_S = 200;
+function makePeaks() {
+  const t = ed.tracks.find((x) => x.s.name === "Mix") || ed.tracks[0];
+  if (!t) { ed.peaks = null; return; }
+  const b = t.buf, per = Math.max(1, Math.round(b.sampleRate / PEAKS_PER_S)), n = Math.ceil(b.length / per);
+  const peaks = new Float32Array(n);
+  for (let ch = 0; ch < Math.min(2, b.numberOfChannels); ch++) {
+    const d = b.getChannelData(ch);
+    for (let i = 0; i < n; i++) {
+      let m = peaks[i];
+      for (let j = i * per, e = Math.min(d.length, j + per); j < e; j++) { const v = d[j] < 0 ? -d[j] : d[j]; if (v > m) m = v; }
+      peaks[i] = m;
+    }
+  }
+  ed.peaks = peaks;
+}
+function drawWave(W, css) {
+  const c = $("ed-wave"), g = canvasFit(c), H = c.clientHeight, p = ed.peaks;
+  if (!p || !H) return;
+  g.fillStyle = css.getPropertyValue("--dim");
+  const mid = H / 2;
+  for (let x = 0; x < W; x++) {
+    const i0 = Math.floor((ed.view.a + x / W * span()) * PEAKS_PER_S), i1 = Math.max(i0 + 1, Math.floor((ed.view.a + (x + 1) / W * span()) * PEAKS_PER_S));
+    let m = 0;
+    for (let i = i0; i < i1 && i < p.length; i++) if (p[i] > m) m = p[i];
+    const h = Math.max(1, Math.min(1, Math.sqrt(m)) * (H - 2));   // sqrt: quiet sounds still show
+    g.fillRect(x, mid - h / 2, 1, h);
+  }
+}
+new ResizeObserver(() => { ed.drawKey = null; if (ed.info) { setView(ed.view.a, span()); renderTimeline(); } }).observe($("ed-timeline"));
 
 // --- parts, undo ---
 const segAt = (t) => ed.segs.find((s) => t >= s.a && t < s.b) || ed.segs[ed.segs.length - 1];
@@ -245,11 +388,11 @@ function restore(from, to) {
   ed.start = s.start; ed.end = s.end; ed.segs = s.segs;
   renderTimeline();
 }
-const edNow = () => ed.shownTime ?? edv.currentTime;
+const edNow = () => snap(ed.shownTime ?? edv.currentTime);
 function split() {
   if (!ed.info) return;
   const t = edNow(), s = segAt(t);
-  if (t - s.a < 0.2 || s.b - t < 0.2) return;   // too close to an existing split
+  if (t - s.a < 0.5 / fps() || s.b - t < 0.5 / fps()) return;   // on an existing split
   remember();
   ed.segs.splice(ed.segs.indexOf(s), 1, { a: s.a, b: t, keep: s.keep }, { a: t, b: s.b, keep: s.keep });
   renderTimeline();
@@ -264,7 +407,7 @@ function toggleRemove() {
 function stepFrame(n) {
   if (!ed.info) return;
   edv.pause();
-  seekTo(Math.max(0, Math.min(ed.info.duration, edNow() + n / (ed.info.fps || 60))));
+  seekTo(snap(edNow() + n / fps()));
 }
 async function saveFrame() {
   if (!ed.info) return;
@@ -274,15 +417,15 @@ async function saveFrame() {
 
 function timeAt(ev) {
   const r = $("ed-timeline").getBoundingClientRect();
-  return Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width)) * ed.info.duration;
+  return ed.view.a + Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width)) * span();
 }
 let dragging = null, grabOffset = 0;
 // Grab the nearest handle when the press lands within GRAB_PX of it (the visible
 // bar is only 6px wide), and keep the offset so the handle doesn't jump to the cursor.
 const GRAB_PX = 14;
 function handleNear(ev) {
-  const r = $("ed-timeline").getBoundingClientRect(), d = ed.info.duration;
-  const px = (t) => r.left + (t / d) * r.width;
+  const r = $("ed-timeline").getBoundingClientRect();
+  const px = (t) => r.left + ((t - ed.view.a) / span()) * r.width;
   const ds = Math.abs(ev.clientX - px(ed.start)), de = Math.abs(ev.clientX - px(ed.end));
   // Handles on top of each other: pick by side so both can still be pulled apart.
   if (ds <= GRAB_PX && de <= GRAB_PX && ds === de) return ev.clientX < px(ed.start) ? "start" : "end";
@@ -301,9 +444,12 @@ $("ed-timeline").onpointerdown = (ev) => {
 $("ed-timeline").onpointermove = (ev) => {
   if (!ed.info) return;
   if (!dragging) { $("ed-timeline").style.cursor = handleNear(ev) ? "ew-resize" : ""; return; }
-  const t = Math.max(0, Math.min(ed.info.duration, timeAt(ev) - grabOffset));
-  if (dragging === "start") { ed.start = Math.min(t, ed.end - 0.5); preview(ed.start); }
-  else if (dragging === "end") { ed.end = Math.max(t, ed.start + 0.5); preview(ed.end); }
+  // Dragging past an edge of a zoomed view moves the view along.
+  const r = $("ed-timeline").getBoundingClientRect(), over = ev.clientX < r.left ? ev.clientX - r.left : ev.clientX > r.right ? ev.clientX - r.right : 0;
+  if (over) setView(ed.view.a + over / r.width * span() * 0.15, span());
+  const t = snap(timeAt(ev) - grabOffset);
+  if (dragging === "start") { ed.start = Math.min(t, snap(ed.end - TRIM_MIN)); preview(ed.start); }
+  else if (dragging === "end") { ed.end = Math.max(t, snap(ed.start + TRIM_MIN)); preview(ed.end); }
   else preview(Math.max(ed.start, Math.min(t, ed.end)));
   renderTimeline();
 };
@@ -323,8 +469,8 @@ const togglePlay = () => {
     edv.play();
   } else edv.pause();
 };
-const setStart = () => { remember(); ed.start = Math.min(edNow(), ed.end - 0.5); renderTimeline(); };
-const setEnd = () => { remember(); ed.end = Math.max(edNow(), ed.start + 0.5); renderTimeline(); };
+const setStart = () => { remember(); ed.start = Math.min(edNow(), snap(ed.end - TRIM_MIN)); renderTimeline(); };
+const setEnd = () => { remember(); ed.end = Math.max(edNow(), snap(ed.start + TRIM_MIN)); renderTimeline(); };
 $("ed-play").onclick = togglePlay;
 $("ed-set-start").onclick = setStart;
 $("ed-set-end").onclick = setEnd;
@@ -334,6 +480,40 @@ $("ed-reset").onclick = () => {
   ed.start = 0; ed.end = ed.info.duration; ed.segs = [{ a: 0, b: ed.info.duration, keep: true }];
   renderTimeline();
 };
+// Wheel: zoom around the mouse; Shift+wheel or a sideways swipe moves along the clip.
+$("ed-timeline").addEventListener("wheel", (ev) => {
+  if (!ed.info) return;
+  ev.preventDefault();
+  const r = $("ed-timeline").getBoundingClientRect();
+  const sideways = ev.shiftKey || Math.abs(ev.deltaX) > Math.abs(ev.deltaY);
+  const dy = ev.deltaMode === 1 ? ev.deltaY * 33 : ev.deltaY, dx = ev.deltaMode === 1 ? ev.deltaX * 33 : ev.deltaX;
+  if (sideways) setView(ed.view.a + (dx || dy) / r.width * span(), span());
+  else { zoomBy(Math.exp(-dy * 0.002), timeAt(ev)); return; }
+  renderTimeline();
+}, { passive: false });
+// The bar under the timeline: shows and moves the zoomed part.
+function renderScroll() {
+  const d = ed.info.duration, on = span() < d - 1e-6, i = $("ed-scroll").firstElementChild;
+  $("ed-scroll").classList.toggle("on", on);
+  i.style.left = (100 * ed.view.a / d) + "%";
+  i.style.width = (100 * span() / d) + "%";
+}
+$("ed-scroll").onpointerdown = (ev) => {
+  if (!ed.info || ev.button !== 0) return;
+  const bar = $("ed-scroll"), r = bar.getBoundingClientRect(), d = ed.info.duration;
+  const thumb = bar.firstElementChild.getBoundingClientRect();
+  // Pressed beside the handle: jump there first, then drag.
+  if (ev.clientX < thumb.left || ev.clientX > thumb.right) setView((ev.clientX - r.left) / r.width * d - span() / 2, span());
+  const from = ev.clientX, a0 = ed.view.a;
+  bar.setPointerCapture(ev.pointerId);
+  bar.classList.add("drag");
+  bar.onpointermove = (e) => { setView(a0 + (e.clientX - from) / r.width * d, span()); renderTimeline(); };
+  bar.onpointerup = bar.onpointercancel = () => { bar.onpointermove = null; bar.classList.remove("drag"); };
+  renderTimeline();
+};
+$("ed-zoom-in").onclick = () => zoomBy(2);
+$("ed-zoom-out").onclick = () => zoomBy(0.5);
+$("ed-zoom-fit").onclick = zoomFit;
 $("ed-split").onclick = split;
 $("ed-remove").onclick = toggleRemove;
 $("ed-undo").onclick = () => restore(ed.undo, ed.redo);
@@ -358,7 +538,7 @@ window.addEventListener("keydown", (e) => {
   else if (ctrl && (e.code === "ArrowLeft" || e.code === "ArrowRight")) { e.preventDefault(); if (!e.repeat) switchClip(e.code === "ArrowLeft" ? -1 : 1); }
   else if (ctrl) return;
   // Held keys only repeat for moving around, not for actions (P would save dozens of pictures).
-  else if (e.repeat && !["ArrowLeft", "ArrowRight", "Comma", "Period"].includes(e.code)) { if (e.code === "Space") e.preventDefault(); return; }
+  else if (e.repeat && !["ArrowLeft", "ArrowRight", "Comma", "Period", "Equal", "Minus", "NumpadAdd", "NumpadSubtract"].includes(e.code)) { if (e.code === "Space") e.preventDefault(); return; }
   else if (e.code === "Escape") { if (closeMixer()) return; if (!ed.busy && !document.querySelector(".share-menu")) closeEditor(); }
   else if (e.code === "Space") { e.preventDefault(); togglePlay(); }
   else if (e.code === "KeyI") setStart();
@@ -370,8 +550,11 @@ window.addEventListener("keydown", (e) => {
   else if (e.code === "Period") stepFrame(1);
   else if (e.code === "Home") { e.preventDefault(); seekTo(ed.start); }
   else if (e.code === "End") { e.preventDefault(); seekTo(Math.max(ed.start, ed.end - 0.05)); }
-  else if (e.code === "ArrowLeft") seekTo(Math.max(0, edNow() - step));
-  else if (e.code === "ArrowRight") seekTo(Math.min(ed.info.duration, edNow() + step));
+  else if (e.code === "ArrowLeft") seekTo(snap(edNow() - step));
+  else if (e.code === "ArrowRight") seekTo(snap(edNow() + step));
+  else if (e.key === "+" || e.key === "=" || e.code === "NumpadAdd") zoomBy(2);
+  else if (e.key === "-" || e.code === "NumpadSubtract") zoomBy(0.5);
+  else if (e.key === "0" || e.code === "Numpad0") zoomFit();
 });
 
 // Unhook the previous clip's gain nodes, or they pile up on the speakers.

@@ -7,7 +7,7 @@
 </head>
 <body>
   <header class="titlebar" data-tauri-drag-region>
-    <span class="brand" data-tauri-drag-region><img src="logo.svg" alt="" data-tauri-drag-region>Clipper</span>
+    <span class="brand" data-tauri-drag-region><img src="logo.png" alt="" data-tauri-drag-region>Clipper</span>
     <span class="spacer" data-tauri-drag-region></span>
     <div class="winctl">
       <button id="win-min" title="Minimize"><svg viewBox="0 0 10 10"><path d="M1 5h8"/></svg></button>
@@ -64,10 +64,13 @@
             <option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option>
           </select>
         </div>
-        <div id="ed-timeline">
+        <div id="ed-timeline" title="Scroll to zoom, Shift+scroll to move">
+          <canvas id="ed-ruler"></canvas>
+          <div id="ed-lane"><canvas id="ed-strip"></canvas><canvas id="ed-wave"></canvas></div>
           <div id="ed-range"></div><div id="ed-cuts"></div><div id="ed-playhead"></div>
           <div class="ed-handle" id="ed-h-start" title="Start"></div><div class="ed-handle" id="ed-h-end" title="End"></div>
         </div>
+        <div id="ed-scroll" title="Drag to move along the clip"><i></i></div>
         <div class="ed-tools">
           <div class="ed-group"><span>Trim</span>
             <button id="ed-set-start" title="Start the clip at the playhead (I)">Start here</button>
@@ -79,6 +82,10 @@
             <button id="ed-undo" title="Undo (Ctrl+Z)">Undo</button>
             <button id="ed-redo" title="Redo (Ctrl+Y)">Redo</button>
             <button id="ed-reset" title="Back to the whole clip">Reset</button></div>
+          <div class="ed-group ed-zoom"><span>Zoom</span>
+            <button id="ed-zoom-out" class="iconbtn" title="Zoom out (−)" aria-label="Zoom out"><svg class="ico" viewBox="0 0 24 24"><path d="M6 12h12"/></svg></button>
+            <button id="ed-zoom-in" class="iconbtn" title="Zoom in (+), down to single frames" aria-label="Zoom in"><svg class="ico" viewBox="0 0 24 24"><path d="M6 12h12M12 6v12"/></svg></button>
+            <button id="ed-zoom-fit" title="Show the whole clip (0)">Fit</button></div>
         </div>
       </div>
       <aside class="ed-side">
@@ -91,15 +98,15 @@
         <h3>Shortcuts</h3>
         <dl class="ed-keys">
           <dt><kbd>Space</kbd></dt><dd>Play / pause</dd><dt><kbd>I</kbd> <kbd>O</kbd></dt><dd>Start / end here</dd><dt><kbd>S</kbd></dt><dd>Split</dd><dt><kbd>Del</kbd></dt><dd>Remove part</dd>
-          <dt><kbd>,</kbd> <kbd>.</kbd></dt><dd>One frame</dd><dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>1 s (Shift: 5 s)</dd><dt><kbd>Ctrl</kbd>+<kbd>←</kbd> <kbd>→</kbd></dt><dd>Other clip</dd><dt><kbd>P</kbd></dt><dd>Screenshot</dd>
+          <dt><kbd>,</kbd> <kbd>.</kbd></dt><dd>One frame</dd><dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>1 s (Shift: 5 s)</dd><dt><kbd>Ctrl</kbd>+<kbd>←</kbd> <kbd>→</kbd></dt><dd>Other clip</dd><dt><kbd>P</kbd></dt><dd>Screenshot</dd><dt><kbd>+</kbd> <kbd>−</kbd> <kbd>0</kbd></dt><dd>Zoom in / out / fit</dd>
         </dl>
       </aside>
     </div>
   </main>
 
   <div id="ed-mixer" class="hidden" role="dialog" aria-label="Audio tracks">
-    <div class="mixer-head"><b>Audio tracks</b><span class="spacer"></span><button id="ed-mix-reset" class="small" title="Every track back to 100 %">All 100 %</button></div>
-    <p class="mixer-hint">100 % is as recorded; past the line boosts it. Double-click a slider for 100 %.</p>
+    <div class="mixer-head"><b>Audio tracks</b><span class="spacer"></span><button id="ed-mix-reset" class="small" title="Every track back to 100%">All 100%</button></div>
+    <p class="mixer-hint">100% is as recorded; past the line boosts it. Double-click a slider for 100%.</p>
     <div id="ed-tracks"></div>
   </div>
   <div id="viewer" class="hidden" role="dialog" aria-label="Screenshot">
@@ -254,7 +261,7 @@
         <p>Check that everything works before you need it. For the best test, start your game first: Clipper then records it like it normally will. Without a game it records your desktop, and "Only the game" sound stays silent.</p>
         <p class="hint">During the test: talk, play some game sound, and if you're in a Discord call, let a friend say something.</p>
         <div class="group">
-          <div class="set"><div class="set-text"><b>Game sound</b></div><div class="meter" data-inputs="Game Audio"><i></i></div></div>
+          <div class="set"><div class="set-text"><b>Game sound</b></div><div class="meter" data-inputs="Game Audio,Game Capture,Sound: *"><i></i></div></div>
           <div class="set"><div class="set-text"><b>Discord</b></div><div class="meter" data-inputs="Discord"><i></i></div></div>
           <div class="set"><div class="set-text"><b>Microphone</b></div><div class="meter" data-inputs="Mic"><i></i></div></div>
         </div>
@@ -316,8 +323,8 @@
           <option value="dark">Dark</option><option value="oled">OLED black</option>
         </select></div>
         <div class="set"><label class="set-text" for="ui-scale"><b>Interface size</b><small>Makes everything in Clipper bigger or smaller.</small></label><select id="ui-scale">
-          <option value="0.8">80 %</option><option value="0.9">90 %</option>
-          <option value="0">100 %</option><option value="1.1">110 %</option><option value="1.25">125 %</option><option value="1.5">150 %</option>
+          <option value="0.8">80%</option><option value="0.9">90%</option>
+          <option value="0">100%</option><option value="1.1">110%</option><option value="1.25">125%</option><option value="1.5">150%</option>
         </select></div>
       </div>
       <h3>Clips</h3>
@@ -428,13 +435,13 @@
         <div class="set" id="row-music"><label class="set-text" for="a-music-apps"><b>Programs left out</b><small>Program names, separated by commas (music players are in it already). Every other program with sound is recorded once it plays. Add chrome, msedge or firefox to leave out browser sound.</small></label><input type="text" id="a-music-apps" spellcheck="false"></div>
         <div class="set" id="row-desktop"><label class="set-text" for="a-desktop-device"><b>Output device</b></label><select id="a-desktop-device"></select></div>
         <div class="set"><div class="set-text"><b>Volume</b></div><div class="slider"><input type="range" class="vol" id="a-game-volume" data-max="300"><output></output></div></div>
-        <div class="set"><div class="set-text"><b>Level</b></div><div class="meter" data-inputs="Game Audio,Game Capture"><i></i></div></div>
+        <div class="set"><div class="set-text"><b>Level</b></div><div class="meter" data-inputs="Game Audio,Game Capture,Sound: *"><i></i></div></div>
       </div>
       <h3>Discord</h3>
       <div class="group">
         <div class="set"><label class="set-text" for="a-discord-enabled"><b>Record Discord audio</b><small>Only the sound of your call, not the window. Discord closed to the tray can't be recorded.</small></label><input type="checkbox" class="switch" id="a-discord-enabled"></div>
         <div class="set"><div class="set-text"><b>Volume</b></div><div class="slider"><input type="range" class="vol" id="a-discord-volume" data-max="300"><output></output></div></div>
-        <div class="set"><div class="set-text"><b>Level</b></div><div class="meter" data-inputs="Discord"><i></i></div></div>
+        <div class="set"><div class="set-text"><b>Level</b><small>Moves while someone talks in your call.</small></div><div class="meter" data-inputs="Discord"><i></i></div></div>
       </div>
       <h3>Microphone</h3>
       <div class="group">
@@ -491,7 +498,7 @@
 
   <footer class="dock">
     <div class="dock-now" id="game" title="What Clipper is following">
-      <img id="game-icon" src="icons/idle.svg" alt="">
+      <img id="game-icon" src="icons/idle.png" alt="">
       <div><b id="game-name">Clipping is off</b><small id="game-kind">Turns on when a game starts</small></div>
     </div>
     <div class="dock-mid">

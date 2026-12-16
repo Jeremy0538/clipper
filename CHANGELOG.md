@@ -4,6 +4,13 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.6.6
+
+- New Clipper icon: the app, the taskbar, the tray and the pop-ups use the new blue design.
+- Percentages no longer have a space before the % sign (100%).
+- Editor: a real timeline. Scroll on it (or use + and −) to zoom in down to single frames, with a time ruler, pictures of the clip and its sound wave. The playhead, Start, End and splits always land on a frame, and times show hundredths (0:12.34).
+- Settings → Audio: the Game sound level bar now also moves with "Everything except my music" (it stayed empty).
+
 ## 0.6.5
 
 - Select mode: Select all, Clear, Combine and Delete now sit right next to Done, grouped in one box.
@@ -30,7 +37,7 @@ them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
 ## 0.6.3
 - Every button and clip answers a click with a small press, and deleting a clip makes it shrink away.
-- Editor: the volume of each audio track is now under an Audio button, with long sliders; past 100 % the slider shows the boost in orange. The same sliders are used in Settings → Audio.
+- Editor: the volume of each audio track is now under an Audio button, with long sliders; past 100% the slider shows the boost in orange. The same sliders are used in Settings → Audio.
 - A program running only in the tray (like Discord closed to the tray) no longer blocks clipping or keeps an old buffer running.
 - Very wide or 5K main screens: clips are made at most 4096 pixels wide, so the graphics card can encode them instead of the CPU.
 - Quality and audio changes that need a recorder restart now apply right away in "Games + screen", "Always the screen" and by hand (the buffer starts fresh).
@@ -44,7 +51,7 @@ them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 - A clip saved during a recording is no longer put in front of the recording by mistake.
 
 ## 0.6.2
-- Interface size no longer has "Automatic": the app is 100 % by default and no longer grows and shrinks with the window. Pick another size in Settings → General if you like.
+- Interface size no longer has "Automatic": the app is 100% by default and no longer grows and shrinks with the window. Pick another size in Settings → General if you like.
 - Settings: Save and Cancel slide in as soon as you change something.
 - Smoother animations: switches slide, and Settings and the editor open and close more smoothly.
 - Report a problem: add up to 6 pictures (screenshots) to your report.
@@ -55,7 +62,7 @@ them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 - After updating from the window, Clipper opens again instead of staying in the tray.
 - The clipping on/off key now also updates the power button and the switch in Settings.
 - Settings: Cancel no longer undoes changes made from the tray, a key or a pop-up, puts swapped keys back correctly, and drops an audio change made just before.
-- Interface size 110 %, 125 % and 150 %: the window grows with it, so the bigger size really shows.
+- Interface size 110%, 125% and 150%: the window grows with it, so the bigger size really shows.
 - Editor: a 2-minute clip shows "2:00.0" instead of "1:60.0", and I/O set the start/end exactly where the playhead is.
 - Changing the buffer length no longer shows a "Clipping stopped" pop-up.
 - Changing the quality while the recorder is starting no longer shows a "Recorder problem" error.
@@ -129,14 +136,14 @@ them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
 ## 0.5.15
 - The Clipper icon is back to the original blue one.
-- The interface now really scales with the window and with Windows display scaling. New in Settings → General: Interface size (Automatic, or 80 % to 150 %).
+- The interface now really scales with the window and with Windows display scaling. New in Settings → General: Interface size (Automatic, or 80% to 150%).
 - Wide and tall screens: more clips side by side on ultrawide screens, and on a vertical screen the editor puts the video on top with everything else below it.
 - Saving in the editor keeps you in the editor, so you can go straight on to the next clip with ◀ ▶.
 
 ## 0.5.14
 - Delete a clip right from the editor: it goes to the recycle bin and the editor opens the next clip, so you can clear out clips without going back each time.
 - Deleting always asks first ("Sure?"); hold Shift to delete with one click.
-- Works with Windows display scaling (150 %, 200 %, 300 %): the window fits on your screen and everything scales down with it, so nothing falls off the bottom.
+- Works with Windows display scaling (150%, 200%, 300%): the window fits on your screen and everything scales down with it, so nothing falls off the bottom.
 
 ## 0.5.13
 - New Clipper icon.

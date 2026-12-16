@@ -456,14 +456,29 @@ body.in-setup #tab-settings, body.in-setup .dock-btns { visibility:hidden; }
 .ed-len { color:var(--dim); font-size:13px; }
 .ed-len b { color:var(--fg); font-variant-numeric:tabular-nums; }
 #ed-speed { height:var(--h); }
-#ed-timeline { flex:none; position:relative; height:48px; background:var(--surface); border:1px solid var(--line); border-radius:var(--r); cursor:pointer; touch-action:none; }
-#ed-range { position:absolute; top:0; bottom:0; background:color-mix(in srgb, var(--accent) 26%, transparent); border-left:2px solid var(--accent); border-right:2px solid var(--accent); pointer-events:none; }
-#ed-cuts { position:absolute; inset:0; pointer-events:none; }
-.ed-cut { position:absolute; top:0; bottom:0; background:repeating-linear-gradient(135deg, color-mix(in srgb, var(--bg) 85%, transparent) 0 6px, color-mix(in srgb, var(--fg) 12%, transparent) 6px 12px); }
+/* Timeline: a time ruler, then the lane (filmstrip over the sound wave). Positions
+   follow the zoomed view (editor.js tlX); everything outside the trim is dimmed. */
+#ed-timeline { --ruler:20px; flex:none; position:relative; height:calc(var(--ruler) + 64px); cursor:pointer; touch-action:none;
+  overflow:clip; overflow-clip-margin:8px; user-select:none; }
+#ed-ruler { position:absolute; left:0; top:0; width:100%; height:var(--ruler); display:block; }
+#ed-lane { position:absolute; left:0; right:0; top:var(--ruler); bottom:0;
+  background:var(--surface); border:1px solid var(--line); border-radius:var(--r); overflow:hidden; }
+/* Canvases keep their own aspect ratio unless both sides are set. */
+#ed-strip { position:absolute; left:0; top:0; width:100%; height:calc(100% - 20px); display:block; }
+#ed-wave { position:absolute; left:0; bottom:0; width:100%; height:20px; display:block; }
+#ed-range { position:absolute; top:var(--ruler); bottom:0; border:2px solid var(--accent); border-radius:var(--r-sm); pointer-events:none;
+  box-shadow:0 0 0 100vw color-mix(in srgb, var(--bg) 62%, transparent); clip-path:inset(0 -100vw); }
+#ed-cuts { position:absolute; left:0; right:0; top:var(--ruler); bottom:0; pointer-events:none; }
+#ed-scroll { flex:none; position:relative; height:8px; margin-top:-4px; border-radius:999px; background:var(--track); cursor:grab; visibility:hidden; }
+#ed-scroll.on { visibility:visible; }
+#ed-scroll i { position:absolute; top:0; bottom:0; min-width:24px; border-radius:999px; background:color-mix(in srgb, var(--fg) 38%, transparent); }
+#ed-scroll:hover i, #ed-scroll.drag i { background:color-mix(in srgb, var(--fg) 55%, transparent); }
+.ed-cut { position:absolute; top:0; bottom:0; background:repeating-linear-gradient(135deg, color-mix(in srgb, var(--bg) 80%, transparent) 0 6px, color-mix(in srgb, var(--bg) 45%, transparent) 6px 12px); }
 .ed-split { position:absolute; top:0; bottom:0; width:0; border-left:2px dashed var(--fg); opacity:.7; }
 .ed-cur { position:absolute; top:auto; bottom:0; height:3px; background:var(--fg); opacity:.5; }
-#ed-playhead { position:absolute; top:-4px; bottom:-4px; width:2px; background:var(--fg); pointer-events:none; }
-.ed-handle { position:absolute; top:0; bottom:0; width:14px; margin-left:-7px; cursor:ew-resize; }
+#ed-playhead { position:absolute; top:0; bottom:0; width:2px; margin-left:-1px; background:var(--fg); pointer-events:none; }
+#ed-playhead::before { content:""; position:absolute; left:-5px; top:0; border:6px solid transparent; border-top:8px solid var(--fg); border-bottom:0; }
+.ed-handle { position:absolute; top:var(--ruler); bottom:0; width:14px; margin-left:-7px; cursor:ew-resize; }
 .ed-handle::after { content:""; position:absolute; left:4px; top:8px; bottom:8px; width:6px; border-radius:999px; background:var(--accent); }
 .ed-tools { flex:none; display:flex; gap:10px; flex-wrap:wrap; }
 .ed-group { display:flex; align-items:center; gap:6px; padding:4px 4px 4px 10px; background:var(--surface); border:1px solid var(--line); border-radius:var(--r-lg); }

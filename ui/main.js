@@ -252,7 +252,7 @@ function render() {
   const on = status.clipping_enabled !== false;
   // Turned off: a cross. On but waiting: Clipper's own symbol, not a game controller.
   $("game-icon").src = desk ? "icons/desktop.svg" : status.game ? status.game_icon || "icons/game.svg"
-    : busy ? "icons/desktop.svg" : on ? "icons/idle.svg" : "icons/off.svg";
+    : busy ? "icons/desktop.svg" : on ? "icons/idle.png" : "icons/off.svg";
   const mode = settings?.clip_mode || "games";
   // Clipper also clips apps and the desktop: no "No game running" while it is simply off.
   $("game-name").textContent = desk ? "Desktop" : status.game || (busy ? "Your screen" : on ? "Not clipping" : "Clipping is off");
@@ -1489,8 +1489,13 @@ $("add-game").onclick = async () => {
 // ---------- level meters ----------
 listen("meters", (e) => {
   for (const m of document.querySelectorAll(".meter")) {
+    // A name ending in * stands for every input starting with it ("Sound: *" = the
+    // per-program sources of "Everything except my music").
     const names = m.dataset.inputs.split(",");
-    const db = Math.max(-100, ...names.map((n) => e.payload[n] ?? -100));
+    const levels = Object.entries(e.payload);
+    const db = Math.max(-100, ...names.flatMap((n) => n.endsWith("*")
+      ? levels.filter(([k]) => k.startsWith(n.slice(0, -1))).map(([, v]) => v)
+      : [e.payload[n] ?? -100]));
     const pct = Math.max(0, Math.min(100, (db + 60) / 60 * 100));   // -60 dB .. 0 dB
     const bar = m.querySelector("i");
     bar.style.width = pct + "%";

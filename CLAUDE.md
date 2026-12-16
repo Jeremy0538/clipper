@@ -98,10 +98,12 @@ Tauri v2 (Rust) + plain HTML/JS in `ui/` (no bundler, `withGlobalTauri`).
 | `report.rs` | "Report a problem" → Todoist API v1 with the user's own token (`<data>/todoist-token`, never in the repo); otherwise a short pre-filled GitHub issue URL (Windows cuts long URLs) with the redacted log on the clipboard |
 | `ui/main.js` | Clips, Settings, status. `ui/editor.js` editor. `ui/setup.js` first-start setup guide (shown while `setup_done` is false), ending with a 10 s test clip |
 
-Logo (since 2026-11-02; the owner went back to it on 2026-12-14 after trying two others): blue gradient tile with a white
-replay arrow and play. `src-tauri/icons/logo.svg` (32 px and up), `logo-16.svg` (16/24 px), `tray-recording.svg`;
-`tray-off.png` and `ui/icons/idle.svg` are grey copies (clipping off / waiting). The PNGs and icon.ico are rendered from the SVGs
-with rsvg-convert + magick. `ui/logo.svg` and the copy inline in `ui/toast.html` must stay in step. Toasts use the app's theme colours.
+Logo (2026-12-16, the owner's "mat blauw" design): a blue tile with a soft wave and a white 3D replay arrow
+and play. Source: `src-tauri/icons/source/clipper.svg` (2 MB: the symbol is an embedded picture, so the app never
+loads it directly). `scripts/icons.sh` renders everything from it: icon.ico/PNGs, tray icons (`32x32.png`,
+`tray-recording.png` with a red dot, grey `tray-off.png`), and the page's `ui/logo.png` (title bar, pop-ups) and grey
+`ui/icons/idle.png` (dock while waiting). 16/24 px use the simpler `src-tauri/icons/logo-16.svg` (same tile, only the
+play). Change the logo by replacing the source and running the script. Toasts use the app's theme colours.
 
 Audio tracks: 1 Mix, 2 Game, 3 Discord, 4 Mic, 5/6 extra apps. OBS writes track names as the
 stream tag `name`.
