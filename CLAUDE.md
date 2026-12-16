@@ -22,9 +22,9 @@ UI text and commit messages in English.
   status/settings summary in the description, the end of clipper.log and of the newest OBS log as
   comments). Read those comments first. Everyone else gets a pre-filled **GitHub issue** (redacted:
   user name, window titles, IPs; `report::redact`), so also check `gh issue list`.
-- Logs on Windows: `%APPDATA%\nl.jeremyklootwijk.clipper\clipper.log`
+- Logs on Windows: `%APPDATA%\nl.jeremyklootwijk.clipper\logs\clipper.log` (before 0.6.12 in the folder itself; moved at start by `log::prepare`), problem-report zips in `logs\reports` (10 newest kept)
   (Settings → Help → Open log folder). OBS logs are in `obs\config\obs-studio\logs\`
-  in the same folder. Ask for the relevant lines when a bug report is vague.
+  under `%APPDATA%\nl.jeremyklootwijk.clipper`. Ask for the relevant lines when a bug report is vague.
 - Bug reports live in the owner's **Todoist Inbox** (in Dutch). If you have Todoist, read the
   whole Inbox for new reports, not only the ones you already know. Do not add test checklists to
   Todoist after a release (owner, 2026-11-07); the release notes list what to test.
@@ -95,7 +95,7 @@ Tauri v2 (Rust) + plain HTML/JS in `ui/` (no bundler, `withGlobalTauri`).
 | `gpu.rs` | DXGI vendor → OBS + ffmpeg encoder (NVENC/AMF/QSV/x264), CPU fallback |
 | `updater.rs`, `installer.rs`, `autostart.rs` | GitHub-release updater, self-install to `%LOCALAPPDATA%\Programs\Clipper` + uninstall, HKCU Run |
 | `settings.rs` | `settings.json` (serde defaults, so new fields are safe) |
-| `report.rs` | "Report a problem" → Todoist API v1 with the user's own token (`<data>/todoist-token`, never in the repo); otherwise a short pre-filled GitHub issue URL (Windows cuts long URLs) with the redacted log on the clipboard and the zip in Downloads (no Explorer window); the details include an "Audio check" per audio source (`audio_check` in lib.rs), since testers rarely attach the log |
+| `report.rs` | "Report a problem" → Todoist API v1 with the user's own token (`<data>/todoist-token`, never in the repo); otherwise a short pre-filled GitHub issue URL (Windows cuts long URLs) with the redacted log on the clipboard and the zip in `<data>/logs/reports`, shown in Explorer to drag in (owner: without Explorer the log never got attached); the details include an "Audio check" per audio source (`audio_check` in lib.rs), since testers rarely attach the log |
 | `ui/main.js` | Clips, Settings, status. `ui/editor.js` editor. `ui/setup.js` first-start setup guide (shown while `setup_done` is false), ending with a 10 s test clip |
 
 Logo (2026-12-16, the owner's "mat blauw" design): a blue tile with a soft wave and a white 3D replay arrow

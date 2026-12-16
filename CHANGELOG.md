@@ -4,6 +4,11 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.6.12
+
+- Report a problem opens a window with the logs again, ready to drag into the report.
+- Clipper's logs and problem reports have their own folder (Settings → Help → Open log folder) instead of ending up in Downloads.
+
 ## 0.6.11
 
 - Editor: the first time you press play, the sound waits for the picture (it ran ahead while a big clip was still loading), and the button shows that it is loading.

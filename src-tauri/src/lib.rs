@@ -1142,9 +1142,16 @@ async fn report_github(app: AppHandle, text: String, pictures: Option<Vec<String
     let zip_name = zip.as_ref().and_then(|z| z.file_name()).map(|n| n.to_string_lossy().into_owned());
     let (url, log) = report::github_issue(&text, &summary, zip_name.as_deref(), n);
     app.clipboard().write_text(log).map_err(|e| format!("Could not copy the log: {e}"))?;
-    // No Explorer window any more (owner, 0.6.8): the issue says where the files are, and
-    // the log is on the clipboard.
-    let _ = &folder;
+    // Explorer shows the zip (or the folder with the pictures) to drag into the issue: without
+    // it the log was never attached (0.6.9-0.6.11 tried without; owner wants it back).
+    match (&folder, &zip) {
+        (Some(d), _) => {
+            let opener = if cfg!(windows) { "explorer" } else { "xdg-open" };
+            let _ = std::process::Command::new(opener).arg(d).spawn();
+        }
+        (None, Some(z)) => { let _ = clips::reveal(z); }
+        _ => {}
+    }
     tauri::async_runtime::spawn_blocking(move || report::open_in_browser(&url))
         .await
         .map_err(|e| e.to_string())?
@@ -2187,7 +2194,7 @@ pub fn run() {
             };
             std::fs::create_dir_all(&data_dir)?;
             // First, so whatever goes wrong below (an unreadable settings.json) is logged.
-            log::init(data_dir.join("clipper.log"));
+            log::init(log::prepare(&data_dir));
             installer::refresh_shortcuts(&data_dir);
             let settings_file = data_dir.join("settings.json");
             let user = UserSettings::load(&settings_file);

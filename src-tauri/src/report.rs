@@ -1,8 +1,8 @@
 //! "Report a problem".
 //! - Everyone: a GitHub issue on the Clipper repo, opened in the browser with the
 //!   description and a status summary filled in. The logs (clipper.log, the
-//!   newest OBS logs, OBS crash reports) go into a zip in Downloads (no Explorer
-//!   window since 0.6.9); the end of clipper.log is on the clipboard to paste. The
+//!   newest OBS logs, OBS crash reports) go into a zip in `<data>/logs/reports`, shown in
+//!   Explorer to drag into the issue; the end of clipper.log is also on the clipboard. The
 //!   status summary carries an "Audio check" (per audio source: active, muted,
 //!   target, loudest level), because the log is often not attached. Issues
 //!   are public, so personal details are removed first (`redact`).
@@ -102,6 +102,11 @@ pub fn obs_audio_lines(data_dir: &Path, max: usize) -> String {
         // OBS lines start with a time ("12:34:56.789: "); keep the message.
         let msg = line.split_once(": ").filter(|(t, _)| t.len() <= 13 && t.contains(':')).map(|(_, m)| m).unwrap_or(line);
         let low = msg.to_lowercase();
+        // "User added source …" / "removed" lines only say a source exists: not why it is silent.
+        if low.starts_with("user added source") || low.starts_with("user removed source") || low.contains("loading module") {
+            detail = false;
+            continue;
+        }
         if low.contains("wasapi") || low.contains("process loopback") || low.contains("audio capture") {
             detail = true;
         } else if !(detail && msg.starts_with('\t')) {
@@ -282,8 +287,8 @@ fn github_issue_with(text: &str, summary: &str, log: Option<String>, zip_name: O
     let summary = redact(summary);
     // The step people skip: say it plainly, and give the file as the easy way.
     let paste = match zip_name {
-        Some(z) if pictures > 0 => format!("**Logs and pictures: please attach**\nClick on this line and press Ctrl+V: that pastes the end of the log. Your {} and `{z}` are in a \"Clipper report\" folder in Downloads: drag them into this box, then press Create.\n", if pictures == 1 { "picture".to_string() } else { format!("{pictures} pictures") }),
-        Some(z) => format!("**Log: please paste**\nClick on this line and press Ctrl+V: that pastes the end of the log. (All logs: `{z}` in Downloads.)\n"),
+        Some(_) if pictures > 0 => format!("**Logs and pictures: please attach**\nClipper opened a folder with the logs and your {}. Select everything in it (Ctrl+A) and drag it into this box, then press Create.\n", if pictures == 1 { "picture".to_string() } else { format!("{pictures} pictures") }),
+        Some(z) => format!("**Logs: please attach**\nDrag `{z}` (Clipper opened its log folder with it selected) into this box, then press Create.\nNo file? Click on this line and press Ctrl+V to paste the end of the log.\n"),
         None => "**End of clipper.log: please paste**\nClipper copied it to your clipboard: click on this line and press Ctrl+V.\n".to_string(),
     };
     // Never more than fits anyway (each char is at least 3 URL bytes when
@@ -336,14 +341,24 @@ fn newest(dir: &Path, ext: &str, n: usize) -> Vec<PathBuf> {
 
 /// Everything a GitHub report needs in one zip, redacted like the issue:
 /// the status, clipper.log, the 3 newest OBS logs and OBS crash reports.
-/// Written to Downloads (else the data folder), where it is easy to drag from.
+/// Written to Clipper's own log folder (`logs/reports`), which Explorer then shows to drag from.
 pub fn report_zip(data_dir: &Path, summary: &str) -> Result<PathBuf> {
-    report_zip_in(&downloads(data_dir), data_dir, summary)
+    report_zip_in(&reports_dir(data_dir), data_dir, summary)
 }
 
-fn downloads(data_dir: &Path) -> PathBuf {
-    std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join("Downloads")).filter(|p| p.is_dir())
-        .unwrap_or_else(|| data_dir.join("reports"))
+/// `<data>/logs/reports`; keeps the 10 newest reports (zips and picture folders).
+fn reports_dir(data_dir: &Path) -> PathBuf {
+    let dir = crate::log::dir(data_dir).join("reports");
+    let _ = std::fs::create_dir_all(&dir);
+    let mut old: Vec<_> = std::fs::read_dir(&dir).into_iter().flatten().flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("Clipper report"))
+        .collect();
+    old.sort_by_key(|e| std::cmp::Reverse(e.metadata().and_then(|m| m.modified()).ok()));
+    for e in old.into_iter().skip(9) {   // room for the one about to be written
+        let p = e.path();
+        let _ = if p.is_dir() { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) };
+    }
+    dir
 }
 
 /// Pictures a report may carry: what GitHub takes in an issue (10 MB each).
@@ -365,11 +380,11 @@ pub fn check_pictures(paths: &[String]) -> Result<Vec<PathBuf>> {
     }).collect()
 }
 
-/// With pictures: a folder "Clipper report <date>" in Downloads with the zip
+/// With pictures: a folder "Clipper report <date>" in the reports folder with the zip
 /// and copies of the pictures, to drag into the issue in one go. Returns
 /// (folder, zip).
 pub fn report_folder(data_dir: &Path, summary: &str, pictures: &[PathBuf]) -> Result<(PathBuf, PathBuf)> {
-    let dir = crate::clips::free_name(&downloads(data_dir), &format!("Clipper report {}", chrono::Local::now().format("%Y-%m-%d %H-%M-%S")), None);
+    let dir = crate::clips::free_name(&reports_dir(data_dir), &format!("Clipper report {}", chrono::Local::now().format("%Y-%m-%d %H-%M-%S")), None);
     std::fs::create_dir_all(&dir)?;
     let zip = report_zip_in(&dir, data_dir, summary)?;
     for p in pictures {

@@ -1,4 +1,4 @@
-//! Plain-text debug log in the data folder (clipper.log, rotated at 2 MB).
+//! Plain-text debug log in the data folder's `logs` folder (clipper.log, rotated at 2 MB).
 
 use std::{
     fs::OpenOptions,
@@ -14,6 +14,25 @@ const MAX_BYTES: u64 = 2_000_000;
 pub fn init(path: PathBuf) {
     let _ = FILE.set(path);
     line(&format!("---- Clipper {} started ----", env!("CARGO_PKG_VERSION")));
+}
+
+/// Clipper's own log folder: clipper.log and the problem reports (`reports`).
+pub fn dir(data_dir: &std::path::Path) -> PathBuf {
+    data_dir.join("logs")
+}
+
+/// Creates the log folder and moves a clipper.log from before 0.6.12 (in the data
+/// folder itself) into it. Returns the log file's path.
+pub fn prepare(data_dir: &std::path::Path) -> PathBuf {
+    let dir = dir(data_dir);
+    let _ = std::fs::create_dir_all(&dir);
+    for name in ["clipper.log", "clipper.old.log"] {
+        let (old, new) = (data_dir.join(name), dir.join(name));
+        if old.is_file() && !new.exists() {
+            let _ = std::fs::rename(&old, &new);
+        }
+    }
+    dir.join("clipper.log")
 }
 
 pub fn path() -> Option<&'static PathBuf> {
@@ -37,4 +56,21 @@ pub fn line(msg: &str) {
 #[macro_export]
 macro_rules! clog {
     ($($t:tt)*) => { $crate::log::line(&format!($($t)*)) };
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn prepare_moves_the_old_log() {
+        let d = crate::testutil::TempDir::new("log-prepare");
+        std::fs::write(d.join("clipper.log"), "old").unwrap();
+        let p = super::prepare(&d);
+        assert_eq!(p, d.join("logs").join("clipper.log"));
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "old");
+        assert!(!d.join("clipper.log").exists());
+        // A second start leaves the moved log alone.
+        std::fs::write(d.join("clipper.log"), "newer leftover").unwrap();
+        super::prepare(&d);
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "old");
+    }
 }

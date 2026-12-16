@@ -1377,8 +1377,8 @@ $("report-send").onclick = async () => {
     } else {
       await invoke("report_github", { text, pictures: reportPics });
       $("report-status").textContent = reportPics.length
-        ? "Opened in your browser. Paste the log (Ctrl+V), drag in your pictures from Downloads → Clipper report, then press Create."
-        : "Opened in your browser. Paste the log (Ctrl+V), then press Create.";
+        ? "Opened in your browser. Select everything in the \"Clipper report\" folder that opened and drag it into the report, then press Create."
+        : "Opened in your browser. Drag the selected \"Clipper report\" file from the window that opened into the report, then press Create.";
     }
     $("report-text").value = "";
     reportPics = [];
