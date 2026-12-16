@@ -35,7 +35,9 @@ fn same_exe(listed: &str, exe: &str) -> bool {
 fn wanted(found: Vec<(String, String)>, a: &AudioSettings) -> Vec<(String, String)> {
     let skip = |exe: &str| {
         let exe = exe.to_lowercase();
-        exe == "discord.exe" || exe == "clipper.exe" || exe == "obs64.exe"
+        // After an update the running Clipper is "clipper.exe.old" (updater.rs): its chime
+        // must not be recorded either.
+        exe == "discord.exe" || exe.starts_with("clipper.exe") || exe == "obs64.exe"
             || a.music_apps.iter().any(|m| same_exe(m, &exe))
             || a.apps.iter().any(|app| app.exe.to_lowercase() == exe)
     };
@@ -55,6 +57,10 @@ pub async fn run(app: AppHandle) {
         let audio = st.obs.settings.lock().unwrap().audio.clone();
         if let Err(e) = sync(&app, &audio, &mut missing).await {
             clog!("sound sources: {e:#}");
+        }
+        // Every audio source also belongs in the Screen scene, or it is silent there.
+        if let Err(e) = crate::screen::mirror_audio(&st.obs.client).await {
+            clog!("screen sound sources: {e:#}");
         }
     }
 }
@@ -82,7 +88,6 @@ async fn sync(app: &AppHandle, a: &AudioSettings, missing: &mut std::collections
         have.retain(|h| *h != n);
         clog!("sound source removed: {} ({gone})", n.trim_start_matches(PREFIX));
     }
-    let mut added = false;
     for (exe, window) in want {
         let name = format!("{PREFIX}{exe}");
         if have.iter().any(|h| h.eq_ignore_ascii_case(&name)) {
@@ -102,10 +107,6 @@ async fn sync(app: &AppHandle, a: &AudioSettings, missing: &mut std::collections
         obs.call("SetInputAudioTracks", json!({ "inputName": name, "inputAudioTracks": tracks })).await?;
         obs.call("SetInputVolume", json!({ "inputName": name, "inputVolumeMul": a.game_volume.clamp(0.0, 20.0) })).await?;
         clog!("sound source added: {exe}");
-        added = true;
-    }
-    if added {
-        crate::screen::mirror_audio(obs).await?;
     }
     Ok(())
 }
@@ -254,6 +255,8 @@ mod tests {
             ("chrome.exe".into(), "w4".into()),
             ("firefox.exe".into(), "w5".into()),
             ("game.exe".into(), "w6".into()), // same program twice
+            ("clipper.exe".into(), "w7".into()),
+            ("Clipper.exe.old".into(), "w8".into()), // the running Clipper right after an update
         ];
         let names: Vec<_> = wanted(found, &a).into_iter().map(|w| w.0).collect();
         assert_eq!(names, ["Game.exe", "firefox.exe"]);

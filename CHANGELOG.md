@@ -4,6 +4,17 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.6.7
+
+- Clipping the screen: Discord, apps and game sound were sometimes missing from the clip (and their level bars stayed empty) when a sound source changed while the screen scene was made.
+- Library → Select: Combine joins the clips in the order you clicked them (the numbers on the cards). Before, they were sorted by age, so the numbers jumped around.
+- The selection bar opens with an animation and has its own colour.
+- Add application: background programs (Steam's web helper, PowerToys) are no longer listed, each app shows its icon, and the file name is gone.
+- Added apps show their own icon in Settings and the library (open the app once if it still shows the plain window icon).
+- Library → Select: Combine is always there now (it works once two or more videos are selected), and the filters shrink to icons so everything fits on one line.
+- Editor: the Start and End grips sit exactly on the edge of the selection.
+- Right after an update, Clipper's own chime could end up in clips with "Everything except my music". It is left out now.
+
 ## 0.6.6
 
 - New Clipper icon: the app, the taskbar, the tray and the pop-ups use the new blue design.

@@ -491,7 +491,7 @@ async function loadIcons() {
   if (games.length) renderGames();
 }
 
-// ---- select clips: combine (order = oldest first) or delete ----
+// ---- select clips: combine (in the order clicked) or delete ----
 let selecting = false, selected = [];
 const clipTime = new Map(); // path -> recorded (s): edits keep the original's time
 const byAge = (a, b) => (clipTime.get(a) ?? 0) - (clipTime.get(b) ?? 0) || a.localeCompare(b);
@@ -518,32 +518,39 @@ function disarmDelete() {
   disarmTrash(d);
   d.title = `Move the ${selected.length || ""} selected clips to the recycle bin (Shift+click: no question)`.replace("  ", " ");
 }
+// Selected clips stay in the order they were clicked: that is the order Combine joins them
+// in (the number on each card). Before 0.6.7 they were sorted by age, so the numbers jumped.
 function syncSelection() {
-  selected.sort(byAge);
   document.body.classList.toggle("selecting", selecting);
   $("sel-mode").textContent = selecting ? "Done" : "Select";
   for (const id of ["sel-info", "sel-clear", "sel-all"]) $(id).classList.toggle("hidden", !selecting);
-  $("sel-combine").classList.toggle("hidden", !selecting || selected.length < 2 || selected.some(isImage));
+  // Combine is always shown while selecting, so it can be found; it works from two videos.
+  const canCombine = selected.length >= 2 && !selected.some(isImage);
+  $("sel-combine").classList.toggle("hidden", !selecting);
+  $("sel-combine").disabled = !canCombine;
+  $("sel-combine").title = canCombine ? "Join the selected videos into one, in the order of their numbers"
+    : selected.some(isImage) ? "Screenshots can't be combined: select only videos" : "Select two or more videos to join them into one";
   $("sel-delete").classList.toggle("hidden", !selecting || !selected.length);
   disarmDelete();
   $("sel-info").textContent = selected.length ? `${selected.length} selected` : "Click clips to select them";
   for (const el of document.querySelectorAll(".clip")) {
     const i = selected.indexOf(el.dataset.path);
+    const was = el.classList.contains("selected");
     el.classList.toggle("selected", i >= 0);
     el.querySelector(".order")?.remove();
     if (i >= 0) {
-      const b = document.createElement("span"); b.className = "order"; b.textContent = i + 1;
+      const b = document.createElement("span"); b.className = was ? "order" : "order pop"; b.textContent = i + 1;
       el.querySelector(".thumb").append(b);
     }
   }
 }
 $("sel-mode").onclick = () => { selecting = !selecting; if (!selecting) selected = []; syncSelection(); };
 $("sel-clear").onclick = () => { selected = []; syncSelection(); };
-// All clips shown right now (respects the folder / Starred filter).
+// All clips shown right now (respects the folder / Starred filter); the ones not picked
+// yet are added oldest first, after the picked ones.
 $("sel-all").onclick = () => {
-  for (const el of document.querySelectorAll("#clips .clip")) {
-    if (!selected.includes(el.dataset.path)) selected.push(el.dataset.path);
-  }
+  const more = [...document.querySelectorAll("#clips .clip")].map((el) => el.dataset.path).filter((p) => !selected.includes(p));
+  selected.push(...more.sort(byAge));
   syncSelection();
 };
 // Windows can't move a file to the recycle bin while a <video> still has it
@@ -588,7 +595,7 @@ $("sel-combine").onclick = async () => {
     say("Combined into a new clip.");
     loadClips();
   } catch (err) { say("Combine failed: " + err); }
-  finally { $("sel-combine").disabled = false; }
+  finally { syncSelection(); }
 };
 listen("combine-progress", (e) => say(`Combining… ${e.payload}%`));
 
@@ -917,8 +924,12 @@ async function loadClipsNow() {
   const chip = (label, icon, n, active, onclick, cls = "") => {
     const b = document.createElement("button");
     if (cls) b.className = cls;
-    if (icon) b.append(svgIcon(icon));
-    b.append(label);
+    if (icon) {
+      // While selecting, chips with an icon show only it (and the count): the selection tools need the room.
+      const l = document.createElement("span"); l.className = "lbl"; l.textContent = label;
+      b.append(svgIcon(icon), l);
+      b.setAttribute("aria-label", label); b.title = label;
+    } else b.append(label);
     const i = document.createElement("span"); i.className = "count"; i.textContent = n; b.append(i);
     b.classList.toggle("active", active);
     b.onclick = onclick;
@@ -1469,8 +1480,10 @@ function pickApp(title) {
       const apps = await invoke("list_running_apps");
       $("picker-list").replaceChildren(...apps.map((a) => {
         const b = document.createElement("button");
-        b.textContent = a.name;
-        const s = document.createElement("small"); s.textContent = a.exe; b.append(s);
+        // The program's own icon and name; the exe name only as a tooltip.
+        const n = document.createElement("span"); n.textContent = a.name;
+        b.append(iconImg(a.icon || "icons/app.svg", "picker-icon"), n);
+        b.title = a.exe;
         b.onclick = () => done(a);
         return b;
       }));
@@ -1481,7 +1494,7 @@ function pickApp(title) {
 $("add-game").onclick = async () => {
   const a = await pickApp("Add a clip application");
   if (!a) return;
-  try { await invoke("add_custom_game", { app: a }); say(`${a.name} will now start clipping like a game.`); loadGames(); }
+  try { await invoke("add_custom_game", { app: a }); say(`${a.name} will now start clipping like a game.`); loadGames(); loadIcons(); }
   catch (err) { say(err); }
 };
 

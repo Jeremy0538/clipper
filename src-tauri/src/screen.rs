@@ -309,14 +309,21 @@ async fn reset_scene(obs: &ObsClient) -> Result<()> {
     Ok(())
 }
 
-/// The same audio sources as in the game scene.
+/// The same audio sources as in the game scene. A source that went away in the
+/// meantime ("Sound: <exe>" sources come and go) is skipped: before 0.6.7 it stopped
+/// the whole list, so the screen scene had no Discord or app sound at all (silent in
+/// clips, empty level bars).
 async fn add_audio(obs: &ObsClient, audio_inputs: &[&str]) -> Result<()> {
     for a in audio_inputs {
-        obs.call("CreateSceneItem", json!({ "sceneName": SCREEN_SCENE, "sourceName": a }))
-            .await
-            .with_context(|| format!("could not add {a} to the screen scene"))?;
+        add_to_screen(obs, a).await;
     }
     Ok(())
+}
+
+async fn add_to_screen(obs: &ObsClient, a: &str) {
+    if let Err(e) = obs.call("CreateSceneItem", json!({ "sceneName": SCREEN_SCENE, "sourceName": a })).await {
+        crate::clog!("screen: could not add {a}: {e:#}");
+    }
 }
 
 /// Screen scene with only the active window (window capture, WGC), fitted
@@ -378,9 +385,7 @@ pub async fn mirror_audio(obs: &ObsClient) -> Result<()> {
     let have: Vec<&str> = items["sceneItems"].as_array().into_iter().flatten().filter_map(|i| i["sourceName"].as_str()).collect();
     for a in audio_inputs(obs).await? {
         if !have.contains(&a.as_str()) {
-            obs.call("CreateSceneItem", json!({ "sceneName": SCREEN_SCENE, "sourceName": a }))
-                .await
-                .with_context(|| format!("could not add {a} to the screen scene"))?;
+            add_to_screen(obs, &a).await;
         }
     }
     Ok(())

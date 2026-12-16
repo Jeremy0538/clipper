@@ -937,7 +937,7 @@ struct GameEntry {
 }
 
 #[tauri::command]
-async fn list_running_apps() -> Result<Vec<games::AppRef>, String> {
+async fn list_running_apps() -> Result<Vec<games::RunningApp>, String> {
     tauri::async_runtime::spawn_blocking(games::running_apps).await.map_err(|e| e.to_string())
 }
 
@@ -946,6 +946,7 @@ async fn add_custom_game(state: tauri::State<'_, AppState>, app: games::AppRef) 
     let mut u = state.user.lock().await;
     u.custom_games.retain(|g| !g.exe.eq_ignore_ascii_case(&app.exe));
     clog!("clip application added: {} ({})", app.name, app.exe);
+    keep_app_icon(state.obs.data_dir.clone(), app.clone()).await;
     u.custom_games.push(app);
     u.save(&state.settings_file).map_err(|e| e.to_string())
 }
@@ -1520,10 +1521,29 @@ async fn open_clips_folder(state: tauri::State<'_, AppState>, folder: Option<Str
     Ok(())
 }
 
+/// Keeps a running app's icon in <data>/icons (as a detected game's is), so the games list
+/// and the library show it before the app was ever clipped. Does nothing when it has one.
+async fn keep_app_icon(data_dir: std::path::PathBuf, app: games::AppRef) {
+    let file = data_dir.join("icons").join(format!("{}.png", clips::sanitize(&app.name)));
+    if file.exists() {
+        return;
+    }
+    let png = tauri::async_runtime::spawn_blocking(move || games::running_icon(&app.exe)).await.ok().flatten();
+    if let Some(png) = png {
+        let _ = std::fs::create_dir_all(file.parent().unwrap()).and_then(|_| std::fs::write(&file, png));
+    }
+}
+
 /// Icons by game/app name (data: URLs) for the library and the games list:
 /// Steam's library icons, and the program icons kept when a game or app was seen.
 #[tauri::command]
 async fn game_icons(state: tauri::State<'_, AppState>) -> Result<std::collections::HashMap<String, String>, String> {
+    // Added apps without an icon yet (added before 0.6.7, never clipped): take it from the
+    // program if it runs now.
+    let customs = state.user.lock().await.custom_games.clone();
+    for app in customs {
+        keep_app_icon(state.obs.data_dir.clone(), app).await;
+    }
     let kept = state.obs.data_dir.join("icons");
     tauri::async_runtime::spawn_blocking(move || {
         let mut out = std::collections::HashMap::new();

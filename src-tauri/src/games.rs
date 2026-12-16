@@ -389,10 +389,27 @@ pub struct AppRef {
     pub window: String,
 }
 
+/// A program the app picker offers: the app plus its icon (data: URL), if any.
+#[derive(serde::Serialize, Clone, Debug)]
+pub struct RunningApp {
+    #[serde(flatten)]
+    pub app: AppRef,
+    pub icon: Option<String>,
+}
+
 /// Programs that are never offered in the "add an app" lists.
 const NOT_APPS: &[&str] = &["clipper.exe", "obs64.exe", "explorer.exe", "textinputhost.exe",
     "applicationframehost.exe", "systemsettings.exe", "shellexperiencehost.exe",
-    "searchhost.exe", "startmenuexperiencehost.exe", "lockapp.exe", "msedgewebview2.exe"];
+    "searchhost.exe", "startmenuexperiencehost.exe", "lockapp.exe", "msedgewebview2.exe",
+    // Background helpers with a (hidden or helper) window, nothing to clip (tester, 0.6.6).
+    "steamwebhelper.exe", "nvidia overlay.exe", "nvcontainer.exe", "gamebar.exe", "gamebarftserver.exe",
+    "widgets.exe", "crashpad_handler.exe", "rundll32.exe", "dwm.exe", "ctfmon.exe"];
+
+/// Not offered as an app to add: background helpers (PowerToys' modules are separate exes).
+fn not_an_app(exe: &str) -> bool {
+    let e = exe.to_lowercase();
+    NOT_APPS.contains(&e.as_str()) || e.starts_with("powertoys") || e.starts_with("clipper.exe")
+}
 
 fn pretty_name(exe: &str) -> String {
     let stem = match exe.len().checked_sub(4) {
@@ -408,20 +425,34 @@ fn pretty_name(exe: &str) -> String {
 
 /// Programs with a visible window right now, one entry per exe, sorted by name.
 #[cfg(windows)]
-pub fn running_apps() -> Vec<AppRef> {
-    let mut out: Vec<AppRef> = win::all_windows()
+pub fn running_apps() -> Vec<RunningApp> {
+    let mut wins: Vec<_> = win::all_windows()
         .into_iter()
-        .filter(|w| !NOT_APPS.contains(&w.exe.to_lowercase().as_str()) && !w.title.trim().is_empty())
-        .map(|w| AppRef { name: pretty_name(&w.exe), exe: w.exe.clone(), window: w.obs_string() })
+        .filter(|w| !not_an_app(&w.exe) && !w.title.trim().is_empty())
         .collect();
-    out.sort_by_key(|a| a.name.to_lowercase());
-    out.dedup_by(|a, b| a.exe.eq_ignore_ascii_case(&b.exe));
-    out
+    wins.sort_by_key(|w| pretty_name(&w.exe).to_lowercase());
+    wins.dedup_by(|a, b| a.exe.eq_ignore_ascii_case(&b.exe));
+    wins.into_iter()
+        .map(|w| RunningApp {
+            icon: icon_png(w.pid).map(|p| data_url(&p, "image/png")),
+            app: AppRef { name: pretty_name(&w.exe), exe: w.exe.clone(), window: w.obs_string() },
+        })
+        .collect()
+}
+
+/// The icon of a running program, by exe name (an added app's icon when it has none yet).
+#[cfg(windows)]
+pub fn running_icon(exe: &str) -> Option<Vec<u8>> {
+    win::all_windows().into_iter().find(|w| w.exe.eq_ignore_ascii_case(exe)).and_then(|w| icon_png(w.pid))
+}
+#[cfg(not(windows))]
+pub fn running_icon(_exe: &str) -> Option<Vec<u8>> {
+    None
 }
 
 /// Linux (development): named processes, so the picker can be exercised.
 #[cfg(not(windows))]
-pub fn running_apps() -> Vec<AppRef> {
+pub fn running_apps() -> Vec<RunningApp> {
     let mut sys = System::new();
     sys.refresh_processes(ProcessesToUpdate::All, true);
     let mut out: Vec<AppRef> = sys
@@ -429,13 +460,13 @@ pub fn running_apps() -> Vec<AppRef> {
         .values()
         .filter(|p| p.thread_kind().is_none() && p.exe().is_some())
         .map(|p| p.name().to_string_lossy().into_owned())
-        .filter(|n| !NOT_APPS.contains(&n.to_lowercase().as_str()))
+        .filter(|n| !not_an_app(n))
         .map(|n| AppRef { name: pretty_name(&n), exe: n, window: String::new() })
         .collect();
     out.sort_by_key(|a| a.name.to_lowercase());
     out.dedup_by(|a, b| a.exe == b.exe);
     out.truncate(60);
-    out
+    out.into_iter().map(|app| RunningApp { app, icon: None }).collect()
 }
 
 /// Windows: prefer the process with the biggest window (skips launchers' helper
@@ -530,6 +561,7 @@ mod win {
         pub class: String,
         pub exe: String,
         pub area: i64,
+        pub pid: u32,
     }
 
     impl Win {
@@ -702,7 +734,8 @@ mod win {
 
     unsafe extern "system" fn each_any(hwnd: HWND, lp: LPARAM) -> BOOL {
         let s = &mut *(lp.0 as *mut All);
-        if IsWindowVisible(hwnd).as_bool() && GetWindow(hwnd, GW_OWNER).map(|o| o.0.is_null()).unwrap_or(true) {
+        if IsWindowVisible(hwnd).as_bool() && GetWindow(hwnd, GW_OWNER).map(|o| o.0.is_null()).unwrap_or(true)
+            && !hidden_kind(hwnd) {
             let mut pid = 0u32;
             GetWindowThreadProcessId(hwnd, Some(&mut pid));
             let mut r = RECT::default();
@@ -714,6 +747,16 @@ mod win {
             }
         }
         true.into()
+    }
+
+    /// "Visible" windows nobody sees: cloaked ones (background store apps, flyouts such as
+    /// PowerToys' Quick Access) and tool windows (helpers, not in the taskbar).
+    unsafe fn hidden_kind(hwnd: HWND) -> bool {
+        use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
+        use windows::Win32::UI::WindowsAndMessaging::{GetWindowLongPtrW, GWL_EXSTYLE, WS_EX_TOOLWINDOW};
+        let mut cloaked = 0u32;
+        let c = DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &mut cloaked as *mut u32 as *mut _, 4).is_ok() && cloaked != 0;
+        c || (GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW.0) != 0
     }
 
     /// Every visible top-level window (one per process: the biggest).
@@ -740,6 +783,7 @@ mod win {
             class: String::from_utf16_lossy(&c[..cn.max(0) as usize]),
             exe: exe_name(pid)?,
             area,
+            pid,
         })
     }
 
@@ -802,6 +846,7 @@ mod win {
             class: String::from_utf16_lossy(&c[..cn.max(0) as usize]),
             exe: exe_name(pid)?,
             area,
+            pid,
         })
     }
 }
@@ -827,7 +872,7 @@ mod tests {
         }
         println!("running: {:?}", Detector::new().detect(&[], &[]));
         for a in running_apps() {
-            println!("app: {} ({})", a.name, a.exe);
+            println!("app: {} ({})", a.app.name, a.app.exe);
         }
     }
 }
@@ -1017,6 +1062,16 @@ mod server_tests {
 #[cfg(test)]
 mod name_tests {
     use super::*;
+
+    #[test]
+    fn background_helpers_are_not_apps() {
+        for exe in ["steamwebhelper.exe", "PowerToys.QuickAccess.exe", "PowerToys.exe", "Clipper.exe.old", "explorer.exe"] {
+            assert!(not_an_app(exe), "{exe}");
+        }
+        for exe in ["Discord.exe", "chrome.exe", "Spotify.exe", "ChatGPT.exe"] {
+            assert!(!not_an_app(exe), "{exe}");
+        }
+    }
 
     #[test]
     fn names() {

@@ -400,8 +400,8 @@ body.in-setup #tab-settings, body.in-setup .dock-btns { visibility:hidden; }
 .picker-box { width:min(520px, 92vw); max-height:80vh; overflow:auto; background:var(--surface); border:1px solid var(--line);
   border-radius:var(--r-lg); padding:16px 18px; box-shadow:var(--shadow-dialog); }
 .player-head { display:flex; align-items:center; gap:10px; margin-bottom:8px; }
-#picker-list button { display:flex; justify-content:flex-start; width:100%; margin:4px 0; }
-#picker-list small { color:var(--dim); font-weight:400; }
+#picker-list button { display:flex; justify-content:flex-start; align-items:center; gap:10px; width:100%; height:var(--h-lg); margin:4px 0; }
+#picker-list .picker-icon { width:22px; height:22px; flex:none; object-fit:contain; border-radius:var(--r-sm); }
 #whatsnew h3 { font-size:13px; color:var(--dim); margin:12px 0 4px; }
 #whatsnew ul { margin:0; padding-left:20px; line-height:1.5; }
 /* A release with pictures (ui/whatsnew/<version>/): slides above the list. */
@@ -479,7 +479,12 @@ body.in-setup #tab-settings, body.in-setup .dock-btns { visibility:hidden; }
 #ed-playhead { position:absolute; top:0; bottom:0; width:2px; margin-left:-1px; background:var(--fg); pointer-events:none; }
 #ed-playhead::before { content:""; position:absolute; left:-5px; top:0; border:6px solid transparent; border-top:8px solid var(--fg); border-bottom:0; }
 .ed-handle { position:absolute; top:var(--ruler); bottom:0; width:14px; margin-left:-7px; cursor:ew-resize; }
-.ed-handle::after { content:""; position:absolute; left:4px; top:8px; bottom:8px; width:6px; border-radius:999px; background:var(--accent); }
+/* The grips are drawn by the range itself, centred on its 2px border (positioned from the
+   padding box, so the border runs from -2px to 0): separate elements rounded differently
+   and sat a pixel off. .ed-handle is only the (wider) place to grab. */
+#ed-range::before, #ed-range::after { content:""; position:absolute; top:6px; bottom:6px; width:6px; border-radius:999px; background:var(--accent); }
+#ed-range::before { left:-4px; }
+#ed-range::after { right:-4px; }
 .ed-tools { flex:none; display:flex; gap:10px; flex-wrap:wrap; }
 .ed-group { display:flex; align-items:center; gap:6px; padding:4px 4px 4px 10px; background:var(--surface); border:1px solid var(--line); border-radius:var(--r-lg); }
 .ed-group > span { color:var(--dim); font-size:13px; font-weight:600; margin-right:4px; }
@@ -642,6 +647,7 @@ details[open]::details-content { height:auto; }
 .chip-tools { display:flex; align-items:center; gap:8px; margin-left:auto; flex:none; }
 /* Same height as the filter chips beside them. */
 .chip-tools > button, #sel-mode { height:var(--h-md); }
+body.selecting .chips button .lbl { display:none; }
 /* Trash buttons: red outline icon; armed (first click) it fills red and says "Sure?". */
 button.trash { gap:5px; }
 button.trash.armed, button.trash.armed:hover:not(:disabled) { width:auto; aspect-ratio:auto; padding:0 9px !important; background:var(--danger); border-color:var(--danger); color:var(--on-danger); }
@@ -658,8 +664,19 @@ button.trash.armed, button.danger.armed { animation:arm .18s ease-out; }
 /* Select mode: the selection tools sit left of Done, in one box with it. */
 #sel-bar { display:flex; align-items:center; gap:6px; }
 /* 28 px buttons + 1 px padding + border = the 32 px of the chips. */
-body.selecting #sel-bar { padding:1px 1px 1px 12px; border:1px solid var(--line); border-radius:calc(var(--r) + 2px); background:var(--ctl-hover); }
+/* Tinted with the accent so it reads as a mode; it opens leftwards out of the Select button
+   and its tools slide in after it. Select all / Clear are quiet; Combine is the action. */
+body.selecting #sel-bar { padding:1px 1px 1px 12px; border:1px solid color-mix(in srgb, var(--accent) 40%, var(--line)); border-radius:calc(var(--r) + 2px);
+  background:color-mix(in srgb, var(--accent) 10%, var(--surface)); animation:sel-bar-in .28s cubic-bezier(.2,.8,.2,1); }
+body.selecting #sel-bar > :not(#sel-mode) { animation:sel-item-in .32s .06s cubic-bezier(.2,.8,.2,1) backwards; }
 body.selecting #sel-bar button { height:var(--h-sm); }
-body.selecting #sel-bar #sel-info { margin-right:4px; font-size:13px; white-space:nowrap; }
+body.selecting #sel-bar #sel-all, body.selecting #sel-bar #sel-clear { background:transparent; border-color:transparent; }
+body.selecting #sel-bar #sel-all:hover, body.selecting #sel-bar #sel-clear:hover { background:var(--ctl-hover); }
+body.selecting #sel-bar #sel-info { margin-right:4px; font-size:13px; white-space:nowrap; font-variant-numeric:tabular-nums; }
+@keyframes sel-bar-in { from { clip-path:inset(0 0 0 100% round 10px); } to { clip-path:inset(0 0 0 0 round 10px); } }
+@keyframes sel-item-in { from { opacity:0; transform:translateX(10px); } }
+/* The number on a card that was just picked pops in (only that one: syncSelection redraws all). */
+.thumb .order.pop { animation:order-pop .22s cubic-bezier(.3,1.5,.5,1); }
+@keyframes order-pop { from { transform:scale(.4); opacity:0; } }
 /* The whole history is long: keep the title and Close in view while scrolling. */
 #whatsnew .player-head { position:sticky; top:-16px; margin:-16px -18px 8px; padding:16px 18px 8px; background:var(--surface); z-index:1; }
