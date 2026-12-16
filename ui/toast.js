@@ -12,11 +12,16 @@ window.__TAURI__.event.listen("toast", ({ payload }) => {
     const b = document.createElement("button");
     b.textContent = label;
     b.onclick = () => {
-      card.classList.remove("show");
-      invoke("toast_action", { action: id, game: payload.context || "" }).catch(() => {});
+      if (card.dataset.acted === "1") return;   // one action per pop-up (double click)
+      card.dataset.acted = "1";
+      b.classList.add("tap");   // seen before the pop-up goes
+      setTimeout(() => card.classList.remove("show"), 160);
+      // After the tap and the fade (toast_action hides the window).
+      setTimeout(() => invoke("toast_action", { action: id, game: payload.context || "" }).catch(() => {}), 220);
     };
     return b;
   }));
+  card.dataset.acted = "";
   card.className = "card " + (payload.kind || "info") + (actions.length ? " ask" : "");
   void card.offsetWidth; // restart the animation
   card.classList.add("show");

@@ -34,7 +34,9 @@ work in, learned over many test builds. Follow it unless the owner says otherwis
   capture model) into separate builds and say what comes in which.
 - UI text, code, comments and commits are English; talk to the owner in Dutch.
 - Follow the design rules already in `ui/style.css`: one accent colour, press
-  feedback (`scale .97`), entrances from 97 %, no thin small text, focus ring
+  feedback (every click gets the `tap` animation from the listener in main.js:
+  buttons to 96 %, thumbnails/cards in `SOFT_TAP` to 98.5 %, ease-out, no bounce or
+  overshoot (owner, 2026-12-16); rows with a switch don't dip), entrances from 97 %, no thin small text, focus ring
   kept, button text on one line, own menus instead of `<select>` where icons
   or styling matter (Windows draws `<select>` lists itself).
 

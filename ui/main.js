@@ -27,6 +27,62 @@ const uiLog = (m) => invoke("ui_log", { msg: String(m) }).catch(() => {});
 window.addEventListener("error", (e) => uiLog(`error: ${e.message} @ ${e.filename}:${e.lineno}`));
 window.addEventListener("unhandledrejection", (e) => uiLog(`unhandled: ${e.reason}`));
 
+// Everything clickable answers a click the same way: a short, small dip
+// (restarted on each click), no bounce. Buttons to 96 %; clip thumbnails and
+// choice cards to 98.5 %. Rows with a switch don't dip: the switch moves.
+// The games filter chip is left out: its menu is placed right under it.
+const SOFT_TAP = ".thumb, .choice";
+document.addEventListener("click", (e) => {
+  const t = e.target.closest?.("button, " + SOFT_TAP);
+  if (!t || t.disabled || t.classList.contains("chip-menu")) return;
+  const cls = t.matches("button") ? "tap" : "tap-soft";
+  t.classList.remove(cls);
+  void t.offsetWidth;   // restart the animation
+  t.classList.add(cls);
+}, true);
+document.addEventListener("animationend", (e) => {
+  if (e.animationName === "tap") e.target.classList.remove("tap");
+  if (e.animationName === "tap-soft") e.target.classList.remove("tap-soft");
+});
+const motionOk = () => !matchMedia("(prefers-reduced-motion: reduce)").matches;
+// Let an exit animation play before the list redraws.
+const afterAnim = (ms) => new Promise((r) => setTimeout(r, motionOk() ? ms : 0));
+
+// ---------- volume sliders ----------
+// The first 60 % of the track is 0-100 % (as recorded), the rest boosts up to
+// data-max (300 in Settings, 500 in the editor). The input runs 0-1000 inside;
+// volGet/volSet speak percent. Near 100 % it snaps; double-click resets.
+const BOOST_AT = 0.6;
+const volMax = (r) => +r.dataset.max || 300;
+function volGet(r) {
+  const f = r.value / 1000, max = volMax(r);
+  let v = f <= BOOST_AT ? f / BOOST_AT * 100 : 100 + (f - BOOST_AT) / (1 - BOOST_AT) * (max - 100);
+  v = Math.round(v / 5) * 5;
+  return Math.abs(v - 100) <= 5 ? 100 : v;
+}
+function volPaint(r) {
+  const v = volGet(r);
+  r.style.setProperty("--fill", r.value / 10 + "%");
+  r.classList.toggle("boosted", v > 100);
+  const out = r.parentElement?.querySelector("output") || r.closest(".track")?.querySelector("output");
+  if (out) { out.textContent = v + "%"; out.classList.toggle("boosted", v > 100); out.title = v > 100 ? "Boosted above the recorded volume" : ""; }
+}
+function volSet(r, v) {
+  const max = volMax(r);
+  v = Math.max(0, Math.min(max, v));
+  r.value = Math.round((v <= 100 ? v / 100 * BOOST_AT : BOOST_AT + (v - 100) / (max - 100) * (1 - BOOST_AT)) * 1000);
+  volPaint(r);
+}
+// Makes an <input type=range class=vol> behave: snaps to 100 % on release,
+// paints while dragging, double-click = 100 %. `changed(percent)` on each move.
+function volInit(r, changed) {
+  r.type = "range"; r.min = 0; r.max = 1000; r.step = 1;
+  r.classList.add("vol");
+  r.addEventListener("input", () => { volPaint(r); changed(volGet(r)); });
+  r.addEventListener("change", () => { volSet(r, volGet(r)); });
+  r.addEventListener("dblclick", () => { volSet(r, 100); changed(100); });
+}
+
 // ---------- tabs ----------
 for (const tab of document.querySelectorAll(".tab")) {
   tab.onclick = () => {
@@ -513,6 +569,8 @@ $("sel-delete").onclick = async (e) => {
     catch (err) { failed.push(err); }
   }
   d.disabled = false;
+  for (const card of document.querySelectorAll(".clip.selected")) card.classList.add("removing");
+  if (ok) await afterAnim(240);
   selected = []; selecting = false; syncSelection();
   say(failed.length ? `Moved ${ok} to the recycle bin; ${failed.length} failed: ${failed[0]}` : `Moved ${ok} to the recycle bin.`);
   loadClips();
@@ -581,8 +639,10 @@ function clipCard(c) {
   star.onclick = () => {
     const on = !c.favorite;
     showStar(on);
+    if (on) { star.classList.remove("pop"); void star.offsetWidth; star.classList.add("pop"); }
     invoke("set_favorite", { path: c.path, on })
-      .then(() => { c.favorite = on; say(on ? "Starred: the storage limit never deletes it." : "Star removed."); loadClips(); },
+      // The card is redrawn by loadClips: let the pop finish first.
+      .then(async () => { c.favorite = on; say(on ? "Starred: the storage limit never deletes it." : "Star removed."); await afterAnim(400); loadClips(); },
         (err) => { showStar(!on); say(err); }); // not stored: don't show it as starred
   };
   const when = (t) => new Date(t * 1000).toLocaleString();
@@ -621,6 +681,8 @@ function clipCard(c) {
     try {
       await invoke("delete_clip", { path: c.path });
       say("Moved to the recycle bin.");
+      el.classList.add("removing");
+      await afterAnim(240);
       loadClips();
     } catch (err) { say(err); }
   };
@@ -1307,7 +1369,7 @@ let devicesLoaded = false, devicesTried = false, devicesLoading = false;
 $("quality").onchange = async (e) => {
   try {
     const restarted = await invoke("set_quality", { quality: e.target.value });
-    say(restarted ? "Quality saved. OBS restarted to use it." : "Quality saved. It's used from the next clipping session.");
+    say(restarted ? "Quality saved and in use." : "Quality saved. It's used once the game closes or the recording stops.");
   } catch (err) { say(err); }
 };
 async function loadMonitors() {
@@ -1373,14 +1435,15 @@ function renderAudioApps(a) {
     const name = document.createElement("div"); name.className = "set-text";
     const nb = document.createElement("b"); nb.textContent = app.name; name.append(nb);
     const r = document.createElement("input");
-    r.type = "range"; r.min = 0; r.max = 300; r.step = 5; r.value = Math.round((a.app_volumes[i] ?? 1) * 100);
-    const out = document.createElement("output"); out.textContent = r.value + "%";
-    r.oninput = () => { out.textContent = r.value + "%"; settings.audio.app_volumes[i] = r.value / 100; saveAudio(); };
+    r.dataset.max = 300;
+    const out = document.createElement("output");
+    volInit(r, (v) => { settings.audio.app_volumes[i] = v / 100; saveAudio(); });
     const meter = document.createElement("div"); meter.className = "meter"; meter.dataset.inputs = `App ${i + 1}`;
     meter.append(document.createElement("i"));
     const rm = document.createElement("button"); rm.textContent = "Remove"; rm.className = "small";
     rm.onclick = () => { settings.audio.apps.splice(i, 1); settings.audio.app_volumes.splice(i, 1); saveAudio(); renderAudioApps(settings.audio); };
     const slider = document.createElement("div"); slider.className = "slider"; slider.append(r, out);
+    volSet(r, Math.round((a.app_volumes[i] ?? 1) * 100));
     row.append(name, slider, meter, rm);
     return row;
   }));
@@ -1405,10 +1468,7 @@ function showAudio(a) {
   $("a-mic-boost").value = a.mic_boost_db;
   $("a-mic-boost").nextElementSibling.textContent = "+" + a.mic_boost_db + " dB";
   renderAudioApps(a);
-  for (const [id, key] of Object.entries(VOLUMES)) {
-    $(id).value = Math.round(a[key] * 100);
-    $(id).nextElementSibling.textContent = Math.round(a[key] * 100) + "%";
-  }
+  for (const [id, key] of Object.entries(VOLUMES)) volSet($(id), Math.round(a[key] * 100));
   selectDevice("a-mic-device", a.mic_device);
   selectDevice("a-desktop-device", a.desktop_device);
   syncAudioRows();
@@ -1455,12 +1515,12 @@ function saveAudio() {
   const a = {
     game_mode: $("a-game-mode").value,
     desktop_device: $("a-desktop-device").value || "default",
-    game_volume: $("a-game-volume").value / 100,
+    game_volume: volGet($("a-game-volume")) / 100,
     discord_enabled: $("a-discord-enabled").checked,
-    discord_volume: $("a-discord-volume").value / 100,
+    discord_volume: volGet($("a-discord-volume")) / 100,
     mic_enabled: $("a-mic-enabled").checked,
     mic_device: $("a-mic-device").value || "default",
-    mic_volume: $("a-mic-volume").value / 100,
+    mic_volume: volGet($("a-mic-volume")) / 100,
     mic_noise_suppression: $("a-mic-noise").checked,
     mic_mono: $("a-mic-mono").checked,
     mic_boost_db: +$("a-mic-boost").value,
@@ -1488,9 +1548,7 @@ for (const id of ["a-game-mode", "a-desktop-device", "a-discord-enabled", "a-mic
   $(id).onchange = saveAudio;
 }
 $("a-mic-boost").oninput = (e) => { e.target.nextElementSibling.textContent = "+" + e.target.value + " dB"; saveAudio(); };
-for (const id of Object.keys(VOLUMES)) {
-  $(id).oninput = (e) => { e.target.nextElementSibling.textContent = e.target.value + "%"; saveAudio(); };
-}
+for (const id of Object.keys(VOLUMES)) volInit($(id), saveAudio);
 
 // ---------- events ----------
 listen("status", (e) => { status = e.payload; render(); });

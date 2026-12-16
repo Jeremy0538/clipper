@@ -62,6 +62,8 @@ async function openEditor(c) {
   edv.pause();   // switching clips: stop the old one while the new one loads
   $("ed-status").textContent = "Opening…";
   $("ed-tracks").replaceChildren();
+  closeMixer();
+  $("ed-audio").disabled = true;
   $("ed-export").disabled = true;
   try {
     const info = await invoke("editor_open", { path: c.path });
@@ -106,23 +108,49 @@ async function openEditor(c) {
 }
 
 function renderTracks() {
-  // Name and volume on one line (the name wraps when long, never cut off),
-  // the slider over the full width below it.
+  // One row per track in the mixer: name | slider | percent.
   $("ed-tracks").replaceChildren(...ed.tracks.map((t) => {
     const row = document.createElement("div"); row.className = "track";
-    const head = document.createElement("div"); head.className = "track-head";
-    const name = document.createElement("b"); name.textContent = t.s.name;
-    const out = document.createElement("output");
-    out.textContent = "100%";
-    head.append(name, out);
+    const name = document.createElement("b"); name.textContent = t.s.name; name.title = t.s.name;
     const r = document.createElement("input");
-    r.type = "range"; r.min = 0; r.max = 500; r.step = 5; r.value = 100;   // 100% = as recorded
+    r.dataset.max = 500;   // 100 % = as recorded; past the tick it boosts
     r.setAttribute("aria-label", `${t.s.name} volume`);
-    r.oninput = () => { t.gain.gain.value = r.value / 100; out.textContent = r.value + "%"; };
-    row.append(head, r);
+    const out = document.createElement("output");
+    volInit(r, (v) => { t.gain.gain.value = v / 100; syncAudioDot(); });
+    row.append(name, r, out);
+    volSet(r, Math.round(t.gain.gain.value * 100));
     return row;
   }));
+  $("ed-audio").disabled = !ed.tracks.length;
+  syncAudioDot();
 }
+// The Audio button shows a dot while a track isn't at 100 %.
+function syncAudioDot() {
+  $("ed-audio").querySelector(".mix-dot").hidden = ed.tracks.every((t) => Math.abs(t.gain.gain.value - 1) < 0.001);
+}
+// The mixer opens above the Audio button (the video is above it, the page
+// bottom below), centred on it and kept inside the window.
+function openMixer() {
+  const m = $("ed-mixer"), b = $("ed-audio");
+  if (!m.classList.contains("hidden")) return closeMixer();
+  m.classList.remove("hidden");
+  const r = b.getBoundingClientRect(), w = m.getBoundingClientRect();
+  m.style.left = `${Math.max(8, Math.min(r.left + r.width / 2 - w.width / 2, innerWidth - w.width - 8))}px`;
+  m.style.top = `${Math.max(8, r.top - w.height - 8)}px`;
+  b.classList.add("open"); b.setAttribute("aria-expanded", "true");
+}
+function closeMixer() {
+  if ($("ed-mixer").classList.contains("hidden")) return false;
+  $("ed-mixer").classList.add("hidden");
+  $("ed-audio").classList.remove("open"); $("ed-audio").setAttribute("aria-expanded", "false");
+  return true;
+}
+$("ed-audio").onclick = (e) => { e.stopPropagation(); openMixer(); };
+$("ed-mix-reset").onclick = () => {
+  for (const [i, r] of [...$("ed-tracks").querySelectorAll("input")].entries()) { volSet(r, 100); ed.tracks[i].gain.gain.value = 1; }
+  syncAudioDot();
+};
+document.addEventListener("pointerdown", (e) => { if (!e.target.closest?.("#ed-mixer, #ed-audio")) closeMixer(); });
 
 // --- audio follows the (muted) video ---
 function stopAudio() {
@@ -329,7 +357,7 @@ window.addEventListener("keydown", (e) => {
   else if (ctrl) return;
   // Held keys only repeat for moving around, not for actions (P would save dozens of pictures).
   else if (e.repeat && !["ArrowLeft", "ArrowRight", "Comma", "Period"].includes(e.code)) { if (e.code === "Space") e.preventDefault(); return; }
-  else if (e.code === "Escape") { if (!ed.busy && !document.querySelector(".share-menu")) closeEditor(); }
+  else if (e.code === "Escape") { if (closeMixer()) return; if (!ed.busy && !document.querySelector(".share-menu")) closeEditor(); }
   else if (e.code === "Space") { e.preventDefault(); togglePlay(); }
   else if (e.code === "KeyI") setStart();
   else if (e.code === "KeyO") setEnd();

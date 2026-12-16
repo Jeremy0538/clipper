@@ -48,4 +48,7 @@ html, body { margin:0; background:transparent; overflow:hidden;
   border:1px solid var(--line); background:transparent; color:var(--fg); cursor:pointer; white-space:nowrap; transition:scale .15s ease-out; }
 .acts button:hover { background:color-mix(in srgb, var(--fg) 8%, transparent); }
 .acts button:active { scale:.97; }
+/* Same tap as the buttons in the app (style.css). */
+.acts button.tap { animation:tap .16s ease-out; }
+@keyframes tap { 40% { scale:.96; } 100% { scale:1; } }
 .acts button:first-child { background:var(--accent); border-color:var(--accent); color:var(--card); }

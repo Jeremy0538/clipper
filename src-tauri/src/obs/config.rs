@@ -169,6 +169,7 @@ pub fn write_all(paths: &ObsPaths, s: &Settings, incoming: &Path, password: &str
         }))?,
     )?;
 
+    crate::clog!("video: canvas {}x{}, output {}x{}", s.width, s.height, output_size(s.width, s.height).0, output_size(s.width, s.height).1);
     // Advanced output mode: replay buffer uses the recording encoder + tracks 1-4.
     fs::write(
         profile.join("basic.ini"),
@@ -178,9 +179,11 @@ pub fn write_all(paths: &ObsPaths, s: &Settings, incoming: &Path, password: &str
              [AdvOut]\nRecType=Standard\nRecFilePath={rec}\nRecFormat2=mp4\nRecEncoder={encoder}\n\
              RecTracks={tracks}\nRecRB=true\nRecRBTime={secs}\nRecRBSize=8192\nRecRBPrefix=Replay\n\
              Track1Name=Mix\nTrack2Name=Game\nTrack3Name=Discord\nTrack4Name=Mic\n\n\
-             [Video]\nBaseCX={w}\nBaseCY={h}\nOutputCX={w}\nOutputCY={h}\nFPSType=0\nFPSCommon={fps}\n\n\
+             [Video]\nBaseCX={w}\nBaseCY={h}\nOutputCX={ow}\nOutputCY={oh}\nFPSType=0\nFPSCommon={fps}\n\n\
              [Audio]\nSampleRate=48000\nChannelSetup=Stereo\n",
             rec = ini_path(incoming),
+            ow = output_size(s.width, s.height).0,
+            oh = output_size(s.width, s.height).1,
             tracks = super::setup::track_mask(&s.audio),
             encoder = vendor(s).obs_encoder(),
             secs = rb_time(s.buffer_secs),
@@ -286,6 +289,18 @@ fn register_script(collection: &Path, script: &Path) -> Result<()> {
     Ok(())
 }
 
+/// The size clips are encoded at: the canvas, but at most 4096x2304. Hardware
+/// H.264 encoders (NVENC, AMF, QSV) stop at 4096 px wide, so a 5120x1440 or
+/// 5K monitor made the GPU encoder fail and Clipper fall back to the CPU at
+/// full size (stutter). Scaled down keeping the shape, even numbers.
+pub fn output_size(w: u32, h: u32) -> (u32, u32) {
+    if w <= 4096 && h <= 2304 {
+        return (w, h);
+    }
+    let f = (4096.0 / w as f64).min(2304.0 / h as f64);
+    (((w as f64 * f) as u32) & !1, ((h as f64 * f) as u32) & !1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -317,6 +332,10 @@ mod tests {
         assert_eq!(ini_value(&basic, "RecRBTime"), "91"); // 90 + the keyframe margin
         assert_eq!(ini_value(&basic, "BaseCX"), "2560");
         assert_eq!(ini_value(&basic, "OutputCY"), "1440");
+        assert_eq!(super::output_size(5120, 1440), (4096, 1152));
+        assert_eq!(super::output_size(5120, 2880), (4096, 2304));
+        assert_eq!(super::output_size(3840, 2160), (3840, 2160));
+        assert_eq!(super::output_size(7680, 2160), (4096, 1152));
         assert_eq!(ini_value(&basic, "FPSCommon"), "144");
         assert_eq!(ini_value(&basic, "RecEncoder"), "obs_x264");
         assert_eq!(ini_value(&basic, "RecTracks"), "31"); // tracks 1-4 + one app

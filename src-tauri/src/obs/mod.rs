@@ -35,10 +35,24 @@ pub struct ObsManager {
     restarting: AtomicBool,
 }
 
+/// File in the data folder: "<GPU vendor> <Clipper version>" once the GPU
+/// encoder failed (see ObsManager::new).
+const CPU_MARK: &str = "cpu-encoder";
+fn cpu_mark() -> String {
+    format!("{} {}", crate::gpu::detect().label(), env!("CARGO_PKG_VERSION"))
+}
+
 impl ObsManager {
-    pub fn new(data_dir: PathBuf, settings: Settings) -> Result<Arc<Self>> {
+    pub fn new(data_dir: PathBuf, mut settings: Settings) -> Result<Arc<Self>> {
         let incoming = data_dir.join("incoming");
         std::fs::create_dir_all(&incoming)?;
+        // The GPU encoder failed before on this PC with this Clipper version:
+        // start on the CPU right away instead of failing the first game again.
+        // A new version tries the GPU again (driver or Clipper may be fixed).
+        if std::fs::read_to_string(data_dir.join(CPU_MARK)).is_ok_and(|m| m.trim() == cpu_mark()) {
+            crate::clog!("GPU encoder failed before ({}): starting on the CPU", cpu_mark());
+            settings.force_cpu = true;
+        }
         Ok(Arc::new(Self {
             client: ObsClient::new(),
             paths: ObsPaths::resolve(&data_dir),
@@ -210,7 +224,19 @@ impl ObsManager {
             });
         }
 
-        let status = child.wait().await?;
+        // The socket can drop while OBS keeps running (an OBS-side hiccup):
+        // reconnect, and tell the app to read the outputs' state again. When
+        // that keeps failing, restart OBS (a running buffer or recording can't
+        // be reached any more anyway).
+        let status = tokio::select! {
+            st = child.wait() => st?,
+            () = self.keep_connected(&report) => {
+                crate::clog!("OBS websocket stays down: restarting OBS");
+                self.restarting.store(true, Ordering::SeqCst);
+                let _ = child.start_kill();
+                child.wait().await?
+            }
+        };
         drop(_pid);
         if self.restarting.swap(false, Ordering::SeqCst) {
             return Ok(());
@@ -219,6 +245,30 @@ impl ObsManager {
             bail!("OBS exited ({status})");
         }
         Ok(())
+    }
+
+    /// Returns only when the websocket dropped and 5 reconnects failed.
+    async fn keep_connected(&self, report: &impl Fn(String)) {
+        loop {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            if self.client.is_connected().await || self.restarting.load(Ordering::SeqCst) || self.quitting.load(Ordering::SeqCst) {
+                continue;
+            }
+            crate::clog!("OBS websocket dropped while OBS runs: reconnecting");
+            let mut back = false;
+            for _ in 0..5 {
+                if self.client.connect(WS_PORT, &self.password).await.is_ok() {
+                    back = true;
+                    break;
+                }
+                tokio::time::sleep(Duration::from_secs(2)).await;
+            }
+            if !back {
+                return;
+            }
+            crate::clog!("OBS websocket reconnected");
+            report("reconnected".into());
+        }
     }
 
     /// Re-apply the audio part of the scene (after a settings change).
@@ -276,8 +326,21 @@ impl ObsManager {
             s.force_cpu = true;
         }
         crate::clog!("GPU encoder failed: switching to CPU encoding (x264)");
+        let _ = std::fs::write(self.data_dir.join(CPU_MARK), cpu_mark());
         self.restart();
         true
+    }
+
+    /// OBS refuses to start the buffer when its folder is gone (deleted in
+    /// Explorer while Clipper runs). Recreates it; true when it was missing,
+    /// so the caller retries before blaming the GPU encoder.
+    pub fn ensure_incoming(&self) -> bool {
+        let dir = self.incoming.lock().unwrap().clone();
+        if dir.is_dir() {
+            return false;
+        }
+        crate::clog!("record folder was missing: recreated {}", dir.display());
+        std::fs::create_dir_all(&dir).is_ok()
     }
 
     /// Read on the next OBS start; a running OBS also needs SetRecordDirectory.

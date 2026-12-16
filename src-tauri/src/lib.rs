@@ -95,6 +95,12 @@ pub struct AppState {
     pub restart_pending: AtomicBool,
     /// set_buffer is stopping/starting the buffer: the game detector waits.
     pub buffer_changing: AtomicBool,
+    /// The buffer ran when OBS went away (crash, restart for new settings):
+    /// the detector starts it again once OBS is back, also in Manual.
+    pub resume_buffer: AtomicBool,
+    /// The recording is starting or stopping (OBS reports it as not active):
+    /// the Record key waits, and OBS is not restarted meanwhile.
+    pub rec_busy: AtomicBool,
     /// Bumped by every editor_open: only the newest one sets `editor`.
     editor_seq: AtomicU64,
 }
@@ -368,7 +374,9 @@ pub(crate) async fn take_screenshot(app: &AppHandle) -> Result<(), String> {
     static BUSY: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let _one = BUSY.lock().await;
     let st = app.state::<AppState>();
-    let game = st.status.lock().await.game.clone();
+    // "Always the screen" never points the game capture at the game: a shot
+    // of the game scene would be black or old, so it takes the screen too.
+    let game = if st.user.lock().await.mode() == settings::ClipMode::Screen { None } else { st.status.lock().await.game.clone() };
     let mut entered = false;
     if game.is_none() && !st.screen.load(Ordering::SeqCst) {
         modes::enter_screen(app).await?;
@@ -483,13 +491,18 @@ async fn stop_buffer(app: AppHandle) -> Result<(), String> {
     modes::stop_clipping(&app).await
 }
 
+/// How long the buffer saved at Record may take to arrive as the lead.
+pub const LEAD_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// Record while clipping: the buffer up to that moment becomes the start of
 /// the recording (owner, 2026-12-14).
 #[derive(Debug)]
 pub enum RecLead {
     None,
-    /// SaveReplayBuffer was sent; the next saved replay is the lead, not a clip.
-    Waiting,
+    /// SaveReplayBuffer was sent (at this moment); the next saved replay is the
+    /// lead, not a clip. Only within LEAD_WAIT: if OBS wrote nothing, a clip
+    /// saved later in the recording must not be glued in front of it.
+    Waiting(std::time::Instant),
     Ready(PathBuf),
 }
 
@@ -530,7 +543,7 @@ async fn set_screen_monitor(app: AppHandle, state: tauri::State<'_, AppState>, m
 /// New encoder settings need an OBS restart: done right away when nothing is
 /// being written, otherwise at the next start.
 #[tauri::command]
-async fn set_quality(state: tauri::State<'_, AppState>, quality: String) -> Result<bool, String> {
+async fn set_quality(app: AppHandle, state: tauri::State<'_, AppState>, quality: String) -> Result<bool, String> {
     if !["high", "balanced", "small"].contains(&quality.as_str()) {
         return Err(format!("unknown quality {quality}"));
     }
@@ -541,13 +554,27 @@ async fn set_quality(state: tauri::State<'_, AppState>, quality: String) -> Resu
     }
     state.obs.settings.lock().unwrap().quality = quality.clone();
     clog!("quality: {quality}");
+    Ok(restart_for_settings(&state, &app).await)
+}
+
+/// A setting that needs an OBS restart changed. Restart now unless a recording
+/// runs, or a game buffer in Games mode will stop by itself when the game
+/// closes: those restart later (`restart_pending`). In the modes whose buffer
+/// never stops (Games + screen, Always the screen, Manual) it restarts now and
+/// the buffer starts again fresh (owner, 2026-12-16). True = restarted now.
+async fn restart_for_settings(state: &AppState, app: &AppHandle) -> bool {
     let s = state.status.lock().await.clone();
-    if s.buffer || s.recording {
+    let mode = state.user.lock().await.mode();
+    let game_buffer = s.buffer && mode == settings::ClipMode::Games && s.game.is_some() && !state.screen.load(Ordering::SeqCst);
+    if s.recording || state.rec_busy.load(Ordering::SeqCst) || game_buffer {
         state.restart_pending.store(true, Ordering::SeqCst);
-        return Ok(false);
+        return false;
+    }
+    if s.buffer {
+        notify::info(app, "Recorder restarted", "New settings in use · the buffer starts fresh");
     }
     state.obs.restart();
-    Ok(true)
+    true
 }
 
 #[tauri::command]
@@ -855,7 +882,7 @@ async fn set_option(state: tauri::State<'_, AppState>, name: String, value: bool
 }
 
 #[tauri::command]
-async fn set_audio(state: tauri::State<'_, AppState>, audio: AudioSettings) -> Result<(), String> {
+async fn set_audio(app: AppHandle, state: tauri::State<'_, AppState>, audio: AudioSettings) -> Result<(), String> {
     {
         let mut u = state.user.lock().await;
         u.audio = audio.clone();
@@ -869,17 +896,9 @@ async fn set_audio(state: tauri::State<'_, AppState>, audio: AudioSettings) -> R
         changed
     };
     // A different number of tracks needs an OBS restart (when nothing runs).
-    if tracks_changed {
-        let st = state.status.lock().await.clone();
-        if !st.buffer && !st.recording && state.obs.client.is_connected().await {
-            state.obs.restart();
-            return Ok(());
-        }
-        // The new track list applies once clipping and recording have stopped
-        // (without OBS running, its next start reads the new settings anyway).
-        if state.obs.client.is_connected().await {
-            state.restart_pending.store(true, Ordering::SeqCst);
-        }
+    // (Without OBS running, its next start reads the new settings anyway.)
+    if tracks_changed && state.obs.client.is_connected().await && restart_for_settings(&state, &app).await {
+        return Ok(());
     }
     if state.obs.client.is_connected().await {
         state.obs.apply_audio().await.map_err(|e| format!("{e:#}"))?;
@@ -1710,7 +1729,7 @@ async fn watch_events(app: AppHandle) {
                 let st = app.state::<AppState>();
                 {
                     let mut lead = st.rec_lead.lock().unwrap();
-                    if matches!(*lead, RecLead::Waiting) {
+                    if matches!(*lead, RecLead::Waiting(t) if t.elapsed() < LEAD_WAIT) {
                         clog!("buffer saved as the start of the recording: {src}");
                         *lead = RecLead::Ready(PathBuf::from(src));
                         continue;
@@ -1724,6 +1743,8 @@ async fn watch_events(app: AppHandle) {
                 let active = d["outputActive"].as_bool().unwrap_or(false);
                 let state = d["outputState"].as_str().unwrap_or("?");
                 clog!("recording {}", state.trim_start_matches("OBS_WEBSOCKET_OUTPUT_").to_lowercase());
+                app.state::<AppState>().rec_busy.store(
+                    matches!(state, "OBS_WEBSOCKET_OUTPUT_STARTING" | "OBS_WEBSOCKET_OUTPUT_STOPPING"), Ordering::SeqCst);
                 set_status(&app, |s| {
                     if active != s.recording {
                         s.recording_since = active.then(now_ms);
@@ -1810,6 +1831,13 @@ async fn watch_events(app: AppHandle) {
             DISCONNECTED => {
                 clog!("OBS websocket disconnected");
                 hotkey::set_armed(false);
+                {
+                    let st = app.state::<AppState>();
+                    st.rec_busy.store(false, Ordering::SeqCst);
+                    if st.status.lock().await.buffer && !st.user_stopped.load(Ordering::SeqCst) {
+                        st.resume_buffer.store(true, Ordering::SeqCst);
+                    }
+                }
                 // A buffer saved for a recording that won't come: a clip after all.
                 release_rec_lead(&app).await;
                 app.state::<AppState>().screen.store(false, Ordering::SeqCst);
@@ -1827,6 +1855,32 @@ async fn watch_events(app: AppHandle) {
     }
 }
 
+/// After a websocket reconnect to the same OBS: the buffer and recording may
+/// still run (DISCONNECTED marked them off), and the scene may be the screen.
+async fn resync_outputs(app: &AppHandle) {
+    let st = app.state::<AppState>();
+    let c = &st.obs.client;
+    let active = |v: anyhow::Result<serde_json::Value>| v.map(|v| v["outputActive"] == true).unwrap_or(false);
+    let buffer = active(c.call("GetReplayBufferStatus", json!({})).await);
+    let recording = active(c.call("GetRecordStatus", json!({})).await);
+    let screen = c.call("GetCurrentProgramScene", json!({})).await
+        .map(|v| v["currentProgramSceneName"] == screen::SCREEN_SCENE).unwrap_or(false);
+    st.screen.store(screen, Ordering::SeqCst);
+    st.obs_session.fetch_add(1, Ordering::SeqCst); // point the capture at the game again
+    hotkey::set_armed(buffer);
+    if buffer {
+        st.resume_buffer.store(false, Ordering::SeqCst);
+    }
+    clog!("after reconnect: buffer {buffer}, recording {recording}, screen {screen}");
+    set_status(app, |s| {
+        if buffer && !s.buffer { s.buffer_since = Some(now_ms()); }
+        if recording && !s.recording { s.recording_since = Some(now_ms()); }
+        s.buffer = buffer;
+        s.recording = recording;
+        s.screen = screen;
+    }).await;
+}
+
 /// Apply a setting that needed an OBS restart, now that nothing records.
 async fn restart_if_pending(app: &AppHandle) {
     let st = app.state::<AppState>();
@@ -1835,7 +1889,7 @@ async fn restart_if_pending(app: &AppHandle) {
         return;
     }
     let s = st.status.lock().await.clone();
-    if !s.buffer && !s.recording && st.restart_pending.swap(false, Ordering::SeqCst) {
+    if !s.buffer && !s.recording && !st.rec_busy.load(Ordering::SeqCst) && st.restart_pending.swap(false, Ordering::SeqCst) {
         clog!("restarting OBS for changed settings");
         st.obs.restart();
     }
@@ -2074,6 +2128,8 @@ pub fn run() {
                 rec_lead: std::sync::Mutex::new(RecLead::None),
                 restart_pending: AtomicBool::new(false),
                 buffer_changing: AtomicBool::new(false),
+                resume_buffer: AtomicBool::new(false),
+                rec_busy: AtomicBool::new(false),
                 editor_seq: AtomicU64::new(0),
             });
 
@@ -2157,6 +2213,13 @@ pub fn run() {
                 }
                 if state.starts_with("error") {
                     notify::toast(&h, false, "Recorder problem", state.trim_start_matches("error:").trim().to_string());
+                }
+                if state == "reconnected" {
+                    // Same OBS, new socket: read what it is doing, stay "ready".
+                    let h2 = h.clone();
+                    tauri::async_runtime::spawn(async move { resync_outputs(&h2).await });
+                    let _ = obs_tx.send("ready".into());
+                    return;
                 }
                 if state == "ready" {
                     let st = h.state::<AppState>();

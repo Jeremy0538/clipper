@@ -4,6 +4,21 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.6.3
+- Every button and clip answers a click with a small press, and deleting a clip makes it shrink away.
+- Editor: the volume of each audio track is now under an Audio button, with long sliders; past 100 % the slider shows the boost in orange. The same sliders are used in Settings → Audio.
+- A program running only in the tray (like Discord closed to the tray) no longer blocks clipping or keeps an old buffer running.
+- Very wide or 5K main screens: clips are made at most 4096 pixels wide, so the graphics card can encode them instead of the CPU.
+- Quality and audio changes that need a recorder restart now apply right away in "Games + screen", "Always the screen" and by hand (the buffer starts fresh).
+- A deleted clips folder no longer switches Clipper to slow CPU encoding; when the graphics card really can't encode, Clipper remembers that.
+- When the game closes during a recording, the recording stops and is saved, instead of going on with a black picture.
+- Turning clipping off while it was just starting now really turns it off.
+- After the recorder restarts (crash or new settings), clipping started by hand starts again by itself.
+- Screenshots in "Always the screen" show the screen instead of a black picture.
+- Pressing Record again while a recording is still starting or stopping no longer gives an error.
+- Clipper reconnects to the recorder when the connection drops, instead of losing track of clipping.
+- A clip saved during a recording is no longer put in front of the recording by mistake.
+
 ## 0.6.2
 - Interface size no longer has "Automatic": the app is 100 % by default and no longer grows and shrinks with the window. Pick another size in Settings → General if you like.
 - Settings: Save and Cancel slide in as soon as you change something.

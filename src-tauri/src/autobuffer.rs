@@ -42,6 +42,14 @@ pub async fn run(app: AppHandle) {
             continue;
         };
         det = Some(d);
+        // A program with no visible window (Discord closed to the tray, a tray
+        // tool from a library folder) never becomes a *new* game: it can't be
+        // captured, and it blocked the screen modes and the "game closed" path.
+        // The current game keeps counting while minimized or hidden.
+        let found = found.filter(|g| {
+            !(cfg!(windows) && g.obs_window.is_empty())
+                || current.as_ref().is_some_and(|c| c.pid == g.pid || c.name == g.name)
+        });
 
         let st = app.state::<AppState>();
         match found {
@@ -97,7 +105,8 @@ pub async fn run(app: AppHandle) {
             None => {
                 misses += 1;
                 if misses >= GONE_AFTER && current.is_some() {
-                    clog!("game closed: {}", current.take().unwrap().name);
+                    let closed = current.take().unwrap().name;
+                    clog!("game closed: {closed}");
                     set_status(&app, |s| {
                         s.game = None;
                         s.game_icon = None;
@@ -111,7 +120,24 @@ pub async fn run(app: AppHandle) {
                     // Also a buffer started by hand during the game: in game mode
                     // it would go on recording an empty capture.
                     let screen = st.screen.load(Ordering::SeqCst);
-                    let (buffer, recording) = { let s = st.status.lock().await; (s.buffer, s.recording) };
+                    let (buffer, mut recording) = { let s = st.status.lock().await; (s.buffer, s.recording) };
+                    // A recording of the game ends with the game (owner, 2026-12-16):
+                    // it would go on recording a black picture.
+                    if recording && !screen {
+                        match st.obs.client.call("StopRecord", json!({})).await {
+                            Ok(_) => {
+                                clog!("game closed: recording stopped");
+                                notify::info(&app, "Recording stopped", format!("{closed} closed"));
+                                // Wait for OBS to finish it before switching scenes below.
+                                for _ in 0..50 {
+                                    if !st.status.lock().await.recording && !st.rec_busy.load(Ordering::SeqCst) { break; }
+                                    tokio::time::sleep(Duration::from_millis(100)).await;
+                                }
+                                recording = st.status.lock().await.recording;
+                            }
+                            Err(e) => report_error(&app, format!("Could not stop the recording: {e:#}")),
+                        }
+                    }
                     if mode != ClipMode::Games && buffer && !screen && !recording {
                         // Games + screen, or Manual (clipping turned on by hand): it goes on with the screen.
                         st.buffer_changing.store(true, Ordering::SeqCst);
@@ -148,8 +174,44 @@ pub async fn run(app: AppHandle) {
             }
         }
 
-        // The modes that clip the screen by themselves: start it when nothing runs.
         let (enabled, mode) = { let u = st.user.lock().await; (u.clipping_enabled, u.mode()) };
+        // Clipping off but a buffer runs (a start that was on its way when the
+        // switch went off): stop it. Same for Stop clipping by hand.
+        {
+            let s = st.status.lock().await.clone();
+            let off = !enabled || st.user_stopped.load(Ordering::SeqCst);
+            if off && s.buffer && !s.recording && !st.buffer_changing.load(Ordering::SeqCst) {
+                clog!("buffer runs while clipping is {}: stopping it", if enabled { "stopped" } else { "off" });
+                if let Err(e) = crate::modes::stop_buffer(&app).await {
+                    clog!("ERROR could not stop the buffer: {e}");
+                }
+                continue;
+            }
+            // OBS came back (crash, restart for new settings) after the buffer ran:
+            // the automatic modes start it below; Manual, and a buffer started by
+            // hand in Games mode without a game, are started here.
+            if st.resume_buffer.load(Ordering::SeqCst) && s.obs == "ready" {
+                if off || s.buffer {
+                    st.resume_buffer.store(false, Ordering::SeqCst);
+                } else if mode == ClipMode::Manual || (mode == ClipMode::Games && current.is_none()) {
+                    match crate::modes::start_clipping(&app).await {
+                        Ok(()) => {
+                            clog!("buffer started again after the recorder restarted");
+                            st.resume_buffer.store(false, Ordering::SeqCst);
+                        }
+                        Err(e) if e == crate::modes::CPU_FALLBACK => {}
+                        Err(e) => {
+                            st.resume_buffer.store(false, Ordering::SeqCst);
+                            report_error(&app, format!("Could not start clipping again: {e}"));
+                        }
+                    }
+                } else {
+                    st.resume_buffer.store(false, Ordering::SeqCst);
+                }
+            }
+        }
+
+        // The modes that clip the screen by themselves: start it when nothing runs.
         let wants_screen = enabled && (mode == ClipMode::Screen || (mode == ClipMode::GamesScreen && current.is_none()));
         if wants_screen && !st.user_stopped.load(Ordering::SeqCst) && !st.buffer_changing.load(Ordering::SeqCst) {
             let s = st.status.lock().await.clone();
@@ -266,32 +328,19 @@ pub async fn run(app: AppHandle) {
                 clog!("buffer handed over to {} (kept running)", game.name);
                 continue;
             }
-            match st.obs.client.call("StartReplayBuffer", json!({})).await {
-                Ok(_) => {
+            match crate::modes::start_replay_buffer(&app).await {
+                Ok(()) => {
                     auto_started = true;
                     clog!("buffer auto-started for {}", game.name);
                 }
+                // OBS restarts on the CPU encoder; the next scan starts it again.
+                Err(e) if e == crate::modes::CPU_FALLBACK => {}
+                // OBS went away: the supervisor restarts it, try again then.
+                Err(e) if e.contains("not connected") || e.contains("did not answer") || e.contains("connection closed") => {}
                 Err(e) => {
-                    let msg = format!("{e:#}");
-                    let running = st.obs.client.call("GetReplayBufferStatus", json!({})).await
-                        .map(|v| v["outputActive"] == true).unwrap_or(false);
-                    if running {
-                        // Started at the same moment by hand ("already active"): fine.
-                        auto_started = true;
-                        continue;
-                    }
-                    if msg.contains("not connected") || msg.contains("did not answer") || msg.contains("connection closed") {
-                        continue; // OBS went away: the supervisor restarts it, try again then
-                    }
-                    clog!("buffer start failed: {msg}");
-                    // Usually the GPU encoder (old driver, unsupported card): retry on the CPU.
-                    if st.obs.fall_back_to_cpu() {
-                        crate::notify::info(&app, "Using CPU encoding", "GPU encoder didn't start");
-                    } else {
-                        report_error(&app, format!("Could not start clipping: {e:#}"));
-                        // Don't retry (and report) every 2 s; the next game or Start clipping tries again.
-                        st.user_stopped.store(true, Ordering::SeqCst);
-                    }
+                    report_error(&app, format!("Could not start clipping: {e}"));
+                    // Don't retry (and report) every 2 s; the next game or Start clipping tries again.
+                    st.user_stopped.store(true, Ordering::SeqCst);
                 }
             }
         }

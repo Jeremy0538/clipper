@@ -118,6 +118,10 @@ pub async fn start_replay_buffer(app: &AppHandle) -> Result<(), String> {
         return Ok(()); // started at the same moment elsewhere ("already active")
     }
     clog!("buffer start failed: {msg}");
+    // A deleted clips folder is not a broken GPU encoder: fix it and try again.
+    if st.obs.ensure_incoming() && st.obs.client.call("StartReplayBuffer", json!({})).await.is_ok() {
+        return Ok(());
+    }
     if st.obs.fall_back_to_cpu() {
         crate::notify::info(app, "Using CPU encoding", "GPU encoder didn't start");
         return Err(CPU_FALLBACK.into());
@@ -218,6 +222,14 @@ pub async fn set_clip_mode(app: &AppHandle, mode: ClipMode) -> Result<(), String
 pub async fn toggle_recording(app: &AppHandle) -> Result<(), String> {
     let st = app.state::<AppState>();
     let obs = &st.obs.client;
+    // OBS reports a recording that is starting or stopping as not active: a
+    // second press then would start another one (an error, and the buffer lead
+    // turned into a clip). Wait for it instead.
+    if st.rec_busy.load(Ordering::SeqCst) {
+        clog!("Record pressed while the recording is starting/stopping: ignored");
+        crate::notify::info(app, "One moment", "The recording is still starting or stopping");
+        return Ok(());
+    }
     if st.status.lock().await.recording {
         obs.call("StopRecord", json!({})).await.map_err(|e| e.to_string())?;
         return Ok(());
@@ -236,7 +248,7 @@ pub async fn toggle_recording(app: &AppHandle) -> Result<(), String> {
     // Clipping: the buffer up to now goes in front of the recording.
     let buffer = st.status.lock().await.buffer;
     if buffer {
-        *st.rec_lead.lock().unwrap() = crate::RecLead::Waiting;
+        *st.rec_lead.lock().unwrap() = crate::RecLead::Waiting(std::time::Instant::now());
         if let Err(e) = obs.call("SaveReplayBuffer", json!({})).await {
             clog!("recording: could not save the buffer first: {e}");
             *st.rec_lead.lock().unwrap() = crate::RecLead::None;
@@ -246,7 +258,7 @@ pub async fn toggle_recording(app: &AppHandle) -> Result<(), String> {
         // A buffer already on its way becomes a normal clip; one already saved too.
         {
             let mut lead = st.rec_lead.lock().unwrap();
-            if let crate::RecLead::Waiting = *lead {
+            if let crate::RecLead::Waiting(_) = *lead {
                 *lead = crate::RecLead::None;
             }
         }

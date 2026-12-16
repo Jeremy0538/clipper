@@ -57,6 +57,7 @@
           <span id="ed-time">0:00.0</span>
           <span class="spacer"></span>
           <span class="ed-len">Length <b id="ed-length"></b></span>
+          <button id="ed-audio" title="Volume of each audio track" aria-haspopup="dialog" aria-expanded="false"><svg class="ico" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9a4 4 0 0 1 0 6"/><path d="M18.2 6.5a7.5 7.5 0 0 1 0 11"/></svg>Audio<i class="mix-dot" hidden></i></button>
           <button id="ed-snap" class="icon-btn" title="Screenshot of this frame (P)"><svg class="ico" viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4V8Z"/><circle cx="12" cy="13" r="3.5"/></svg></button>
           <select id="ed-speed" title="Preview speed (the saved clip keeps normal speed)">
             <option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option>
@@ -80,8 +81,6 @@
         </div>
       </div>
       <aside class="ed-side">
-        <h3>Audio tracks</h3>
-        <div class="group" id="ed-tracks"></div>
         <h3>Save</h3>
         <div class="group">
           <div class="set"><label class="set-text" for="ed-fade"><b>Fade in and out</b></label><input type="checkbox" class="switch" id="ed-fade"></div>
@@ -97,6 +96,11 @@
     </div>
   </main>
 
+  <div id="ed-mixer" class="hidden" role="dialog" aria-label="Audio tracks">
+    <div class="mixer-head"><b>Audio tracks</b><span class="spacer"></span><button id="ed-mix-reset" class="small" title="Every track back to 100 %">All 100 %</button></div>
+    <p class="mixer-hint">100 % is as recorded; past the line boosts it. Double-click a slider for 100 %.</p>
+    <div id="ed-tracks"></div>
+  </div>
   <div id="viewer" class="hidden" role="dialog" aria-label="Screenshot">
     <div class="viewer-bar">
       <span id="viewer-name"></span>
@@ -422,20 +426,20 @@
         </select></div>
         <div class="set" id="row-music"><label class="set-text" for="a-music-apps"><b>Music apps left out</b><small>Program names, separated by commas. Each other program with sound gets its own source once it plays. Music in a browser tab is recorded.</small></label><input type="text" id="a-music-apps" spellcheck="false"></div>
         <div class="set" id="row-desktop"><label class="set-text" for="a-desktop-device"><b>Output device</b></label><select id="a-desktop-device"></select></div>
-        <div class="set"><div class="set-text"><b>Volume</b></div><div class="slider"><input type="range" id="a-game-volume" min="0" max="300" step="5"><output></output></div></div>
+        <div class="set"><div class="set-text"><b>Volume</b></div><div class="slider"><input type="range" class="vol" id="a-game-volume" data-max="300"><output></output></div></div>
         <div class="set"><div class="set-text"><b>Level</b></div><div class="meter" data-inputs="Game Audio,Game Capture"><i></i></div></div>
       </div>
       <h3>Discord</h3>
       <div class="group">
         <div class="set"><label class="set-text" for="a-discord-enabled"><b>Record Discord audio</b><small>Only the sound of your call, not the window. Discord closed to the tray can't be recorded.</small></label><input type="checkbox" class="switch" id="a-discord-enabled"></div>
-        <div class="set"><div class="set-text"><b>Volume</b></div><div class="slider"><input type="range" id="a-discord-volume" min="0" max="300" step="5"><output></output></div></div>
+        <div class="set"><div class="set-text"><b>Volume</b></div><div class="slider"><input type="range" class="vol" id="a-discord-volume" data-max="300"><output></output></div></div>
         <div class="set"><div class="set-text"><b>Level</b></div><div class="meter" data-inputs="Discord"><i></i></div></div>
       </div>
       <h3>Microphone</h3>
       <div class="group">
         <div class="set"><label class="set-text" for="a-mic-enabled"><b>Record my microphone</b></label><input type="checkbox" class="switch" id="a-mic-enabled"></div>
         <div class="set"><label class="set-text" for="a-mic-device"><b>Device</b></label><select id="a-mic-device"></select></div>
-        <div class="set"><div class="set-text"><b>Volume</b></div><div class="slider"><input type="range" id="a-mic-volume" min="0" max="300" step="5"><output></output></div></div>
+        <div class="set"><div class="set-text"><b>Volume</b></div><div class="slider"><input type="range" class="vol" id="a-mic-volume" data-max="300"><output></output></div></div>
         <div class="set"><div class="set-text"><b>Boost</b><small>Too quiet? Raise this. A limiter keeps it from clipping.</small></div><div class="slider"><input type="range" id="a-mic-boost" min="0" max="30" step="1"><output></output></div></div>
         <div class="set"><div class="set-text"><b>Level</b><small>Talk normally: it should reach the yellow part.</small></div><div class="meter" data-inputs="Mic"><i></i></div></div>
         <div class="set"><label class="set-text" for="a-mic-noise"><b>Noise suppression</b><small>Removes keyboard and fan noise from your voice.</small></label><input type="checkbox" class="switch" id="a-mic-noise"></div>

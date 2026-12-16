@@ -100,6 +100,10 @@ impl ObsClient {
             }
         });
 
+        // Live before the reader starts: a socket that closes at once must find
+        // itself in the slot, or no DISCONNECTED is sent and the dead channel
+        // would look connected.
+        *self.tx.lock().await = Some(tx);
         let (pending, events, slot) = (self.pending.clone(), self.events.clone(), self.tx.clone());
         tokio::spawn(async move {
             while let Some(Ok(msg)) = stream.next().await {
@@ -129,8 +133,6 @@ impl ObsClient {
                 let _ = events.send(json!({ "eventType": DISCONNECTED }));
             }
         });
-
-        *self.tx.lock().await = Some(tx);
         Ok(())
     }
 
