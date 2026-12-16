@@ -8,6 +8,9 @@
 set -euo pipefail
 # rustup (Windows target) may live in ~/.cargo instead of the system Rust.
 [ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"
+# cargo-xwin is installed by `cargo install` into ~/.cargo/bin. `cargo xwin` finds it
+# there by itself, but `tauri build --runner cargo-xwin` looks it up on PATH.
+case ":$PATH:" in *":$HOME/.cargo/bin:"*) ;; *) export PATH="$HOME/.cargo/bin:$PATH" ;; esac
 cd "$(dirname "$0")/.."
 ver=${1:?version}; notes=${2:?notes}
 [[ $ver =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "version must be X.Y.Z" >&2; exit 1; }
