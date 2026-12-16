@@ -38,6 +38,11 @@ pub fn only(current: &str) -> Vec<Entry> {
     since_in(TEXT, "", current)
 }
 
+/// Every version up to and including `current`, newest first (Settings → Updates).
+pub fn all(current: &str) -> Vec<Entry> {
+    since_in(TEXT, "0.0.0", current)
+}
+
 fn since_in(text: &str, seen: &str, current: &str) -> Vec<Entry> {
     let Ok(cur) = semver::Version::parse(current) else { return vec![] };
     let seen = semver::Version::parse(seen).ok();
@@ -65,6 +70,7 @@ mod tests {
         assert!(since_in(T, "0.5.0", "0.5.0").is_empty());
         assert_eq!(since_in(T, "", "0.4.3").len(), 1);
         assert!(since_in(T, "0.4.2", "0.4.2").is_empty());
+        assert_eq!(since_in(T, "0.0.0", "0.4.3").iter().map(|e| e.version.as_str()).collect::<Vec<_>>(), ["0.4.3", "0.4.2"]);
     }
 
     #[test]

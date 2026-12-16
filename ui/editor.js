@@ -107,14 +107,16 @@ async function openEditor(c) {
   }
 }
 
+// Clips from 0.5.7–0.6.4 named the "Everything except my music" track like this; it didn't fit.
+const trackName = (n) => (n === "Sound (no music)" ? "Game & apps" : n);
 function renderTracks() {
   // One row per track in the mixer: name | slider | percent.
   $("ed-tracks").replaceChildren(...ed.tracks.map((t) => {
     const row = document.createElement("div"); row.className = "track";
-    const name = document.createElement("b"); name.textContent = t.s.name; name.title = t.s.name;
+    const name = document.createElement("b"); name.textContent = name.title = trackName(t.s.name);
     const r = document.createElement("input");
     r.dataset.max = 500;   // 100 % = as recorded; past the tick it boosts
-    r.setAttribute("aria-label", `${t.s.name} volume`);
+    r.setAttribute("aria-label", `${trackName(t.s.name)} volume`);
     const out = document.createElement("output");
     volInit(r, (v) => { t.gain.gain.value = v / 100; syncAudioDot(); });
     row.append(name, r, out);
@@ -513,7 +515,7 @@ $("ed-export").onclick = async () => {
       await loadClips();
       if (here) { ed.undo = []; ed.redo = []; }   // saved: switching clips needs no warning
     }
-    if (here) $("ed-status").textContent = "Saved ✓ · ◀ ▶ for the next clip";
+    if (here) $("ed-status").textContent = "Saved · Ctrl+← / → for another clip";
   } catch (err) {
     if (ed.info?.path === original) $("ed-status").textContent = "Save failed: " + err;
     else say("Could not save " + shortName(ed.clip && original === ed.clip.path ? ed.clip.name : original.split(/[\\/]/).pop()) + ": " + err);

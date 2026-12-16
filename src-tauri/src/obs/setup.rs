@@ -78,7 +78,7 @@ pub fn track_names(a: &AudioSettings) -> Vec<(u8, String)> {
         (1, "Mix".to_string()),
         (2, match a.game_mode {
             GameAudioMode::Desktop => "Desktop",
-            GameAudioMode::ExceptMusic => "Sound (no music)",
+            GameAudioMode::ExceptMusic => "Game & apps",
             _ => "Game",
         }.to_string()),
         (3, "Discord".to_string()),

@@ -18,11 +18,6 @@
 
   <main id="view-clips" class="view">
     <div class="toolbar"><div class="lib-sum"><b id="clip-count"></b><div id="clip-kinds"></div></div><span class="spacer"></span>
-      <span id="sel-info" class="hidden"></span>
-      <button id="sel-all" class="small hidden">Select all</button>
-      <button id="sel-combine" class="small primary hidden" title="Join the selected videos into one, oldest first">Combine</button>
-      <button id="sel-delete" class="small danger iconbtn trash hidden" title="Move the selected clips to the recycle bin (Shift+click: no question)" aria-label="Delete"><svg class="ico" viewBox="0 0 24 24"><path d="M3.5 6.5h17"/><path d="M8.5 6.5V5a1.5 1.5 0 0 1 1.5-1.5h4A1.5 1.5 0 0 1 15.5 5v1.5"/><path d="M5.5 6.5l.9 12.6a2 2 0 0 0 2 1.9h7.2a2 2 0 0 0 2-1.9l.9-12.6"/><path d="M10 11v5.5M14 11v5.5"/></svg></button>
-      <button id="sel-clear" class="small hidden">Clear</button>
       <button class="tab icon small" data-view="settings" id="tab-settings" title="Settings" aria-label="Settings">
       <svg viewBox="0 0 24 24"><path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.6 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.6-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg>
       <i class="dot"></i>
@@ -31,7 +26,13 @@
     <div class="chip-row"><div id="folders" class="chips"></div>
       <div class="chip-tools">
       <button id="date-filter" class="small chip-menu hidden" aria-haspopup="listbox" title="Show the clips of one day, month or year"></button>
-      <button id="sel-mode" class="small" title="Pick clips to combine into one video">Select</button>
+      <div id="sel-bar">
+        <span id="sel-info" class="hidden"></span>
+        <button id="sel-all" class="small hidden">Select all</button>
+        <button id="sel-combine" class="small primary hidden" title="Join the selected videos into one, oldest first">Combine</button>
+        <button id="sel-delete" class="small danger iconbtn trash hidden" title="Move the selected clips to the recycle bin (Shift+click: no question)" aria-label="Delete"><svg class="ico" viewBox="0 0 24 24"><path d="M3.5 6.5h17"/><path d="M8.5 6.5V5a1.5 1.5 0 0 1 1.5-1.5h4A1.5 1.5 0 0 1 15.5 5v1.5"/><path d="M5.5 6.5l.9 12.6a2 2 0 0 0 2 1.9h7.2a2 2 0 0 0 2-1.9l.9-12.6"/><path d="M10 11v5.5M14 11v5.5"/></svg></button>
+        <button id="sel-clear" class="small hidden">Clear</button>
+        <button id="sel-mode" class="small" title="Pick clips to combine into one video">Select</button></div>
       <button id="open-folder" class="small iconbtn" title="Open the clips folder" aria-label="Open the clips folder"><svg class="ico" viewBox="0 0 24 24"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5h3.6l2.2 2.2h7.2A2.5 2.5 0 0 1 21 9.7v7.8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5Z"/></svg></button></div></div>
     <div id="clips"></div>
   </main>
@@ -89,8 +90,8 @@
         <button id="ed-export" class="primary wide">Save as new clip</button>
         <h3>Shortcuts</h3>
         <dl class="ed-keys">
-          <dt>Space</dt><dd>Play / pause</dd><dt>I / O</dt><dd>Start / end here</dd><dt>S</dt><dd>Split</dd><dt>Del</dt><dd>Remove part</dd>
-          <dt>, / .</dt><dd>One frame</dd><dt>← / →</dt><dd>1 s (Shift: 5 s)</dd><dt>Ctrl+← / →</dt><dd>Other clip</dd><dt>P</dt><dd>Screenshot</dd>
+          <dt><kbd>Space</kbd></dt><dd>Play / pause</dd><dt><kbd>I</kbd> <kbd>O</kbd></dt><dd>Start / end here</dd><dt><kbd>S</kbd></dt><dd>Split</dd><dt><kbd>Del</kbd></dt><dd>Remove part</dd>
+          <dt><kbd>,</kbd> <kbd>.</kbd></dt><dd>One frame</dd><dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>1 s (Shift: 5 s)</dd><dt><kbd>Ctrl</kbd>+<kbd>←</kbd> <kbd>→</kbd></dt><dd>Other clip</dd><dt><kbd>P</kbd></dt><dd>Screenshot</dd>
         </dl>
       </aside>
     </div>
@@ -120,7 +121,7 @@
 
   <div id="whatsnew" class="hidden">
     <div class="picker-box">
-      <div class="player-head"><b>What's new in Clipper</b><span class="spacer"></span><button id="whatsnew-close" class="primary">Got it</button></div>
+      <div class="player-head"><b id="whatsnew-title">What's new in Clipper</b><span class="spacer"></span><button id="whatsnew-close" class="primary">Got it</button></div>
       <div id="whatsnew-media" class="hidden">
         <div id="wn-slides"></div>
         <div id="wn-dots"></div>
@@ -457,12 +458,14 @@
       <div class="group">
         <div class="set"><div class="set-text"><b>Clipper <span id="version"></span></b><small id="update-text">Not checked yet</small></div>
           <div class="set-ctl"><button id="check-update">Check for updates</button><button id="install-update" class="primary hidden">Update now</button></div></div>
+        <div class="set"><div class="set-text"><b>What's new</b><small>What changed in each version of Clipper.</small></div><button id="show-changelog">Show changes</button></div>
         <div class="set"><label class="set-text" for="opt-test_builds"><b>Include test builds</b><small>Get new versions earlier, before they are tested well.</small></label><input type="checkbox" class="switch" id="opt-test_builds"></div>
       </div>
     </section>
 
     <section class="sec hidden" data-sec="help">
       <h2>Help</h2>
+      <h3>Logs</h3>
       <div class="group">
         <div class="set"><div class="set-text"><b>Log files</b><small>Clipper's log and the recorder's logs.</small></div><button id="logs">Open log folder</button></div>
       </div>

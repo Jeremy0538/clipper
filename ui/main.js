@@ -2,6 +2,9 @@ const { invoke: tauriInvoke, convertFileSrc } = window.__TAURI__.core;
 // Every call that changes a setting while Settings is open re-checks whether
 // Save/Cancel should show (see settingsDirtyCheck).
 const SETTING_CMD = /^(set_(?!meters$|frame_color$|favorite$|report_token$|clips_dir$)|add_custom_game$|remove_custom_game$)/;
+// Shared icons, so every menu arrow and every "done" tick looks the same.
+const CARET_SVG = '<svg class="ico caret" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
+const CHECK_SVG = '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>';
 const touchedGames = new Set();   // games switched in Settings since it opened
 async function invoke(cmd, args) {
   if (cmd === "set_game_enabled" && args?.name) touchedGames.add(args.name);
@@ -208,6 +211,7 @@ async function cancelSettings() {
   if (undone) say("Changes undone.");
 }
 window.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !$("whatsnew").classList.contains("hidden")) return $("whatsnew-close").click();
   if (e.key !== "Escape" || !settingsOpen() || listening || !$("picker").classList.contains("hidden")) return;
   if (document.querySelector(".share-menu:not(.hidden)")) return;
   cancelSettings();
@@ -709,7 +713,7 @@ function shareDefault() {
   return SHARE.some((o) => o.mb === mb) ? mb : null;
 }
 
-// ▾ next to Copy: copy once in another size. The default (✓) is set in Settings.
+// The arrow next to Copy: copy once in another size. The default (highlighted) is set in Settings.
 function openShare(anchor, btn, c) {
   const open = document.querySelector(".share-menu");
   closeShare();
@@ -724,14 +728,10 @@ function openShare(anchor, btn, c) {
   menu.append(head, ...SHARE.map((o) => {
     const b = document.createElement("button");
     const fits = o.mb === null || c.size <= o.mb * 1e6 * 0.97;
-    b.className = "share-opt";
+    b.className = "share-opt" + (o.mb === def ? " on" : "");
     b.innerHTML = `<span><b></b><small></small></span>`;
     b.querySelector("b").textContent = o.label;
-    if (o.mb === def) {
-      const tick = document.createElement("i");
-      tick.className = "tick"; tick.textContent = "✓"; tick.title = "Default (Settings → General)";
-      b.append(tick);
-    }
+    if (o.mb === def) b.title = "Default (Settings → General)";
     b.querySelector("small").textContent = o.sub + (o.mb && !fits ? " · made smaller" : "");
     b.onclick = (e) => { e.stopPropagation(); closeShare(); shareClip(btn, c, o.mb); };
     b.dataset.mb = String(o.mb);
@@ -767,7 +767,7 @@ async function shareClip(btn, c, mb) {
   try {
     const how = await invoke("share_clip", { path: c.path, maxMb: mb });
     say(how === "reused" ? "Copied (already prepared earlier)! Paste it in Discord with Ctrl+V." : "Copied! Paste it in Discord with Ctrl+V.");
-    btn.textContent = "Copied ✓";
+    btn.innerHTML = `${CHECK_SVG}Copied`;
     setTimeout(() => { btn.innerHTML = html; }, 2500);
   } catch (err) {
     say(err);
@@ -943,7 +943,7 @@ async function loadClipsNow() {
     if (one) b.prepend(iconImg(folderIcon(one), "chip-icon"));
     b.title = kind === "apps" ? "Show one app" : "Show one game";
     b.setAttribute("aria-haspopup", "listbox");
-    const caret = document.createElement("span"); caret.className = "caret"; caret.textContent = "▾"; b.append(caret);
+    b.insertAdjacentHTML("beforeend", CARET_SVG);
     return [b];
   };
   const divider = () => { const d = document.createElement("i"); d.className = "chip-div"; return d; };
@@ -1055,9 +1055,8 @@ function renderDateFilter(all, list) {
   btn.classList.toggle("active", !!dateFilter);
   btn.replaceChildren();
   btn.insertAdjacentHTML("afterbegin", '<svg class="ico" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>');
-  const caret = document.createElement("span");
-  caret.className = "caret"; caret.textContent = "▾";
-  btn.append(dateLabel(dateFilter), caret);
+  btn.append(dateLabel(dateFilter));
+  btn.insertAdjacentHTML("beforeend", CARET_SVG);
   btn.onclick = (e) => { e.stopPropagation(); openDateMenu(btn, list); };
   return shown;
 }
@@ -1398,10 +1397,12 @@ async function loadGames() {
 }
 function renderGames() {
   const f = $("game-filter").value.trim().toLowerCase();
-  const rows = games.filter((g) => g.name.toLowerCase().includes(f)).map((g) => {
+  const rows = games.filter((g) => g.name.toLowerCase().includes(f)).map((g, i) => {
     const l = document.createElement("label");
     l.className = "set";
     const cb = document.createElement("input");
+    // A label clicks its first control, which for an added app is Remove: point it at the switch.
+    cb.id = l.htmlFor = `game-sw-${i}`;
     cb.type = "checkbox";
     cb.className = "switch";
     cb.checked = g.enabled;
@@ -1693,10 +1694,13 @@ function whatsNewSlides(entries) {
     if (e.key === "ArrowLeft") go(Math.max(0, cur() - 1));
   };
 }
-async function showWhatsNew() {
-  const entries = await invoke("whats_new").catch(() => []);
+// After an update: the versions since the last one seen. From Settings: every version.
+async function showWhatsNew(all = false) {
+  const entries = await invoke(all ? "changelog_all" : "whats_new").catch(() => []);
   if (!entries.length) return;
-  whatsNewSlides(entries);
+  whatsNewSlides(all ? [] : entries);
+  $("whatsnew-title").textContent = all ? "Changes in Clipper" : "What's new in Clipper";
+  $("whatsnew-close").textContent = all ? "Close" : "Got it";
   $("whatsnew-list").replaceChildren(...entries.flatMap((e) => {
     const h = document.createElement("h3");
     h.textContent = "Version " + e.version;
@@ -1705,13 +1709,15 @@ async function showWhatsNew() {
     return [h, ul];
   }));
   $("whatsnew").classList.remove("hidden");
+  $("whatsnew").querySelector(".picker-box").scrollTop = 0;
 }
+$("show-changelog").onclick = () => showWhatsNew(true);
 $("whatsnew-close").onclick = () => {
   $("whatsnew").classList.add("hidden");
   $("wn-slides").querySelectorAll("video").forEach((v) => v.pause());
 };
 
-loadSettings().then(() => invoke("get_status")).then((s) => { status = s; render(); }).then(showWhatsNew);
+loadSettings().then(() => invoke("get_status")).then((s) => { status = s; render(); }).then(() => showWhatsNew());
 // Scrollbars show while scrolling and fade from view a moment after (see style.css).
 document.addEventListener("scroll", (e) => {
   const el = e.target === document ? document.scrollingElement : e.target;

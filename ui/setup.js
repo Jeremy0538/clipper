@@ -118,7 +118,8 @@ let suLoaded = false;
 async function suReady() {
   const ready = status.obs === "ready";
   const o = status.obs || "";
-  $("su-obs").textContent = ready ? "✓ The recorder is ready."
+  $("su-obs").parentElement.classList.toggle("ok", ready);
+  $("su-obs").textContent = ready ? "The recorder is ready."
     : o.startsWith("downloading") ? `Downloading the recorder… ${o.replace(/\D+/g, "")}%`
     : o.startsWith("error") ? "The recorder had a problem; Clipper keeps retrying. " + o.replace(/^error:\s*/, "")
     : "Getting the recorder ready…";

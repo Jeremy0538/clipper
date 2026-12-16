@@ -4,6 +4,15 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.6.5
+
+- Select mode: Select all, Clear, Combine and Delete now sit right next to Done, grouped in one box.
+- Settings → Updates → What's new shows the changes of every version, so you can read them again later.
+- Settings → Audio: the Level bars show again.
+- Editor: the "Everything except my music" track is now called "Game & apps", so the name fits.
+- Settings → Games & apps: clicking the row of an app you added no longer removes it; it turns it on or off, like the games.
+- A tidier look everywhere: buttons in one row have the same height, all menus look alike and mark the chosen item the same way, one kind of menu arrow, round switch knobs, keys shown as keys in the editor, and pages no longer shift sideways in Settings and the setup guide.
+
 ## 0.6.4
 
 - Library: filter by what it is (Recordings, Clips, Screenshots) and where it came from (Games, Apps, Desktop) at the same time; every filter shows how many items it has, and the top shows the total and size.

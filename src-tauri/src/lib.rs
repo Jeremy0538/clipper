@@ -627,6 +627,12 @@ struct SettingsView {
     gpu_encoding: bool,
 }
 
+/// The changes of every version up to this one, for Settings → Updates.
+#[tauri::command]
+fn changelog_all() -> Vec<changelog::Entry> {
+    changelog::all(env!("CARGO_PKG_VERSION"))
+}
+
 /// "What's new" since the version the user saw last (empty on a fresh install
 /// or when nothing changed). Marks the current version as seen.
 #[tauri::command]
@@ -2050,7 +2056,7 @@ pub fn run() {
             check_update, install_update, set_theme,
             pick_pictures, editor_open, editor_export, editor_close, editor_track, editor_thumbs, editor_frame, ui_log, set_frame_color,
             screenshot, rename_clip, set_favorite, set_storage_limit, combine_clips, finish_setup,
-            set_report_token, report_problem, report_github, share_clip, pick_folder, set_clips_dir, whats_new,
+            set_report_token, report_problem, report_github, share_clip, pick_folder, set_clips_dir, whats_new, changelog_all,
             set_clipping_enabled, set_clip_mode, toast_action, set_toast_kind, page_ready, set_ui_scale, set_share_mb, shared_sizes
         ])
         .setup(move |app| {
