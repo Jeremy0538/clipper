@@ -82,7 +82,7 @@ button.link:hover:not(:disabled) { background:transparent; color:var(--fg); }
 select, input[type=search], input[type=password], input[type=text], input[type=number], textarea {
   font:inherit; color:var(--fg); background:var(--ctl); border:1px solid var(--ctl-border); border-radius:var(--r);
   padding:0 10px; height:var(--h); min-width:0; }
-textarea { height:auto; padding:8px 10px; resize:vertical; width:100%; line-height:1.45; }
+textarea { height:auto; padding:8px 10px; resize:vertical; width:100%; line-height:1.45; min-height:calc(3 * 1.45em + 18px); }
 select:hover, input[type=search]:hover { background:var(--ctl-hover); }
 /* Own dropdowns (select.js): the <select> stays hidden behind a button and a menu. */
 select.enhanced { display:none; }

@@ -4,6 +4,10 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.6.10
+
+- Settings → Help: Report a problem comes first and has much less text, and its box can't be made so small that the hint text no longer fits.
+
 ## 0.6.9
 
 - Report a problem no longer opens an Explorer window next to the browser. The end of the log is on the clipboard: paste it into the report with Ctrl+V.
