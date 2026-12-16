@@ -98,13 +98,13 @@
   </main>
 
   <div id="viewer" class="hidden" role="dialog" aria-label="Screenshot">
-    <img id="viewer-img" alt="">
     <div class="viewer-bar">
-      <button id="viewer-prev" class="iconbtn" title="Previous (←)" aria-label="Previous"><svg class="ico" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
       <span id="viewer-name"></span>
-      <button id="viewer-next" class="iconbtn" title="Next (→)" aria-label="Next"><svg class="ico" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
       <button id="viewer-close" class="iconbtn" title="Close (Esc)" aria-label="Close"><svg class="ico" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     </div>
+    <img id="viewer-img" alt="">
+    <button id="viewer-prev" class="iconbtn viewer-arrow" title="Previous (←)" aria-label="Previous"><svg class="ico" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+    <button id="viewer-next" class="iconbtn viewer-arrow" title="Next (→)" aria-label="Next"><svg class="ico" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
   </div>
   <div id="picker" class="hidden">
     <div class="picker-box">
@@ -476,7 +476,7 @@
     </section>
     </div>
     </div>
-    <footer class="set-foot"><span class="hint">Changes show right away. Cancel puts the old settings back.</span><span class="spacer"></span>
+    <footer class="set-foot hidden" id="set-foot"><span class="spacer"></span>
       <button id="set-cancel">Cancel</button><button id="set-save" class="primary">Save</button></footer>
    </div>
   </main>

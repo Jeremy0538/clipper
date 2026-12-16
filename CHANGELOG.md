@@ -4,6 +4,12 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.6.1
+- Settings: Save and Cancel only show once you've changed something.
+- Screenshot viewer: the name and close button stay at the top and the arrows at the sides, whatever the shape of the picture.
+- Short messages above the clip button go away sooner.
+- A frame saved in the editor now shows like any screenshot: dated when you saved it, not marked as edited.
+
 ## 0.6.0
 - Clipper 0.6.0: a new look, clip modes (games, games and screen, always the screen, by hand), recordings that start with what the buffer holds, and everything from the test builds since 0.5.0.
 

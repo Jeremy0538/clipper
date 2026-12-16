@@ -22,7 +22,7 @@ pub struct ClipInfo {
     /// Starred: kept by the storage limit.
     pub favorite: bool,
     /// When the footage was recorded (seconds since epoch). Equals `modified`
-    /// for an original clip; for an edit/combine/frame it is the original's
+    /// for an original clip; for an edit or combine it is the original's
     /// time, kept in <data>/recorded.json, and `modified` is when it was edited.
     pub recorded: u64,
     /// Made in Clipper's editor (or by combining): `modified` is the edit date.
@@ -643,8 +643,8 @@ impl Favorites {
     }
 }
 
-/// Original recording times of edited clips (edits, combined clips, saved
-/// frames), by fav_key, in <data>/recorded.json. Originals aren't listed:
+/// Original recording times of edited clips (edits and combined clips),
+/// by fav_key, in <data>/recorded.json. Originals aren't listed:
 /// their own file time is the recording time.
 pub struct Recorded(PathBuf);
 

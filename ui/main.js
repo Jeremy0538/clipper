@@ -1,4 +1,11 @@
-const { invoke, convertFileSrc } = window.__TAURI__.core;
+const { invoke: tauriInvoke, convertFileSrc } = window.__TAURI__.core;
+// Every call that changes a setting while Settings is open re-checks whether
+// Save/Cancel should show (see settingsDirtyCheck).
+const SETTING_CMD = /^(set_(?!meters$|frame_color$|favorite$|report_token$|clips_dir$)|add_custom_game$|remove_custom_game$)/;
+async function invoke(cmd, args) {
+  try { return await tauriInvoke(cmd, args); }
+  finally { if (SETTING_CMD.test(cmd)) settingsDirtyCheck(); }
+}
 const { listen } = window.__TAURI__.event;
 const $ = (id) => document.getElementById(id);
 let status = { obs: "", buffer: false, game: null };
@@ -11,7 +18,8 @@ function say(t) {
   m.textContent = t;
   m.classList.remove("fade");
   clearTimeout(sayTimer);
-  if (t) sayTimer = setTimeout(() => m.classList.add("fade"), 6000);
+  // Long enough to read: about 2 s plus a little per word, at most 6 s.
+  if (t) sayTimer = setTimeout(() => m.classList.add("fade"), Math.min(6000, 1800 + 45 * String(t).length));
 }
 const uiLog = (m) => invoke("ui_log", { msg: String(m) }).catch(() => {});
 window.addEventListener("error", (e) => uiLog(`error: ${e.message} @ ${e.filename}:${e.lineno}`));
@@ -34,9 +42,32 @@ for (const tab of document.querySelectorAll(".tab")) {
 // keeps them, Cancel puts back what was there when the window opened.
 // Not undone: a moved clips folder (the files have moved) and a removed added app.
 let settingsSnap = null;
+// What Cancel puts back (see cancelSettings); Save/Cancel only show when one differs.
+const UNDOABLE = ["sound", "toast", "autostart", "autostart_tray", "close_to_tray", "test_builds", "clipping_enabled", "clip_mode",
+  "ui_scale", "share_mb", "toast_off", "buffer_secs", "quality", "screen_monitor", "storage_limit_gb", "theme", "audio",
+  "hotkey", "record_hotkey", "screenshot_hotkey", "master_hotkey", "buffer_hotkey"];
+function settingsDiffer(a, b, ga, gb) {
+  const norm = (k, v) => (k === "ui_scale" || k === "share_mb") ? (v || 0) : k === "toast_off" ? [...(v || [])].sort() : v;
+  if (UNDOABLE.some((k) => JSON.stringify(norm(k, a[k])) !== JSON.stringify(norm(k, b[k])))) return true;
+  const key = (gs) => JSON.stringify(gs.map((g) => [g.name, !!g.enabled]).sort());
+  return key(ga) !== key(gb);
+}
+let dirtyTimer;
+function settingsDirtyCheck() {
+  clearTimeout(dirtyTimer);
+  dirtyTimer = setTimeout(async () => {
+    const snap = settingsSnap;
+    if (!snap || cancelling || !settingsOpen()) return;
+    try {
+      const [s, g] = await Promise.all([tauriInvoke("get_settings"), tauriInvoke("list_games")]);
+      if (snap === settingsSnap) $("set-foot").classList.toggle("hidden", !settingsDiffer(s, snap.s, g, snap.games));
+    } catch (err) { uiLog("settings check: " + err); }
+  }, 120);
+}
 const settingsOpen = () => !$("view-settings").classList.contains("hidden");
 async function openSettings() {
   settingsSnap = null;
+  $("set-foot").classList.add("hidden");
   $("view-settings").classList.remove("hidden");
   $("tab-settings").classList.add("active");
   loadDevices(); loadGames(); loadMonitors();

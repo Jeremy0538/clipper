@@ -1498,8 +1498,7 @@ async fn editor_frame(app: AppHandle, time: f64) -> Result<String, String> {
     let out = editor::save_frame(&tools, &info, time)
         .await
         .map_err(|e| { clog!("ERROR editor frame: {e:#}"); format!("{e:#}") })?;
-    let rec = clips::Recorded::new(&st.obs.data_dir);
-    rec.set(&out, rec.of(std::path::Path::new(&info.path)));
+    // A plain screenshot: dated when it was saved, not "Edited" with the clip's time.
     clog!("editor: saved frame {}", out.display());
     // A small PNG: no storage-limit run (it could delete the clip being edited).
     let _ = app.emit("clip-saved", out.to_string_lossy());
