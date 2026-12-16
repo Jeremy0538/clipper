@@ -134,6 +134,10 @@ impl ObsManager {
                 break;
             }
             if let Some(st) = child.try_wait()? {
+                // restart() (a quality change) during start-up: intended, no error.
+                if self.restarting.swap(false, Ordering::SeqCst) {
+                    return Ok(());
+                }
                 bail!("OBS exited while starting ({st})");
             }
             if t0.elapsed() > Duration::from_secs(45) {
@@ -166,6 +170,9 @@ impl ObsManager {
                     crate::clog!("scene setup not done yet: {e:#}");
                     tokio::time::sleep(Duration::from_secs(1)).await;
                     if let Some(st) = child.try_wait()? {
+                        if self.restarting.swap(false, Ordering::SeqCst) {
+                            return Ok(());
+                        }
                         bail!("OBS exited while starting ({st})");
                     }
                     // The socket may have belonged to an OBS that was still shutting down.

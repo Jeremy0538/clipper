@@ -436,6 +436,8 @@ pub fn start(app: tauri::AppHandle) {
                         if let Err(e) = crate::modes::set_clipping_enabled(&app, on).await {
                             crate::report_error(&app, format!("Clipping: {e}"));
                         }
+                        // The page's switches follow (as after the tray item).
+                        let _ = tauri::Emitter::emit(&app, "settings-changed", ());
                     });
                 }
                 Slot::Buffer => {

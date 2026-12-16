@@ -102,12 +102,38 @@ fn newest_obs_log(data_dir: &Path) -> Option<PathBuf> {
         .map(|e| e.path())
 }
 
+/// Upload a file to Todoist; returns the file object a comment can attach.
+async fn upload(token: &str, path: &Path) -> Result<serde_json::Value> {
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "picture.png".into());
+    let bytes = tokio::fs::read(path).await.with_context(|| format!("could not read {name}"))?;
+    let mime = match path.extension().map(|e| e.to_string_lossy().to_lowercase()).as_deref() {
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("gif") => "image/gif",
+        Some("webp") => "image/webp",
+        _ => "image/png",
+    };
+    let part = reqwest::multipart::Part::bytes(bytes).file_name(name).mime_str(mime)?;
+    let r = client()?
+        .post(format!("{API}/uploads"))
+        .bearer_auth(token)
+        .multipart(reqwest::multipart::Form::new().part("file", part))
+        .send()
+        .await
+        .context("could not reach Todoist")?;
+    let status = r.status();
+    let body: serde_json::Value = serde_json::from_str(&r.text().await.unwrap_or_default()).unwrap_or_default();
+    if !status.is_success() {
+        bail!("Todoist upload failed ({status}): {body}");
+    }
+    Ok(body)
+}
+
 fn block(title: &str, body: &str) -> String {
     format!("**{title}**\n```\n{}\n```", body.trim_end())
 }
 
 /// Create the task and attach the logs as comments. Returns the task URL.
-pub async fn send(data_dir: &Path, text: &str, summary: &str) -> Result<String> {
+pub async fn send(data_dir: &Path, text: &str, summary: &str, pictures: &[PathBuf]) -> Result<String> {
     let Some(token) = token(data_dir) else {
         bail!("Add your Todoist token first (Settings → Help).");
     };
@@ -142,6 +168,16 @@ pub async fn send(data_dir: &Path, text: &str, summary: &str) -> Result<String> 
         // A failed comment shouldn't lose the report itself.
         if let Err(e) = post(&token, "comments", json!({ "task_id": id, "content": c })).await {
             crate::clog!("report: comment failed: {e:#}");
+        }
+    }
+    // Pictures: uploaded, then each one a comment with it attached.
+    for (i, p) in pictures.iter().enumerate() {
+        let r = async {
+            let file = upload(&token, p).await?;
+            post(&token, "comments", json!({ "task_id": id, "content": format!("Picture {}", i + 1), "attachment": file })).await
+        }.await;
+        if let Err(e) = r {
+            crate::clog!("report: picture {} failed: {e:#}", i + 1);
         }
     }
     Ok(task["url"].as_str().map(String::from).unwrap_or_else(|| format!("https://app.todoist.com/app/task/{id}")))
@@ -207,12 +243,13 @@ fn error_lines(log: &str, max_lines: usize) -> String {
 /// The "new issue" URL (description, recent errors and status, redacted,
 /// short enough for every browser) and the end of clipper.log (redacted) to
 /// paste into it.
-pub fn github_issue(text: &str, summary: &str, zip_name: Option<&str>) -> (String, String) {
+/// `pictures`: how many pictures are in the report folder next to the zip.
+pub fn github_issue(text: &str, summary: &str, zip_name: Option<&str>, pictures: usize) -> (String, String) {
     let log = crate::log::path().and_then(|p| tail(p, LOG_MAX)).map(|t| redact(&t));
-    github_issue_with(text, summary, log, zip_name)
+    github_issue_with(text, summary, log, zip_name, pictures)
 }
 
-fn github_issue_with(text: &str, summary: &str, log: Option<String>, zip_name: Option<&str>) -> (String, String) {
+fn github_issue_with(text: &str, summary: &str, log: Option<String>, zip_name: Option<&str>, pictures: usize) -> (String, String) {
     let text = redact(text.trim());
     let errors = log.as_deref().map(|l| error_lines(l, 8)).unwrap_or_default();
     let first = text.lines().next().unwrap_or("").chars().take(80).collect::<String>();
@@ -220,6 +257,7 @@ fn github_issue_with(text: &str, summary: &str, log: Option<String>, zip_name: O
     let summary = redact(summary);
     // The step people skip: say it plainly, and give the file as the easy way.
     let paste = match zip_name {
+        Some(_) if pictures > 0 => format!("**Logs and pictures: please attach**\nClipper opened a folder with the logs and your {}. Select everything in it (Ctrl+A) and drag it into this box, then press Create.\n", if pictures == 1 { "picture".to_string() } else { format!("{pictures} pictures") }),
         Some(z) => format!("**Logs: please attach**\nDrag `{z}` (Clipper opened your Downloads folder with it selected) into this box, then press Create.\nNo file? Click on this line and press Ctrl+V to paste the end of the log.\n"),
         None => "**End of clipper.log: please paste**\nClipper copied it to your clipboard: click on this line and press Ctrl+V.\n".to_string(),
     };
@@ -275,8 +313,46 @@ fn newest(dir: &Path, ext: &str, n: usize) -> Vec<PathBuf> {
 /// the status, clipper.log, the 3 newest OBS logs and OBS crash reports.
 /// Written to Downloads (else the data folder), where it is easy to drag from.
 pub fn report_zip(data_dir: &Path, summary: &str) -> Result<PathBuf> {
-    let downloads = std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join("Downloads")).filter(|p| p.is_dir());
-    report_zip_in(&downloads.unwrap_or_else(|| data_dir.join("reports")), data_dir, summary)
+    report_zip_in(&downloads(data_dir), data_dir, summary)
+}
+
+fn downloads(data_dir: &Path) -> PathBuf {
+    std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join("Downloads")).filter(|p| p.is_dir())
+        .unwrap_or_else(|| data_dir.join("reports"))
+}
+
+/// Pictures a report may carry: what GitHub takes in an issue (10 MB each).
+pub const PICTURES_MAX: usize = 6;
+pub const PICTURE_BYTES_MAX: u64 = 10 * 1024 * 1024;
+
+/// Checks the picked pictures: existing image files, not too many or too big.
+pub fn check_pictures(paths: &[String]) -> Result<Vec<PathBuf>> {
+    if paths.len() > PICTURES_MAX {
+        bail!("At most {PICTURES_MAX} pictures");
+    }
+    paths.iter().map(|p| {
+        let p = PathBuf::from(p);
+        let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+        anyhow::ensure!(["png", "jpg", "jpeg", "gif", "webp"].contains(&ext.as_str()), "{} is not a picture", p.display());
+        let size = std::fs::metadata(&p).with_context(|| format!("{} is gone", p.display()))?.len();
+        anyhow::ensure!(size <= PICTURE_BYTES_MAX, "{} is bigger than 10 MB", p.file_name().unwrap_or_default().to_string_lossy());
+        Ok(p)
+    }).collect()
+}
+
+/// With pictures: a folder "Clipper report <date>" in Downloads with the zip
+/// and copies of the pictures, to drag into the issue in one go. Returns
+/// (folder, zip).
+pub fn report_folder(data_dir: &Path, summary: &str, pictures: &[PathBuf]) -> Result<(PathBuf, PathBuf)> {
+    let dir = crate::clips::free_name(&downloads(data_dir), &format!("Clipper report {}", chrono::Local::now().format("%Y-%m-%d %H-%M-%S")), None);
+    std::fs::create_dir_all(&dir)?;
+    let zip = report_zip_in(&dir, data_dir, summary)?;
+    for p in pictures {
+        let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "picture.png".into());
+        let (stem, ext) = name.rsplit_once('.').unwrap_or((&name, "png"));
+        std::fs::copy(p, crate::clips::free_name(&dir, stem, Some(ext))).with_context(|| format!("could not copy {name}"))?;
+    }
+    Ok((dir, zip))
 }
 
 fn report_zip_in(dir: &Path, data_dir: &Path, summary: &str) -> Result<PathBuf> {
@@ -360,26 +436,43 @@ mod tests {
     }
 
     #[test]
+    fn pictures_are_checked() {
+        let dir = std::env::temp_dir().join(format!("clipper-pics-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let png = dir.join("a.PNG");
+        std::fs::write(&png, b"x").unwrap();
+        let exe = dir.join("b.exe");
+        std::fs::write(&exe, b"x").unwrap();
+        let s = |p: &std::path::Path| p.to_string_lossy().into_owned();
+        assert_eq!(super::check_pictures(&[s(&png)]).unwrap().len(), 1);
+        assert!(super::check_pictures(&[s(&exe)]).is_err());
+        assert!(super::check_pictures(&[s(&dir.join("gone.png"))]).is_err());
+        assert!(super::check_pictures(&vec![s(&png); super::PICTURES_MAX + 1]).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn issue_url_fits() {
         for (text, summary) in [("x".repeat(20_000), "Version 1".to_string()), ("é".repeat(3000), "s".repeat(5000)), ("short".into(), "Version 1".into())] {
-            let (u, _) = super::github_issue(&text, &summary, Some("Clipper report 2026-12-13 15-30-54.zip"));
+            let (u, _) = super::github_issue(&text, &summary, Some("Clipper report 2026-12-13 15-30-54.zip"), 3);
             assert!(u.len() <= super::URL_MAX, "{}", u.len());
             assert!(u.starts_with("https://github.com/Jeremy0538/clipper/issues/new?title="));
+            assert!(u.contains("3%20pictures"), "the issue says to drag the pictures too");
         }
-        let (u, _) = super::github_issue("short", "Version 1", None);
+        let (u, _) = super::github_issue("short", "Version 1", None, 0);
         assert!(u.contains("short") && u.contains("Version%201"));
     }
 
     #[test]
     fn issue_has_recent_errors() {
         let log = "a ok\nb ERROR old one\nc fine\nd ERROR could not move x to the recycle bin\n".to_string();
-        let (u, _) = super::github_issue_with("it won't delete", "Version 1", Some(log), Some("Clipper report 2026-12-13 15-30-54.zip"));
+        let (u, _) = super::github_issue_with("it won't delete", "Version 1", Some(log), Some("Clipper report 2026-12-13 15-30-54.zip"), 0);
         assert!(u.contains(&super::url_encode("Recent errors")));
         assert!(u.contains(&super::url_encode("could not move x to the recycle bin")));
         assert!(!u.contains(&super::url_encode("a ok")));
         // A huge error list still fits, keeping the newest error.
         let many = (0..200).map(|i| format!("{i} ERROR {}", "y".repeat(200))).collect::<Vec<_>>().join("\n") + "\nZ ERROR newest";
-        let (u, _) = super::github_issue_with("x", &"s".repeat(3000), Some(many), None);
+        let (u, _) = super::github_issue_with("x", &"s".repeat(3000), Some(many), None, 0);
         assert!(u.len() <= super::URL_MAX, "{}", u.len());
         assert!(u.contains(&super::url_encode("newest")), "newest error dropped");
     }
@@ -398,7 +491,7 @@ mod tests {
 
     #[test]
     fn issue_asks_for_the_zip() {
-        let (u, _) = super::github_issue_with("x", "Version 1", None, Some("Clipper report 1.zip"));
+        let (u, _) = super::github_issue_with("x", "Version 1", None, Some("Clipper report 1.zip"), 0);
         assert!(u.contains("Clipper%20report%201.zip"));
         assert!(u.len() <= super::URL_MAX);
     }

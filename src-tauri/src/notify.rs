@@ -162,6 +162,25 @@ async fn show(app: &AppHandle, ok: bool, title: &str, detail: &str, with_sound: 
     present(app, TOAST_H, SHOW_MS, false).await;
 }
 
+/// The screen of the active window (the game), so the pop-up shows where the
+/// player looks; None when it can't be told (then the primary screen).
+#[cfg(windows)]
+fn active_monitor(w: &tauri::WebviewWindow) -> Option<tauri::Monitor> {
+    use windows::Win32::{Foundation::RECT, UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowRect}};
+    let mut r = RECT::default();
+    unsafe {
+        let fg = GetForegroundWindow();
+        if fg.0.is_null() || GetWindowRect(fg, &mut r).is_err() {
+            return None;
+        }
+    }
+    let (cx, cy) = ((r.left as i64 + r.right as i64) / 2, (r.top as i64 + r.bottom as i64) / 2);
+    w.available_monitors().ok()?.into_iter().find(|m| {
+        let (p, s) = (m.position(), m.size());
+        cx >= p.x as i64 && cx < p.x as i64 + s.width as i64 && cy >= p.y as i64 && cy < p.y as i64 + s.height as i64
+    })
+}
+
 /// Show the toast window in the corner for `ms`, then hide it (unless a newer toast came).
 #[cfg_attr(not(windows), allow(unused_variables))]
 async fn present(app: &AppHandle, height: f64, ms: u64, clickable: bool) {
@@ -170,7 +189,7 @@ async fn present(app: &AppHandle, height: f64, ms: u64, clickable: bool) {
         use std::sync::atomic::Ordering;
         let _ = w.set_size(tauri::LogicalSize::new(TOAST_W, height));
         set_clickable(&w, clickable);
-        if let Ok(Some(m)) = w.primary_monitor() {
+        if let Some(m) = active_monitor(&w).or_else(|| w.primary_monitor().ok().flatten()) {
             let s = m.scale_factor();
             let x = m.position().x as f64 + m.size().width as f64 - (TOAST_W + MARGIN) * s;
             let y = m.position().y as f64 + MARGIN * s;

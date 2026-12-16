@@ -137,12 +137,12 @@ stream tag `name`.
   hooks: `CLIPPER_DEV_JS_FILE=<file>` runs JS in the page after 6 s (use `invoke()` and
   `uiLog()`, whose output goes to clipper.log), `CLIPPER_DEV_VIEW=settings`, `CLIPPER_DEV_EDIT=1`.
   `node scripts/obsctl.mjs <data dir> <Request> [json]` drives the private OBS.
-- The page is zoomed with the window (`fit_zoom` in lib.rs, 1100×720 = 1.0, by window area, 0.5 to 1.4; the title bar and window buttons are part of the page and scale too), so the CSS is
+- The page has a fixed zoom: Settings → General → Interface size (`ui_scale`, 0 = 100 %, the default; `fit_zoom`/`zoom_for` in lib.rs). It only zooms out (to 0.5) when the window can't hold ~960×626 CSS px at that size; it never grows with the window (the old "Automatic" did and was removed in 0.6.2, owner found it odd). The title bar and window buttons are part of the page and scale too, so the CSS is
   written for the default window size. Windows display scaling shrinks the logical window: `fit_window` keeps the window (and its
   minimum size) inside the screen's work area, at start, on show and on a scale change. Every view must work at **960×626 CSS px**
   (the smallest the zoom leaves): check with `SIZE=960,626 scripts/ui-preview/shot.sh`. WebView2 resets the zoom when the
   page has loaded: the page calls `page_ready` on load (forces the zoom again and logs the page's CSS size and pixel ratio, so a
-  report shows whether zoom works). Settings → General → Interface size (`ui_scale`, 0 = automatic) fixes the zoom instead.
+  report shows whether zoom works).
   Other screen shapes: check ultrawide (`SIZE=3657,1000`) and vertical (`SIZE=982,1702`) too; the editor stacks below a 1:1 aspect.
 - Security (0.4.0): strict CSP in tauri.conf.json (no inline scripts/styles: `toast.html` uses
   `toast.css`/`toast.js`), and the asset protocol scope is empty in the config; `run()` allows only the
@@ -164,6 +164,7 @@ stream tag `name`.
 - When clipping runs is the user's choice since 0.5.11 (owner, 2026-12-13): a main switch `clipping_enabled` (off = no buffer at all, not even Start clipping; tray menu, optional key, Settings header; grey tray icon) and a mode `clip_mode`: `games` (default: buffer starts with a library game (Steam, Epic, GOG, Ubisoft, EA, Battle.net, Riot, Xbox), Minecraft (Java), Lunar Client, Minecraft for Windows (Bedrock) or an added app, stops when it closes), `games_screen` (always: the game, otherwise the screen), `screen` (always the screen, also in games), `manual` (only Start/Stop; stays on after a game closes and goes on with the screen). Old `auto_clip` is only read to pick the first mode (true = games, false = manual). The "Game detected" toast has "Not now" / "Never for this game" buttons (`toast_action`). Unknown fullscreen apps are never detected as games (owner said no, 2026-12-13).
 - Not wanted for now: vertical export, automatic highlights.
 - Folders (owner, 2026-12-14): clips of a game in the game's folder; desktop clips in "Desktop"; **every recording** (Record/F9, game or desktop) in "Recordings", named "<what> recording <date>" ("Cyberpunk 2077 recording …", "Desktop recording …"; `clips::name_recordings` renames 0.5.20's names without "recording"), because recordings aren't clips; screenshots in "Screenshots" (game screenshots in the game's folder). Old "Screen", "Screen recording" and "Desktop recording" folders are moved at start (`clips::rename_old_desktop_folders`). Whatever is captured while the Screen scene is shown counts as desktop, also when a game runs.
+- Review decisions (owner, 2026-12-16): pop-ups show on the screen of the active window (the game), else the primary; when the game closes during a recording, the recording stops (saved, with a pop-up) and clipping goes on as the mode says; settings that need an OBS restart restart OBS right away in modes whose buffer never stops (not during a recording; the buffer is lost and Clipper says so); "Report a problem" stays a pre-filled GitHub issue the user submits (a relay Worker was considered: R2 needs a payment method, owner chose to keep GitHub), but pictures can be added. Tray Quit and Update now refuse while recording, like the close button.
 - No webcam overlay (removed in 0.3.1): OBS held the camera, so Discord couldn't use it. Setup
   still removes a leftover "Webcam" input from older installs.
 

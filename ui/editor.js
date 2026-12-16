@@ -40,7 +40,8 @@ edv.addEventListener("seeked", () => {
   if (seekWanted !== null) { const t = seekWanted; seekWanted = null; edv.currentTime = t; }
   else ed.shownTime = null;
 });
-const fmtT = (s) => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, "0")}`;
+// Rounded to tenths first: 119.97 s is "2:00.0", not "1:60.0".
+const fmtT = (s) => { const t = Math.round(s * 10) / 10; return `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, "0")}`; };
 
 function showView(name) {
   document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.dataset.view === name));
@@ -292,8 +293,8 @@ const togglePlay = () => {
     edv.play();
   } else edv.pause();
 };
-const setStart = () => { remember(); ed.start = Math.min(edv.currentTime, ed.end - 0.5); renderTimeline(); };
-const setEnd = () => { remember(); ed.end = Math.max(edv.currentTime, ed.start + 0.5); renderTimeline(); };
+const setStart = () => { remember(); ed.start = Math.min(edNow(), ed.end - 0.5); renderTimeline(); };
+const setEnd = () => { remember(); ed.end = Math.max(edNow(), ed.start + 0.5); renderTimeline(); };
 $("ed-play").onclick = togglePlay;
 $("ed-set-start").onclick = setStart;
 $("ed-set-end").onclick = setEnd;
@@ -359,8 +360,18 @@ async function releaseEditor() {
   await invoke("editor_close").catch(() => {});
 }
 async function closeEditor() {
+  const v = $("view-editor"), gen = ed.opening;
+  if (v.classList.contains("leaving")) return;   // already closing (Esc pressed twice)
+  if (!v.classList.contains("hidden") && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    v.classList.add("leaving");
+    await new Promise((r) => setTimeout(r, 150));
+    v.classList.remove("leaving");
+    if (gen !== ed.opening) return;   // another clip was opened meanwhile
+  }
+  // A tab click hides the editor itself: then don't switch back to the clips.
+  const shown = !v.classList.contains("hidden");
   await releaseEditor();
-  showView("clips");
+  if (shown) showView("clips");
 }
 $("ed-back").onclick = closeEditor;
 

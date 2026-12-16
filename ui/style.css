@@ -78,11 +78,17 @@ input[type=checkbox], input[type=radio] { accent-color:var(--accent); }
 
 /* Switch: a checkbox drawn as a toggle (keeps .checked and change events). */
 input.switch { appearance:none; flex:none; position:relative; width:40px; height:22px; margin:0; border-radius:11px;
-  background:var(--track); border:1px solid var(--ctl-border); cursor:pointer; transition:background-color .15s, border-color .15s; }
-input.switch::after { content:""; position:absolute; top:3px; left:3px; width:14px; height:14px; border-radius:50%;
-  background:var(--dim); transition:transform .15s, background-color .15s; }
+  background:var(--track); border:1px solid var(--ctl-border); cursor:pointer; transition:background-color .22s ease, border-color .22s ease; }
+/* The knob slides with a small overshoot, grows a little when on and
+   stretches while pressed (it stays anchored to the side it moves from). */
+input.switch::after { content:""; position:absolute; top:3px; left:3px; width:14px; height:14px; border-radius:7px;
+  background:var(--dim); transition:left .26s cubic-bezier(.3,1.35,.5,1), width .18s ease, height .18s ease, top .18s ease, background-color .22s ease; }
+input.switch:hover:not(:disabled)::after { width:15px; height:15px; top:2.5px; }
+input.switch:active:not(:disabled)::after { width:19px; }
 input.switch:checked { background:var(--accent); border-color:var(--accent); }
-input.switch:checked::after { transform:translateX(18px); background:var(--on-accent); }
+input.switch:checked::after { left:21px; background:var(--on-accent); width:16px; height:16px; top:2px; }
+input.switch:checked:hover:not(:disabled)::after { width:16px; left:21px; }
+input.switch:checked:active:not(:disabled)::after { width:19px; left:18px; }
 input.switch:disabled { opacity:.4; cursor:default; }
 
   background:var(--ctl); border:1px solid var(--line); color:var(--dim); font-size:12.5px; font-weight:600;
@@ -243,18 +249,31 @@ body.moving-clips #clips, body.moving-clips #folders { opacity:.35; pointer-even
 /* ---------- settings ---------- */
 /* A window over the app: dimmed backdrop, the dialog in the middle. */
 #view-settings { position:fixed; inset:35px 0 0 0; /* below the title bar: the window can still be moved */ z-index:10; display:flex; align-items:center; justify-content:center;
-  background:rgb(0 0 0 / .5); overflow:hidden; animation:fade-in .15s ease-out; }
+  background:rgb(0 0 0 / .5); overflow:hidden; animation:fade-in .22s ease-out; }
 #view-settings.hidden { display:none; }
+#view-settings.closing { animation:fade-out .16s ease-in forwards; pointer-events:none; }
+#view-settings.closing .settings { animation:dialog-out .16s ease-in forwards; }
+@keyframes dialog-in { from { opacity:0; transform:translateY(10px) scale(.96); } }
+@keyframes dialog-out { to { opacity:0; transform:translateY(6px) scale(.97); } }
+@keyframes fade-out { to { opacity:0; } }
 .settings { display:flex; flex-direction:column; width:min(980px, calc(100vw - 64px)); height:min(640px, calc(100vh - 35px - 48px));
   background:var(--bg); border:1px solid var(--ctl-border); border-radius:var(--r-lg); overflow:hidden;
-  box-shadow:0 24px 64px rgb(0 0 0 / .45); animation:appear .18s ease-out; }
+  box-shadow:0 24px 64px rgb(0 0 0 / .45); animation:dialog-in .26s cubic-bezier(.2,.9,.3,1.05); }
 .set-head { flex:none; display:flex; align-items:center; gap:8px; height:48px; padding:0 10px 0 20px; border-bottom:1px solid var(--line); background:var(--chrome); }
 .set-head h2 { margin:0; font-size:15px; font-weight:600; }
 .set-head .iconbtn { width:32px; height:32px; background:transparent; border-color:transparent; }
 .set-main { flex:1; display:flex; min-height:0; }
-.set-foot { flex:none; display:flex; align-items:center; gap:8px; padding:12px 16px; border-top:1px solid var(--line); background:var(--chrome); }
-.set-foot:not(.hidden) { animation:foot-in .16s ease-out; }
-@keyframes foot-in { from { opacity:0; transform:translateY(6px); } }
+/* Save/Cancel only once something changed: the bar grows in from the bottom
+   (the content above moves up with it), the buttons slide in, Save pops once. */
+.set-foot { flex:none; display:flex; align-items:center; gap:8px; padding:0 16px; max-height:0; overflow:hidden; visibility:hidden;
+  border-top:1px solid transparent; background:var(--chrome);
+  transition:max-height .24s cubic-bezier(.2,.8,.2,1), padding .24s cubic-bezier(.2,.8,.2,1), border-color .24s, visibility 0s .24s; }
+.set-foot.show { max-height:72px; padding:12px 16px; visibility:visible; border-top-color:var(--line);
+  transition:max-height .24s cubic-bezier(.2,.8,.2,1), padding .24s cubic-bezier(.2,.8,.2,1), border-color .24s, visibility 0s; }
+.set-foot button { transform:translateY(14px); opacity:0; transition:transform .24s cubic-bezier(.2,.8,.2,1), opacity .18s; }
+.set-foot.show button { transform:none; opacity:1; }
+.set-foot.show #set-save { animation:save-pop .45s .18s ease-out; }
+@keyframes save-pop { 40% { scale:1.06; box-shadow:0 0 0 6px color-mix(in srgb, var(--accent) 25%, transparent); } }
 .set-foot button { min-width:96px; }
 .set-nav { flex:none; width:200px; display:flex; flex-direction:column; gap:2px; padding:16px 10px; border-right:1px solid var(--line); background:var(--surface-2); }
 .set-nav button { position:relative; justify-content:flex-start; background:transparent; border-color:transparent; color:var(--dim); font-weight:500; }
@@ -294,6 +313,14 @@ body.moving-clips #clips, body.moving-clips #folders { opacity:.35; pointer-even
 #audio-apps .set .meter { flex:0 0 90px; min-width:0; }
 .set-tools { display:flex; align-items:center; gap:8px; margin:10px 0; }
 .set-tools input { flex:1; }
+.set-tools button .ico { width:16px; height:16px; margin-right:6px; vertical-align:-3px; }
+.report-pics { display:flex; flex-wrap:wrap; gap:6px; }
+.report-pics:not(:empty) { margin-top:10px; }
+.report-pic { display:inline-flex; align-items:center; gap:2px; max-width:260px; padding:2px 2px 2px 10px; border-radius:var(--r);
+  background:var(--surface); border:1px solid var(--ctl-border); font-size:13px; animation:appear .15s ease-out; }
+.report-pic > span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.report-pic button { flex:none; width:26px; height:26px; background:transparent; border-color:transparent; }
+.report-pic button:hover { background:var(--ctl-hover); }
 label.set { cursor:pointer; }
 #games { max-height:none; }
 #games .set, #apps-list .set { min-height:48px; }
@@ -354,6 +381,15 @@ body.in-setup #tab-settings, body.in-setup .dock-btns { visibility:hidden; }
    Left: the video fills the free space, with transport, timeline and tools
    under it. Right: a fixed side panel with audio tracks, save options and keys. */
 #view-editor { display:flex; flex-direction:column; overflow:hidden; }
+/* The editor opens as one piece: it grows in from the library, header first,
+   then the player and the side panel; closing fades it back out. */
+#view-editor.view:not(.hidden):not(.leaving) { animation:editor-in .28s cubic-bezier(.2,.8,.2,1); }
+#view-editor:not(.hidden) .ed-main { animation:view-in .3s .05s cubic-bezier(.2,.8,.2,1) backwards; }
+#view-editor:not(.hidden) .ed-side { animation:ed-side-in .32s .09s cubic-bezier(.2,.8,.2,1) backwards; }
+#view-editor.view.leaving:not(.hidden) { animation:editor-out .15s ease-in forwards; pointer-events:none; }
+@keyframes editor-in { from { opacity:0; transform:scale(.985); } }
+@keyframes editor-out { to { opacity:0; transform:scale(.985); } }
+@keyframes ed-side-in { from { opacity:0; transform:translateX(16px); } }
 .ed-head { flex:none; display:grid; grid-template-columns:1fr auto 1fr; align-items:center; gap:12px; padding:10px 16px; border-bottom:1px solid var(--line); }
 .ed-head #ed-back { justify-self:start; }
 .ed-nav { display:flex; align-items:center; gap:8px; min-width:0; }

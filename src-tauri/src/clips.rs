@@ -264,18 +264,65 @@ pub fn target_for(picked: &Path) -> PathBuf {
     }
 }
 
-/// Move one file; across drives that is copy + delete.
+/// Move one file; across drives that is copy + delete. The copy goes to a
+/// ".part" name first (hidden from the library, cleaned up at start), so a
+/// quit in the middle never leaves a broken clip under a real name.
 fn move_file(src: &Path, dst: &Path) -> std::io::Result<()> {
     if fs::rename(src, dst).is_ok() {
         return Ok(());
     }
-    if let Err(e) = fs::copy(src, dst) {
-        let _ = fs::remove_file(dst); // no half copy (disk full, file in use)
+    let part = part_name(dst);
+    if let Err(e) = fs::copy(src, &part).and_then(|_| fs::rename(&part, dst)) {
+        let _ = fs::remove_file(&part); // no half copy (disk full, file in use)
         return Err(e);
     }
     fs::remove_file(src).inspect_err(|_| {
         let _ = fs::remove_file(dst); // keep one copy, the original
     })
+}
+
+/// "x.mp4" → "x.part.mp4" (what the library hides while a file is written).
+fn part_name(p: &Path) -> PathBuf {
+    let stem = p.file_stem().unwrap_or_default().to_string_lossy();
+    match p.extension() {
+        Some(e) => p.with_file_name(format!("{stem}.part.{}", e.to_string_lossy())),
+        None => p.with_file_name(format!("{stem}.part")),
+    }
+}
+
+/// Leftover ".part" files (a save, join or move cut off by a quit or crash)
+/// in Clipper's own folders: hidden in the library and never counted, so
+/// they would take space forever. Only files older than an hour, so nothing
+/// that is being written right now. Returns how many were removed.
+pub fn remove_stale_parts(dirs: &[PathBuf]) -> usize {
+    let hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    let mut n = 0;
+    let mut visit = |dir: &Path| {
+        let Ok(rd) = fs::read_dir(dir) else { return };
+        for e in rd.flatten() {
+            let p = e.path();
+            let stem = p.file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
+            let old = e.metadata().and_then(|m| m.modified()).is_ok_and(|t| t < hour_ago);
+            if p.is_file() && (stem.ends_with(".part") || stem.contains(".part.")) && old && fs::remove_file(&p).is_ok() {
+                crate::clog!("removed leftover {}", p.display());
+                n += 1;
+            }
+        }
+    };
+    for d in dirs.iter().filter(|d| is_ours(d)) {
+        visit(d);
+        visit(&d.join(".incoming"));   // a join of buffer + recording cut off
+        if let Ok(rd) = fs::read_dir(d) {
+            for e in rd.flatten() {
+                let p = e.path();
+                let hidden = p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.'));
+                if p.is_dir() && !hidden {
+                    visit(&p);
+                }
+            }
+        }
+    }
+    n
 }
 
 /// Move everything in the clips folder (files and game folders, not ".…"
@@ -565,7 +612,18 @@ pub fn reveal(p: &Path) -> Result<(), String> {
 
 /// Rename a clip in place (same folder, same extension). Returns the new path.
 pub fn rename(p: &Path, new_name: &str) -> Result<PathBuf, String> {
-    let name = sanitize(new_name);
+    // Trailing dots/spaces are dropped by Windows; a ".part" ending would make
+    // the library treat the clip as a file still being written (and hide it).
+    let mut name = sanitize(new_name);
+    loop {
+        let t = name.trim_end_matches(['.', ' ']).to_string();
+        let t = if t.to_lowercase().ends_with(".part") { t[..t.len() - 5].to_string() } else { t };
+        if t == name { break; }
+        name = t;
+    }
+    if name.is_empty() {
+        return Err("Type a name for the clip".into());
+    }
     let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("mp4");
     let dst = p.with_file_name(format!("{name}.{ext}"));
     if dst == p {
@@ -709,7 +767,9 @@ impl Recorded {
 
 /// Storage limit: delete the oldest clips (never starred ones) until
 /// Clipper's folders together are under `limit_gb`. Returns how many were deleted.
-pub fn enforce_limit(dirs: &[PathBuf], limit_gb: f64, favorites: &Favorites) -> usize {
+/// `keep`: fav_keys of clips that must stay (the clip open in the editor, the
+/// clips just combined): the new file must never cost the user its source.
+pub fn enforce_limit(dirs: &[PathBuf], limit_gb: f64, favorites: &Favorites, keep: &[String]) -> usize {
     // Only folders that are Clipper's own: never delete someone's other videos.
     let ours: Vec<PathBuf> = dirs.iter().filter(|d| is_ours(d)).cloned().collect();
     if limit_gb <= 0.0 || ours.is_empty() {
@@ -728,7 +788,7 @@ pub fn enforce_limit(dirs: &[PathBuf], limit_gb: f64, favorites: &Favorites) -> 
         if total <= limit {
             break;
         }
-        if c.modified >= recent {
+        if c.modified >= recent || keep.contains(&fav_key(&c.path)) {
             continue;
         }
         // The star is checked and the file deleted under the favorites lock, so
@@ -786,11 +846,11 @@ mod fav_tests {
         super::mark(&real).unwrap();
         std::fs::write(real.join("b.mp4"), b"y").unwrap();
         // A clip that was just made is never deleted, even over the limit.
-        assert_eq!(super::enforce_limit(&[link.clone()], 0.000_000_000_1, &favs), 0, "a fresh clip stays");
+        assert_eq!(super::enforce_limit(&[link.clone()], 0.000_000_000_1, &favs, &[]), 0, "a fresh clip stays");
         assert!(real.join("b.mp4").exists());
         let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
         std::fs::File::options().append(true).open(real.join("b.mp4")).unwrap().set_modified(old).unwrap();
-        assert_eq!(super::enforce_limit(&[link.clone()], 0.000_000_000_1, &favs), 1, "the unstarred one goes");
+        assert_eq!(super::enforce_limit(&[link.clone()], 0.000_000_000_1, &favs, &[]), 1, "the unstarred one goes");
         assert!(!real.join("b.mp4").exists());
         assert!(real.join("a.mp4").exists());
         assert_eq!(super::target_for(&base), base.join("Clipper"), "a folder with other things in it");
@@ -804,6 +864,22 @@ mod fav_tests {
 
 #[cfg(test)]
 mod move_tests {
+    #[test]
+    fn rename_never_makes_a_part_file() {
+        let base = std::env::temp_dir().join(format!("clipper-rename-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let a = base.join("a.mp4");
+        std::fs::write(&a, b"x").unwrap();
+        let b = super::rename(&a, "funny.part").unwrap();
+        assert_eq!(b.file_name().unwrap(), "funny.mp4");
+        let c = super::rename(&b, "Part 2.PART. ").unwrap();
+        assert_eq!(c.file_name().unwrap(), "Part 2.mp4");
+        assert!(super::rename(&c, ".part").is_err());
+        assert_eq!(super::part_name(std::path::Path::new("/x/y.mp4")), std::path::PathBuf::from("/x/y.part.mp4"));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     #[test]
     fn moves_clips_and_stars() {
         let base = std::env::temp_dir().join(format!("clipper-move-{}", std::process::id()));

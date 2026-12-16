@@ -52,8 +52,8 @@ pub struct UserSettings {
     pub test_builds: bool,
     /// "system" | "light" | "dark" | "oled"
     pub theme: String,
-    /// Size of the whole interface: 0 = automatic (scales with the window),
-    /// otherwise a fixed zoom (0.8 to 1.5).
+    /// Size of the whole interface: 0 = 100 % (the default; before 0.6.2 it
+    /// meant "automatic"), otherwise a fixed zoom (0.8 to 1.5).
     #[serde(default)]
     pub ui_scale: f64,
     /// What the Copy button makes of a clip: 0 = the original file, else

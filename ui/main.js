@@ -2,7 +2,9 @@ const { invoke: tauriInvoke, convertFileSrc } = window.__TAURI__.core;
 // Every call that changes a setting while Settings is open re-checks whether
 // Save/Cancel should show (see settingsDirtyCheck).
 const SETTING_CMD = /^(set_(?!meters$|frame_color$|favorite$|report_token$|clips_dir$)|add_custom_game$|remove_custom_game$)/;
+const touchedGames = new Set();   // games switched in Settings since it opened
 async function invoke(cmd, args) {
+  if (cmd === "set_game_enabled" && args?.name) touchedGames.add(args.name);
   try { return await tauriInvoke(cmd, args); }
   finally { if (SETTING_CMD.test(cmd)) settingsDirtyCheck(); }
 }
@@ -47,7 +49,7 @@ const UNDOABLE = ["sound", "toast", "autostart", "autostart_tray", "close_to_tra
   "ui_scale", "share_mb", "toast_off", "buffer_secs", "quality", "screen_monitor", "storage_limit_gb", "theme", "audio",
   "hotkey", "record_hotkey", "screenshot_hotkey", "master_hotkey", "buffer_hotkey"];
 function settingsDiffer(a, b, ga, gb) {
-  const norm = (k, v) => (k === "ui_scale" || k === "share_mb") ? (v || 0) : k === "toast_off" ? [...(v || [])].sort() : v;
+  const norm = (k, v) => k === "ui_scale" ? (v === 1 ? 0 : v || 0) : k === "share_mb" ? (v || 0) : k === "toast_off" ? [...(v || [])].sort() : v;
   if (UNDOABLE.some((k) => JSON.stringify(norm(k, a[k])) !== JSON.stringify(norm(k, b[k])))) return true;
   const key = (gs) => JSON.stringify(gs.map((g) => [g.name, !!g.enabled]).sort());
   return key(ga) !== key(gb);
@@ -60,15 +62,18 @@ function settingsDirtyCheck() {
     if (!snap || cancelling || !settingsOpen()) return;
     try {
       const [s, g] = await Promise.all([tauriInvoke("get_settings"), tauriInvoke("list_games")]);
-      if (snap === settingsSnap) $("set-foot").classList.toggle("hidden", !settingsDiffer(s, snap.s, g, snap.games));
+      if (snap === settingsSnap) $("set-foot").classList.toggle("show", settingsDiffer(s, snap.s, g, snap.games));
     } catch (err) { uiLog("settings check: " + err); }
   }, 120);
 }
-const settingsOpen = () => !$("view-settings").classList.contains("hidden");
+const settingsOpen = () => !$("view-settings").classList.contains("hidden") && !$("view-settings").classList.contains("closing");
+let settingsCloseTimer;
 async function openSettings() {
   settingsSnap = null;
-  $("set-foot").classList.add("hidden");
-  $("view-settings").classList.remove("hidden");
+  touchedGames.clear();
+  $("set-foot").classList.remove("show");
+  clearTimeout(settingsCloseTimer);
+  $("view-settings").classList.remove("hidden", "closing");
   $("tab-settings").classList.add("active");
   loadDevices(); loadGames(); loadMonitors();
   meters(true);
@@ -78,17 +83,24 @@ async function openSettings() {
   } catch (err) { uiLog("settings snapshot: " + err); }
 }
 function closeSettings() {
-  $("view-settings").classList.add("hidden");
+  // Fade out, then hide (settingsOpen() is already false while it fades).
+  const v = $("view-settings");
+  if (!v.classList.contains("hidden")) {
+    v.classList.add("closing");
+    clearTimeout(settingsCloseTimer);
+    settingsCloseTimer = setTimeout(() => { v.classList.add("hidden"); v.classList.remove("closing"); }, matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 160);
+  }
   $("tab-settings").classList.remove("active");
   meters(false);
   settingsSnap = null;
 }
-$("set-save").onclick = () => closeSettings();   // every change is stored already
+$("set-save").onclick = () => { flushAudio(true); closeSettings(); };   // every change is stored already
 $("set-cancel").onclick = $("set-x").onclick = () => cancelSettings();
 let cancelling = false;
 async function cancelSettings() {
   const snap = settingsSnap;
   if (cancelling) return;
+  await flushAudio(false);   // a slider moved just now: not stored, and now never
   if (!snap) return closeSettings();
   cancelling = true;
   const o = snap.s;
@@ -113,9 +125,18 @@ async function cancelSettings() {
     if (now.storage_limit_gb !== o.storage_limit_gb) await run("set_storage_limit", { gb: o.storage_limit_gb });
     if (now.theme !== o.theme) { await run("set_theme", { theme: o.theme }); applyTheme(o.theme); }
     if (JSON.stringify(now.audio) !== JSON.stringify(o.audio)) await run("set_audio", { audio: o.audio });
-    for (const [which, key] of [["clip", "hotkey"], ["record", "record_hotkey"], ["screenshot", "screenshot_hotkey"],
-      ["master", "master_hotkey"], ["buffer", "buffer_hotkey"]]) {
-      if (JSON.stringify(now[key]) !== JSON.stringify(o[key])) await run("set_hotkey", { hotkey: o[key], which });
+    // Keys that were swapped can only go back one after the other: a key is
+    // refused while another slot still has it. Retry until nothing changes.
+    let keys = [["clip", "hotkey"], ["record", "record_hotkey"], ["screenshot", "screenshot_hotkey"],
+      ["master", "master_hotkey"], ["buffer", "buffer_hotkey"]].filter(([, k]) => JSON.stringify(now[k]) !== JSON.stringify(o[k]));
+    for (let round = 0; keys.length && round < keys.length + 1; round++) {
+      const left = [];
+      for (const [which, key] of keys) {
+        undone++;
+        try { await invoke("set_hotkey", { hotkey: o[key], which }); } catch (e) { left.push([which, key]); if (round >= 4) uiLog(`undo set_hotkey: ${e}`); }
+      }
+      if (left.length === keys.length) { uiLog("undo: some keys could not be put back"); break; }
+      keys = left;
     }
     const was = new Map(snap.games.map((g) => [g.name, g]));
     for (const g of await invoke("list_games")) {
@@ -969,7 +990,7 @@ async function loadSettings() {
   $("opt-sound").checked = settings.sound;
   $("opt-toast").checked = settings.toast;
   syncClipping();
-  $("ui-scale").value = String(settings.ui_scale || 0);
+  $("ui-scale").value = !settings.ui_scale || settings.ui_scale === 1 ? "0" : String(settings.ui_scale);
   $("share-mb").value = String(settings.share_mb || 0);
   $("opt-autostart").checked = settings.autostart;
   $("opt-autostart_tray").checked = settings.autostart_tray;
@@ -1090,7 +1111,10 @@ async function setOption(name, value) {
   } catch (err) { loadSettings(); throw err; }
 }
 for (const name of ["sound", "toast", "autostart", "autostart_tray", "close_to_tray", "test_builds"]) {
-  $("opt-" + name).onchange = (e) => setOption(name, e.target.checked).catch(say);
+  $("opt-" + name).onchange = (e) => setOption(name, e.target.checked)
+    // Another channel: check again, so a found test build is forgotten (or one is found).
+    .then(() => { if (name === "test_builds") $("check-update").click(); })
+    .catch(say);
 }
 $("logs").onclick = () => invoke("open_log_folder").catch(say);
 
@@ -1111,6 +1135,33 @@ $("report-token-save").onclick = async () => {
   } catch (err) { say(err); }
   btn.disabled = false;
 };
+// Pictures for the report (paths; shown as name chips with a remove button).
+let reportPics = [];
+function renderReportPics() {
+  const box = $("report-pics");
+  box.replaceChildren(...reportPics.map((p, i) => {
+    const c = document.createElement("span");
+    c.className = "report-pic";
+    const n = document.createElement("span");
+    n.textContent = p.split(/[\\/]/).pop();
+    n.title = p;
+    const x = document.createElement("button");
+    x.className = "iconbtn"; x.title = "Remove"; x.setAttribute("aria-label", "Remove picture");
+    x.innerHTML = '<svg class="ico" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>';
+    x.onclick = () => { reportPics.splice(i, 1); renderReportPics(); };
+    c.append(n, x);
+    return c;
+  }));
+  $("report-add-pics").disabled = reportPics.length >= 6;
+}
+$("report-add-pics").onclick = async () => {
+  try {
+    const picked = await invoke("pick_pictures");
+    for (const p of picked) if (!reportPics.includes(p)) reportPics.push(p);
+    if (reportPics.length > 6) { reportPics = reportPics.slice(0, 6); say("At most 6 pictures."); }
+    renderReportPics();
+  } catch (err) { say(err); }
+};
 $("report-send").onclick = async () => {
   const text = $("report-text").value.trim();
   if (!text) return say("Describe the problem first.");
@@ -1119,13 +1170,17 @@ $("report-send").onclick = async () => {
   try {
     if (settings.report_ready) {
       $("report-status").textContent = "Sending…";
-      await invoke("report_problem", { text });
-      $("report-status").textContent = "Sent to your Todoist Inbox, with the logs.";
+      await invoke("report_problem", { text, pictures: reportPics });
+      $("report-status").textContent = "Sent to your Todoist Inbox, with the logs" + (reportPics.length ? " and pictures." : ".");
     } else {
-      await invoke("report_github", { text });
-      $("report-status").textContent = "Opened in your browser. Drag the \"Clipper report\" file from the Downloads window into the report, then press Create.";
+      await invoke("report_github", { text, pictures: reportPics });
+      $("report-status").textContent = reportPics.length
+        ? "Opened in your browser. Select everything in the \"Clipper report\" folder that opened and drag it into the report, then press Create."
+        : "Opened in your browser. Drag the \"Clipper report\" file from the Downloads window into the report, then press Create.";
     }
     $("report-text").value = "";
+    reportPics = [];
+    renderReportPics();
   } catch (err) { $("report-status").textContent = "Not sent: " + err; }
   btn.disabled = false;
 };
@@ -1158,7 +1213,12 @@ $("share-mb").onchange = (e) => invoke("set_share_mb", { mb: +e.target.value }).
 $("ui-scale").onchange = (e) => invoke("set_ui_scale", { scale: +e.target.value }).then(() => { settings.ui_scale = +e.target.value; }, say);
 // Ask for the zoom again once the page is there (WebView2 resets it on load),
 // and report what the page got (goes into the log for reports).
-const pageReady = () => invoke("page_ready", { width: innerWidth, height: innerHeight, dpr: devicePixelRatio }).catch(() => {});
+const pageReady = () => {
+  invoke("page_ready", { width: innerWidth, height: innerHeight, dpr: devicePixelRatio }).catch(() => {});
+  // Windows "Animation effects" off turns every animation off (prefers-reduced-motion).
+  if (!pageReady.logged && matchMedia("(prefers-reduced-motion: reduce)").matches) uiLog("animations off: Windows asks for reduced motion");
+  pageReady.logged = true;
+};
 pageReady();
 setTimeout(pageReady, 1500);
 $("theme").onchange = (e) => { applyTheme(e.target.value); invoke("set_theme", { theme: e.target.value }).catch(say); };
@@ -1413,7 +1473,16 @@ function saveAudio() {
   syncAudioRows();
   clearTimeout(audioTimer);
   // Sliders fire continuously: apply once they settle.
-  audioTimer = setTimeout(() => invoke("set_audio", { audio: a }).then(() => say("Audio settings saved."), say), 250);
+  audioPending = () => { audioPending = null; return invoke("set_audio", { audio: a }).then(() => say("Audio settings saved."), say); };
+  audioTimer = setTimeout(() => audioPending?.(), 250);
+}
+// Save stores a change still waiting for its 250 ms; Cancel drops it.
+let audioPending = null;
+function flushAudio(keep) {
+  clearTimeout(audioTimer);
+  const p = audioPending;
+  audioPending = null;
+  return keep && p ? p() : Promise.resolve();
 }
 for (const id of ["a-game-mode", "a-desktop-device", "a-discord-enabled", "a-mic-enabled", "a-mic-device", "a-mic-noise", "a-mic-mono", "a-music-apps"]) {
   $(id).onchange = saveAudio;
@@ -1426,7 +1495,23 @@ for (const id of Object.keys(VOLUMES)) {
 // ---------- events ----------
 listen("status", (e) => { status = e.payload; render(); });
 // Changed outside the page (tray menu, a toast button): show the new values.
-listen("settings-changed", () => { loadSettings().then(() => { syncClipping(); if (games.length) loadGames(); }); });
+listen("settings-changed", () => { foldExternal(); loadSettings().then(() => { syncClipping(); if (games.length) loadGames(); }); });
+// A change from the tray, a key or a toast while Settings is open is not the
+// page's to undo: Cancel keeps it (only games the page didn't touch).
+async function foldExternal() {
+  const snap = settingsSnap;
+  if (!snap || cancelling) return;
+  try {
+    const [s, g] = await Promise.all([tauriInvoke("get_settings"), tauriInvoke("list_games")]);
+    if (snap !== settingsSnap) return;
+    snap.s.clipping_enabled = s.clipping_enabled;
+    const now = new Map(g.map((x) => [x.name, x]));
+    for (const old of snap.games) {
+      const n = now.get(old.name);
+      if (n && !touchedGames.has(old.name)) old.enabled = n.enabled;
+    }
+  } catch (err) { uiLog("settings fold: " + err); }
+}
 listen("clip-saved", (e) => { say("Saved: " + e.payload); loadClips(); });
 listen("clips-changed", () => loadClips());
 listen("error", (e) => say(e.payload));

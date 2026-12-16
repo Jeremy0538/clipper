@@ -4,6 +4,26 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.6.2
+- Interface size no longer has "Automatic": the app is 100 % by default and no longer grows and shrinks with the window. Pick another size in Settings → General if you like.
+- Settings: Save and Cancel slide in as soon as you change something.
+- Smoother animations: switches slide, and Settings and the editor open and close more smoothly.
+- Report a problem: add up to 6 pictures (screenshots) to your report.
+- Pop-ups appear on the screen you're playing on, not always on the main screen.
+- The storage limit never deletes the clip you have open in the editor, or the clips you just combined.
+- Two screenshots in the same second no longer overwrite each other.
+- Quit (tray) and Update now wait until you stop a recording, so it is never cut off.
+- After updating from the window, Clipper opens again instead of staying in the tray.
+- The clipping on/off key now also updates the power button and the switch in Settings.
+- Settings: Cancel no longer undoes changes made from the tray, a key or a pop-up, puts swapped keys back correctly, and drops an audio change made just before.
+- Interface size 110 %, 125 % and 150 %: the window grows with it, so the bigger size really shows.
+- Editor: a 2-minute clip shows "2:00.0" instead of "1:60.0", and I/O set the start/end exactly where the playhead is.
+- Changing the buffer length no longer shows a "Clipping stopped" pop-up.
+- Changing the quality while the recorder is starting no longer shows a "Recorder problem" error.
+- A quit during saving, joining or moving no longer leaves broken or hidden half-files behind; old ones are cleaned up.
+- Renaming a clip to a name ending in ".part" no longer makes it disappear.
+- Turning "Include test builds" off checks again, so a test build found earlier is no longer offered.
+
 ## 0.6.1
 - Settings: Save and Cancel only show once you've changed something.
 - Screenshot viewer: the name and close button stay at the top and the arrows at the sides, whatever the shape of the picture.

@@ -181,16 +181,26 @@ fn update_tray(app: &AppHandle, s: &Status) {
     *last = Some((tip, state));
 }
 
-/// Scale the whole page with the window: the layout is made for 1100×720, so a
-/// maximised window (e.g. 1920×1080) gets proportionally bigger text and
-/// buttons instead of the same small ones with lots of empty space. The title
-/// bar and window buttons are part of the page, so they scale with it.
+/// Zoom the page to the interface size chosen in Settings (100 % by default).
+/// The title bar and window buttons are part of the page, so they scale too.
 fn fit_zoom(app: &AppHandle) {
     fit_zoom_now(app, false);
 }
 
-/// The interface size chosen in Settings (0 = automatic), read without waiting.
+/// The interface size chosen in Settings (0 = the default, 100 %), read without waiting.
 static UI_SCALE: std::sync::Mutex<f64> = std::sync::Mutex::new(0.0);
+
+/// The zoom for a window of `lw`×`lh` logical px: the chosen size, but smaller
+/// when the window can't hold the layout at that size (~960x626 CSS px, the
+/// size every view is checked at), e.g. a small window or Windows display
+/// scaling at 200 % on a 1080p screen. It never grows with the window (the
+/// old "Automatic" did; testers found that odd, 0.6.2).
+fn zoom_for(chosen: f64, lw: f64, lh: f64) -> f64 {
+    let chosen = if chosen > 0.0 { chosen } else { 1.0 };
+    let fits = (lw / 960.0).min(lh / 626.0);
+    let z = if fits < chosen { (fits * 20.0).floor() / 20.0 } else { chosen };
+    z.clamp(0.5, chosen.max(0.5))
+}
 
 /// `force`: set it even when it seems unchanged. WebView2 puts the zoom back
 /// to 100 % when the page has loaded, so the page asks for it again then
@@ -202,23 +212,13 @@ fn fit_zoom_now(app: &AppHandle, force: bool) {
     if lw < 200.0 || lh < 200.0 {
         return; // minimised
     }
-    // Size follows the window's area (not only its narrowest side, which made a
-    // wide window look cramped and a tall one oversized), but never so much
-    // that the height or width can't hold the layout. Small windows shrink too.
-    // Windows display scaling (150 %, 200 %, 300 %) makes the logical window
-    // small: zoom down as far as needed (to 0.5) so the page still has at least
-    // ~960x626 CSS px, the size every view is checked at (it scrolls below that
-    // only in the long lists).
-    let (rw, rh) = (lw / 1100.0, lh / 720.0);
-    let z = (rw * rh).sqrt().min(rw * 1.15).min(rh * 1.15);
-    let auto = (z.clamp(0.5, 1.4) * 20.0).floor() / 20.0;
-    let fixed = *UI_SCALE.lock().unwrap();
-    let z = if fixed > 0.0 { fixed } else { auto };
+    let chosen = *UI_SCALE.lock().unwrap();
+    let z = zoom_for(chosen, lw, lh);
     static LAST: std::sync::Mutex<f64> = std::sync::Mutex::new(0.0);
     let mut last = LAST.lock().unwrap();
     if (force || (*last - z).abs() > 0.001) && w.set_zoom(z).is_ok() {
         if (*last - z).abs() > 0.001 {
-            clog!("zoom {z} ({}; window {lw:.0}x{lh:.0} logical, display scale {scale})", if fixed > 0.0 { "fixed" } else { "auto" });
+            clog!("zoom {z} (chosen {chosen}; window {lw:.0}x{lh:.0} logical, display scale {scale})");
         }
         *last = z;
     }
@@ -241,18 +241,42 @@ async fn set_share_mb(state: tauri::State<'_, AppState>, mb: u32) -> Result<(), 
     u.save(&state.settings_file).map_err(|e| e.to_string())
 }
 
-/// Interface size: 0 = automatic, otherwise a fixed zoom.
+/// Interface size: a fixed zoom (0 = the default, 100 %).
 #[tauri::command]
 async fn set_ui_scale(app: AppHandle, state: tauri::State<'_, AppState>, scale: f64) -> Result<(), String> {
-    let scale = if scale <= 0.0 { 0.0 } else { scale.clamp(0.5, 2.0) };
+    let scale = if scale <= 0.0 || (scale - 1.0).abs() < 0.001 { 0.0 } else { scale.clamp(0.5, 2.0) };
     {
         let mut u = state.user.lock().await;
         u.ui_scale = scale;
         u.save(&state.settings_file).map_err(|e| e.to_string())?;
     }
     *UI_SCALE.lock().unwrap() = scale;
+    grow_for_zoom(&app, if scale > 0.0 { scale } else { 1.0 });
     fit_zoom_now(&app, true);
     Ok(())
+}
+
+/// A bigger interface size needs a bigger window (~960x626 CSS px at that
+/// size): grow the window as far as the screen allows, keeping it centred.
+/// Without this, 110, 125 and 150 % all looked the same at the normal size.
+fn grow_for_zoom(app: &AppHandle, z: f64) {
+    let Some(w) = app.get_webview_window("main") else { return };
+    if w.is_maximized().unwrap_or(false) || w.is_minimized().unwrap_or(false) {
+        return;
+    }
+    let (Ok(size), Ok(scale), Ok(Some(mon))) = (w.inner_size(), w.scale_factor(), w.current_monitor()) else { return };
+    let (lw, lh) = (size.width as f64 / scale, size.height as f64 / scale);
+    let area = mon.work_area();
+    let (aw, ah) = (area.size.width as f64 / scale * 0.95, area.size.height as f64 / scale * 0.95);
+    let (nw, nh) = ((1100.0 * z).max(lw).min(aw.max(lw)), (720.0 * z).max(lh).min(ah.max(lh)));
+    if nw <= lw + 1.0 && nh <= lh + 1.0 {
+        return;
+    }
+    let _ = w.set_size(tauri::LogicalSize::new(nw, nh));
+    let x = area.position.x as f64 + (area.size.width as f64 - nw * scale) / 2.0;
+    let y = area.position.y as f64 + (area.size.height as f64 - nh * scale) / 2.0;
+    let _ = w.set_position(tauri::PhysicalPosition::new(x.max(area.position.x as f64) as i32, y.max(area.position.y as f64) as i32));
+    clog!("window grown for interface size {z}: {nw:.0}x{nh:.0}");
 }
 
 /// Keep the main window inside the screen it is on. With display scaling the
@@ -339,6 +363,10 @@ pub(crate) async fn save_clip_inner(app: &AppHandle) -> Result<(), String> {
 
 /// Screenshot of what is captured: the game, or the chosen screen(s).
 pub(crate) async fn take_screenshot(app: &AppHandle) -> Result<(), String> {
+    // One at a time: two quick presses on the desktop would otherwise leave the
+    // Screen scene under each other's feet, and pick the same file name.
+    static BUSY: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _one = BUSY.lock().await;
     let st = app.state::<AppState>();
     let game = st.status.lock().await.game.clone();
     let mut entered = false;
@@ -354,7 +382,8 @@ pub(crate) async fn take_screenshot(app: &AppHandle) -> Result<(), String> {
     };
     let dir = st.clips_dir().join(clips::sanitize(&folder));
     let _ = std::fs::create_dir_all(&dir);
-    let file = dir.join(format!("{} {}.png", clips::sanitize(&folder), chrono::Local::now().format("%Y-%m-%d %H-%M-%S")));
+    // OBS overwrites an existing file: two shots in the same second get " (2)".
+    let file = clips::free_name(&dir, &format!("{} {}", clips::sanitize(&folder), chrono::Local::now().format("%Y-%m-%d %H-%M-%S")), Some("png"));
     let save = || async {
         let scene = st.obs.client.call("GetCurrentProgramScene", json!({})).await?;
         st.obs.client.call("SaveSourceScreenshot", json!({
@@ -380,13 +409,22 @@ pub(crate) async fn take_screenshot(app: &AppHandle) -> Result<(), String> {
 
 /// After every new clip: keep the clips folder under the storage limit.
 async fn after_new_file(app: &AppHandle) {
+    after_new_file_keeping(app, &[]).await;
+}
+
+/// Storage limit after a new file, never deleting `keep` or the clip open in the editor.
+async fn after_new_file_keeping(app: &AppHandle, keep: &[PathBuf]) {
     let st = app.state::<AppState>();
     let limit = st.user.lock().await.storage_limit_gb;
     if limit <= 0.0 || st.moving.load(Ordering::SeqCst) {
         return;
     }
+    let mut keep: Vec<String> = keep.iter().map(|p| clips::fav_key(&p.to_string_lossy())).collect();
+    if let Some(info) = st.editor.lock().await.as_ref() {
+        keep.push(clips::fav_key(&info.path));
+    }
     let (dirs, favs) = (st.clip_dirs(), clips::Favorites::new(&st.obs.data_dir));
-    let n = tauri::async_runtime::spawn_blocking(move || clips::enforce_limit(&dirs, limit, &favs)).await.unwrap_or(0);
+    let n = tauri::async_runtime::spawn_blocking(move || clips::enforce_limit(&dirs, limit, &favs, &keep)).await.unwrap_or(0);
     if n > 0 {
         notify::info(app, "Old clips deleted", format!("{n} · storage limit reached"));
     }
@@ -721,6 +759,12 @@ async fn toast_action(app: AppHandle, action: String, game: String) -> Result<()
     Ok(())
 }
 
+/// Until then, buffer start/stop events show no pop-up (a buffer length change).
+static BUFFER_QUIET: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+fn buffer_quiet() -> bool {
+    BUFFER_QUIET.lock().unwrap().is_some_and(|t| std::time::Instant::now() < t)
+}
+
 /// Changing the length restarts a running buffer (OBS reads it on start).
 #[tauri::command]
 async fn set_buffer(app: AppHandle, state: tauri::State<'_, AppState>, secs: u32) -> Result<u32, String> {
@@ -743,6 +787,10 @@ async fn set_buffer(app: AppHandle, state: tauri::State<'_, AppState>, secs: u32
     // Keep the game detector from restarting clipping while we change it
     // (a flag of its own: user_stopped may change meanwhile, e.g. a new game).
     state.buffer_changing.store(true, Ordering::SeqCst);
+    if was_running {
+        // Nothing stopped for the player: no "Clipping stopped" / "Clipping X" pop-ups.
+        *BUFFER_QUIET.lock().unwrap() = Some(std::time::Instant::now() + std::time::Duration::from_secs(8));
+    }
     let r = async {
     if was_running {
         obs.call("StopReplayBuffer", json!({})).await.map_err(err)?;
@@ -943,9 +991,14 @@ async fn check_update(state: tauri::State<'_, AppState>) -> Result<Option<update
 #[tauri::command]
 async fn install_update(app: AppHandle, version: String) -> Result<(), String> {
     let update = updater::found(&version).ok_or("Check for updates again first")?;
+    // Updating restarts Clipper (and OBS): a running recording would be cut off.
+    if app.state::<AppState>().status.lock().await.recording {
+        return Err("Stop the recording first: updating restarts Clipper".into());
+    }
     clog!("installing update {}", update.version);
     let h = app.clone();
-    updater::install(&update, move |p| { let _ = h.emit("update-progress", p); })
+    let hidden = !app.get_webview_window("main").and_then(|w| w.is_visible().ok()).unwrap_or(false);
+    updater::install(&update, hidden, move |p| { let _ = h.emit("update-progress", p); })
         .await
         .map_err(|e| { clog!("ERROR update: {e:#}"); format!("{e:#}") })?;
     app.exit(0);
@@ -1001,10 +1054,11 @@ async fn set_report_token(state: tauri::State<'_, AppState>, token: String) -> R
 
 /// Send the user's description with the logs to their Todoist Inbox. Returns the task link.
 #[tauri::command]
-async fn report_problem(state: tauri::State<'_, AppState>, text: String) -> Result<String, String> {
+async fn report_problem(state: tauri::State<'_, AppState>, text: String, pictures: Option<Vec<String>>) -> Result<String, String> {
     clog!("problem report: {}", text.chars().take(300).collect::<String>().replace('\n', " / "));
+    let pics = report::check_pictures(&pictures.unwrap_or_default()).map_err(|e| format!("{e:#}"))?;
     let summary = report_summary(&state).await;
-    let url = report::send(&state.obs.data_dir, &text, &summary).await.map_err(|e| {
+    let url = report::send(&state.obs.data_dir, &text, &summary, &pics).await.map_err(|e| {
         clog!("problem report failed: {e:#}");
         format!("{e:#}")
     })?;
@@ -1015,26 +1069,37 @@ async fn report_problem(state: tauri::State<'_, AppState>, text: String) -> Resu
 /// Everyone without a Todoist token: open a filled-in GitHub issue (personal
 /// details removed) in the browser; the user checks it and presses Submit.
 #[tauri::command]
-async fn report_github(app: AppHandle, text: String) -> Result<(), String> {
+async fn report_github(app: AppHandle, text: String, pictures: Option<Vec<String>>) -> Result<(), String> {
     use tauri_plugin_clipboard_manager::ClipboardExt;
     clog!("problem report via GitHub: {}", text.chars().take(300).collect::<String>().replace('\n', " / "));
+    let pics = report::check_pictures(&pictures.unwrap_or_default()).map_err(|e| format!("{e:#}"))?;
     let summary = report_summary(&app.state::<AppState>()).await;
-    // The logs as a file to drag into the issue (pasting was often skipped).
+    // The logs as a file to drag into the issue (pasting was often skipped);
+    // with pictures, a folder holding the zip and the pictures.
     let data_dir = app.state::<AppState>().obs.data_dir.clone();
     let s = summary.clone();
-    let zip = tauri::async_runtime::spawn_blocking(move || report::report_zip(&data_dir, &s)).await.map_err(|e| e.to_string())?;
-    let zip = match zip {
-        Ok(z) => Some(z),
+    let n = pics.len();
+    let made = tauri::async_runtime::spawn_blocking(move || {
+        if pics.is_empty() { report::report_zip(&data_dir, &s).map(|z| (None, z)) } else { report::report_folder(&data_dir, &s, &pics).map(|(d, z)| (Some(d), z)) }
+    }).await.map_err(|e| e.to_string())?;
+    let (folder, zip) = match made {
+        Ok((d, z)) => (d, Some(z)),
+        Err(e) if n > 0 => return Err(format!("Could not put the pictures together: {e:#}")),
         Err(e) => {
             clog!("ERROR report zip: {e:#}");
-            None
+            (None, None)
         }
     };
     let zip_name = zip.as_ref().and_then(|z| z.file_name()).map(|n| n.to_string_lossy().into_owned());
-    let (url, log) = report::github_issue(&text, &summary, zip_name.as_deref());
+    let (url, log) = report::github_issue(&text, &summary, zip_name.as_deref(), n);
     app.clipboard().write_text(log).map_err(|e| format!("Could not copy the log: {e}"))?;
-    if let Some(z) = &zip {
-        let _ = clips::reveal(z);
+    match (&folder, &zip) {
+        (Some(d), _) => {
+            let opener = if cfg!(windows) { "explorer" } else { "xdg-open" };
+            let _ = std::process::Command::new(opener).arg(d).spawn();
+        }
+        (None, Some(z)) => { let _ = clips::reveal(z); }
+        _ => {}
     }
     tauri::async_runtime::spawn_blocking(move || report::open_in_browser(&url))
         .await
@@ -1200,6 +1265,7 @@ async fn recover_leftovers(app: AppHandle, started: std::time::SystemTime) {
     let all = st.clip_dirs();
     let data = st.obs.data_dir.clone();
     let renamed = tauri::async_runtime::spawn_blocking(move || {
+        clips::remove_stale_parts(&all);
         let moves: Vec<_> = all.iter().flat_map(|d| {
             let mut m = clips::rename_old_desktop_folders(d);
             m.extend(clips::name_recordings(d));
@@ -1257,6 +1323,19 @@ async fn pick_folder(app: AppHandle, start: Option<String>) -> Result<Option<Str
     }
     let picked = tauri::async_runtime::spawn_blocking(move || d.blocking_pick_folder()).await.map_err(|e| e.to_string())?;
     Ok(picked.and_then(|p| p.into_path().ok()).map(|p| p.to_string_lossy().into_owned()))
+}
+
+/// Pictures for a problem report; starts in the Screenshots folder.
+#[tauri::command]
+async fn pick_pictures(app: AppHandle) -> Result<Vec<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let st = app.state::<AppState>();
+    let shots = st.clips_dir().join(clips::SCREENSHOTS);
+    let start = if shots.is_dir() { shots } else { st.clips_dir() };
+    let d = app.dialog().file().set_title("Add pictures to the report")
+        .add_filter("Pictures", &["png", "jpg", "jpeg", "gif", "webp"]).set_directory(start);
+    let picked = tauri::async_runtime::spawn_blocking(move || d.blocking_pick_files()).await.map_err(|e| e.to_string())?;
+    Ok(picked.unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()).map(|p| p.to_string_lossy().into_owned()).collect())
 }
 
 #[derive(Serialize)]
@@ -1485,7 +1564,7 @@ async fn editor_export(app: AppHandle, request: editor::ExportRequest) -> Result
     rec.set(&out, rec.of(std::path::Path::new(&info.path)));
     clog!("editor: saved {}", out.display());
     let _ = app.emit("clip-saved", out.to_string_lossy());
-    after_new_file(&app).await;
+    after_new_file_keeping(&app, &[PathBuf::from(&info.path)]).await;
     Ok(out.to_string_lossy().into_owned())
 }
 
@@ -1555,7 +1634,7 @@ async fn combine_clips(app: AppHandle, paths: Vec<String>) -> Result<String, Str
     clog!("combined: {}", out.display());
     notify::toast(&app, true, "Clips combined", out.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
     let _ = app.emit("clip-saved", out.to_string_lossy());
-    after_new_file(&app).await;
+    after_new_file_keeping(&app, &ps).await;
     Ok(out.to_string_lossy().into_owned())
 }
 
@@ -1598,7 +1677,7 @@ async fn watch_events(app: AppHandle) {
                 let state = ev["eventData"]["outputState"].as_str().unwrap_or("?");
                 clog!("buffer {}", state.trim_start_matches("OBS_WEBSOCKET_OUTPUT_").to_lowercase());
                 // Skipped right after "Clipper on/off" or "Game detected": they said it already.
-                if state == "OBS_WEBSOCKET_OUTPUT_STARTED" && !notify::covered_by_lead() {
+                if state == "OBS_WEBSOCKET_OUTPUT_STARTED" && !notify::covered_by_lead() && !buffer_quiet() {
                     let st = app.state::<AppState>();
                     let key = st.user.lock().await.hotkey.label();
                     let game = st.status.lock().await.game.clone();
@@ -1608,7 +1687,7 @@ async fn watch_events(app: AppHandle) {
                     };
                     notify::info(&app, title, format!("{key} saves a clip"));
                 }
-                if state == "OBS_WEBSOCKET_OUTPUT_STOPPED" && !notify::covered_by_lead() {
+                if state == "OBS_WEBSOCKET_OUTPUT_STOPPED" && !notify::covered_by_lead() && !buffer_quiet() {
                     let st = app.state::<AppState>();
                     let (on, mode) = { let u = st.user.lock().await; (u.clipping_enabled, u.mode()) };
                     let detail = if on && mode == settings::ClipMode::Games { "Waiting for the next game" } else { "" };
@@ -1767,8 +1846,12 @@ async fn restart_if_pending(app: &AppHandle) {
 /// When that fails, the recording stays as it is and the buffer becomes a clip.
 async fn join_lead(app: &AppHandle, lead: PathBuf, rec: PathBuf, dir: &std::path::Path, name: &str) -> PathBuf {
     let out = rec.with_file_name(format!("{}-full.mp4", rec.file_stem().unwrap_or_default().to_string_lossy()));
+    // Written as .part first: a quit during the join leaves no broken file for
+    // recover_leftovers to adopt (it skips .part).
+    let part = rec.with_file_name(format!("{}-full.part.mp4", rec.file_stem().unwrap_or_default().to_string_lossy()));
     let joined = match tools_for(app).await {
-        Ok(tools) => editor::join_copy(&tools, &[lead.clone(), rec.clone()], &out).await.map_err(|e| format!("{e:#}")),
+        Ok(tools) => editor::join_copy(&tools, &[lead.clone(), rec.clone()], &part).await.map_err(|e| format!("{e:#}"))
+            .and_then(|()| std::fs::rename(&part, &out).map_err(|e| e.to_string())),
         Err(e) => Err(e),
     };
     match joined {
@@ -1780,6 +1863,7 @@ async fn join_lead(app: &AppHandle, lead: PathBuf, rec: PathBuf, dir: &std::path
         }
         Err(e) => {
             clog!("ERROR joining buffer and recording: {e}");
+            let _ = std::fs::remove_file(&part);
             let _ = std::fs::remove_file(&out);
             // `name` is the game or "Desktop": the clip's own folder.
             if let Ok(p) = adopt_blocking(&lead.to_string_lossy(), dir.to_path_buf(), Some(name.to_string())).await {
@@ -1866,7 +1950,7 @@ pub fn run() {
             remove_custom_game, set_meters,
             delete_clip, reveal_clip, open_clips_folder, game_icons,
             check_update, install_update, set_theme,
-            editor_open, editor_export, editor_close, editor_track, editor_thumbs, editor_frame, ui_log, set_frame_color,
+            pick_pictures, editor_open, editor_export, editor_close, editor_track, editor_thumbs, editor_frame, ui_log, set_frame_color,
             screenshot, rename_clip, set_favorite, set_storage_limit, combine_clips, finish_setup,
             set_report_token, report_problem, report_github, share_clip, pick_folder, set_clips_dir, whats_new,
             set_clipping_enabled, set_clip_mode, toast_action, set_toast_kind, page_ready, set_ui_scale, set_share_mb, shared_sizes
@@ -2034,7 +2118,15 @@ pub fn run() {
                             let _ = app.emit("settings-changed", ());
                         });
                     }
-                    "quit" => app.exit(0),
+                    "quit" => {
+                        // Same as the close button: never cut a recording off.
+                        let recording = app.state::<AppState>().status.try_lock().map(|s| s.recording).unwrap_or(true);
+                        if recording {
+                            notify::notice(app, "Still recording", "Stop the recording first, then quit");
+                        } else {
+                            app.exit(0);
+                        }
+                    }
                     _ => {}
                 })
                 .on_tray_icon_event(|tray, ev| {
@@ -2184,4 +2276,18 @@ pub fn run() {
             app.state::<AppState>().obs.shutdown();
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn zoom_is_the_chosen_size_unless_the_window_is_too_small() {
+        use super::zoom_for;
+        assert_eq!(zoom_for(0.0, 1100.0, 720.0), 1.0);
+        assert_eq!(zoom_for(0.0, 2560.0, 1400.0), 1.0); // never grows with the window
+        assert_eq!(zoom_for(0.0, 960.0, 515.0), 0.8); // 200 % display scaling on 1080p
+        assert_eq!(zoom_for(1.5, 1100.0, 720.0), 1.1);
+        assert_eq!(zoom_for(0.8, 900.0, 600.0), 0.8);
+        assert_eq!(zoom_for(1.0, 300.0, 250.0), 0.5);
+    }
 }

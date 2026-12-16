@@ -107,7 +107,8 @@ pub fn cleanup() {
 
 /// Download + verify, swap the exe, start the new one (it waits for us to exit).
 /// `progress` gets whole percentages.
-pub async fn install(u: &Update, progress: impl Fn(u32)) -> Result<()> {
+/// `hidden`: start the new version in the tray (the window was not open).
+pub async fn install(u: &Update, hidden: bool, progress: impl Fn(u32)) -> Result<()> {
     if !cfg!(windows) {
         bail!("Updating is only supported on Windows");
     }
@@ -124,7 +125,9 @@ pub async fn install(u: &Update, progress: impl Fn(u32)) -> Result<()> {
     }
     let mut cmd = std::process::Command::new(&exe);
     cmd.args(["--wait-pid", &std::process::id().to_string()]);
-    if std::env::args().any(|a| a == "--hidden") {
+    // Back in the tray only when the window wasn't open (an update clicked in
+    // the window must show it again, also when Clipper autostarted --hidden).
+    if hidden {
         cmd.arg("--hidden");
     }
     cmd.spawn()?;
