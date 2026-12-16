@@ -465,6 +465,9 @@ body.in-setup #tab-settings, body.in-setup .dock-btns { visibility:hidden; }
 .play .i-play { fill:currentColor; stroke:none; }
 .play .i-pause, .play.playing .i-play { display:none; }
 .play.playing .i-pause { display:inline; }
+/* Play pressed, the video still loading: the button breathes until the picture moves. */
+.play.waiting { animation:play-wait 1s ease-in-out infinite; }
+@keyframes play-wait { 50% { opacity:.55; } }
 #ed-time { margin-left:6px; font-variant-numeric:tabular-nums; color:var(--dim); }
 .ed-len { color:var(--dim); font-size:13px; }
 .ed-len b { color:var(--fg); font-variant-numeric:tabular-nums; }

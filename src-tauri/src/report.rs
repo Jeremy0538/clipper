@@ -92,6 +92,30 @@ fn tail(path: &Path, max: usize) -> Option<String> {
     Some(cut.split_once('\n').map(|(_, rest)| rest).unwrap_or(cut).to_string())
 }
 
+/// What OBS's audio capture (win-wasapi) wrote in its newest log: the last lines about it,
+/// with their indented detail lines. Window titles are left out (they can be personal).
+pub fn obs_audio_lines(data_dir: &Path, max: usize) -> String {
+    let Some(text) = newest_obs_log(data_dir).and_then(|p| tail(&p, 400_000)) else { return "(no OBS log)".into() };
+    let mut out: Vec<String> = vec![];
+    let mut detail = false;
+    for line in text.lines() {
+        // OBS lines start with a time ("12:34:56.789: "); keep the message.
+        let msg = line.split_once(": ").filter(|(t, _)| t.len() <= 13 && t.contains(':')).map(|(_, m)| m).unwrap_or(line);
+        let low = msg.to_lowercase();
+        if low.contains("wasapi") || low.contains("process loopback") || low.contains("audio capture") {
+            detail = true;
+        } else if !(detail && msg.starts_with('\t')) {
+            detail = false;
+            continue;
+        }
+        if low.contains("title") { continue; }
+        out.push(msg.trim_end().chars().take(160).collect());
+    }
+    let n = out.len();
+    if n == 0 { return "(nothing from win-wasapi in the OBS log)".into(); }
+    redact(&out[n.saturating_sub(max)..].join("\n"))
+}
+
 /// Newest OBS log (OBS writes one file per start).
 fn newest_obs_log(data_dir: &Path) -> Option<PathBuf> {
     let dir = crate::obs::config::ObsPaths::resolve(data_dir).config.join("logs");
@@ -495,6 +519,19 @@ mod tests {
         let (u, _) = super::github_issue_with("x", "Version 1", None, Some("Clipper report 1.zip"), 0);
         assert!(u.contains("Clipper%20report%201.zip"));
         assert!(u.len() <= super::URL_MAX);
+    }
+
+    #[test]
+    fn obs_audio_lines_pick_wasapi() {
+        let d = crate::testutil::TempDir::new("obs-audio");
+        let logs = crate::obs::config::ObsPaths::resolve(&d).config.join("logs");
+        std::fs::create_dir_all(&logs).unwrap();
+        std::fs::write(logs.join("2026-12-16 21-00-00.txt"), "21:00:00.001: Loading module: win-wasapi.dll\n\
+21:00:01.002: [win-wasapi: 'Discord'] update settings:\n21:00:01.002: \texecutable: Discord.exe\n21:00:01.002: \ttitle: secret\n\
+21:00:01.003: something else\n21:00:02.000: [WASAPISource::TryInitialize]:[Discord] Failed to activate: 0x80070005\n").unwrap();
+        let s = super::obs_audio_lines(&d, 10);
+        assert!(s.contains("update settings") && s.contains("executable: Discord.exe") && s.contains("0x80070005"), "{s}");
+        assert!(!s.contains("secret") && !s.contains("something else"), "{s}");
     }
 
     #[test]

@@ -1201,6 +1201,10 @@ async fn audio_check(state: &AppState) -> String {
             if muted { ", MUTED" } else { "" },
             if target.is_empty() { String::new() } else { format!(", target {target}") }));
     }
+    lines.push("OBS audio log:".into());
+    let data = state.obs.data_dir.clone();
+    let obs_lines = tauri::async_runtime::spawn_blocking(move || report::obs_audio_lines(&data, 14)).await.unwrap_or_default();
+    lines.extend(obs_lines.lines().map(|l| format!("  {l}")));
     lines.join("\n")
 }
 

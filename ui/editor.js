@@ -205,10 +205,15 @@ function startAudio() {
   }
   ed.playingFrom = { video: at, ctx: ed.ctx.currentTime };
 }
-edv.onplay = () => { $("ed-play").classList.add("playing"); $("ed-play").title = "Pause (Space)"; startAudio(); };
-edv.onpause = () => { $("ed-play").classList.remove("playing"); $("ed-play").title = "Play (Space)"; stopAudio(); };
+// The sound (Web Audio) starts when the picture really moves ("playing"), not at "play":
+// the first play of a big clip waits for the video to load, and the sound ran ahead of a
+// frozen picture. While it waits, the button shows that it is loading.
+edv.onplay = () => { $("ed-play").classList.add("playing"); $("ed-play").title = "Pause (Space)"; };
+edv.addEventListener("playing", () => { $("ed-play").classList.remove("waiting"); if (!edv.paused) startAudio(); });
+edv.addEventListener("waiting", () => { if (!edv.paused) { $("ed-play").classList.add("waiting"); stopAudio(); } });
+edv.onpause = () => { $("ed-play").classList.remove("playing", "waiting"); $("ed-play").title = "Play (Space)"; stopAudio(); };
 edv.addEventListener("play", () => $("ed-scrub").classList.remove("on"));
-edv.onseeked = () => { if (!edv.paused) startAudio(); renderTimeline(); };
+edv.onseeked = () => { if (!edv.paused && edv.readyState >= 3) startAudio(); renderTimeline(); };
 setInterval(() => {   // drift correction
   if (edv.paused || !ed.playingFrom) return;
   const audioPos = ed.playingFrom.video + (ed.ctx.currentTime - ed.playingFrom.ctx) * ed.rate;
@@ -466,7 +471,8 @@ const togglePlay = () => {
   if (!ed.info) return;
   if (edv.paused) {
     if (edv.currentTime < ed.start || edv.currentTime >= ed.end - 0.05) edv.currentTime = ed.start;
-    edv.play();
+    // A play() that fails (the clip not loaded yet, a codec error) must not leave the button on pause.
+    edv.play().catch((err) => { uiLog("editor play: " + err); $("ed-play").classList.remove("playing", "waiting"); });
   } else edv.pause();
 };
 const setStart = () => { remember(); ed.start = Math.min(edNow(), snap(ed.end - TRIM_MIN)); renderTimeline(); };
