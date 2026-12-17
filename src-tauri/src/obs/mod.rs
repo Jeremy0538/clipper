@@ -33,6 +33,16 @@ pub struct ObsManager {
     quitting: AtomicBool,
     /// Set by `restart()`: the next OBS exit is expected.
     restarting: AtomicBool,
+    /// Switched to x264 this session; the mark is written once a buffer starts on it.
+    cpu_mark_pending: AtomicBool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Incoming {
+    There,
+    Recreated,
+    /// Missing and can't be made (drive unplugged): not the encoder's fault.
+    Unavailable,
 }
 
 /// File in the data folder: "<GPU vendor> <Clipper version>" once the GPU
@@ -63,6 +73,7 @@ impl ObsManager {
             pid: Mutex::new(None),
             quitting: AtomicBool::new(false),
             restarting: AtomicBool::new(false),
+            cpu_mark_pending: AtomicBool::new(false),
         }))
     }
 
@@ -326,21 +337,39 @@ impl ObsManager {
             s.force_cpu = true;
         }
         crate::clog!("GPU encoder failed: switching to CPU encoding (x264)");
-        let _ = std::fs::write(self.data_dir.join(CPU_MARK), cpu_mark());
+        // The mark (CPU at every start of this version) only once x264 works where
+        // the GPU didn't: a start that fails for another reason must not stick.
+        self.cpu_mark_pending.store(true, Ordering::SeqCst);
         self.restart();
         true
     }
 
+    /// A buffer started: if that is on x264 after the GPU failed, remember it.
+    pub fn buffer_started(&self) {
+        if self.cpu_mark_pending.swap(false, Ordering::SeqCst) {
+            crate::clog!("buffer runs on the CPU encoder: GPU encoder stays off for this version");
+            let _ = std::fs::write(self.data_dir.join(CPU_MARK), cpu_mark());
+        }
+    }
+
     /// OBS refuses to start the buffer when its folder is gone (deleted in
-    /// Explorer while Clipper runs). Recreates it; true when it was missing,
-    /// so the caller retries before blaming the GPU encoder.
-    pub fn ensure_incoming(&self) -> bool {
+    /// Explorer while Clipper runs, or a drive that is unplugged). Recreates it
+    /// if it can, so the caller retries before blaming the GPU encoder.
+    pub fn ensure_incoming(&self) -> Incoming {
         let dir = self.incoming.lock().unwrap().clone();
         if dir.is_dir() {
-            return false;
+            return Incoming::There;
         }
-        crate::clog!("record folder was missing: recreated {}", dir.display());
-        std::fs::create_dir_all(&dir).is_ok()
+        match std::fs::create_dir_all(&dir) {
+            Ok(()) => {
+                crate::clog!("record folder was missing: recreated {}", dir.display());
+                Incoming::Recreated
+            }
+            Err(e) => {
+                crate::clog!("ERROR record folder {} is missing and can't be made: {e}", dir.display());
+                Incoming::Unavailable
+            }
+        }
     }
 
     /// Read on the next OBS start; a running OBS also needs SetRecordDirectory.

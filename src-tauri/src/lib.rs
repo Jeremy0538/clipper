@@ -77,6 +77,9 @@ pub struct AppState {
     pub obs_session: AtomicU64,
     /// The user stopped the buffer by hand during this game: don't auto-restart it.
     pub user_stopped: AtomicBool,
+    /// "Not now" / "Never" in the Game detected toast while the screen was being
+    /// clipped: keep the screen buffer, but don't hand it over to this game.
+    pub game_skipped: AtomicBool,
     pub user: Mutex<UserSettings>,
     pub settings_file: PathBuf,
     /// The clip open in the editor.
@@ -494,8 +497,12 @@ async fn stop_buffer(app: AppHandle) -> Result<(), String> {
     modes::stop_clipping(&app).await
 }
 
-/// How long the buffer saved at Record may take to arrive as the lead.
-pub const LEAD_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+/// How long the buffer saved at Record may take to arrive as the lead. A long buffer at
+/// a high bitrate on a slow disk takes longer to write, so it grows with the buffer
+/// (5 min: 85 s); a fixed 10 s turned such a lead into a separate clip.
+pub fn lead_wait(buffer_secs: u32) -> std::time::Duration {
+    std::time::Duration::from_secs(10 + buffer_secs as u64 / 4)
+}
 
 /// Record while clipping: the buffer up to that moment becomes the start of
 /// the recording (owner, 2026-12-14).
@@ -503,7 +510,7 @@ pub const LEAD_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 pub enum RecLead {
     None,
     /// SaveReplayBuffer was sent (at this moment); the next saved replay is the
-    /// lead, not a clip. Only within LEAD_WAIT: if OBS wrote nothing, a clip
+    /// lead, not a clip. Only within `lead_wait`: if OBS wrote nothing, a clip
     /// saved later in the recording must not be glued in front of it.
     Waiting(std::time::Instant),
     Ready(PathBuf),
@@ -786,9 +793,15 @@ async fn toast_action(app: AppHandle, action: String, game: String) -> Result<()
     }
     // Only while it is still this game (the toast may have stayed up after it closed).
     if st.status.lock().await.game.as_deref() == Some(game.as_str()) {
-        st.user_stopped.store(true, Ordering::SeqCst);
-        if st.status.lock().await.buffer && !st.screen.load(Ordering::SeqCst) {
-            let _ = modes::stop_buffer(&app).await;
+        if st.status.lock().await.buffer && st.screen.load(Ordering::SeqCst) {
+            // The screen is being clipped: it goes on, only the game is skipped
+            // (user_stopped would make the detector stop the screen buffer too).
+            st.game_skipped.store(true, Ordering::SeqCst);
+        } else {
+            st.user_stopped.store(true, Ordering::SeqCst);
+            if st.status.lock().await.buffer {
+                let _ = modes::stop_buffer(&app).await;
+            }
         }
     }
     let _ = app.emit("settings-changed", ());
@@ -1891,8 +1904,9 @@ async fn watch_events(app: AppHandle) {
                 let Some(src) = ev["eventData"]["savedReplayPath"].as_str() else { continue };
                 let st = app.state::<AppState>();
                 {
+                    let wait = lead_wait(st.obs.settings.lock().unwrap().buffer_secs);
                     let mut lead = st.rec_lead.lock().unwrap();
-                    if matches!(*lead, RecLead::Waiting(t) if t.elapsed() < LEAD_WAIT) {
+                    if matches!(*lead, RecLead::Waiting(t) if t.elapsed() < wait) {
                         clog!("buffer saved as the start of the recording: {src}");
                         *lead = RecLead::Ready(PathBuf::from(src));
                         continue;
@@ -2019,7 +2033,13 @@ async fn watch_events(app: AppHandle) {
                 {
                     let st = app.state::<AppState>();
                     st.rec_busy.store(false, Ordering::SeqCst);
-                    if st.status.lock().await.buffer && !st.user_stopped.load(Ordering::SeqCst) {
+                    // In Games mode only a screen buffer (started by hand) is resumed:
+                    // a game buffer comes back with the game, and resuming it after the
+                    // game closed would clip the desktop.
+                    let games_mode = st.user.lock().await.mode() == settings::ClipMode::Games;
+                    if st.status.lock().await.buffer && !st.user_stopped.load(Ordering::SeqCst)
+                        && (!games_mode || st.screen.load(Ordering::SeqCst))
+                    {
                         st.resume_buffer.store(true, Ordering::SeqCst);
                     }
                 }
@@ -2303,6 +2323,7 @@ pub fn run() {
                 status: Mutex::new(Status { clipping_enabled: user_clipping, ..Default::default() }),
                 obs_session: AtomicU64::new(0),
                 user_stopped: AtomicBool::new(false),
+                game_skipped: AtomicBool::new(false),
                 user: Mutex::new(user),
                 settings_file,
                 editor: Mutex::new(None),

@@ -124,7 +124,7 @@ stream tag `name`.
 - Game Capture can't hook normal apps (Chrome/Discord come out black). Added apps use Window Capture
   (WGC, method 2).
 - Settings that need an OBS restart (quality, track mask) while clipping/recording set `restart_pending`; `watch_events` restarts OBS once both outputs have stopped.
-- App sound (process loopback: "Sound:" inputs, Discord, added apps) can go silent on a PC while the output device still works (tester, Windows 26H2, Dec 2026; clips had no game/Discord sound). `soundapps::CaptureCheck` compares Windows' per-session peak meter with OBS's level and, after ~15 s of a playing program staying silent in OBS, switches game sound to the output device (`soundapps::effective`, mark file `<data>/app-sound-silent`, 3 days); it switches back when an app source hears sound again. The report's Audio check says when the fallback is on.
+- App sound (process loopback: "Sound:" inputs, Discord, added apps) can go silent on a PC while the output device still works (tester, Windows 26H2, Dec 2026; clips had no game/Discord sound). `soundapps::CaptureCheck` compares Windows' per-session peak meter with OBS's level and, after ~15 s of a playing program staying silent in OBS, switches game sound to the output device (`soundapps::effective`, mark file `<data>/app-sound-silent`, 3 days); it switches back only when one of the programs that were silent (listed in the mark file) hears sound again, so a working Discord can't flip it off and on all session; muted or 0 % sources are not checked. The report's Audio check says when the fallback is on.
 - OBS 32 sometimes answers `RemoveInput` with success yet keeps the input (0.6.0–0.6.12 then "removed" the same "Sound:" inputs every 9 s, thousands of times). `soundapps::remove_input` takes it out of both scenes first, checks it is gone, and otherwise leaves it alone until OBS restarts.
 - A normal OBS can run next to Clipper's: Clipper's OBS starts with `--multi`, its own portable config and websocket port 4466, and `kill_orphans` only closes OBS processes started from `<data>/obs`.
 - The obs-websocket event channel is shared with ~20/s volume meters: never block `watch_events` (file moves run in spawned tasks).
@@ -175,7 +175,7 @@ stream tag `name`.
 
 ## Open items (2026-11-02)
 
-- **0.4.1 was the first stable release** (2026-11-02); **0.5.0 is the current stable** (2026-11-06). New installs only get stable releases; keep
+- **0.4.1 was the first stable release** (2026-11-02); **0.7.0 is the current stable** (2026-12-17, after a full review of 0.6.x). New installs only get stable releases; keep
   shipping test builds and promote one once the owner has tested it.
 
 - 0.3.0 (setup guide, F8/F9/F10, OBS tray icon removal) needs a Windows test. It is unconfirmed

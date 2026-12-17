@@ -4,6 +4,16 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.7.0
+
+- "Not now" or "Never for this game" on the Game detected pop-up no longer stops clipping your screen when the screen was being clipped; only the game is skipped.
+- A clip with ".part." in its name (for example "Finals.part.2") is no longer deleted when Clipper starts.
+- When Clipper records everything you hear because game sound was silent, it no longer switches back and forth (with a pop-up each time) because Discord's sound works. A sound source you muted or set to 0 % no longer counts as silent.
+- A program's sound is no longer recorded twice, and music you left out is no longer recorded, when a program in the tray played sound.
+- With a long clip length, pressing Record while clipping puts the clipped part in front of the recording again, also when saving it takes a while.
+- When the recorder restarts after a game closed in Games mode, Clipper no longer starts clipping your desktop.
+- When the clips folder can't be reached (an unplugged drive), Clipper says so instead of switching to slower CPU encoding for good.
+
 ## 0.6.13
 
 - When Windows gives Clipper no sound from games, apps and Discord, Clipper notices and records everything you hear instead (with a pop-up), so clips are never silent. It switches back by itself once app sound works again.

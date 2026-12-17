@@ -391,7 +391,8 @@ pub async fn mirror_audio(obs: &ObsClient) -> Result<()> {
     Ok(())
 }
 
-/// Audio inputs that currently exist (to mirror them into the Screen scene).
+/// Audio inputs that currently exist (to mirror them into the Screen scene), except
+/// ones OBS kept after removing them.
 pub async fn audio_inputs(obs: &ObsClient) -> Result<Vec<String>> {
     let names = [setup::GAME_AUDIO, setup::DISCORD, setup::MIC, setup::APP_INPUTS[0], setup::APP_INPUTS[1]];
     let list = obs.call("GetInputList", json!({})).await.context("could not list the audio sources")?;
@@ -401,6 +402,8 @@ pub async fn audio_inputs(obs: &ObsClient) -> Result<Vec<String>> {
         .flatten()
         .filter_map(|i| i["inputName"].as_str())
         .filter(|n| names.contains(n) || n.starts_with(crate::soundapps::PREFIX))
+        // A source OBS kept after removing it must not come back into a scene.
+        .filter(|n| !crate::soundapps::is_stuck(n))
         .map(String::from)
         .collect())
 }

@@ -95,6 +95,7 @@ pub async fn start_clipping(app: &AppHandle) -> Result<(), String> {
         return Err("Clipping is turned off. Turn it on first.".into());
     }
     st.user_stopped.store(false, Ordering::SeqCst);
+    st.game_skipped.store(false, Ordering::SeqCst);
     if mode == ClipMode::Screen || st.status.lock().await.game.is_none() {
         enter_screen(app).await?;
     }
@@ -107,7 +108,10 @@ pub async fn start_clipping(app: &AppHandle) -> Result<(), String> {
 /// buffer again (the automatic modes by themselves, Manual by Start clipping).
 pub async fn start_replay_buffer(app: &AppHandle) -> Result<(), String> {
     let st = app.state::<AppState>();
-    let Err(e) = st.obs.client.call("StartReplayBuffer", json!({})).await else { return Ok(()) };
+    let Err(e) = st.obs.client.call("StartReplayBuffer", json!({})).await else {
+        st.obs.buffer_started();
+        return Ok(());
+    };
     let msg = format!("{e:#}");
     if msg.contains("not connected") || msg.contains("did not answer") || msg.contains("connection closed") {
         return Err(msg);
@@ -119,8 +123,16 @@ pub async fn start_replay_buffer(app: &AppHandle) -> Result<(), String> {
     }
     clog!("buffer start failed: {msg}");
     // A deleted clips folder is not a broken GPU encoder: fix it and try again.
-    if st.obs.ensure_incoming() && st.obs.client.call("StartReplayBuffer", json!({})).await.is_ok() {
-        return Ok(());
+    match st.obs.ensure_incoming() {
+        crate::obs::Incoming::Recreated => {
+            if st.obs.client.call("StartReplayBuffer", json!({})).await.is_ok() {
+                return Ok(());
+            }
+        }
+        crate::obs::Incoming::Unavailable => {
+            return Err("Clipper can't reach the clips folder (an unplugged drive?). Check it in Settings → Storage.".into());
+        }
+        crate::obs::Incoming::There => {}
     }
     if st.obs.fall_back_to_cpu() {
         crate::notify::info(app, "Using CPU encoding", "GPU encoder didn't start");
@@ -168,6 +180,7 @@ pub async fn set_clipping_enabled(app: &AppHandle, on: bool) -> Result<(), Strin
         u.save(&st.settings_file).map_err(|e| e.to_string())?;
     }
     st.user_stopped.store(false, Ordering::SeqCst);
+    st.game_skipped.store(false, Ordering::SeqCst);
     set_status(app, |s| s.clipping_enabled = on).await;
     clog!("clipping {}", if on { "turned on" } else { "turned off" });
     // One message that says what happens now; the buffer's own toast is skipped after it.
@@ -205,6 +218,7 @@ pub async fn set_clip_mode(app: &AppHandle, mode: ClipMode) -> Result<(), String
         u.save(&st.settings_file).map_err(|e| e.to_string())?;
     }
     st.user_stopped.store(false, Ordering::SeqCst);
+    st.game_skipped.store(false, Ordering::SeqCst);
     clog!("clip mode: {mode:?}");
     let (buffer, screen, game) = { let s = st.status.lock().await; (s.buffer, st.screen.load(Ordering::SeqCst), s.game.is_some()) };
     let wrong = match mode {

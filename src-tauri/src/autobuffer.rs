@@ -67,6 +67,7 @@ pub async fn run(app: AppHandle) {
                     let (enabled, mode) = { let u = st.user.lock().await; (u.clipping_enabled, u.mode()) };
                     // A new game undoes Stop clipping only in the game modes: in
                     // "Always the screen" or Manual a stop stays a stop.
+                    st.game_skipped.store(false, Ordering::SeqCst);
                     if matches!(mode, ClipMode::Games | ClipMode::GamesScreen) {
                         st.user_stopped.store(false, Ordering::SeqCst);
                     }
@@ -116,6 +117,7 @@ pub async fn run(app: AppHandle) {
                     .await;
                     targeted = None;
                     let mode = st.user.lock().await.mode();
+                    st.game_skipped.store(false, Ordering::SeqCst);
                     if matches!(mode, ClipMode::Games | ClipMode::GamesScreen) {
                         st.user_stopped.store(false, Ordering::SeqCst);
                     }
@@ -318,7 +320,8 @@ pub async fn run(app: AppHandle) {
         // only hand a running screen buffer over to the game. Off: nothing.
         let auto = matches!(mode, ClipMode::Games | ClipMode::GamesScreen);
         if enabled && (if auto { !buffer || screen } else { buffer && screen })
-            && !st.user_stopped.load(Ordering::SeqCst) && !st.buffer_changing.load(Ordering::SeqCst) {
+            && !st.user_stopped.load(Ordering::SeqCst) && !st.game_skipped.load(Ordering::SeqCst)
+            && !st.buffer_changing.load(Ordering::SeqCst) {
             if !crate::modes::game_started(&app).await {
                 continue; // a screen recording is running: leave it alone
             }

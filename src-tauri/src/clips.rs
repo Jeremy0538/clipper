@@ -303,7 +303,9 @@ pub fn remove_stale_parts(dirs: &[PathBuf]) -> usize {
             let p = e.path();
             let stem = p.file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
             let old = e.metadata().and_then(|m| m.modified()).is_ok_and(|t| t < hour_ago);
-            if p.is_file() && (stem.ends_with(".part") || stem.contains(".part.")) && old && fs::remove_file(&p).is_ok() {
+            // Only names Clipper writes ("x.part.mp4", "x.1.part.png"): a clip the user
+            // named "Finals.part.2" is shown in the library and must stay.
+            if p.is_file() && stem.ends_with(".part") && old && fs::remove_file(&p).is_ok() {
                 crate::clog!("removed leftover {}", p.display());
                 n += 1;
             }
@@ -867,6 +869,31 @@ mod fav_tests {
         assert!(!super::looks_like_clips(&base));
         assert_eq!(super::target_for(&base.join("new")), base.join("new"));
         std::fs::remove_dir_all(base).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod stale_part_tests {
+    #[test]
+    fn removes_only_clippers_own_part_files() {
+        let base = std::env::temp_dir().join(format!("clipper-parts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("Game")).unwrap();
+        std::fs::write(base.join(super::MARKER), b"").unwrap();
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(7200);
+        let mk = |name: &str| {
+            let p = base.join("Game").join(name);
+            std::fs::write(&p, b"x").unwrap();
+            std::fs::File::options().append(true).open(&p).unwrap().set_modified(old).unwrap();
+            p
+        };
+        let left = mk("clip.part.mp4");
+        let frame = mk("clip.1.part.png");
+        let user = mk("Finals.part.2.mp4");
+        assert_eq!(super::remove_stale_parts(&[base.clone()]), 2);
+        assert!(!left.exists() && !frame.exists());
+        assert!(user.exists(), "a clip the user named \"Finals.part.2\" must stay");
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
 
