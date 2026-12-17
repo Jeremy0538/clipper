@@ -1101,7 +1101,7 @@ mod name_tests {
     #[cfg(windows)]
     #[test]
     fn obs_window_string_escapes() {
-        let w = win::Win { title: "A:B #1".into(), class: "Cls".into(), exe: "g.exe".into(), area: 1 };
+        let w = win::Win { title: "A:B #1".into(), class: "Cls".into(), exe: "g.exe".into(), area: 1, pid: 0 };
         assert_eq!(w.obs_string(), "A#3AB #221:Cls:g.exe");
     }
 }

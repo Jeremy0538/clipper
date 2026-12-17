@@ -41,7 +41,7 @@ it downloads the MSVC CRT/SDK on first use), `gh` logged in to the repo.
 ```sh
 npm install
 cd src-tauri
-cargo xwin check --target x86_64-pc-windows-msvc   # Windows compile check (plain `cargo check` on Linux skips Windows code)
+cargo xwin check --tests --target x86_64-pc-windows-msvc   # Windows compile check incl. Windows-only tests (plain `cargo check` on Linux skips Windows code)
 cargo test                                         # unit tests (Linux)
 cd ..
 scripts/release.sh 0.3.1 "What changed, in plain English for the tester"   # build exe, bump, commit, push main+test, gh pre-release

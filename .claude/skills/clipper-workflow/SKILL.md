@@ -46,7 +46,7 @@ Run all of these after a batch (long ones in the background):
 
 ```sh
 cd src-tauri
-cargo xwin check --target x86_64-pc-windows-msvc   # Windows code (Linux `cargo check` skips it)
+cargo xwin check --tests --target x86_64-pc-windows-msvc   # Windows code + Windows-only tests (Linux `cargo check` skips them)
 cargo test                                          # unit tests (+ changelog entry check)
 cd .. && node --check ui/main.js ui/setup.js ui/editor.js ui/toast.js
 ```

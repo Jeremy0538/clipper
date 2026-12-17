@@ -21,7 +21,9 @@ grep -qx "## $ver" CHANGELOG.md || { echo "CHANGELOG.md has no '## $ver' entry" 
 sed -i "0,/^version = \".*\"/s//version = \"$ver\"/" src-tauri/Cargo.toml
 sed -i "s/\"version\": \"[^\"]*\"/\"version\": \"$ver\"/" src-tauri/tauri.conf.json
 # Unit tests first (one of them checks the CHANGELOG entry for this version).
-(cd src-tauri && cargo test -q) || { git checkout -- src-tauri/Cargo.toml src-tauri/tauri.conf.json src-tauri/Cargo.lock; exit 1; }
+# Windows-only tests (#[cfg(windows)]) are skipped by the Linux run, so at least compile them;
+# CI runs them on Windows and failed for 0.6.7-0.6.13 because only this was missing.
+(cd src-tauri && cargo test -q && cargo xwin check -q --tests --target x86_64-pc-windows-msvc) || { git checkout -- src-tauri/Cargo.toml src-tauri/tauri.conf.json src-tauri/Cargo.lock; exit 1; }
 log=src-tauri/target/release-build.log
 if ! npx tauri build --runner cargo-xwin --target x86_64-pc-windows-msvc --no-bundle >"$log" 2>&1; then
   grep -E "^error" "$log" | head -20 || tail -30 "$log"
