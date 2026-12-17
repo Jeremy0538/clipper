@@ -4,6 +4,10 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.8.0
+
+- Clipper no longer switches to recording everything you hear by itself when it thinks game sound is silent. Game sound always comes from the source you picked in Settings, so music no longer ends up in clips by surprise.
+
 ## 0.7.0
 
 - "Not now" or "Never for this game" on the Game detected pop-up no longer stops clipping your screen when the screen was being clipped; only the game is skipped.

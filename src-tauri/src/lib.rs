@@ -1175,10 +1175,6 @@ async fn report_github(app: AppHandle, text: String, pictures: Option<Vec<String
 /// "Audio check" in a report shows which sources really give sound.
 static LEVELS: std::sync::Mutex<Vec<(String, f64, std::time::Instant)>> = std::sync::Mutex::new(Vec::new());
 
-/// An input's loudest level over the last ~10 s (dB) and how old that peak is.
-pub fn obs_level(name: &str) -> Option<(f64, std::time::Duration)> {
-    LEVELS.lock().unwrap().iter().find(|(n, _, _)| n == name).map(|(_, db, at)| (*db, at.elapsed()))
-}
 fn record_levels(inputs: &serde_json::Value) {
     let now = std::time::Instant::now();
     let mut l = LEVELS.lock().unwrap();
@@ -1210,9 +1206,6 @@ async fn audio_check(state: &AppState) -> String {
     let levels = LEVELS.lock().unwrap().clone();
     let audio = screen::audio_inputs(obs).await.unwrap_or_default();
     let mut lines = vec![format!("Audio check (scene {program}, {} meter inputs):", levels.len())];
-    if soundapps::APP_AUDIO_SILENT.load(Ordering::SeqCst) {
-        lines.push("  App sound was silent: recording the output device instead (fallback)".into());
-    }
     for name in &audio {
         let kind = list["inputs"].as_array().into_iter().flatten().find(|i| i["inputName"] == name.as_str())
             .and_then(|i| i["inputKind"].as_str()).unwrap_or("?")

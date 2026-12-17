@@ -124,7 +124,6 @@ stream tag `name`.
 - Game Capture can't hook normal apps (Chrome/Discord come out black). Added apps use Window Capture
   (WGC, method 2).
 - Settings that need an OBS restart (quality, track mask) while clipping/recording set `restart_pending`; `watch_events` restarts OBS once both outputs have stopped.
-- App sound (process loopback: "Sound:" inputs, Discord, added apps) can go silent on a PC while the output device still works (tester, Windows 26H2, Dec 2026; clips had no game/Discord sound). `soundapps::CaptureCheck` compares Windows' per-session peak meter with OBS's level and, after ~15 s of a playing program staying silent in OBS, switches game sound to the output device (`soundapps::effective`, mark file `<data>/app-sound-silent`, 3 days); it switches back only when one of the programs that were silent (listed in the mark file) hears sound again, so a working Discord can't flip it off and on all session; muted or 0 % sources are not checked. The report's Audio check says when the fallback is on.
 - OBS 32 sometimes answers `RemoveInput` with success yet keeps the input (0.6.0–0.6.12 then "removed" the same "Sound:" inputs every 9 s, thousands of times). `soundapps::remove_input` takes it out of both scenes first, checks it is gone, and otherwise leaves it alone until OBS restarts.
 - A normal OBS can run next to Clipper's: Clipper's OBS starts with `--multi`, its own portable config and websocket port 4466, and `kill_orphans` only closes OBS processes started from `<data>/obs`.
 - The obs-websocket event channel is shared with ~20/s volume meters: never block `watch_events` (file moves run in spawned tasks).
@@ -170,12 +169,13 @@ stream tag `name`.
 - Not wanted for now: vertical export, automatic highlights.
 - Folders (owner, 2026-12-14): clips of a game in the game's folder; desktop clips in "Desktop"; **every recording** (Record/F9, game or desktop) in "Recordings", named "<what> recording <date>" ("Cyberpunk 2077 recording …", "Desktop recording …"; `clips::name_recordings` renames 0.5.20's names without "recording"), because recordings aren't clips; screenshots in "Screenshots" (game screenshots in the game's folder). Old "Screen", "Screen recording" and "Desktop recording" folders are moved at start (`clips::rename_old_desktop_folders`). Whatever is captured while the Screen scene is shown counts as desktop, also when a game runs.
 - Review decisions (owner, 2026-12-16): pop-ups show on the screen of the active window (the game), else the primary; when the game closes during a recording, the recording stops (saved, with a pop-up) and clipping goes on as the mode says; settings that need an OBS restart restart OBS right away in modes whose buffer never stops (not during a recording; the buffer is lost and Clipper says so); "Report a problem" stays a pre-filled GitHub issue the user submits (a relay Worker was considered: R2 needs a payment method, owner chose to keep GitHub), but pictures can be added. Tray Quit and Update now refuse while recording, like the close button.
+- No automatic app-sound fallback (owner, 2026-12-17): 0.6.13–0.7.0 switched game sound to the output device when OBS heard nothing from a playing program; it caused only problems (false alarms, music in clips, flipping on and off) and was removed in 0.8.0. Don't bring it back; silent app sound is diagnosed from the report's Audio check.
 - No webcam overlay (removed in 0.3.1): OBS held the camera, so Discord couldn't use it. Setup
   still removes a leftover "Webcam" input from older installs.
 
 ## Open items (2026-11-02)
 
-- **0.4.1 was the first stable release** (2026-11-02); **0.7.0 is the current stable** (2026-12-17, after a full review of 0.6.x). New installs only get stable releases; keep
+- **0.4.1 was the first stable release** (2026-11-02); **0.8.0 is the current stable** (2026-12-17; 0.7.0 was the review release of 0.6.x). New installs only get stable releases; keep
   shipping test builds and promote one once the owner has tested it.
 
 - 0.3.0 (setup guide, F8/F9/F10, OBS tray icon removal) needs a Windows test. It is unconfirmed
