@@ -64,22 +64,60 @@ cd .. && node --check ui/main.js ui/setup.js ui/editor.js ui/toast.js
   test points.
 - Add a unit test for new pure logic (settings migration, parsing, layout math).
 
-## 4. Release a test build
+## 4. Review on a pull request (Mergestorm Vortex)
 
-1. `CHANGELOG.md`: lines under `## X.Y.Z` for players (what they notice, not
-   how). The next patch number is a test build; `X.Y.0` is stable (see CLAUDE.md).
-2. Commit with a message that lists the changes.
+Since 2026-12-18 (owner) every batch reaches `main` through a pull request, so
+it gets the Windows CI run **and** a Mergestorm Vortex review before a release.
+
+1. Work on a branch per batch (`batch/X.Y.Z`), not on `main`. On "release X",
+   write the `CHANGELOG.md` entry (`## X.Y.Z`, for players) and commit on that
+   branch with a message that lists the changes, push it, and open a PR to `main`
+   (`gh pr create`, English title and body; the body lists the changes).
+2. Vortex reviews the PR by itself (auto review). Read it with the mergestorm
+   MCP: `review_wait_pr` (owner `Jeremy0538`, repo `clipper`, `after_sha` = the
+   head you pushed; call again while it is in progress). CI: `gh pr checks`.
+3. Every finding, one by one:
+   - **Real bug:** fix it locally, run the checks of step 3 again, push, and
+     wait for the new pass (`after_sha` = the new head).
+   - **Wrong or not actionable** (verified in the code, e.g. it misses a gotcha
+     from CLAUDE.md): `review_dismiss` at the live `head_sha` with a reason
+     that says why.
+   - **Clashes with a product decision in CLAUDE.md, or needs a design choice,
+     or is a "Decision required" finding:** leave it open and ask the owner.
+     Decline or defer a finding only when the owner said so; quote them in the
+     dismiss reason. Never decline on your own judgment.
+   - Vortex can't judge Windows behaviour (OBS, hotkeys, tray): a fix for such a
+     finding goes into the release notes' test points.
+4. When CI is green and no finding is open, merge (`gh pr merge --merge
+   --delete-branch`), then `git switch main && git pull` before releasing.
+   Merge only for a batch the owner asked to release.
+- Cyclone (Mergestorm's agent that pushes fixes) stays off: it can't test on
+  Windows. Auto patch, auto land, stacks and Surge are off too (Surge would move
+  CI off the Windows runner). Start Cyclone by hand only when the owner asks.
+- The free plan has 40 review credits a month (`credits` shows what's left).
+  Tiny fixes may go straight to `main` without a PR when the owner says so;
+  mention it when credits run low.
+- Review settings are pinned on the repo (`repo_settings_get Jeremy0538/clipper`:
+  auto review on, auto patch/land and issue review off); the rest comes from the
+  account (`settings_get`). The findings check is `neutral`, so open findings
+  don't block the merge button: you do.
+
+## 5. Release a test build
+
+1. On `main`, after the PR from step 4 is merged (CHANGELOG entry and the
+   commit with the changes are already in it).
+2. Check `git log -1` is the merge and `git status` is clean.
 3. `scripts/release.sh X.Y.Z "notes"`. The notes say what changed **and a
    numbered list of what to test**, including risky parts and known limits.
    release.sh builds the exe, commits "Release X.Y.Z", moves `test`, pushes
    and creates the GitHub pre-release with `clipper.exe`.
-   Note: it pushes the local `main` branch as it is, not your current branch;
-   push your work branch yourself (`git push`).
+   Note: it commits the version bump on the current branch but pushes the local
+   `main` branch, so run it on `main` (step 4 ends there).
 4. Check: `gh release view vX.Y.Z --json isPrerelease,assets`.
 5. Tell the owner: link, what is in it, and the test points. The owner updates
    in the app (Settings → Updates, "Include test builds" on) and reports back.
 
-## 5. After a release
+## 6. After a release
 
 - Don't start the next big planned build until the owner has tested the
   previous one, unless they ask for it.

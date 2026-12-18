@@ -14,8 +14,9 @@ UI text and commit messages in English.
 - **The Windows desktop is the test machine. Development happens elsewhere** (laptop / cloud agent).
   You cannot run the Windows build yourself. Every change reaches the tester as a **GitHub
   pre-release**, and the in-app updater installs it (Settings → Updates, "Include test builds" on).
-- Loop: change code → check that it compiles for Windows → bump the version and publish a
-  pre-release → the owner updates in the app and tests → the owner reports back with symptoms and
+- Loop: change code → check that it compiles for Windows → PR to `main` with Windows CI and a
+  Mergestorm Vortex review (since 2026-12-18; fix or dismiss findings, see the skill, step 4) →
+  merge → bump the version and publish a pre-release → the owner updates in the app and tests → the owner reports back with symptoms and
   the log.
 - **Bug reports come with logs:** Settings → Help → "Report a problem". The owner has a
   Todoist token set, so their reports become a task in their Todoist Inbox (title `Clipper X.Y.Z: …`,
