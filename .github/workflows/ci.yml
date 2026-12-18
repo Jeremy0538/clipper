@@ -4,11 +4,14 @@ name: CI
 # custom-protocol feature is on), on a real Windows runner. The exe is kept as a
 # workflow artifact (7 days) so a failing build is caught before release.sh.
 # Only `main`: release.sh pushes `test` to the same commit, which would build twice.
+# PRs only into `main`: review-only PRs (e.g. a full-repo review against an empty
+# base, without lock files) would always fail.
 on:
   push:
     branches: [main]
     paths: ['**', '!**.md', 'CHANGELOG.md'] # docs-only commits skip CI; CHANGELOG is in the exe
   pull_request:
+    branches: [main]
     paths: ['**', '!**.md', 'CHANGELOG.md']
   workflow_dispatch:
 
