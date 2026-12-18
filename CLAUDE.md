@@ -124,7 +124,7 @@ stream tag `name`.
   restart. The buffer length (`AdvOut/RecRBTime`) does work live after stop/start of the buffer.
 - Game Capture can't hook normal apps (Chrome/Discord come out black). Added apps use Window Capture
   (WGC, method 2).
-- Settings that need an OBS restart (quality, track mask) while clipping/recording set `restart_pending`; `watch_events` restarts OBS once both outputs have stopped.
+- Settings that need an OBS restart (quality, track mask) while clipping/recording set `restart_pending`; `watch_events` restarts OBS once both outputs have stopped. Exception (owner, 2026-12-16): in the modes whose buffer never stops (Games + screen, Always the screen, Manual) `restart_for_settings` restarts OBS right away (not during a recording) and tells the user the buffer is lost; don't turn that back into waiting.
 - OBS 32 sometimes answers `RemoveInput` with success yet keeps the input (0.6.0–0.6.12 then "removed" the same "Sound:" inputs every 9 s, thousands of times). `soundapps::remove_input` takes it out of both scenes first, checks it is gone, and otherwise leaves it alone until OBS restarts.
 - A normal OBS can run next to Clipper's: Clipper's OBS starts with `--multi`, its own portable config and websocket port 4466, and `kill_orphans` only closes OBS processes started from `<data>/obs`.
 - The obs-websocket event channel is shared with ~20/s volume meters: never block `watch_events` (file moves run in spawned tasks).
@@ -164,7 +164,7 @@ stream tag `name`.
   Fitted copies go to `<data>/share`, not the library. The editor no longer has a size option.
 - Clipping a real game always wins over an added app (Discord etc.): added apps only when no game runs.
 - OBS stays invisible. The user should only ever see Clipper.
-- The chime on save is permanent. Corner pop-ups are a normal user option ("Pop-up notifications", 2026-11-02), no longer a debug aid.
+- The chime on save is permanent: it stays a feature. It has a user switch ("Sound when a clip is saved", Settings + setup guide, `settings.sound`) that stays (owner, 2026-12-18). Corner pop-ups are a normal user option ("Pop-up notifications", 2026-11-02), no longer a debug aid.
 - Default volumes are 100%. Discord and the extra apps are always in the Mix.
 - When clipping runs is the user's choice since 0.5.11 (owner, 2026-12-13): a main switch `clipping_enabled` (off = no buffer at all, not even Start clipping; tray menu, optional key, Settings header; grey tray icon) and a mode `clip_mode`: `games` (default: buffer starts with a library game (Steam, Epic, GOG, Ubisoft, EA, Battle.net, Riot, Xbox), Minecraft (Java), Lunar Client, Minecraft for Windows (Bedrock) or an added app, stops when it closes), `games_screen` (always: the game, otherwise the screen), `screen` (always the screen, also in games), `manual` (only Start/Stop; stays on after a game closes and goes on with the screen). Old `auto_clip` is only read to pick the first mode (true = games, false = manual). The "Game detected" toast has "Not now" / "Never for this game" buttons (`toast_action`). Unknown fullscreen apps are never detected as games (owner said no, 2026-12-13).
 - Not wanted for now: vertical export, automatic highlights.

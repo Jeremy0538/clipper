@@ -22,6 +22,8 @@ pub async fn run(app: AppHandle) {
     let mut pending_stop = false;
     // The target that last failed, so a failure that repeats every scan is reported once.
     let mut failed_target: Option<(u32, u64, String)> = None;
+    // Scans in a row where only Game Audio could not be pointed at the game.
+    let mut audio_fails = 0u32;
 
     loop {
         tokio::time::sleep(TICK).await;
@@ -78,7 +80,7 @@ pub async fn run(app: AppHandle) {
                         notify::info(&app, "Game detected", g.name.clone());
                     }
                     let name = g.name.clone();
-                    *st.last_game.lock().unwrap() = Some(name.clone());
+                    *st.last_game.lock().unwrap() = Some((name.clone(), None));
                     // Kept in <data>/icons too: the library shows it next to the game's clips.
                     // Off the async runtime: it may scan the game libraries.
                     let png = { let (n, pid) = (g.name.clone(), g.pid);
@@ -110,6 +112,9 @@ pub async fn run(app: AppHandle) {
                 if misses >= GONE_AFTER && current.is_some() {
                     let closed = current.take().unwrap().name;
                     clog!("game closed: {closed}");
+                    if let Some(l) = st.last_game.lock().unwrap().as_mut() {
+                        l.1 = Some(std::time::Instant::now());
+                    }
                     set_status(&app, |s| {
                         s.game = None;
                         s.game_icon = None;
@@ -288,7 +293,17 @@ pub async fn run(app: AppHandle) {
                         Ok(_) if window.is_empty() => clog!("{input} → nothing ({} already has its own audio source)", game.name),
                         Ok(_) => clog!("{input} → {window}"),
                         Err(e) => {
-                            ok = false;
+                            if input == GAME_AUDIO && ok {
+                                // Only the sound failed: retry a few scans, then clip
+                                // anyway (picture without the game's own sound beats
+                                // no clips at all).
+                                if failed_target.as_ref() != Some(&want) { audio_fails = 0; }
+                                audio_fails += 1;
+                                if audio_fails < 3 { ok = false; }
+                                else { clog!("ERROR {input} still can't target {}: clipping without it", game.name); }
+                            } else {
+                                ok = false;
+                            }
                             if failed_target.as_ref() != Some(&want) {
                                 report_error(&app, format!("Could not target {}: {e:#}", game.name));
                             } else {

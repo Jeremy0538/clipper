@@ -689,9 +689,12 @@ $("ed-export").onclick = async () => {
       try {
         releaseMedia(original); if (shown) releaseMedia(shown);
         await invoke("delete_clip", { path: original });
-        if (starred) await invoke("set_favorite", { path: out, on: true });
         uiLog("editor: original moved to the recycle bin");
         say("Saved · the original is in the recycle bin.");
+        if (starred) {
+          try { await invoke("set_favorite", { path: out, on: true }); }
+          catch (err) { say("Saved · the original is in the recycle bin, but the star could not be kept: " + err); }
+        }
       } catch (err) { say("Saved: " + out + " · could not delete the original: " + err); }
       await loadClips();
       // Show the saved copy: it keeps the original's time, so ◀ ▶ go on from the same place.

@@ -230,9 +230,10 @@ pub fn redact(text: &str) -> String {
     static RES: OnceLock<Vec<(Regex, &'static str)>> = OnceLock::new();
     let res = RES.get_or_init(|| {
         vec![
-            // C:\Users\name\…, C:/Users/name/…, /home/name/…
-            (Regex::new(r#"(?i)([A-Z]:[\\/]+Users[\\/]+)[^\\/\s"]+"#).unwrap(), "${1}<user>"),
-            (Regex::new(r#"(/home/)[^/\s"]+"#).unwrap(), "${1}<user>"),
+            // C:\Users\name\…, C:/Users/name/…, /home/name/…; names can hold spaces
+            // ("John Smith"), so up to the next separator, not the next space.
+            (Regex::new(r#"(?i)([A-Z]:[\\/]+Users[\\/]+)[^\\/"\r\n]+"#).unwrap(), "${1}<user>"),
+            (Regex::new(r#"(/home/)[^/"\r\n]+"#).unwrap(), "${1}<user>"),
             // OBS window strings "title:class:exe" (OBS writes ":" in a title as "#3A")
             (Regex::new(r#"[^\s":→][^":→\n]*:([A-Za-z0-9_.\- ]+):([^:\s"]+\.(?i:exe))"#).unwrap(), "<window>:${1}:${2}"),
             // OBS log "\ttitle: …" lines
@@ -463,11 +464,12 @@ mod tests {
                    2026-11-02 12:45:11.299 Window Capture → @Alwyn - Discord:Chrome_WidgetWin_1:Discord.exe\n\
                    2026-11-02 12:13:56 data C:\\Users\\jerkl\\AppData\\Roaming\\x | clips C:\\Users\\jerkl\\Videos\\Clipper\n\
                    OBS wrote C:/Users/jerkl/AppData/Roaming/x/incoming/Replay.mp4\n\
+                   clips C:\\Users\\John Smith\\Videos\\Clipper and /home/Jane Doe/x\n\
                    12:13:58.981: \ttitle: 〔🪴〕Het Grote Wiet Schuurtje\n\
                    Server started successfully on port 4466. Possible connect address: 192.168.1.168\n\
                    ERROR Could not target Discord: SetInputSettings failed (code 600)";
         let r = super::redact(log);
-        for gone in ["Wiet", "Alwyn", "jerkl", "192.168"] {
+        for gone in ["Wiet", "Alwyn", "jerkl", "192.168", "Smith", "Doe"] {
             assert!(!r.contains(gone), "{gone} still in:\n{r}");
         }
         for kept in ["Chrome_WidgetWin_1:Discord.exe", "pid 18452", "code 600", "port 4466", "Users\\<user>\\Videos", "Window Capture → <window>"] {

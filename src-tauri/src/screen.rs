@@ -223,7 +223,7 @@ pub async fn follow(obs: &ObsClient) -> Result<()> {
                     let old = f.shown;
                     f.shown = want;
                     f.pending = None;
-                    Some((f.items[want].0, f.items[old].0, want))
+                    Some((f.items[want].0, f.items[old].0, want, old))
                 }
                 Some((p, _)) if p == want => None,
                 _ => {
@@ -233,10 +233,19 @@ pub async fn follow(obs: &ObsClient) -> Result<()> {
             }
         }
     };
-    if let Some((on, off, idx)) = switch {
+    if let Some((on, off, idx, old)) = switch {
         // New one on first: never a black frame in between.
-        obs.call("SetSceneItemEnabled", json!({ "sceneName": SCREEN_SCENE, "sceneItemId": on, "sceneItemEnabled": true })).await?;
-        obs.call("SetSceneItemEnabled", json!({ "sceneName": SCREEN_SCENE, "sceneItemId": off, "sceneItemEnabled": false })).await?;
+        let r = async {
+            obs.call("SetSceneItemEnabled", json!({ "sceneName": SCREEN_SCENE, "sceneItemId": on, "sceneItemEnabled": true })).await?;
+            obs.call("SetSceneItemEnabled", json!({ "sceneName": SCREEN_SCENE, "sceneItemId": off, "sceneItemEnabled": false })).await
+        }.await;
+        if let Err(e) = r {
+            // Not switched (or only half): the next tick tries both calls again.
+            if let Some(f) = FOLLOW.lock().unwrap().as_mut() {
+                if f.shown == idx { f.shown = old; }
+            }
+            return Err(e);
+        }
         crate::clog!("screen: now showing screen {}", idx + 1);
     }
     Ok(())
@@ -258,7 +267,6 @@ async fn follow_window(obs: &ObsClient) -> Result<()> {
         } else {
             match &f.pending {
                 Some((p, since)) if *p == active && (since.elapsed() >= FOLLOW_AFTER || f.window.is_empty()) => {
-                    f.window = active.clone();
                     f.pending = None;
                     true
                 }
@@ -273,6 +281,10 @@ async fn follow_window(obs: &ObsClient) -> Result<()> {
     if switch {
         if cfg!(windows) {
             obs.call("SetInputSettings", json!({ "inputName": WINDOW_INPUT, "inputSettings": { "window": active } })).await?;
+        }
+        // Only once OBS took it: a failed call is tried again on the next tick.
+        if let Some(f) = WIN_FOLLOW.lock().unwrap().as_mut() {
+            f.window = active.clone();
         }
         // No title in the log (reports).
         crate::clog!("screen: now capturing another window");

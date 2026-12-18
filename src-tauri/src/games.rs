@@ -348,7 +348,7 @@ impl Detector {
             // Real games first: one the user also added as an app still counts
             // as a game (a game always wins over added apps).
             let game = if matches!(pname.as_str(), "java" | "javaw" | "java.exe" | "javaw.exe")
-                && cmd.contains("minecraft")
+                && (cmd.contains("minecraft") || is_lunar(&cmd))
                 && !is_minecraft_server(&cmd)
             {
                 // Lunar Client runs Minecraft too: a game (and folder) of its own.
@@ -905,15 +905,29 @@ pub fn fixed_icon_exe(name: &str) -> Option<PathBuf> {
     candidates.into_iter().find(|p| p.is_file())
 }
 
+/// A launcher/installer/crash-reporter exe next to a game. Long names match
+/// anywhere ("UnityCrashHandler64"); short words only as a whole part of the
+/// name ("EAC.exe", "game_helper.exe"), so "CrashBandicoot" or "HaloReach" are
+/// not taken for helpers.
+fn is_helper_exe(name: &str) -> bool {
+    const ANYWHERE: &[&str] = &["unins", "setup", "redist", "dxsetup", "easyanticheat", "battleye", "be_service",
+                                "cefprocess", "webhelper", "crashhandler", "crashreport", "crashpad", "updater"];
+    const WORDS: &[&str] = &["crash", "dotnet", "report", "helper", "eac", "update"];
+    let stem = name.to_lowercase();
+    let stem = stem.strip_suffix(".exe").unwrap_or(&stem);
+    ANYWHERE.iter().any(|h| stem.contains(h))
+        || stem.split(|c: char| !c.is_ascii_alphanumeric())
+            .map(|t| t.trim_end_matches(|c: char| c.is_ascii_digit()))
+            .any(|t| WORDS.contains(&t))
+}
+
 /// The exe in a Steam game's install folder (or one folder down) that most
 /// likely is the game: the biggest one that isn't a helper.
 fn steam_game_exe(dir: &std::path::Path) -> Option<PathBuf> {
-    const HELPERS: &[&str] = &["unins", "crash", "setup", "redist", "vcredist", "vc_redist", "dxsetup", "dotnet", "report",
-                               "helper", "eac", "easyanticheat", "battleye", "be_service", "cefprocess", "webhelper", "update"];
     fn look(d: &std::path::Path, best: &mut Option<(u64, PathBuf)>) {
         for e in fs::read_dir(d).into_iter().flatten().flatten() {
             let name = e.file_name().to_string_lossy().to_lowercase();
-            if !name.ends_with(".exe") || HELPERS.iter().any(|h| name.contains(h)) {
+            if !name.ends_with(".exe") || is_helper_exe(&name) {
                 continue;
             }
             let size = e.metadata().map(|m| m.len()).unwrap_or(0);
@@ -1053,6 +1067,16 @@ mod server_tests {
         let me = std::env::current_exe().unwrap();
         assert_eq!(super::icon_path(&format!("\"{}\",0", me.display())), Some(me.clone()));
         assert_eq!(super::icon_path(&me.display().to_string()), Some(me));
+    }
+
+    #[test]
+    fn helper_exes_by_whole_word() {
+        for h in ["unins000.exe", "UnityCrashHandler64.exe", "EAC.exe", "game_helper.exe", "CrashReporter.exe", "vc_redist.x64.exe"] {
+            assert!(super::is_helper_exe(h), "{h}");
+        }
+        for g in ["CrashBandicoot.exe", "HaloReach.exe", "Reporter Game.exe", "RocketLeague.exe"] {
+            assert!(!super::is_helper_exe(g), "{g}");
+        }
     }
 
     #[test]

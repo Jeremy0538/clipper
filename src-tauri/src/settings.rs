@@ -169,15 +169,30 @@ impl UserSettings {
     }
 
     pub fn load(file: &Path) -> Self {
-        let mut s: Self = match std::fs::read_to_string(file) {
-            Err(_) => Self::default(), // first start
+        let mut s: Self = match read_retrying(file) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Self::default(), // first start
+            Err(e) => {
+                // Not a first start: the file is there but can't be read (held by a
+                // virus scanner, no access). Keep a copy before a save replaces it.
+                let _ = std::fs::copy(file, file.with_extension("broken.json"));
+                crate::clog!("ERROR settings.json could not be read ({e}); using defaults, copy kept as settings.broken.json if possible");
+                Self::default()
+            }
             Ok(t) => match serde_json::from_str(&t) {
                 Ok(s) => s,
                 Err(e) => {
                     // Keep the damaged file for the log/report instead of losing it on the next save.
                     let _ = std::fs::copy(file, file.with_extension("broken.json"));
-                    crate::clog!("ERROR settings.json unreadable ({e}); using defaults, copy kept as settings.broken.json");
-                    Self::default()
+                    match lenient(&t) {
+                        Some((s, dropped)) => {
+                            crate::clog!("ERROR settings.json partly unreadable ({e}); kept the rest, reset: {}; copy kept as settings.broken.json", dropped.join(", "));
+                            s
+                        }
+                        None => {
+                            crate::clog!("ERROR settings.json unreadable ({e}); using defaults, copy kept as settings.broken.json");
+                            Self::default()
+                        }
+                    }
                 }
             },
         };
@@ -218,6 +233,52 @@ impl UserSettings {
         std::fs::write(&tmp, serde_json::to_string_pretty(self)?)?;
         std::fs::rename(&tmp, file)
     }
+}
+
+/// Read settings.json, retrying a moment when another program holds it (a
+/// virus scanner or indexer at login): a missing file is answered at once.
+fn read_retrying(file: &Path) -> std::io::Result<String> {
+    let mut tries = 0;
+    loop {
+        match std::fs::read_to_string(file) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound && tries < 5 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
+            r => return r,
+        }
+    }
+}
+
+/// A settings.json that doesn't parse as a whole (one field with a value this
+/// build doesn't know, e.g. after going back from a newer test build): keep
+/// every field that still fits, one level into nested settings (`audio`), and
+/// reset only the others. Returns the settings and the reset field names.
+fn lenient(text: &str) -> Option<(UserSettings, Vec<String>)> {
+    use serde_json::Value;
+    let Value::Object(file) = serde_json::from_str::<Value>(text).ok()? else { return None };
+    let mut cur = serde_json::to_value(UserSettings::default()).ok()?;
+    let fits = |v: &Value| serde_json::from_value::<UserSettings>(v.clone()).is_ok();
+    let mut dropped = vec![];
+    for (k, v) in file {
+        let mut next = cur.clone();
+        next[&k] = v.clone();
+        if fits(&next) {
+            cur = next;
+            continue;
+        }
+        let Value::Object(inner) = v else { dropped.push(k); continue };
+        if !cur[&k].is_object() {
+            dropped.push(k);
+            continue;
+        }
+        for (ik, iv) in inner {
+            let mut next = cur.clone();
+            next[&k][&ik] = iv;
+            if fits(&next) { cur = next } else { dropped.push(format!("{k}.{ik}")) }
+        }
+    }
+    Some((serde_json::from_value(cur).ok()?, dropped))
 }
 
 #[cfg(test)]
@@ -304,6 +365,37 @@ mod tests {
         assert_eq!(s.hotkey.code, "F8");
         std::fs::write(&f, r#"{"buffer_secs": 1}"#).unwrap();
         assert_eq!(UserSettings::load(&f).buffer_secs, MIN_BUFFER_SECS);
+    }
+
+    #[test]
+    fn unknown_value_resets_only_that_field() {
+        let d = dir("lenient");
+        let f = d.join("settings.json");
+        let mut s = UserSettings::default();
+        s.buffer_secs = 45;
+        s.clips_dir = r"D:\Clips".into();
+        s.audio.mic_boost_db = 12.0;
+        s.save(&f).unwrap();
+        // A newer build wrote values this one doesn't know.
+        let mut v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&f).unwrap()).unwrap();
+        v["clip_mode"] = "games_screen_v2".into();
+        v["audio"]["game_mode"] = "something_new".into();
+        std::fs::write(&f, v.to_string()).unwrap();
+        let back = UserSettings::load(&f);
+        assert_eq!(back.buffer_secs, 45);
+        assert_eq!(back.clips_dir, r"D:\Clips");
+        assert_eq!(back.audio.mic_boost_db, 12.0);
+        assert_eq!(back.clip_mode, None);
+        assert_eq!(back.audio.game_mode, GameAudioMode::Game);
+        assert!(f.with_extension("broken.json").is_file());
+    }
+
+    #[test]
+    fn missing_file_is_a_first_start() {
+        let d = dir("missing");
+        let back = UserSettings::load(&d.join("settings.json"));
+        assert_eq!(back.buffer_secs, UserSettings::default().buffer_secs);
+        assert!(!d.join("settings.broken.json").exists());
     }
 
     #[test]

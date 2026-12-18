@@ -4,6 +4,22 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.8.1
+
+- Settings are kept when settings.json can't be read for a moment at startup (for example while a virus scanner checks it), and a setting from a newer test build no longer resets all your other settings when you go back to an older version.
+- "Report a problem" now hides your whole Windows user name, also when it has a space in it.
+- When an update can't start the new version (for example because antivirus blocks it), Clipper puts the old version back, so updating again works.
+- Copy/Share and the Start menu shortcuts work with folder and clip names that contain curly quotes (’).
+- A clip saved long after a game closed no longer lands in that game's folder.
+- Clipping still starts for a game when only its game sound can't be routed; the picture is recorded and the problem is reported.
+- Lunar Client is detected in more setups, and games with names like "Crash Bandicoot" get their own icon.
+- Adding an app no longer makes Settings hang while its icon is read.
+- The screen picker in Settings shows the screen you picked after reopening Settings.
+- Following the active screen or window tries again when switching fails, instead of staying on the old one.
+- Pop-ups: a new pop-up that arrives right after you click "Not now" is no longer hidden.
+- Editor: the message after saving with "Delete the original" now says what really failed.
+- Buttons use the intended font size and weight.
+
 ## 0.8.0
 
 - Clipper no longer switches to recording everything you hear by itself when it thinks game sound is silent. Game sound always comes from the source you picked in Settings, so music no longer ends up in clips by surprise.

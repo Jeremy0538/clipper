@@ -17,6 +17,15 @@ vs = [tuple(map(int, t.strip().lstrip("v").split("."))) for t in sys.stdin if t.
 older = [v for v in vs if v < ver]
 print(".".join(map(str, max(older))) if older else "")
 ' "$ver")"
+# Never move "latest" backwards: stable users only see /releases/latest, so an
+# older X.Y.0 there would hide the newer stable from them.
+newer="$(gh release list --exclude-pre-releases --limit 100 --json tagName -q '.[].tagName' | python3 -c '
+import sys
+ver = tuple(map(int, sys.argv[1].split(".")))
+vs = [tuple(map(int, t.strip().lstrip("v").split("."))) for t in sys.stdin if t.strip()]
+print(".".join(map(str, max(v for v in vs if v > ver))) if any(v > ver for v in vs) else "")
+' "$ver")"
+[[ -z $newer ]] || { echo "$newer is already a newer stable release; not promoting $ver" >&2; exit 1; }
 notes="$(python3 - "$prev" "$ver" <<'PY'
 import re, sys
 prev, ver = (tuple(map(int, v.split("."))) if v else (0, 0, 0) for v in sys.argv[1:3])

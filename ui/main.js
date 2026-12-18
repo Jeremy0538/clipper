@@ -1528,7 +1528,8 @@ async function loadMonitors() {
 }
 $("storage-limit").onchange = (e) => invoke("set_storage_limit", { gb: +e.target.value })
   .then(() => say(+e.target.value ? "Storage limit saved." : "No storage limit."), say);
-$("screen-monitor").onchange = (e) => invoke("set_screen_monitor", { monitor: e.target.value }).then(() => say("Saved."), say);
+$("screen-monitor").onchange = (e) => invoke("set_screen_monitor", { monitor: e.target.value })
+  .then(() => { settings.screen_monitor = e.target.value; say("Saved."); }, say);
 
 // ---------- app picker ----------
 // `skip`: exe names that are in the list already (not offered again).

@@ -130,7 +130,14 @@ pub async fn install(u: &Update, hidden: bool, progress: impl Fn(u32)) -> Result
     if hidden {
         cmd.arg("--hidden");
     }
-    cmd.spawn()?;
+    if let Err(e) = cmd.spawn() {
+        // The new exe won't start (antivirus): put the running version back, so
+        // the disk matches what runs and a retry can swap again.
+        let _ = std::fs::rename(&exe, &new);
+        let _ = std::fs::rename(&old, &exe);
+        let _ = std::fs::remove_file(&new);
+        return Err(anyhow::Error::from(e).context("the new version could not be started"));
+    }
     Ok(())
 }
 

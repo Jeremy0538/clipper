@@ -87,8 +87,9 @@ pub struct AppState {
     /// The settings page is open: forward audio levels to it.
     pub meters: AtomicBool,
     pub screen: AtomicBool,
-    /// The last game seen: clips saved just after it closed still go to its folder.
-    pub last_game: std::sync::Mutex<Option<String>>,
+    /// The last game seen and when it closed (None while it runs): clips saved
+    /// just after it closed still go to its folder.
+    pub last_game: std::sync::Mutex<Option<(String, Option<std::time::Instant>)>>,
     /// Folder for the recording that is running (decided when it starts).
     pub rec_folder: std::sync::Mutex<Option<String>>,
     /// The buffer saved at the start of a recording, to go in front of it.
@@ -776,8 +777,11 @@ async fn set_clip_mode(app: AppHandle, mode: settings::ClipMode) -> Result<(), S
 
 /// A button in the "Game detected" toast: skip the game now or for good.
 #[tauri::command]
-async fn toast_action(app: AppHandle, action: String, game: String) -> Result<(), String> {
-    notify::hide(&app);
+async fn toast_action(app: AppHandle, action: String, game: String, hide: Option<bool>) -> Result<(), String> {
+    // Not when a newer pop-up replaced this one in the meantime (it would be cut off).
+    if hide != Some(false) {
+        notify::hide(&app);
+    }
     let st = app.state::<AppState>();
     match action.as_str() {
         "never" => {
@@ -969,10 +973,12 @@ async fn list_running_apps() -> Result<Vec<games::RunningApp>, String> {
 
 #[tauri::command]
 async fn add_custom_game(state: tauri::State<'_, AppState>, app: games::AppRef) -> Result<(), String> {
+    // The icon first: extracting it takes a while, and holding the settings lock
+    // meanwhile would stall the Settings page and the OBS event follower.
+    keep_app_icon(state.obs.data_dir.clone(), app.clone()).await;
     let mut u = state.user.lock().await;
     u.custom_games.retain(|g| !g.exe.eq_ignore_ascii_case(&app.exe));
     clog!("clip application added: {} ({})", app.name, app.exe);
-    keep_app_icon(state.obs.data_dir.clone(), app.clone()).await;
     u.custom_games.push(app);
     u.save(&state.settings_file).map_err(|e| e.to_string())
 }
@@ -2131,11 +2137,20 @@ async fn join_lead(app: &AppHandle, lead: PathBuf, rec: PathBuf, dir: &std::path
 /// (another drive): never holds up the event follower.
 async fn store_clip(app: &AppHandle, src: String) {
     let st = app.state::<AppState>();
-    let game = match st.status.lock().await.game.clone() {
+    let running = st.status.lock().await.game.clone(); // not held below (the settings lock)
+    let game = match running {
         _ if st.screen.load(Ordering::SeqCst) => Some(clips::DESKTOP.to_string()),
         Some(g) => Some(g),
-        // The game closed a moment ago: still its clip.
-        None => st.last_game.lock().unwrap().clone(),
+        // The game closed a moment ago: still its clip, as long as the buffer can
+        // still hold its footage. Later: no game, same as when none was seen.
+        None => {
+            let within = std::time::Duration::from_secs(st.user.lock().await.buffer_secs as u64 + 5);
+            let last = st.last_game.lock().unwrap().clone();
+            match last {
+                Some((g, closed)) if closed.is_none_or(|t| t.elapsed() <= within) => Some(g),
+                _ => None,
+            }
+        }
     };
     let (app, dir) = (app.clone(), st.clips_dir());
     tauri::async_runtime::spawn(async move {

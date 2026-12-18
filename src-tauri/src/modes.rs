@@ -126,6 +126,7 @@ pub async fn start_replay_buffer(app: &AppHandle) -> Result<(), String> {
     match st.obs.ensure_incoming() {
         crate::obs::Incoming::Recreated => {
             if st.obs.client.call("StartReplayBuffer", json!({})).await.is_ok() {
+                st.obs.buffer_started();
                 return Ok(());
             }
         }

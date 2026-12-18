@@ -59,7 +59,7 @@ code.path { display:block; font-size:12px; font-weight:500; font-variant-numeric
 
 /* ---------- controls ---------- */
 button { display:inline-flex; align-items:center; justify-content:center; gap:6px; white-space:nowrap;
-  font:600 13.5px/1 inherit; font-family:inherit; color:var(--fg); background:var(--ctl);
+  font-family:inherit; font-size:13.5px; font-weight:600; line-height:1; color:var(--fg); background:var(--ctl);
   border:1px solid var(--ctl-border); border-radius:var(--r); padding:0 14px; height:var(--h); cursor:pointer;
   transition:background-color .12s, border-color .12s, color .12s, scale .15s ease-out; }
 button:hover:not(:disabled) { background:var(--ctl-hover); }

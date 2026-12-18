@@ -341,9 +341,14 @@ pub fn move_all(from: &Path, to: &Path, favs: &Favorites, rec: &Recorded) -> (us
         let _ = fs::create_dir_all(dir);
         let Some(stem) = src.file_stem() else { return };
         let ext = src.extension().map(|e| e.to_string_lossy().into_owned());
-        let dst = free_name(dir, &stem.to_string_lossy(), ext.as_deref());
         let key = fav_key(&src.to_string_lossy());
-        match move_file(src, &dst) {
+        // Name pick + move under the same lock as adopt_into: a clip saved into
+        // the same folder meanwhile can't take (and on Windows lose) the name.
+        let _lock = FOLDERS.lock().unwrap_or_else(|e| e.into_inner());
+        let dst = free_name(dir, &stem.to_string_lossy(), ext.as_deref());
+        let r = move_file(src, &dst);
+        drop(_lock);
+        match r {
             Ok(()) => {
                 renamed.push((key, dst));
                 moved += 1;
@@ -573,9 +578,11 @@ pub fn copy_file(p: &Path) -> Result<(), String> {
     {
         use std::os::windows::process::CommandExt;
         use crate::NO_WINDOW;
-        let lit = p.to_string_lossy().replace('\'', "''");
+        // The path goes in as an environment variable: PowerShell also ends a '…'
+        // string at typographic quotes (’), which clip and folder names can hold.
         let ok = std::process::Command::new("powershell")
-            .args(["-NoProfile", "-NonInteractive", "-Command", &format!("Set-Clipboard -LiteralPath '{lit}'")])
+            .args(["-NoProfile", "-NonInteractive", "-Command", "Set-Clipboard -LiteralPath $env:CLIPPER_FILE"])
+            .env("CLIPPER_FILE", p)
             .creation_flags(NO_WINDOW)
             .status()
             .map_err(|e| e.to_string())?
