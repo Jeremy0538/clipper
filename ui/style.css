@@ -1,0 +1,706 @@
+/* Clipper: one design system for the whole window.
+   The page is written for 1100×720 and zoomed with the window (fit_zoom in
+   lib.rs), so every size here, the title bar and window buttons included,
+   scales with the window. */
+
+/* ---------- tokens ---------- */
+:root, :root[data-theme="light"] {
+  color-scheme: light;
+  --bg:#f3f4f6; --surface:#ffffff; --surface-2:#f7f8fa; --ctl:#ffffff; --ctl-hover:#eef1f5;
+  --fg:#16181c; --dim:#5d636c; --faint:#8a9099; --line:#e2e5ea; --ctl-border:#c9ced6;
+  --accent:#005fb8; --on-accent:#ffffff; --ok:#0f7b0f; --on-ok:#ffffff; --danger:#c42b1c; --on-danger:#ffffff;
+  --warn:#b58100; --star:#c99700; --boost:#e8590c; --track:#d5d9df; --chrome:#ffffff; --shadow:0 1px 2px rgba(0,0,0,.06), 0 2px 8px rgba(0,0,0,.05);
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg:#191a1d; --surface:#222327; --surface-2:#1d1e21; --ctl:#2c2d32; --ctl-hover:#35373d;
+  --fg:#f2f3f5; --dim:#a9adb5; --faint:#7c818a; --line:#33353a; --ctl-border:#44464d;
+  --accent:#60cdff; --on-accent:#00151f; --ok:#6ccb5f; --on-ok:#05200a; --danger:#ff99a4; --on-danger:#2a0006;
+  --warn:#e5c07b; --star:#e5b400; --boost:#ff9a4d; --track:#3a3c42; --chrome:#141517; --shadow:0 1px 2px rgba(0,0,0,.3), 0 4px 14px rgba(0,0,0,.25);
+}
+:root[data-theme="oled"] {
+  color-scheme: dark;
+  --bg:#000000; --surface:#0c0c0d; --surface-2:#060607; --ctl:#161618; --ctl-hover:#202024;
+  --fg:#ffffff; --dim:#a7a7ad; --faint:#76767c; --line:#232326; --ctl-border:#38383d;
+  --accent:#60cdff; --on-accent:#00151f; --ok:#6ccb5f; --on-ok:#05200a; --danger:#ff99a4; --on-danger:#2a0006;
+  --warn:#e5c07b; --star:#e5b400; --boost:#ff9a4d; --track:#2c2c30; --chrome:#000000; --shadow:none;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-theme="system"] {
+    color-scheme: dark;
+    --bg:#191a1d; --surface:#222327; --surface-2:#1d1e21; --ctl:#2c2d32; --ctl-hover:#35373d;
+    --fg:#f2f3f5; --dim:#a9adb5; --faint:#7c818a; --line:#33353a; --ctl-border:#44464d;
+    --accent:#60cdff; --on-accent:#00151f; --ok:#6ccb5f; --on-ok:#05200a; --danger:#ff99a4; --on-danger:#2a0006;
+    --warn:#e5c07b; --star:#e5b400; --boost:#ff9a4d; --track:#3a3c42; --chrome:#141517; --shadow:0 1px 2px rgba(0,0,0,.3), 0 4px 14px rgba(0,0,0,.25);
+  }
+}
+/* Sizes: one set for the whole app. Heights: small (in cards and bars), medium
+   (toolbars, filters, the dock, editor tools), normal (forms, settings), large
+   (the one main action of a screen). Radius: small (tags, icons), normal
+   (controls), large (cards, menus, dialogs); pills and dots use 999px / 50%. */
+:root { --r-sm:4px; --r:8px; --r-lg:12px; --gap:16px;
+  --h-sm:28px; --h-md:32px; --h:34px; --h-lg:40px;
+  --shadow-pop:0 10px 30px rgba(0,0,0,.32); --shadow-dialog:0 20px 56px rgba(0,0,0,.45); --scrim:rgb(0 0 0 / .55); }
+
+/* ---------- base ---------- */
+* { box-sizing:border-box; }
+html, body { height:100%; }
+html { border:1px solid var(--accent); overflow:hidden; }
+html.native-frame { border:0; }
+body { display:flex; flex-direction:column; margin:0; background:var(--bg); color:var(--fg);
+  font:14px/1.4 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; -webkit-font-smoothing:antialiased; }
+.hidden { display:none !important; }
+.spacer { flex:1; }
+.hint { color:var(--dim); font-size:13px; line-height:1.45; margin:4px 0; }
+.lead { color:var(--dim); margin:0 0 14px; line-height:1.5; }
+kbd { font:600 12px "Segoe UI", system-ui, sans-serif; border:1px solid var(--ctl-border); border-bottom-width:2px; border-radius:var(--r-sm); padding:1px 6px; background:var(--ctl); }
+code.path { display:block; font-size:12px; font-weight:500; font-variant-numeric:slashed-zero; color:var(--dim); word-break:break-all; margin-top:2px; }
+:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+
+/* ---------- controls ---------- */
+button { display:inline-flex; align-items:center; justify-content:center; gap:6px; white-space:nowrap;
+  font:600 13.5px/1 inherit; font-family:inherit; color:var(--fg); background:var(--ctl);
+  border:1px solid var(--ctl-border); border-radius:var(--r); padding:0 14px; height:var(--h); cursor:pointer;
+  transition:background-color .12s, border-color .12s, color .12s, scale .15s ease-out; }
+button:hover:not(:disabled) { background:var(--ctl-hover); }
+button:active:not(:disabled) { scale:.97; }
+/* Every click gets a short tap (also a quick click, which :active barely shows). */
+button.tap { animation:tap .16s ease-out; }
+@keyframes tap { 40% { scale:.96; } 100% { scale:1; } }
+.tap-soft { animation:tap-soft .16s ease-out; }
+@keyframes tap-soft { 40% { scale:.985; } 100% { scale:1; } }
+button:disabled { opacity:.4; cursor:default; }
+button.primary { background:var(--accent); border-color:var(--accent); color:var(--on-accent); }
+button.primary:hover:not(:disabled) { background:color-mix(in srgb, var(--accent) 86%, var(--fg)); }
+button.danger { color:var(--danger); border-color:color-mix(in srgb, var(--danger) 50%, var(--ctl-border)); }
+button.danger:hover:not(:disabled) { background:color-mix(in srgb, var(--danger) 12%, var(--ctl)); }
+button.danger.armed, button.danger.armed:hover:not(:disabled) { background:var(--danger); border-color:var(--danger); color:var(--on-danger); }
+button.small { height:var(--h-sm); padding:0 10px; font-size:12.5px; }
+button.link { background:transparent; border-color:transparent; color:var(--dim); text-decoration:underline; padding-left:0; }
+button.link:hover:not(:disabled) { background:transparent; color:var(--fg); }
+
+select, input[type=search], input[type=password], input[type=text], input[type=number], textarea {
+  font:inherit; color:var(--fg); background:var(--ctl); border:1px solid var(--ctl-border); border-radius:var(--r);
+  padding:0 10px; height:var(--h); min-width:0; }
+textarea { height:auto; padding:8px 10px; resize:vertical; width:100%; line-height:1.45; min-height:calc(3 * 1.45em + 18px); }
+select:hover, input[type=search]:hover { background:var(--ctl-hover); }
+/* Own dropdowns (select.js): the <select> stays hidden behind a button and a menu. */
+select.enhanced { display:none; }
+.select-btn { justify-content:space-between; gap:8px; min-width:0; padding:0 9px 0 12px; font-weight:500; text-align:left; }
+.select-btn .sel-text { min-width:0; overflow:hidden; text-overflow:ellipsis; }
+.select-btn .caret { flex:none; width:14px; height:14px; stroke-width:2.4; opacity:.7; transition:rotate .18s cubic-bezier(.2,.8,.2,1); }
+.select-btn.open { background:var(--ctl-hover); }
+.select-btn.open .caret { rotate:180deg; }
+.select-btn:active:not(:disabled) { scale:1; }
+.select-menu { max-width:min(420px, calc(100vw - 8px)); }
+.select-menu.up { transform-origin:bottom left; }
+/* The focused item only shows a ring once the keyboard is used (opening puts the focus on the chosen one). */
+.select-menu button:focus { outline:none; }
+.select-menu.kbd button:focus { outline:2px solid var(--accent); outline-offset:-2px; }
+input[type=range] { accent-color:var(--accent); margin:0; }
+/* Volume sliders (volume.js-style helpers in main.js): the first 60 % of the
+   track is 0-100 % (as recorded, tick at 100 %), the rest is the boost zone,
+   which turns from the accent to warm orange. --fill = the thumb's place. */
+input.vol { appearance:none; height:22px; background:transparent; cursor:pointer; --fill:60%; }
+input.vol::-webkit-slider-runnable-track { height:6px; border-radius:3px; background:
+  linear-gradient(to right, transparent calc(60% - 1px), color-mix(in srgb, var(--fg) 45%, transparent) calc(60% - 1px) calc(60% + 1px), transparent calc(60% + 1px)),
+  linear-gradient(to right, transparent var(--fill), var(--track) var(--fill) max(var(--fill), 60%), color-mix(in srgb, var(--boost) 22%, var(--track)) max(var(--fill), 60%)),
+  linear-gradient(to right, var(--accent) 60%, var(--boost) 100%); }
+input.vol::-webkit-slider-thumb { appearance:none; width:16px; height:16px; margin-top:-5px; border-radius:50%; background:var(--accent);
+  border:2px solid var(--surface); box-shadow:0 1px 3px rgba(0,0,0,.35); transition:background-color .15s, box-shadow .2s, scale .15s; }
+input.vol:active:not(:disabled)::-webkit-slider-thumb { scale:1.15; }
+input.vol.boosted::-webkit-slider-thumb { background:var(--boost); box-shadow:0 0 0 4px color-mix(in srgb, var(--boost) 28%, transparent), 0 1px 3px rgba(0,0,0,.35); }
+input.vol:disabled { opacity:.4; cursor:default; }
+output.boosted { color:var(--boost) !important; font-weight:700; }
+input[type=checkbox], input[type=radio] { accent-color:var(--accent); }
+
+/* Switch: a checkbox drawn as a toggle (keeps .checked and change events). */
+input.switch { appearance:none; flex:none; position:relative; width:40px; height:22px; margin:0; border-radius:999px;
+  background:var(--track); border:1px solid var(--ctl-border); cursor:pointer; transition:background-color .22s ease, border-color .22s ease; }
+/* The knob slides with a small overshoot, grows a little when on and
+   stretches while pressed (it stays anchored to the side it moves from). */
+input.switch::after { content:""; position:absolute; top:3px; left:3px; width:14px; height:14px; border-radius:999px;
+  background:var(--dim); transition:left .22s cubic-bezier(.2,.8,.2,1), width .18s ease, height .18s ease, top .18s ease, background-color .22s ease; }
+input.switch:hover:not(:disabled)::after { width:15px; height:15px; top:2.5px; }
+input.switch:active:not(:disabled)::after { width:19px; }
+input.switch:checked { background:var(--accent); border-color:var(--accent); }
+input.switch:checked::after { left:20px; background:var(--on-accent); width:16px; height:16px; top:2px; }
+input.switch:checked:hover:not(:disabled)::after { width:16px; height:16px; top:2px; left:20px; }
+input.switch:checked:active:not(:disabled)::after { width:19px; left:17px; }
+input.switch:disabled { opacity:.4; cursor:default; }
+
+.meter { flex:1; min-width:120px; height:8px; border-radius:999px; background:var(--track); overflow:hidden; }
+.meter i { display:block; height:100%; width:0; background:linear-gradient(90deg, var(--ok) 0 70%, var(--warn) 70% 90%, var(--danger) 90%);
+  background-size:var(--w, 100%) 100%; transition:width .08s linear; }
+
+/* ---------- title bar (window chrome) ---------- */
+.titlebar { flex:none; display:flex; align-items:center; height:34px; padding-left:14px; background:var(--chrome); border-bottom:1px solid var(--line); user-select:none; }
+.brand { display:flex; align-items:center; gap:8px; font-size:13px; font-weight:600; color:var(--dim); }
+.brand img { width:16px; height:16px; display:block; }
+.winctl { display:flex; align-self:stretch; }
+.winctl button { width:44px; height:100%; border:0; border-radius:0; background:transparent; padding:0; color:var(--fg); }
+.winctl button:hover:not(:disabled) { background:var(--ctl-hover); }
+.winctl button.close:hover:not(:disabled) { background:#c42b1c; color:#fff; }
+.winctl svg { width:10px; height:10px; fill:none; stroke:currentColor; stroke-width:1; }
+
+.tab { background:transparent; border-color:transparent; color:var(--dim); }
+.tab:hover:not(:disabled) { background:var(--ctl-hover); color:var(--fg); }
+.tab.active, .tab.active:hover:not(:disabled) { background:var(--ctl); border-color:var(--line); color:var(--fg); }
+.tab.icon { position:relative; width:34px; padding:0; }
+/* One icon style everywhere: 18 px line icons in the text colour. */
+.tab.icon svg, .qbtn svg, svg.ico { flex:none; width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+.dot { display:none; position:absolute; top:5px; right:5px; width:8px; height:8px; border-radius:50%; background:var(--accent); }
+.has-update .dot { display:block; }
+
+/* ---------- dock (bottom), like a music player's bar ----------
+   Left: what Clipper follows (icon, name, state). Middle: how much of the
+   clip length is in the buffer, or the recording time; messages above it.
+   Right: quick settings. */
+.dock { flex:none; display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1.6fr) minmax(0, 1fr); align-items:center; gap:18px;
+  height:80px; padding:0 18px; background:var(--chrome); border-top:1px solid var(--line); }
+.dock-now { display:flex; align-items:center; gap:12px; min-width:0; }
+.dock-now img { flex:none; width:40px; height:40px; object-fit:contain; border-radius:var(--r); background:var(--ctl); padding:4px; }
+.dock-now > div { display:flex; flex-direction:column; min-width:0; gap:2px; }
+.dock-now b { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.dock-now small { display:flex; padding-left:3px; align-items:center; gap:6px; color:var(--dim); font-size:12.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.dock-now small::before { content:""; flex:none; width:7px; height:7px; border-radius:50%; background:var(--faint); }
+.dock-now.live small::before { background:var(--ok); box-shadow:0 0 0 3px color-mix(in srgb, var(--ok) 25%, transparent); }
+.dock-now.bad small::before { background:var(--danger); }
+/* Middle, like a music player: the buttons centred above the bar. */
+.dock-mid { position:relative; min-width:0; display:flex; flex-direction:column; align-items:stretch; gap:7px; }
+.dock-btns { display:flex; align-items:center; justify-content:center; gap:10px; }
+.dock-btns button { height:var(--h-md); }
+#toggle { border-color:var(--accent); }
+/* Record: a round button with a red dot; while recording a red disc with a stop square. */
+#record.round { width:var(--h-md); padding:0; border-radius:50%; }
+#record svg { width:18px; height:18px; }
+#record .rec-dot { fill:var(--danger); }
+#record .rec-stop { display:none; fill:var(--on-danger); }
+#record.rec { background:var(--danger); border-color:var(--danger); }
+#record.rec:hover:not(:disabled) { background:color-mix(in srgb, var(--danger) 85%, #000); }
+#record.rec .rec-dot { display:none; }
+#record.rec .rec-stop { display:inline; }
+#save { gap:7px; padding:0 14px; }
+#save svg.ico { width:16px; height:16px; stroke-width:2; }
+#save kbd { font:inherit; font-size:11px; font-weight:600; padding:1px 5px; border-radius:var(--r-sm);
+  background:color-mix(in srgb, var(--on-accent) 16%, transparent); }
+#save kbd:empty { display:none; }
+/* Messages float above the middle of the dock and fade out. */
+#msg { position:absolute; left:50%; bottom:calc(100% + 16px); translate:-50% 0; max-width:100%; z-index:3;
+  padding:5px 12px; border-radius:var(--r-lg); background:var(--surface); border:1px solid var(--ctl-border);
+  box-shadow:var(--shadow-pop); font-size:12.5px; font-weight:500; color:var(--fg);
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis; transition:opacity .6s; }
+#msg:empty, #msg.fade { opacity:0; pointer-events:none; }
+.dock-bar { display:flex; align-items:center; gap:10px; font-size:12.5px; font-weight:500; color:var(--dim); font-variant-numeric:tabular-nums; }
+.dock-bar > span { width:38px; }
+.dock-bar > span:first-child { text-align:right; }
+.dock-bar.idle { opacity:.45; }
+.bar { flex:1; height:5px; border-radius:999px; background:var(--track); overflow:hidden; }
+.bar i { display:block; height:100%; width:0; border-radius:999px; background:var(--accent); transition:width .5s linear; }
+.bar.rec i { background:var(--danger); animation:pulse 1.6s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity:.55; } }
+.dock-quick { display:flex; align-items:center; justify-content:flex-end; gap:6px; }
+.qbtn { width:34px; padding:0; background:transparent; border-color:transparent; color:var(--faint); }
+.qbtn .off { display:inline; }
+.qbtn.on { color:var(--accent); }
+.qbtn.on .off { display:none; }
+#q-buffer, #q-buffer-btn { height:var(--h-md); font-size:12.5px; padding:0 6px 0 10px; width:auto; }
+.len-custom { width:110px; }
+.len-custom.dock-len { width:72px; height:var(--h-md); font-size:12.5px; padding:0 6px; }
+/* Square: as wide as the button is high, whatever its height. */
+.iconbtn { display:inline-flex; align-items:center; justify-content:center; padding:0 !important; width:auto; aspect-ratio:1; }
+/* Icons in small square buttons: big enough to fill the button evenly, and a
+   line heavy enough to stay sharp at any Windows scaling. */
+.iconbtn svg.ico { width:18px; height:18px; }
+
+.view { flex:1; overflow:auto; min-height:0; }
+
+/* ---------- clips ---------- */
+#view-clips { padding:14px 18px 18px; }
+.toolbar { display:flex; align-items:center; gap:8px; margin-bottom:10px; color:var(--dim); }
+#sel-info { color:var(--fg); font-weight:600; }
+.chips { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:14px; }
+.chips { align-items:center; }
+.chips button { height:var(--h-md); padding:0 12px; border-radius:var(--r); font-size:13px; }
+/* Smaller icons get a slightly heavier line so they look as bold as the 18 px ones. */
+.chips button svg.ico { width:16px; height:16px; stroke-width:2; }
+.chips button .count, .games-menu .count { color:var(--faint); font-size:12.5px; font-variant-numeric:tabular-nums; }
+.chips button.active .count { color:inherit; opacity:.75; }
+.games-menu .count { margin-left:auto; padding-left:12px; }
+.games-menu button.empty { opacity:.5; }
+.chip-div { flex:none; width:1px; height:22px; margin:0 6px; background:var(--line); }
+.lib-sum { display:flex; flex-direction:column; gap:3px; min-width:0; }
+.lib-sum b { color:var(--fg); font-size:15px; font-weight:600; }
+#clip-kinds { display:flex; flex-wrap:wrap; gap:4px 14px; color:var(--dim); font-size:12.5px; }
+#clip-kinds:empty { display:none; }
+#clip-kinds span { display:inline-flex; align-items:center; gap:5px; }
+#clip-kinds svg.ico { width:15px; height:15px; stroke-width:2.1; }
+.chips button.active, .chips button.active:hover:not(:disabled) { background:var(--accent); border-color:var(--accent); color:var(--on-accent); }
+/* At most 4 per row: on a big window the cards grow instead of multiplying. */
+/* Four cards a row on a normal screen; on wide screens (ultrawide, 32:9) more
+   cards instead of four huge ones (a card is at most ~420 px before another column fits). */
+#clips { display:grid; gap:14px; grid-template-columns:repeat(auto-fill, minmax(max(240px, min(calc((100% - 42px) / 4), 420px)), 1fr)); }
+.clip { background:var(--surface); border:1px solid var(--line); border-radius:var(--r-lg); overflow:hidden; box-shadow:var(--shadow); }
+.clip.selected { outline:2px solid var(--accent); outline-offset:-1px; }
+.thumb { position:relative; aspect-ratio:16/9; background:#000; cursor:pointer; }
+.thumb video, .thumb img { width:100%; height:100%; object-fit:cover; display:block; pointer-events:none; }
+.thumb .dur { position:absolute; right:8px; bottom:8px; background:rgba(0,0,0,.72); color:#fff; padding:2px 7px; border-radius:var(--r-sm); font-size:12.5px; font-weight:600; }
+.thumb:hover::after { content:"▶"; position:absolute; inset:0; display:grid; place-items:center; font-size:28px; color:#fff; background:rgba(0,0,0,.28); }
+.thumb.img:hover::after { content:"⤢"; font-size:28px; }
+body.selecting .thumb:hover::after { content:"+"; }
+/* Screenshot viewer: the picture big over a dimmed app. The name bar stays at
+   the top and the arrows at the sides, whatever the picture's shape. */
+#viewer { position:fixed; inset:0; z-index:30; display:flex; align-items:center; justify-content:center;
+  padding:68px 76px 24px; background:rgba(0,0,0,.82); /* darker than --scrim: a picture needs a dark room */ animation:appear .15s ease-out; }
+#viewer.hidden { display:none; }
+#viewer-img { max-width:100%; max-height:100%; object-fit:contain; border-radius:var(--r); box-shadow:var(--shadow-dialog); }
+.viewer-bar { position:absolute; top:16px; left:50%; translate:-50% 0; display:flex; align-items:center; gap:4px; padding:4px 4px 4px 8px;
+  border-radius:var(--r-lg); background:var(--surface); border:1px solid var(--ctl-border); }
+.viewer-bar button { width:var(--h-md); height:var(--h-md); background:transparent; border-color:transparent; }
+.viewer-bar button:hover:not(:disabled) { background:var(--ctl-hover); }
+#viewer-name { padding:0 8px; width:clamp(160px, 30vw, 360px); text-align:center; font-weight:600; font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.viewer-arrow { position:absolute; top:50%; translate:0 -50%; width:44px !important; height:44px; border-radius:50%;
+  background:var(--surface); border:1px solid var(--ctl-border); }
+.viewer-arrow:hover:not(:disabled) { background:var(--ctl-hover); }
+.viewer-arrow:disabled { opacity:0; pointer-events:none; }
+.viewer-arrow svg.ico { width:22px; height:22px; }
+#viewer-prev { left:16px; }
+#viewer-next { right:16px; }
+.thumb .order { position:absolute; left:8px; top:8px; min-width:26px; height:26px; border-radius:999px; display:grid; place-items:center;
+  background:var(--accent); color:var(--on-accent); font-weight:700; font-size:13px; }
+.clip .meta { display:flex; align-items:flex-start; gap:6px; padding:10px 12px 8px; }
+.clip .meta > div { flex:1; min-width:0; }
+.clip .name { font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; cursor:text; }
+.clip .sub { color:var(--dim); font-size:12.5px; }
+.clip .rename { width:100%; font:inherit; font-weight:600; background:var(--ctl); color:var(--fg); border:1px solid var(--accent); border-radius:var(--r-sm); padding:2px 5px; }
+/* Star: an icon button like the others. Off = outline, on = filled gold; hover only
+   lights up the button, it never shows the other state. */
+.clip .star { flex:none; width:var(--h-sm); height:var(--h-sm); margin:-3px -6px 0 0; background:transparent; border-color:transparent; color:var(--dim); }
+.clip .star:hover:not(:disabled) { background:var(--ctl-hover); border-color:transparent; color:var(--fg); }
+.clip .star svg.ico { width:19px; height:19px; stroke-width:1.8; stroke-linejoin:round; }
+.clip .star.on, .clip .star.on:hover:not(:disabled) { color:var(--star); }
+.clip .star.on svg.ico { fill:currentColor; }
+.clip .actions { display:flex; gap:6px; padding:0 12px 12px; }
+.clip .actions button { height:var(--h-sm); padding:0 10px; font-size:12.5px; }
+body.moving-clips #clips, body.moving-clips #folders { opacity:.35; pointer-events:none; }
+
+.share-menu { position:fixed; z-index:12; min-width:240px; background:var(--surface); border:1px solid var(--ctl-border); border-radius:var(--r-lg);
+  padding:6px; box-shadow:var(--shadow-pop); display:flex; flex-direction:column; gap:2px; }
+.share-head { font-size:13px; color:var(--dim); padding:4px 10px 6px; font-weight:600; }
+.share-menu button { flex-direction:column; align-items:flex-start; gap:3px; height:auto; text-align:left; border-color:transparent; background:transparent; padding:8px 10px; border-radius:calc(var(--r-lg) - 6px); }
+.share-menu button small { font-weight:400; color:var(--dim); font-size:12.5px; }
+.share-menu button:hover:not(:disabled) { background:var(--ctl-hover); }
+.share-menu button.share-opt { flex-direction:row; align-items:center; justify-content:space-between; gap:14px; width:100%; }
+.share-opt > span { display:flex; flex-direction:column; gap:3px; }
+.share-opt small .ready { font-style:normal; font-weight:600; font-size:11px; margin-left:6px; padding:1px 6px; border-radius:999px;
+  color:var(--ok); background:color-mix(in srgb, var(--ok) 15%, transparent); }
+
+/* ---------- settings ---------- */
+/* A window over the app: dimmed backdrop, the dialog in the middle. */
+#view-settings { position:fixed; inset:35px 0 0 0; /* below the title bar: the window can still be moved */ z-index:10; display:flex; align-items:center; justify-content:center;
+  background:var(--scrim); overflow:hidden; animation:fade-in .22s ease-out; }
+#view-settings.hidden { display:none; }
+#view-settings.closing { animation:fade-out .16s ease-in forwards; pointer-events:none; }
+#view-settings.closing .settings { animation:dialog-out .16s ease-in forwards; }
+@keyframes dialog-in { from { opacity:0; transform:translateY(10px) scale(.96); } }
+@keyframes dialog-out { to { opacity:0; transform:translateY(6px) scale(.97); } }
+@keyframes fade-out { to { opacity:0; } }
+.settings { display:flex; flex-direction:column; width:min(980px, calc(100vw - 64px)); height:min(640px, calc(100vh - 35px - 48px));
+  background:var(--bg); border:1px solid var(--ctl-border); border-radius:var(--r-lg); overflow:hidden;
+  box-shadow:var(--shadow-dialog); animation:dialog-in .24s cubic-bezier(.2,.8,.2,1); }
+.set-head { flex:none; display:flex; align-items:center; gap:8px; height:48px; padding:0 10px 0 20px; border-bottom:1px solid var(--line); background:var(--chrome); }
+.set-head h2 { margin:0; font-size:15px; font-weight:600; }
+.set-head .iconbtn { width:var(--h-md); height:var(--h-md); background:transparent; border-color:transparent; }
+.set-main { flex:1; display:flex; min-height:0; }
+/* Save/Cancel only once something changed: the bar grows in from the bottom
+   (the content above moves up with it), the buttons slide in, Save pops once. */
+.set-foot { flex:none; display:flex; align-items:center; gap:8px; padding:0 16px; max-height:0; overflow:hidden; visibility:hidden;
+  border-top:1px solid transparent; background:var(--chrome);
+  transition:max-height .24s cubic-bezier(.2,.8,.2,1), padding .24s cubic-bezier(.2,.8,.2,1), border-color .24s, visibility 0s .24s; }
+.set-foot.show { max-height:72px; padding:12px 16px; visibility:visible; border-top-color:var(--line);
+  transition:max-height .24s cubic-bezier(.2,.8,.2,1), padding .24s cubic-bezier(.2,.8,.2,1), border-color .24s, visibility 0s; }
+.set-foot button { transform:translateY(14px); opacity:0; transition:transform .24s cubic-bezier(.2,.8,.2,1), opacity .18s; }
+.set-foot.show button { transform:none; opacity:1; }
+.set-foot.show #set-save { animation:save-pop .45s .18s ease-out; }
+@keyframes save-pop { 40% { box-shadow:0 0 0 5px color-mix(in srgb, var(--accent) 22%, transparent); } }
+.set-foot button { min-width:96px; }
+.set-nav { flex:none; width:200px; display:flex; flex-direction:column; gap:2px; padding:16px 10px; border-right:1px solid var(--line); background:var(--surface-2); }
+.set-nav button { position:relative; justify-content:flex-start; background:transparent; border-color:transparent; color:var(--dim); font-weight:500; }
+.set-nav button:hover:not(:disabled) { background:var(--ctl-hover); color:var(--fg); }
+.set-nav button.active { background:var(--ctl); border-color:var(--line); color:var(--fg); font-weight:600; }
+.set-nav button.active::before { content:""; position:absolute; left:-1px; top:9px; bottom:9px; width:3px; border-radius:999px; background:var(--accent); }
+.set-nav .dot { position:static; margin-left:auto; }
+.set-nav button { gap:10px; }
+.set-nav button svg.ico { width:17px; height:17px; opacity:.85; }
+.set-nav button.active svg.ico { opacity:1; color:var(--accent); }
+/* Updates and Help: at the bottom, apart from the settings you change. */
+.set-nav .nav-split { margin:auto 4px 6px; border:0; border-top:1px solid var(--line); }
+/* Stable gutter: the page doesn't shift sideways when a section is long enough to scroll. */
+.set-body { flex:1; overflow:auto; scrollbar-gutter:stable; padding:20px 28px 28px; }
+.sec { max-width:760px; margin:0 auto; }
+.sec h2, .step h2 { display:flex; align-items:center; gap:10px; font-size:20px; font-weight:600; margin:0 0 14px; }
+.sec h2 button { margin-left:auto; }
+.sec h3, .step h3 { font-size:13px; font-weight:600; color:var(--dim); margin:22px 0 8px; }
+.sec h2 + h3, .step h2 + h3 { margin-top:0; }
+
+/* A group: rows of one topic in one box, divided by lines. */
+.group { background:var(--surface); border:1px solid var(--line); border-radius:var(--r-lg); overflow:hidden; }
+.group.pad { padding:14px 16px; }
+.group:empty { display:none; }
+/* A row: what it is (and a short explanation under it) on the left, the control at the end. */
+.set { display:flex; align-items:center; gap:16px; min-height:56px; padding:10px 16px; border-top:1px solid var(--line); }
+.group > .set:first-child, .group > :first-child > .set:first-child, #audio-apps:empty + .set { border-top:0; }
+.set-text { flex:1; min-width:0; display:flex; flex-direction:column; gap:2px; }
+.set-text b { font-weight:600; }
+.set-text small { color:var(--dim); font-size:12.5px; line-height:1.4; }
+.set > select, .set > .select-btn, .set > input[type=text] { flex:0 1 300px; }
+.set > .meter { flex:0 1 300px; }
+.set-ctl { display:flex; gap:8px; flex:none; }
+.slider { flex:0 1 300px; display:flex; align-items:center; gap:10px; }
+.slider input { flex:1; min-width:0; }
+.slider output { width:52px; text-align:right; color:var(--dim); font-variant-numeric:tabular-nums; }
+#audio-apps .set { border-top:0; border-bottom:1px solid var(--line); }
+#audio-apps .set .meter { flex:0 0 90px; min-width:0; }
+.set-tools { display:flex; align-items:center; gap:8px; margin:10px 0; }
+.set-tools input { flex:1; }
+.set-tools button .ico { width:16px; height:16px; margin-right:6px; vertical-align:-3px; }
+.report-pics { display:flex; flex-wrap:wrap; gap:6px; }
+.report-pics:not(:empty) { margin-top:10px; }
+.report-pic { display:inline-flex; align-items:center; gap:2px; max-width:260px; padding:2px 2px 2px 10px; border-radius:var(--r);
+  background:var(--surface); border:1px solid var(--ctl-border); font-size:13px; animation:appear .15s ease-out; }
+.report-pic > span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.report-pic button { flex:none; width:26px; height:26px; background:transparent; border-color:transparent; }
+.report-pic button:hover { background:var(--ctl-hover); }
+label.set { cursor:pointer; }
+#games { max-height:none; }
+#games .set, #apps-list .set { min-height:48px; }
+.keybtn { flex:0 1 300px; min-width:120px; font-variant-numeric:tabular-nums; }
+.keybtn.listening, .keybtn.listening:hover:not(:disabled) { background:var(--accent); border-color:var(--accent); color:var(--on-accent); }
+#report-status { color:var(--dim); font-size:12.5px; }
+details.dev { margin-top:8px; color:var(--dim); }
+details.dev summary { cursor:pointer; font-size:13px; }
+
+/* ---------- setup guide ---------- */
+body.in-setup #tab-settings, body.in-setup .dock-btns { visibility:hidden; }
+#view-setup { padding:20px; scrollbar-gutter:stable both-edges; }
+.setup-box { max-width:680px; margin:0 auto; display:flex; flex-direction:column; gap:14px; }
+#setup-steps { display:flex; gap:6px; list-style:none; padding:0; margin:0; }
+#setup-steps li { flex:1; font-size:12px; font-weight:500; color:var(--dim); padding-top:8px; border-top:3px solid var(--track); text-align:center; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+#setup-steps li.done { border-color:var(--accent); }
+#setup-steps li.now { border-color:var(--accent); color:var(--fg); font-weight:600; }
+.step { display:flex; flex-direction:column; gap:10px; }
+.step > h2 { margin:6px 0 0; }
+.step > h3 { margin:12px 0 0; }
+.step p { margin:0; line-height:1.5; }
+.callout { background:var(--surface); border:1px solid var(--line); border-left:3px solid var(--accent); border-radius:var(--r); padding:10px 12px; line-height:1.45; }
+.callout.warn { border-left-color:var(--warn); }
+.callout.ok { border-left-color:var(--ok); }
+.choices { display:flex; flex-direction:column; gap:8px; }
+.choice { display:grid; grid-template-columns:22px 1fr; column-gap:10px; align-items:center; padding:12px 14px; background:var(--surface);
+  border:1px solid var(--line); border-radius:var(--r-lg); cursor:pointer; }
+.choice:hover { border-color:var(--ctl-border); }
+.choice:has(input:checked) { border-color:var(--accent); background:color-mix(in srgb, var(--accent) 9%, var(--surface)); }
+.choice input { width:16px; height:16px; margin:0; }
+.choice small { grid-column:2; color:var(--dim); font-size:12.5px; margin-top:2px; }
+.choice em { font-style:normal; font-weight:600; font-size:11px; color:var(--on-accent); background:var(--accent); border-radius:999px; padding:1px 7px; margin-left:6px; }
+.setup-nav { position:sticky; bottom:-20px; display:flex; align-items:center; gap:8px; padding:12px 0 20px; margin-bottom:-20px; background:var(--bg); border-top:1px solid var(--line); }
+.howto { line-height:1.8; padding-left:20px; margin:0; }
+#su-test-video { width:100%; max-height:40vh; background:#000; border-radius:var(--r-lg); display:block; }
+
+/* ---------- dialogs ---------- */
+#picker, #whatsnew { position:fixed; inset:0; background:var(--scrim); display:grid; place-items:center; z-index:11; }
+#whatsnew { z-index:12; }
+.picker-box { width:min(520px, 92vw); max-height:80vh; overflow:auto; background:var(--surface); border:1px solid var(--line);
+  border-radius:var(--r-lg); padding:16px 18px; box-shadow:var(--shadow-dialog); }
+.player-head { display:flex; align-items:center; gap:10px; margin-bottom:8px; }
+#picker-list button { display:flex; justify-content:flex-start; align-items:center; gap:10px; width:100%; height:var(--h-lg); margin:4px 0; }
+#picker-list .picker-icon { width:22px; height:22px; flex:none; object-fit:contain; border-radius:var(--r-sm); }
+#whatsnew h3 { font-size:13px; color:var(--dim); margin:12px 0 4px; }
+#whatsnew ul { margin:0; padding-left:20px; line-height:1.5; }
+/* A release with pictures (ui/whatsnew/<version>/): slides above the list. */
+/* Width follows the height too, so the pictures, dots and the first lines fit without scrolling. */
+#whatsnew .picker-box.wide { width:min(720px, 92vw, calc((88vh - 250px) * 1100 / 720 + 38px)); max-height:88vh; }
+#wn-slides { display:flex; overflow-x:auto; scroll-snap-type:x mandatory; scrollbar-width:none; border-radius:var(--r-lg); }
+#wn-slides figure { flex:0 0 100%; scroll-snap-align:start; margin:0; }
+#wn-slides img, #wn-slides video { width:100%; aspect-ratio:1100/720; object-fit:cover; display:block; border-radius:var(--r-lg); background:#000; }
+#wn-slides figcaption { font-weight:600; margin:8px 2px 0; }
+#wn-dots { display:flex; justify-content:center; gap:8px; padding:10px 0 4px; }
+#wn-dots button { width:12px; height:12px; min-height:0; padding:0; border-radius:50%; border:0; background:var(--line); }
+#wn-dots button.on { background:var(--accent); }
+
+/* ---------- editor ----------
+   Left: the video fills the free space, with transport, timeline and tools
+   under it. Right: a fixed side panel with audio tracks, save options and keys. */
+#view-editor { display:flex; flex-direction:column; overflow:hidden; }
+/* The editor opens as one piece: it grows in from the library, header first,
+   then the player and the side panel; closing fades it back out. */
+#view-editor.view:not(.hidden):not(.leaving) { animation:editor-in .28s cubic-bezier(.2,.8,.2,1); }
+#view-editor:not(.hidden) .ed-main { animation:view-in .3s .05s cubic-bezier(.2,.8,.2,1) backwards; }
+#view-editor:not(.hidden) .ed-side { animation:ed-side-in .32s .09s cubic-bezier(.2,.8,.2,1) backwards; }
+#view-editor.view.leaving:not(.hidden) { animation:editor-out .15s ease-in forwards; pointer-events:none; }
+@keyframes editor-in { from { opacity:0; transform:scale(.985); } }
+@keyframes editor-out { to { opacity:0; transform:scale(.985); } }
+@keyframes ed-side-in { from { opacity:0; transform:translateX(16px); } }
+.ed-head { flex:none; display:grid; grid-template-columns:1fr auto 1fr; align-items:center; gap:12px; padding:10px 16px; border-bottom:1px solid var(--line); }
+.ed-head #ed-back { justify-self:start; }
+.ed-nav { display:flex; align-items:center; gap:8px; min-width:0; }
+/* Fixed width: the ◀ ▶ buttons never move when the next clip has a longer or
+   shorter name, so you can click through without moving the mouse. */
+.ed-name { display:flex; flex-direction:column; align-items:center; width:clamp(180px, 34vw, 420px); min-width:0; line-height:1.2; }
+.ed-name > * { max-width:100%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+#ed-title { font-size:15px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:100%; }
+#ed-pos { color:var(--dim); font-size:12.5px; font-weight:500; }
+.ed-right { justify-self:end; display:flex; align-items:center; gap:12px; min-width:0; }
+#ed-delete { flex:none; }
+#ed-status { justify-self:end; color:var(--dim); font-size:13px; text-align:right; }
+.icon-btn { width:var(--h); padding:0; }
+.ed-body { flex:1; min-height:0; display:flex; }
+.ed-main { flex:1; min-width:0; display:flex; flex-direction:column; gap:10px; padding:14px 16px 16px; }
+#ed-stage { position:relative; flex:1; min-height:120px; background:#000; border-radius:var(--r-lg); overflow:hidden; }
+#ed-video, #ed-scrub { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; background:#000; display:block; }
+#ed-scrub { display:none; pointer-events:none; }
+#ed-scrub.on { display:block; }
+.ed-transport { flex:none; display:flex; align-items:center; gap:8px; }
+.ed-transport .play { width:var(--h-lg); height:var(--h-lg); padding:0; }   /* same shape as the buttons beside it, one size up */
+.play .i-play { fill:currentColor; stroke:none; }
+.play .i-pause, .play.playing .i-play { display:none; }
+.play.playing .i-pause { display:inline; }
+/* Play pressed, the video still loading: the button breathes until the picture moves. */
+.play.waiting { animation:play-wait 1s ease-in-out infinite; }
+@keyframes play-wait { 50% { opacity:.55; } }
+#ed-time { margin-left:6px; font-variant-numeric:tabular-nums; color:var(--dim); }
+.ed-len { color:var(--dim); font-size:13px; }
+.ed-len b { color:var(--fg); font-variant-numeric:tabular-nums; }
+#ed-speed, #ed-speed-btn { height:var(--h); }
+/* Timeline: a time ruler, then the lane (filmstrip over the sound wave). Positions
+   follow the zoomed view (editor.js tlX); everything outside the trim is dimmed. */
+#ed-timeline { --ruler:20px; flex:none; position:relative; height:calc(var(--ruler) + 64px); cursor:pointer; touch-action:none;
+  overflow:clip; overflow-clip-margin:8px; user-select:none; }
+#ed-ruler { position:absolute; left:0; top:0; width:100%; height:var(--ruler); display:block; }
+#ed-lane { position:absolute; left:0; right:0; top:var(--ruler); bottom:0;
+  background:var(--surface); border:1px solid var(--line); border-radius:var(--r); overflow:hidden; }
+/* Canvases keep their own aspect ratio unless both sides are set. */
+#ed-strip { position:absolute; left:0; top:0; width:100%; height:calc(100% - 20px); display:block; }
+#ed-wave { position:absolute; left:0; bottom:0; width:100%; height:20px; display:block; }
+#ed-range { position:absolute; top:var(--ruler); bottom:0; border:2px solid var(--accent); border-radius:var(--r-sm); pointer-events:none;
+  box-shadow:0 0 0 100vw color-mix(in srgb, var(--bg) 62%, transparent); clip-path:inset(0 -100vw); }
+#ed-cuts { position:absolute; left:0; right:0; top:var(--ruler); bottom:0; pointer-events:none; }
+#ed-scroll { flex:none; position:relative; height:8px; margin-top:-4px; border-radius:999px; background:var(--track); cursor:grab; visibility:hidden; }
+#ed-scroll.on { visibility:visible; }
+#ed-scroll i { position:absolute; top:0; bottom:0; min-width:24px; border-radius:999px; background:color-mix(in srgb, var(--fg) 38%, transparent); }
+#ed-scroll:hover i, #ed-scroll.drag i { background:color-mix(in srgb, var(--fg) 55%, transparent); }
+.ed-cut { position:absolute; top:0; bottom:0; background:repeating-linear-gradient(135deg, color-mix(in srgb, var(--bg) 80%, transparent) 0 6px, color-mix(in srgb, var(--bg) 45%, transparent) 6px 12px); }
+.ed-split { position:absolute; top:0; bottom:0; width:0; border-left:2px dashed var(--fg); opacity:.7; }
+.ed-cur { position:absolute; top:auto; bottom:0; height:3px; background:var(--fg); opacity:.5; }
+#ed-playhead { position:absolute; top:0; bottom:0; width:2px; margin-left:-1px; background:var(--fg); pointer-events:none; }
+#ed-playhead::before { content:""; position:absolute; left:-5px; top:0; border:6px solid transparent; border-top:8px solid var(--fg); border-bottom:0; }
+.ed-handle { position:absolute; top:var(--ruler); bottom:0; width:14px; margin-left:-7px; cursor:ew-resize; }
+/* The grips are drawn by the range itself, centred on its 2px border (positioned from the
+   padding box, so the border runs from -2px to 0): separate elements rounded differently
+   and sat a pixel off. .ed-handle is only the (wider) place to grab. */
+#ed-range::before, #ed-range::after { content:""; position:absolute; top:6px; bottom:6px; width:6px; border-radius:999px; background:var(--accent); }
+#ed-range::before { left:-4px; }
+#ed-range::after { right:-4px; }
+.ed-tools { flex:none; display:flex; gap:10px; flex-wrap:wrap; }
+.ed-group { display:flex; align-items:center; gap:6px; padding:4px 4px 4px 10px; background:var(--surface); border:1px solid var(--line); border-radius:var(--r-lg); }
+.ed-group > span { color:var(--dim); font-size:13px; font-weight:600; margin-right:4px; }
+.ed-group button { height:var(--h-md); padding:0 10px; font-size:13px; }
+.ed-side { flex:none; width:300px; overflow:auto; padding:14px 16px 16px; border-left:1px solid var(--line); background:var(--surface-2); display:flex; flex-direction:column; gap:8px; }
+.ed-side > * { flex:none; }
+.ed-side h3 { font-size:13px; font-weight:600; color:var(--dim); margin:10px 0 0; }
+.ed-side h3:first-child { margin-top:0; }
+/* Names get a column of their own; the slider takes the rest and never covers them. */
+/* Audio mixer: a card above the Audio button (editor.js openMixer). */
+#ed-mixer { position:fixed; z-index:12; width:min(560px, calc(100vw - 16px)); padding:12px 14px 8px; background:var(--surface);
+  border:1px solid var(--ctl-border); border-radius:var(--r-lg); box-shadow:var(--shadow-pop); animation:appear .15s ease-out; transform-origin:bottom center; }
+#ed-mixer.hidden { display:none; }
+.mixer-head { display:flex; align-items:center; gap:8px; }
+.mixer-head b { font-size:14px; }
+.mixer-hint { margin:4px 0 6px; color:var(--dim); font-size:12.5px; }
+#ed-tracks .track { display:grid; grid-template-columns:minmax(70px, 140px) 1fr 52px; align-items:center; gap:12px; padding:7px 0; }
+#ed-tracks .track + .track { border-top:1px solid var(--line); }
+#ed-tracks .track b { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600; }
+#ed-tracks .track output { text-align:right; color:var(--dim); font-size:13px; font-variant-numeric:tabular-nums; }
+#ed-tracks input[type=range] { width:100%; }
+#ed-audio { position:relative; }
+#ed-audio .ico { width:17px; height:17px; }
+#ed-audio.open { background:var(--ctl-hover); }
+#ed-audio .mix-dot { position:absolute; top:5px; right:5px; width:7px; height:7px; border-radius:50%; background:var(--boost); }
+.ed-side .set { min-height:48px; padding:8px 14px; gap:12px; }
+button.wide { width:100%; height:var(--h-lg); }
+.ed-keys { display:grid; grid-template-columns:auto 1fr; gap:4px 12px; margin:0; font-size:12.5px; color:var(--dim); }
+.ed-keys dt { color:var(--fg); white-space:nowrap; }
+.ed-keys kbd { font-size:11.5px; padding:0 5px; }
+.ed-keys dd { margin:0; }
+
+/* Game/app icons: clip cards, filter chips, the games list */
+.clip .name-row { display:flex; align-items:center; gap:6px; min-width:0; }
+.clip-icon { flex:none; width:18px; height:18px; object-fit:contain; border-radius:var(--r-sm); }
+.chips button { display:inline-flex; align-items:center; gap:6px; }
+.chip-icon { flex:none; width:16px; height:16px; object-fit:contain; border-radius:var(--r-sm); }
+/* Games filter: a card under the chip; the chip keeps its size and place. */
+/* Every menu arrow is the same chevron (CARET_SVG in main.js), turned while its menu is open. */
+svg.ico.caret, .chips button svg.ico.caret, #date-filter svg.ico.caret { width:14px; height:14px; stroke-width:2.4; opacity:.75; margin-right:-2px; transition:rotate .15s; }
+.chips button.chip-menu.open { background:var(--ctl-hover); }
+.chips button.chip-menu.open .caret { rotate:180deg; }
+.chips button.chip-menu, .chips button.chip-menu:active { scale:1; }
+.chips button.chip-menu:focus:not(:focus-visible) { outline:none; }
+.games-menu { position:fixed; z-index:12; min-width:200px; max-width:min(320px, calc(100vw - 8px)); overflow-y:auto; padding:6px;
+  background:var(--surface); border:1px solid var(--ctl-border); border-radius:var(--r-lg); box-shadow:var(--shadow-pop);
+  animation:appear .15s ease-out; transform-origin:top left; }
+.games-menu button { display:flex; align-items:center; justify-content:flex-start; gap:9px; width:100%; height:var(--h-md); padding:0 10px;
+  border:0; border-radius:calc(var(--r-lg) - 6px); background:transparent; font-size:13px; text-align:left; white-space:nowrap;
+  overflow:hidden; text-overflow:ellipsis; }
+.games-menu button:hover { background:var(--ctl-hover); }
+/* Date filter: same list; counts on the right, months under their year indented. */
+#date-filter { display:inline-flex; align-items:center; gap:6px; flex:none; }
+#date-filter svg.ico { width:15px; height:15px; stroke-width:2.1; }
+#date-filter.open { background:var(--ctl-hover); }
+#date-filter.open .caret { rotate:180deg; }
+#date-filter.active { background:var(--accent); border-color:var(--accent); color:var(--on-accent); }
+.date-menu button { justify-content:space-between; gap:18px; }
+.date-menu button small { color:var(--dim); font-size:12.5px; font-variant-numeric:tabular-nums; }
+.date-menu button.year { font-weight:600; }
+.date-menu button.sub { padding-left:20px; }
+/* The chosen item, in every menu: a tinted background. */
+.games-menu button.on, .share-menu button.on, .share-menu button.on:hover:not(:disabled) { background:color-mix(in srgb, var(--accent) 18%, transparent); color:var(--fg); }
+.games-menu button.on { font-weight:600; }
+#games .game-icon, #apps-list .game-icon { flex:none; width:24px; height:24px; object-fit:contain; border-radius:var(--r-sm); }
+
+/* Screens and settings sections ease in instead of appearing at once. */
+@keyframes view-in { from { opacity:0; transform:translateY(6px); } }
+@keyframes fade-in { from { opacity:0; } }
+.view:not(.hidden):not(#view-settings) { animation:view-in .2s ease-out; }
+.sec:not(.hidden) { animation:view-in .18s ease-out; }
+/* Pop-ups, menus and dialogs grow in from 97% (never from 0). */
+@keyframes appear { from { opacity:0; transform:scale(.97); } }
+.share-menu, .len-custom, .picker-box { animation:appear .15s ease-out; }
+/* Setup guide: Next slides in from the right, Back from the left. */
+@keyframes step-next { from { opacity:0; transform:translateX(28px); } }
+@keyframes step-back { from { opacity:0; transform:translateX(-28px); } }
+.step.go-next:not(.hidden) { animation:step-next .22s ease-out; }
+.step.go-back:not(.hidden) { animation:step-back .22s ease-out; }
+/* Fold-outs open to their height instead of jumping. */
+:root { interpolate-size:allow-keywords; }
+details::details-content { height:0; overflow:hidden; transition:height .25s ease, content-visibility .25s allow-discrete; }
+details[open]::details-content { height:auto; }
+/* A rejected value shakes (always with a message saying why). */
+@keyframes shake { 16% { transform:translateX(-10px); } 33% { transform:translateX(10px); } 50% { transform:translateX(-6px); }
+  66% { transform:translateX(6px); } 83% { transform:translateX(-3px); } }
+.shake { animation:shake 360ms; border-color:var(--danger) !important; }
+/* A theme change switches everything at once, not each colour at its own speed. */
+.theme-switching, .theme-switching * { transition:none !important; }
+.dock-now img, .dock-now b, .dock-now small { transition:opacity .2s; }
+.bar i { transition:width .5s linear, background-color .3s; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation:none !important; transition:none !important; }
+}
+
+/* Scroll edges: content fades out at an edge where more is hidden (scrollEdges in main.js). */
+.view:not(#view-settings), .set-body, .ed-side, .picker-box { --ft:0px; --fb:0px;
+  -webkit-mask-image:linear-gradient(to bottom, transparent, rgb(0 0 0 / .3) calc(var(--ft) * .35), rgb(0 0 0 / .75) calc(var(--ft) * .7), #000 var(--ft), #000 calc(100% - var(--fb)), rgb(0 0 0 / .75) calc(100% - var(--fb) * .7), rgb(0 0 0 / .3) calc(100% - var(--fb) * .35), transparent);
+  mask-image:linear-gradient(to bottom, transparent, rgb(0 0 0 / .3) calc(var(--ft) * .35), rgb(0 0 0 / .75) calc(var(--ft) * .7), #000 var(--ft), #000 calc(100% - var(--fb)), rgb(0 0 0 / .75) calc(100% - var(--fb) * .7), rgb(0 0 0 / .3) calc(100% - var(--fb) * .35), transparent); }
+
+/* Scrollbars: thin, no arrows, only visible while scrolling (class "scrolling",
+   set by main.js for a moment after each scroll) or under the mouse. */
+::-webkit-scrollbar { width:10px; height:10px; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background:transparent; }
+::-webkit-scrollbar-button { display:none; }
+::-webkit-scrollbar-thumb { border:3px solid transparent; border-radius:6px; background-clip:padding-box; background-color:transparent; }
+.scrolling::-webkit-scrollbar-thumb, ::-webkit-scrollbar-thumb:hover { background-color:color-mix(in srgb, var(--fg) 32%, transparent); }
+::-webkit-scrollbar-thumb:active { background-color:color-mix(in srgb, var(--fg) 50%, transparent); }
+
+/* Main switch in the Settings window's header */
+.head-switch { display:inline-flex; align-items:center; gap:10px; margin-right:8px; font-size:13px; font-weight:600; color:var(--dim); cursor:pointer; }
+/* Bottom bar: clipping menu (main switch + when to clip) */
+.mode-menu { width:310px; }
+.mode-menu hr { border:0; border-top:1px solid var(--line); margin:4px 2px; }
+.mode-menu .mode-opt:disabled { opacity:.45; }
+.mode-menu button small { white-space:normal; line-height:1.35; }
+
+/* Copy button on clip cards: icon + "Copy" + menu caret */
+.clip .actions [data-a="share"] { gap:5px; }
+.clip .actions [data-a="share"] svg.ico { width:15px; height:15px; }
+/* Copy | arrow: one button in two parts, with a thin line between them. */
+.split { display:inline-flex; }
+.split > button:first-child:not(:last-child) { border-top-right-radius:0; border-bottom-right-radius:0; }
+.split > button + button { border-top-left-radius:0; border-bottom-left-radius:0; padding:0 7px;
+  border-left:1px solid color-mix(in srgb, var(--on-accent) 35%, transparent); }
+.split > button + button svg.ico { width:14px; height:14px; stroke-width:2.4; }
+
+/* Pop-ups per kind: a list of checkboxes under the main pop-up switch */
+.set.sub { align-items:flex-start; }
+.checks { display:flex; flex-direction:column; gap:7px; min-width:300px; }
+.checks label { display:flex; align-items:center; gap:9px; font-size:13px; cursor:pointer; }
+.checks input { width:16px; height:16px; accent-color:var(--accent); margin:0; }
+
+/* Setup: the screen choice matters less with "Only games" */
+#su-screen-row.dim { opacity:.6; }
+
+/* Clipping menu: the on/off bar at the bottom, next to the power button */
+.mode-menu .mode-switch { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:6px 10px; cursor:pointer; }
+.mode-menu .mode-switch span { display:flex; flex-direction:column; gap:2px; }
+.mode-menu .mode-switch small { font-size:12.5px; color:var(--dim); }
+
+/* Editor on a window taller than wide (a vertical screen): the video gets its
+   16:9 shape at full width with the controls right under it, and the side panel
+   (tracks, save) moves below instead of beside. */
+@media (max-aspect-ratio: 1/1) {
+  .ed-body { flex-direction:column; overflow-y:auto; }
+  .ed-main { flex:none; }
+  #ed-stage { flex:none; aspect-ratio:16 / 9; }
+  .ed-side { flex:none; width:auto; overflow:visible; border-left:0; border-top:1px solid var(--line); }
+}
+
+/* The gear next to the folder button, in the same style. */
+/* Settings: a plain icon, unlike the bordered Select / folder buttons. */
+#tab-settings, #tab-settings.active { width:var(--h-md); height:var(--h-md); background:transparent; border-color:transparent; color:var(--dim); }
+#tab-settings:hover:not(:disabled) { background:var(--ctl-hover); color:var(--fg); }
+#tab-settings svg { width:20px; height:20px; }
+/* Filters on the left, the folder button at the right end of the same line. */
+.chip-row { display:flex; align-items:flex-start; gap:8px; margin-bottom:14px; }
+.chip-row .chips { flex:1; min-width:0; margin-bottom:0; }
+.chip-tools { display:flex; align-items:center; gap:8px; margin-left:auto; flex:none; }
+/* Same height as the filter chips beside them. */
+.chip-tools > button, #sel-mode { height:var(--h-md); }
+.chips.compact button .lbl { display:none; }
+/* Trash buttons: red outline icon; armed (first click) it fills red and says "Sure?". */
+button.trash { gap:5px; }
+button.trash.armed, button.trash.armed:hover:not(:disabled) { width:auto; aspect-ratio:auto; padding:0 9px !important; background:var(--danger); border-color:var(--danger); color:var(--on-danger); }
+button.trash .sure { font-size:12.5px; font-weight:600; white-space:nowrap; animation:sure-in .18s ease-out; }
+button.trash.armed, button.danger.armed { animation:arm .18s ease-out; }
+@keyframes arm { from { opacity:.6; } }
+@keyframes sure-in { from { opacity:0; transform:translateX(-6px); } }
+/* A deleted clip shrinks and fades away before the list closes the gap. */
+.clip.removing { animation:clip-out .24s ease-in forwards; pointer-events:none; }
+@keyframes clip-out { to { opacity:0; transform:scale(.9); } }
+/* Starring pops the star; "Copied" flashes green. */
+.clip .star.pop svg.ico { animation:star-pop .25s ease-out; }
+@keyframes star-pop { 40% { transform:scale(1.15); } }
+/* Select mode: the selection tools sit left of Done, in one box with it. */
+#sel-bar { display:flex; align-items:center; gap:6px; }
+/* 28 px buttons + 1 px padding + border = the 32 px of the chips. */
+/* Tinted with the accent so it reads as a mode; it opens leftwards out of the Select button
+   and its tools slide in after it. Select all / Clear are quiet; Combine is the action. */
+body.selecting #sel-bar { padding:1px 1px 1px 12px; border:1px solid color-mix(in srgb, var(--accent) 40%, var(--line)); border-radius:calc(var(--r) + 2px);
+  background:color-mix(in srgb, var(--accent) 10%, var(--surface)); animation:sel-bar-in .28s cubic-bezier(.2,.8,.2,1); }
+body.selecting #sel-bar > :not(#sel-mode) { animation:sel-item-in .32s .06s cubic-bezier(.2,.8,.2,1) backwards; }
+body.selecting #sel-bar button { height:var(--h-sm); }
+body.selecting #sel-bar #sel-all, body.selecting #sel-bar #sel-clear { background:transparent; border-color:transparent; }
+body.selecting #sel-bar #sel-all:hover, body.selecting #sel-bar #sel-clear:hover { background:var(--ctl-hover); }
+/* The count is information, not a button: a badge and quiet text, set off by a divider. */
+body.selecting #sel-bar #sel-info { display:inline-flex; align-items:center; gap:7px; margin-right:2px; font-size:13px; font-weight:500; color:var(--dim); white-space:nowrap; }
+#sel-info .sel-count { min-width:22px; height:22px; padding:0 6px; border-radius:999px; display:grid; place-items:center;
+  background:var(--accent); color:var(--on-accent); font-size:12.5px; font-weight:700; font-variant-numeric:tabular-nums; animation:order-pop .22s cubic-bezier(.3,1.5,.5,1); }
+/* "Sure? …" makes a button wider: then only the number stays, so the row still fits at 960 px. */
+#sel-bar:has(.armed) .sel-word, #sel-bar:has(.armed) .sel-div, body.sel-tight .sel-word, body.sel-tight .sel-div, body.sel-tight #sel-info.empty { display:none !important; }
+body.selecting.sel-tight #sel-bar:has(#sel-info.empty) { padding-left:1px; }
+#sel-bar .sel-div { width:1px; height:18px; margin:0 2px; background:color-mix(in srgb, var(--accent) 30%, var(--line)); }
+#sel-combine.armed { animation:arm .18s ease-out; box-shadow:0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent); }
+@keyframes sel-bar-in { from { clip-path:inset(0 0 0 100% round 10px); } to { clip-path:inset(0 0 0 0 round 10px); } }
+@keyframes sel-item-in { from { opacity:0; transform:translateX(10px); } }
+/* The number on a card that was just picked pops in (only that one: syncSelection redraws all). */
+.thumb .order.pop { animation:order-pop .22s cubic-bezier(.3,1.5,.5,1); }
+@keyframes order-pop { from { transform:scale(.4); opacity:0; } }
+/* The whole history is long: keep the title and Close in view while scrolling. */
+#whatsnew .player-head { position:sticky; top:-16px; margin:-16px -18px 8px; padding:16px 18px 8px; background:var(--surface); z-index:1; }

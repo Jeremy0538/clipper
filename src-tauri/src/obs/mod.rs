@@ -1,0 +1,573 @@
+//! Owns the hidden OBS process: writes its config, starts it, connects, builds the
+//! scene, and restarts it if it dies.
+
+pub mod config;
+pub mod download;
+pub mod setup;
+pub mod ws;
+
+use anyhow::{bail, Result};
+use config::{ObsPaths, Settings, COLLECTION, PROFILE, WS_PORT};
+use std::{
+    path::PathBuf,
+    process::Stdio,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
+    time::{Duration, Instant},
+};
+use tokio::process::Command;
+use ws::ObsClient;
+
+pub struct ObsManager {
+    pub client: ObsClient,
+    pub paths: ObsPaths,
+    pub data_dir: PathBuf,
+    /// OBS saves replays here; the app moves them into the clips folder.
+    incoming: Mutex<PathBuf>,
+    /// Read again on every OBS (re)start; the buffer length can change at runtime.
+    pub settings: Mutex<Settings>,
+    password: String,
+    pid: Mutex<Option<u32>>,
+    quitting: AtomicBool,
+    /// Set by `restart()`: the next OBS exit is expected.
+    restarting: AtomicBool,
+    /// Switched to x264 this session; the mark is written once a buffer starts on it.
+    cpu_mark_pending: AtomicBool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Incoming {
+    There,
+    Recreated,
+    /// Missing and can't be made (drive unplugged): not the encoder's fault.
+    Unavailable,
+}
+
+/// File in the data folder: "<GPU vendor> <Clipper version>" once the GPU
+/// encoder failed (see ObsManager::new).
+const CPU_MARK: &str = "cpu-encoder";
+fn cpu_mark() -> String {
+    format!("{} {}", crate::gpu::detect().label(), env!("CARGO_PKG_VERSION"))
+}
+
+impl ObsManager {
+    pub fn new(data_dir: PathBuf, mut settings: Settings) -> Result<Arc<Self>> {
+        let incoming = data_dir.join("incoming");
+        std::fs::create_dir_all(&incoming)?;
+        // The GPU encoder failed before on this PC with this Clipper version:
+        // start on the CPU right away instead of failing the first game again.
+        // A new version tries the GPU again (driver or Clipper may be fixed).
+        if std::fs::read_to_string(data_dir.join(CPU_MARK)).is_ok_and(|m| m.trim() == cpu_mark()) {
+            crate::clog!("GPU encoder failed before ({}): starting on the CPU", cpu_mark());
+            settings.force_cpu = true;
+        }
+        Ok(Arc::new(Self {
+            client: ObsClient::new(),
+            paths: ObsPaths::resolve(&data_dir),
+            password: config::ws_password(&data_dir)?,
+            data_dir,
+            incoming: Mutex::new(incoming),
+            settings: Mutex::new(settings),
+            pid: Mutex::new(None),
+            quitting: AtomicBool::new(false),
+            restarting: AtomicBool::new(false),
+            cpu_mark_pending: AtomicBool::new(false),
+        }))
+    }
+
+    /// Supervisor loop; `report` receives short state strings for the UI.
+    pub async fn run(self: Arc<Self>, report: impl Fn(String) + Send + Sync + 'static) {
+        let mut failures = 0u32;
+        while !self.quitting.load(Ordering::SeqCst) {
+            let started = Instant::now();
+            match self.run_once(&report).await {
+                Ok(()) => report("restarting".into()),
+                Err(e) => {
+                    // A restart() during start-up ended here: the flag must not make a
+                    // later real crash look like an intended restart.
+                    self.restarting.store(false, Ordering::SeqCst);
+                    report(format!("error: {e:#}"))
+                }
+            }
+            if self.quitting.load(Ordering::SeqCst) {
+                break;
+            }
+            // Back off if OBS keeps dying right away.
+            failures = if started.elapsed() > Duration::from_secs(60) { 0 } else { failures + 1 };
+            tokio::time::sleep(Duration::from_secs((3 * failures as u64).clamp(3, 60))).await;
+        }
+    }
+
+    async fn run_once(&self, report: &impl Fn(String)) -> Result<()> {
+        // Before an install too: a leftover OBS running from <data>/obs keeps its
+        // files locked, and the install could never replace them.
+        self.kill_orphans().await;
+        #[cfg(windows)]
+        {
+            let root = self.data_dir.join("obs");
+            if !download::installed(&root) {
+                report("downloading OBS 0%".into());
+                download::install(&root, |p| report(format!("downloading OBS {p}%"))).await?;
+            }
+        }
+        let settings = self.settings.lock().unwrap().clone();
+        let incoming = self.incoming.lock().unwrap().clone();
+        std::fs::create_dir_all(&incoming)?;
+        config::write_all(&self.paths, &settings, &incoming, &self.password)?;
+        #[cfg(not(windows))]
+        setup::ensure_dev_media(&self.data_dir)?;
+
+        let mut cmd = Command::new(&self.paths.exe);
+        cmd.current_dir(&self.paths.cwd)
+            .args(&self.paths.extra_args)
+            .args([
+                "--minimize-to-tray",
+                "--multi",
+                "--disable-shutdown-check",
+                "--disable-updater",
+                "--disable-missing-files-check",
+                "--profile",
+                PROFILE,
+                "--collection",
+                COLLECTION,
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .kill_on_drop(false);
+        if let Some(x) = &self.paths.xdg_config_home {
+            cmd.env("XDG_CONFIG_HOME", x);
+        }
+        report("starting".into());
+        let mut child = cmd.spawn()?;
+        // Cleared on every way out of here (errors too): a stale PID could be
+        // reused by Windows, and restart()/shutdown() would kill that program.
+        let _pid = PidGuard::set(&self.pid, child.id());
+        // Tells the tray-icon task this OBS is gone (its PID may be reused).
+        let alive = Arc::new(AtomicBool::new(true));
+        let _alive = AliveGuard(alive.clone());
+        #[cfg(windows)]
+        if let Some(pid) = child.id() {
+            tie_to_clipper(pid);
+        }
+
+        let t0 = Instant::now();
+        loop {
+            if self.client.connect(WS_PORT, &self.password).await.is_ok() {
+                break;
+            }
+            if let Some(st) = child.try_wait()? {
+                // restart() (a quality change) during start-up: intended, no error.
+                if self.restarting.swap(false, Ordering::SeqCst) {
+                    return Ok(());
+                }
+                bail!("OBS exited while starting ({st})");
+            }
+            if t0.elapsed() > Duration::from_secs(45) {
+                let _ = child.start_kill();
+                bail!("could not connect to OBS");
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+
+        // The websocket opens before OBS has finished loading ("not ready",
+        // code 207): keep trying. If it never works, restart OBS rather than
+        // leaving a half-set-up one running.
+        let specs = setup::specs(&self.data_dir, &settings.audio);
+        let t0 = Instant::now();
+        loop {
+            let r = async {
+                setup::ensure_scene(&self.client, &specs, settings.width, settings.height).await?;
+                // Always come up in game mode (OBS may remember the Screen scene):
+                // part of the retried setup, never "ready" while still on Screen.
+                self.client.call("SetCurrentProgramScene", serde_json::json!({ "sceneName": config::SCENE })).await?;
+                anyhow::Ok(())
+            }
+            .await;
+            match r {
+                Ok(()) => {
+                    let _ = setup::set_track_names(&self.client, &settings.audio).await;
+                    break;
+                }
+                Err(e) if t0.elapsed() < Duration::from_secs(60) => {
+                    crate::clog!("scene setup not done yet: {e:#}");
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    if let Some(st) = child.try_wait()? {
+                        if self.restarting.swap(false, Ordering::SeqCst) {
+                            return Ok(());
+                        }
+                        bail!("OBS exited while starting ({st})");
+                    }
+                    // The socket may have belonged to an OBS that was still shutting down.
+                    if !self.client.is_connected().await {
+                        let _ = self.client.connect(WS_PORT, &self.password).await;
+                    }
+                }
+                Err(e) => {
+                    let _ = child.start_kill();
+                    let _ = child.wait().await;
+                    bail!("scene setup failed: {e:#}");
+                }
+            }
+        }
+        report("ready".into());
+
+        // OBS needs its tray icon to start hidden, but Clipper is the only app the
+        // user should see: remove OBS's icon (again after an Explorer restart).
+        #[cfg(windows)]
+        if let Some(pid) = child.id() {
+            let alive = alive.clone();
+            tokio::spawn(async move {
+                let mut logged = false;
+                while alive.load(Ordering::SeqCst) {
+                    let n = tokio::task::spawn_blocking(move || hide_tray_icon(pid)).await.unwrap_or(-1);
+                    if n < 0 {
+                        break; // OBS is gone
+                    }
+                    if n > 0 && !logged {
+                        crate::clog!("hid the OBS tray icon");
+                        logged = true;
+                    }
+                    tokio::time::sleep(Duration::from_secs(if logged { 15 } else { 1 })).await;
+                }
+            });
+        }
+
+        // The socket can drop while OBS keeps running (an OBS-side hiccup):
+        // reconnect, and tell the app to read the outputs' state again. When
+        // that keeps failing, restart OBS (a running buffer or recording can't
+        // be reached any more anyway).
+        let status = tokio::select! {
+            st = child.wait() => st?,
+            () = self.keep_connected(&report) => {
+                crate::clog!("OBS websocket stays down: restarting OBS");
+                self.restarting.store(true, Ordering::SeqCst);
+                let _ = child.start_kill();
+                child.wait().await?
+            }
+        };
+        drop(_pid);
+        if self.restarting.swap(false, Ordering::SeqCst) {
+            return Ok(());
+        }
+        if !self.quitting.load(Ordering::SeqCst) {
+            bail!("OBS exited ({status})");
+        }
+        Ok(())
+    }
+
+    /// Returns only when the websocket dropped and 5 reconnects failed.
+    async fn keep_connected(&self, report: &impl Fn(String)) {
+        loop {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            if self.client.is_connected().await || self.restarting.load(Ordering::SeqCst) || self.quitting.load(Ordering::SeqCst) {
+                continue;
+            }
+            crate::clog!("OBS websocket dropped while OBS runs: reconnecting");
+            let mut back = false;
+            for _ in 0..5 {
+                if self.client.connect(WS_PORT, &self.password).await.is_ok() {
+                    back = true;
+                    break;
+                }
+                tokio::time::sleep(Duration::from_secs(2)).await;
+            }
+            if !back {
+                return;
+            }
+            crate::clog!("OBS websocket reconnected");
+            report("reconnected".into());
+        }
+    }
+
+    /// Re-apply the audio part of the scene (after a settings change).
+    pub async fn apply_audio(&self) -> Result<()> {
+        let s = self.settings.lock().unwrap().clone();
+        let specs = setup::specs(&self.data_dir, &s.audio);
+        setup::ensure_scene(&self.client, &specs, s.width, s.height).await?;
+        // New or recreated audio inputs are only in the game scene: put them in
+        // the Screen scene too, or screen clips miss them.
+        if let Err(e) = crate::screen::mirror_audio(&self.client).await {
+            crate::clog!("ERROR screen scene audio: {e:#}");
+        }
+        setup::set_track_names(&self.client, &s.audio).await
+    }
+
+    /// An OBS left over from an earlier Clipper (crash, killed in Task Manager)
+    /// would fight the new one for the websocket port and the game-capture hook
+    /// (black clips). Only OBS processes started from Clipper's own copy are hit.
+    async fn kill_orphans(&self) {
+        if !cfg!(windows) {
+            return;
+        }
+        let exe = self.paths.exe.to_string_lossy().to_lowercase();
+        let killed = tokio::task::spawn_blocking(move || {
+            let mut sys = sysinfo::System::new();
+            sys.refresh_processes_specifics(
+                sysinfo::ProcessesToUpdate::All,
+                true,
+                sysinfo::ProcessRefreshKind::nothing().with_exe(sysinfo::UpdateKind::OnlyIfNotSet),
+            );
+            let mut n = 0;
+            for p in sys.processes().values() {
+                if p.exe().is_some_and(|e| e.to_string_lossy().to_lowercase() == exe) && p.kill() {
+                    n += 1;
+                }
+            }
+            n
+        })
+        .await
+        .unwrap_or(0);
+        if killed > 0 {
+            crate::clog!("closed {killed} leftover OBS process(es)");
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        }
+    }
+
+    /// The GPU encoder could not start: switch to x264 once and restart OBS.
+    /// Returns false if that already happened.
+    pub fn fall_back_to_cpu(&self) -> bool {
+        {
+            let mut s = self.settings.lock().unwrap();
+            if s.force_cpu {
+                return false;
+            }
+            s.force_cpu = true;
+        }
+        crate::clog!("GPU encoder failed: switching to CPU encoding (x264)");
+        // The mark (CPU at every start of this version) only once x264 works where
+        // the GPU didn't: a start that fails for another reason must not stick.
+        self.cpu_mark_pending.store(true, Ordering::SeqCst);
+        self.restart();
+        true
+    }
+
+    /// A buffer started: if that is on x264 after the GPU failed, remember it.
+    pub fn buffer_started(&self) {
+        if self.cpu_mark_pending.swap(false, Ordering::SeqCst) {
+            crate::clog!("buffer runs on the CPU encoder: GPU encoder stays off for this version");
+            let _ = std::fs::write(self.data_dir.join(CPU_MARK), cpu_mark());
+        }
+    }
+
+    /// OBS refuses to start the buffer when its folder is gone (deleted in
+    /// Explorer while Clipper runs, or a drive that is unplugged). Recreates it
+    /// if it can, so the caller retries before blaming the GPU encoder.
+    pub fn ensure_incoming(&self) -> Incoming {
+        let dir = self.incoming.lock().unwrap().clone();
+        if dir.is_dir() {
+            return Incoming::There;
+        }
+        match std::fs::create_dir_all(&dir) {
+            Ok(()) => {
+                crate::clog!("record folder was missing: recreated {}", dir.display());
+                Incoming::Recreated
+            }
+            Err(e) => {
+                crate::clog!("ERROR record folder {} is missing and can't be made: {e}", dir.display());
+                Incoming::Unavailable
+            }
+        }
+    }
+
+    /// Read on the next OBS start; a running OBS also needs SetRecordDirectory.
+    pub fn set_incoming(&self, dir: PathBuf) {
+        let _ = std::fs::create_dir_all(&dir);
+        *self.incoming.lock().unwrap() = dir;
+    }
+
+    /// Restart OBS so it picks up new encoder settings (only while it's idle).
+    /// Doesn't block: the kill runs on its own thread (callers include the event loop).
+    pub fn restart(&self) {
+        let Some(pid) = *self.pid.lock().unwrap() else { return };
+        self.restarting.store(true, Ordering::SeqCst);
+        let pid = pid.to_string();
+        std::thread::spawn(move || {
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                let _ = std::process::Command::new("taskkill").args(["/F", "/PID", &pid]).creation_flags(crate::NO_WINDOW).status();
+            }
+            #[cfg(not(windows))]
+            let _ = std::process::Command::new("kill").args(["-TERM", &pid]).status();
+        });
+    }
+
+    /// Stop OBS for good (app is quitting). Gentle first, forced after a few seconds.
+    pub fn shutdown(&self) {
+        self.quitting.store(true, Ordering::SeqCst);
+        let Some(pid) = self.pid.lock().unwrap().take() else { return };
+        let pid = pid.to_string();
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            use crate::NO_WINDOW;
+            let _ = std::process::Command::new("taskkill").args(["/PID", &pid])
+                .creation_flags(NO_WINDOW).status();
+            let id: u32 = pid.parse().unwrap_or(0);
+            for _ in 0..30 {
+                if !process_alive(id) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            let _ = std::process::Command::new("taskkill").args(["/F", "/PID", &pid])
+                .creation_flags(NO_WINDOW).status();
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = std::process::Command::new("kill").args(["-TERM", &pid]).status();
+            for _ in 0..30 {
+                std::thread::sleep(Duration::from_millis(100));
+                let alive = std::process::Command::new("kill").args(["-0", &pid])
+                    .stderr(Stdio::null()).status().map(|s| s.success()).unwrap_or(false);
+                if !alive {
+                    return;
+                }
+            }
+            let _ = std::process::Command::new("kill").args(["-KILL", &pid]).status();
+        }
+    }
+}
+
+/// Holds the running OBS's PID in `ObsManager::pid` and clears it when dropped.
+struct PidGuard<'a>(&'a Mutex<Option<u32>>);
+
+impl<'a> PidGuard<'a> {
+    fn set(slot: &'a Mutex<Option<u32>>, pid: Option<u32>) -> Self {
+        *slot.lock().unwrap() = pid;
+        Self(slot)
+    }
+}
+
+impl Drop for PidGuard<'_> {
+    fn drop(&mut self) {
+        *self.0.lock().unwrap() = None;
+    }
+}
+
+struct AliveGuard(Arc<AtomicBool>);
+
+impl Drop for AliveGuard {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+/// The process still runs (an exited process can still be opened while handles
+/// to it exist, so wait on it instead of only opening it).
+#[cfg(windows)]
+fn process_alive(pid: u32) -> bool {
+    use windows::Win32::{
+        Foundation::{CloseHandle, WAIT_TIMEOUT},
+        System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE},
+    };
+    unsafe {
+        let Ok(h) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) else { return false };
+        let running = WaitForSingleObject(h, 0) == WAIT_TIMEOUT;
+        let _ = CloseHandle(h);
+        running
+    }
+}
+
+/// Put OBS in a job object that is killed when Clipper's last handle closes:
+/// if Clipper crashes or is ended in Task Manager, Windows closes OBS too.
+#[cfg(windows)]
+fn tie_to_clipper(pid: u32) {
+    use std::sync::OnceLock;
+    use windows::{
+        core::PCWSTR,
+        Win32::{
+            Foundation::{CloseHandle, HANDLE},
+            System::{
+                JobObjects::{
+                    AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+                    SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+                    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+                },
+                Threading::{OpenProcess, PROCESS_SET_QUOTA, PROCESS_TERMINATE},
+            },
+        },
+    };
+    // One job for the app's lifetime; its handle is deliberately never closed.
+    static JOB: OnceLock<Option<isize>> = OnceLock::new();
+    let job = JOB.get_or_init(|| unsafe {
+        let job = CreateJobObjectW(None, PCWSTR::null()).ok()?;
+        let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        SetInformationJobObject(
+            job,
+            JobObjectExtendedLimitInformation,
+            &info as *const _ as *const std::ffi::c_void,
+            std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+        )
+        .ok()?;
+        Some(job.0 as isize)
+    });
+    let Some(job) = *job else {
+        crate::clog!("ERROR could not create the OBS job object");
+        return;
+    };
+    unsafe {
+        match OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, false, pid) {
+            Ok(h) => {
+                if let Err(e) = AssignProcessToJobObject(HANDLE(job as *mut _), h) {
+                    crate::clog!("ERROR could not tie OBS to Clipper: {e}");
+                }
+                let _ = CloseHandle(h);
+            }
+            Err(e) => crate::clog!("ERROR could not open OBS process: {e}"),
+        }
+    }
+}
+
+/// Remove the tray icon of OBS (Qt keeps it in a message-only window of class
+/// QTrayIconMessageWindowClass, icon id 0). Returns how many were removed,
+/// or -1 once the process is gone.
+#[cfg(windows)]
+fn hide_tray_icon(pid: u32) -> i32 {
+    use windows::{
+        core::w,
+        Win32::{
+            Foundation::HWND,
+            System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
+            UI::{
+                Shell::{Shell_NotifyIconW, NIM_DELETE, NOTIFYICONDATAW},
+                WindowsAndMessaging::{FindWindowExW, GetWindowThreadProcessId, HWND_MESSAGE},
+            },
+        },
+    };
+    unsafe {
+        match OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
+            Ok(h) => { let _ = windows::Win32::Foundation::CloseHandle(h); }
+            Err(_) => return -1,
+        }
+        let mut n = 0;
+        for parent in [Some(HWND_MESSAGE), None] {
+            let mut prev: Option<HWND> = None;
+            while let Ok(hwnd) = FindWindowExW(parent, prev, w!("QTrayIconMessageWindowClass"), None) {
+                if hwnd.is_invalid() {
+                    break;
+                }
+                prev = Some(hwnd);
+                let mut owner = 0u32;
+                GetWindowThreadProcessId(hwnd, Some(&mut owner));
+                if owner != pid {
+                    continue;
+                }
+                let nid = NOTIFYICONDATAW {
+                    cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+                    hWnd: hwnd,
+                    uID: 0,
+                    ..Default::default()
+                };
+                if Shell_NotifyIconW(NIM_DELETE, &nid).as_bool() {
+                    n += 1;
+                }
+            }
+        }
+        n
+    }
+}

@@ -1,0 +1,367 @@
+# What's new in Clipper
+
+Shown in the app after an update ("What's new"), and used as the notes of a
+stable release (`scripts/promote.sh`). Short, for players: what changed for
+them, not how. Newest version on top; one `## X.Y.Z` heading per version.
+
+## 0.8.0
+
+- Clipper no longer switches to recording everything you hear by itself when it thinks game sound is silent. Game sound always comes from the source you picked in Settings, so music no longer ends up in clips by surprise.
+
+## 0.7.0
+
+- "Not now" or "Never for this game" on the Game detected pop-up no longer stops clipping your screen when the screen was being clipped; only the game is skipped.
+- A clip with ".part." in its name (for example "Finals.part.2") is no longer deleted when Clipper starts.
+- When Clipper records everything you hear because game sound was silent, it no longer switches back and forth (with a pop-up each time) because Discord's sound works. A sound source you muted or set to 0 % no longer counts as silent.
+- A program's sound is no longer recorded twice, and music you left out is no longer recorded, when a program in the tray played sound.
+- With a long clip length, pressing Record while clipping puts the clipped part in front of the recording again, also when saving it takes a while.
+- When the recorder restarts after a game closed in Games mode, Clipper no longer starts clipping your desktop.
+- When the clips folder can't be reached (an unplugged drive), Clipper says so instead of switching to slower CPU encoding for good.
+
+## 0.6.13
+
+- When Windows gives Clipper no sound from games, apps and Discord, Clipper notices and records everything you hear instead (with a pop-up), so clips are never silent. It switches back by itself once app sound works again.
+- Clipper no longer keeps trying to remove the same old sound sources every few seconds.
+
+## 0.6.12
+
+- Report a problem opens a window with the logs again, ready to drag into the report.
+- Clipper's logs and problem reports have their own folder (Settings → Help → Open log folder) instead of ending up in Downloads.
+
+## 0.6.11
+
+- Editor: the first time you press play, the sound waits for the picture (it ran ahead while a big clip was still loading), and the button shows that it is loading.
+- A problem report now also includes what the recorder wrote about capturing app sound, to find out why game and Discord sound are missing from clips.
+
+## 0.6.10
+
+- Settings → Help: Report a problem comes first and has much less text, and its box can't be made so small that the hint text no longer fits.
+
+## 0.6.9
+
+- Report a problem no longer opens an Explorer window next to the browser. The end of the log is on the clipboard: paste it into the report with Ctrl+V.
+- A report now includes a short check of every sound source (whether it is active, muted, which program it listens to and how loud it was), to find out why a level bar stays empty.
+
+## 0.6.8
+
+- Library: switching a game or app on or off in Settings, a game starting or adding an app no longer reloads every preview. A new clip only adds its own card.
+- Adding an app (to clip or for its sound): the game you're playing and apps that are already in the list are no longer offered.
+- Library: the filters keep their names whenever they fit; only when the window is too narrow do they shrink to icons (also outside Select). The row no longer spills onto a second line.
+- Library → Select: Combine asks first, like Delete (click again to combine). The number selected is shown as a badge, not like a button, and the tools are grouped: Select all and Clear, then Combine and Delete.
+- Every drop-down list (Settings, the setup guide, the clip length at the bottom, the editor's speed) is now Clipper's own menu, in the same style as the other menus, instead of the plain Windows list. Arrow keys, Enter, Esc and typing a letter work in it.
+
+## 0.6.7
+
+- Clipping the screen: Discord, apps and game sound were sometimes missing from the clip (and their level bars stayed empty) when a sound source changed while the screen scene was made.
+- Library → Select: Combine joins the clips in the order you clicked them (the numbers on the cards). Before, they were sorted by age, so the numbers jumped around.
+- The selection bar opens with an animation and has its own colour.
+- Add application: background programs (Steam's web helper, PowerToys) are no longer listed, each app shows its icon, and the file name is gone.
+- Added apps show their own icon in Settings and the library (open the app once if it still shows the plain window icon).
+- Library → Select: Combine is always there now (it works once two or more videos are selected), and the filters shrink to icons so everything fits on one line.
+- Editor: the Start and End grips sit exactly on the edge of the selection.
+- Right after an update, Clipper's own chime could end up in clips with "Everything except my music". It is left out now.
+
+## 0.6.6
+
+- New Clipper icon: the app, the taskbar, the tray and the pop-ups use the new blue design.
+- Percentages no longer have a space before the % sign (100%).
+- Editor: a real timeline. Scroll on it (or use + and −) to zoom in down to single frames, with a time ruler, pictures of the clip and its sound wave. The playhead, Start, End and splits always land on a frame, and times show hundredths (0:12.34).
+- Settings → Audio: the Game sound level bar now also moves with "Everything except my music" (it stayed empty).
+
+## 0.6.5
+
+- Select mode: Select all, Clear, Combine and Delete now sit right next to Done, grouped in one box.
+- Settings → Updates → What's new shows the changes of every version, so you can read them again later.
+- Settings → Audio: the Level bars show again.
+- Editor: the "Everything except my music" track is now called "Game & apps", so the name fits.
+- Settings → Games & apps: clicking the row of an app you added no longer removes it; it turns it on or off, like the games.
+- A tidier look everywhere: buttons in one row have the same height, all menus look alike and mark the chosen item the same way, one kind of menu arrow, round switch knobs, keys shown as keys in the editor, and pages no longer shift sideways in Settings and the setup guide.
+
+## 0.6.4
+
+- Library: filter by what it is (Recordings, Clips, Screenshots) and where it came from (Games, Apps, Desktop) at the same time; every filter shows how many items it has, and the top shows the total and size.
+- "Sound (no music)" now also records Chrome, Edge and other browser-like apps. Don't want browser sound? Add chrome, msedge or firefox to "Programs left out" (names work with or without .exe).
+- An offline network drive no longer makes game detection slow.
+- A clip can be deleted right after opening it in the editor.
+- Editor: going to another clip while a save runs works; the progress only shows under the clip being saved.
+- Clips folders on a network drive: "Show in folder" opens the right folder, and saving with "Delete the original" shows the saved copy.
+- Saving a frame of a loose clip at the top of the clips folder puts it in Screenshots.
+- Clips on an unplugged drive keep their "Edited" date.
+- A new clips folder can't be inside an older one Clipper still shows (those clips would disappear).
+- Starting an old downloaded clipper.exe no longer replaces a newer installed Clipper.
+- Clipper checks for updates every 6 hours, and Settings → Updates shows when it last checked.
+- Windows' Installed apps shows the current version; uninstalling names your real clips folder.
+
+## 0.6.3
+- Every button and clip answers a click with a small press, and deleting a clip makes it shrink away.
+- Editor: the volume of each audio track is now under an Audio button, with long sliders; past 100% the slider shows the boost in orange. The same sliders are used in Settings → Audio.
+- A program running only in the tray (like Discord closed to the tray) no longer blocks clipping or keeps an old buffer running.
+- Very wide or 5K main screens: clips are made at most 4096 pixels wide, so the graphics card can encode them instead of the CPU.
+- Quality and audio changes that need a recorder restart now apply right away in "Games + screen", "Always the screen" and by hand (the buffer starts fresh).
+- A deleted clips folder no longer switches Clipper to slow CPU encoding; when the graphics card really can't encode, Clipper remembers that.
+- When the game closes during a recording, the recording stops and is saved, instead of going on with a black picture.
+- Turning clipping off while it was just starting now really turns it off.
+- After the recorder restarts (crash or new settings), clipping started by hand starts again by itself.
+- Screenshots in "Always the screen" show the screen instead of a black picture.
+- Pressing Record again while a recording is still starting or stopping no longer gives an error.
+- Clipper reconnects to the recorder when the connection drops, instead of losing track of clipping.
+- A clip saved during a recording is no longer put in front of the recording by mistake.
+
+## 0.6.2
+- Interface size no longer has "Automatic": the app is 100% by default and no longer grows and shrinks with the window. Pick another size in Settings → General if you like.
+- Settings: Save and Cancel slide in as soon as you change something.
+- Smoother animations: switches slide, and Settings and the editor open and close more smoothly.
+- Report a problem: add up to 6 pictures (screenshots) to your report.
+- Pop-ups appear on the screen you're playing on, not always on the main screen.
+- The storage limit never deletes the clip you have open in the editor, or the clips you just combined.
+- Two screenshots in the same second no longer overwrite each other.
+- Quit (tray) and Update now wait until you stop a recording, so it is never cut off.
+- After updating from the window, Clipper opens again instead of staying in the tray.
+- The clipping on/off key now also updates the power button and the switch in Settings.
+- Settings: Cancel no longer undoes changes made from the tray, a key or a pop-up, puts swapped keys back correctly, and drops an audio change made just before.
+- Interface size 110%, 125% and 150%: the window grows with it, so the bigger size really shows.
+- Editor: a 2-minute clip shows "2:00.0" instead of "1:60.0", and I/O set the start/end exactly where the playhead is.
+- Changing the buffer length no longer shows a "Clipping stopped" pop-up.
+- Changing the quality while the recorder is starting no longer shows a "Recorder problem" error.
+- A quit during saving, joining or moving no longer leaves broken or hidden half-files behind; old ones are cleaned up.
+- Renaming a clip to a name ending in ".part" no longer makes it disappear.
+- Turning "Include test builds" off checks again, so a test build found earlier is no longer offered.
+
+## 0.6.1
+- Settings: Save and Cancel only show once you've changed something.
+- Screenshot viewer: the name and close button stay at the top and the arrows at the sides, whatever the shape of the picture.
+- Short messages above the clip button go away sooner.
+- A frame saved in the editor now shows like any screenshot: dated when you saved it, not marked as edited.
+
+## 0.6.0
+- Clipper 0.6.0: a new look, clip modes (games, games and screen, always the screen, by hand), recordings that start with what the buffer holds, and everything from the test builds since 0.5.0.
+
+## 0.5.23
+- "Always the screen": Record while a game runs now records your screen, like the clips, instead of an empty game picture.
+- "Always the screen": Stop clipping stays stopped when a game starts or closes, and switching to this mode during a game no longer stops screen clipping when that game closes.
+- Screen clipping falls back to CPU encoding when the graphics card's encoder won't start, as game clipping already did.
+- When a game closes and Clipper can't switch to your screen, it stops clipping instead of saving black clips.
+- "Active window only" follows the window you're using, also when clipping started on its own (at startup or after a game).
+- A recording that fails to start no longer leaves its saved buffer to be glued in front of a later recording: that buffer is saved as a normal clip.
+- "Everything except my music" removes the sound of programs that have closed, so a game started later still gets its sound.
+- Stars and recording times stay when old folders are renamed, also on network or linked drives.
+- If you had Minecraft switched off, Minecraft for Windows and Lunar Client are now off too, and games you switched off from a pop-up show up in Settings → Games & apps so you can switch them on again.
+
+## 0.5.22
+- The Keys page in Settings is now called Shortcuts, with a shortcut icon.
+
+## 0.5.21
+- New icons for Keys, Games & apps and Storage in Settings.
+- Start a recording while clipping and it begins with what the buffer already holds, so the moment that made you press Record is in it.
+- Recordings say so in their name ("Cyberpunk 2077 recording", "Desktop recording"); ones saved without it are renamed by themselves.
+- A frame saved in the editor (P) is now an ordinary screenshot: it goes where a screenshot of that moment would go (the game's folder, or Screenshots for the desktop), without "(frame)" in its name.
+
+## 0.5.20
+- Games and apps are apart: the apps you added (Discord, a browser…) have their own filter in the library (an "Apps" menu once there are more than two), and Settings → Games & apps lists them separately from the games found on your PC.
+- All recordings (Record), of a game or your desktop, now go into one "Recordings" folder instead of the game's folder or "Desktop recording"; your old desktop recordings move along by themselves.
+- The count above your clips shows clips, recordings and screenshots separately.
+
+## 0.5.19
+- A nicer trash can icon, and icons in small buttons are a bit bigger and sharper.
+- The Select button moved to the filter row, next to the folder button.
+- The ◀ ▶ buttons in the editor and the screenshot viewer stay in place whatever the clip's name, so you can click through without moving the mouse.
+- A full clip is now at least as long as your clip length (it could be up to a second short).
+
+## 0.5.18
+- Clicking a screenshot opens it big inside Clipper (← → for the next one, Esc to close) instead of showing it in its folder.
+- A date filter (today, last 7 days, a month or a year) appears next to the folder button once you have clips from more than one month.
+- Games whose program only has an engine's default icon (Unreal games like RV There Yet?, and Unity, Godot or GameMaker games without their own) show their Steam icon instead.
+- Clipper's pop-ups no longer show up in clips, recordings or screenshots of your desktop.
+- Bottom bar: Save clip (with its key) and a round Record button sit centred above the clip bar; messages float above it.
+- The Copy button's size is now set in Settings → General; the arrow copies in another size just once. The default has a ✓, and sizes made before are marked "Ready" (copied right away, kept for a week).
+- All delete buttons are trash cans (click twice, or Shift+click).
+- Settings tabs have icons. The folder button sits at the end of the filter row; the settings gear is a plain icon.
+- Editor: audio track names are shown in full, with the volume slider below them.
+
+## 0.5.17
+- Clip names in Clipper leave out the date and time (it is already on the line below); the files keep their full names.
+- Shorter, clearer pop-ups: "Clipper on/off" for the main switch, "Clipping <game>" or "Clipping desktop" when clipping starts, "Recording" when a recording starts. One message instead of two, and "Game detected" keeps its buttons instead of being replaced a second later.
+- Save clip and Record moved to the bar at the bottom, next to the clip bar; the settings gear sits next to the folder button.
+- The Games filter opens a list under the button instead of over the buttons next to it, and the button no longer moves when you click it.
+- Settings has a clearer order: General first, then Clipping, Keys, Audio, Games, Notifications and Storage; Updates and Help sit apart at the bottom. Keys and Notifications have their own page now.
+- The star is a bigger, proper button: outline when off, filled gold when starred, and hovering no longer makes a starred clip look unstarred.
+- Copy copies right away in your default size; the arrow next to it (now a separate part of the button) picks another size, which becomes the default.
+
+## 0.5.16
+- Clips and recordings of your desktop now go into "Desktop" and "Desktop recording" (were "Screen" and "Screen recording"); your old ones move along by themselves.
+- Clipping your screen while a game runs ("Always the screen") no longer files the clip, recording or screenshot under that game.
+
+## 0.5.15
+- The Clipper icon is back to the original blue one.
+- The interface now really scales with the window and with Windows display scaling. New in Settings → General: Interface size (Automatic, or 80% to 150%).
+- Wide and tall screens: more clips side by side on ultrawide screens, and on a vertical screen the editor puts the video on top with everything else below it.
+- Saving in the editor keeps you in the editor, so you can go straight on to the next clip with ◀ ▶.
+
+## 0.5.14
+- Delete a clip right from the editor: it goes to the recycle bin and the editor opens the next clip, so you can clear out clips without going back each time.
+- Deleting always asks first ("Sure?"); hold Shift to delete with one click.
+- Works with Windows display scaling (150%, 200%, 300%): the window fits on your screen and everything scales down with it, so nothing falls off the bottom.
+
+## 0.5.13
+- New Clipper icon.
+- The clipping on/off switch is now at the bottom of the power-button menu, right above the button, so turning clipping off is one short move.
+- The filter buttons above your clips have the same rounded corners as the other buttons.
+- The Games menu now opens out of its button as one panel, instead of a list hanging under it.
+- Round Steam game icons no longer get black corners: Clipper now uses the game's own icon where it has one.
+
+## 0.5.12
+- Clipping keeps going when you switch between your game and the screen: a clip saved right after closing a game still has the end of it. Screens with another shape than your main screen get black bars.
+- "Screen I'm using" now follows you: the recording moves to the screen where the active window is.
+- Choose which pop-ups you get (Settings → General): clip saved, game detected, clipping on/off, problems, other.
+- The Games filter is a proper menu now, with each game's icon, attached to its button.
+- The setup guide has a new step to choose when Clipper clips, plus the clipping on/off key and the pop-up choices.
+- When clipping is turned off, the bottom bar shows a cross instead of a grey logo.
+- While clipping runs, the bottom bar says "Active".
+- The Start/Stop clipping button only shows in Manual mode; in the other modes the power button at the bottom does the job.
+- The Share button on clips is now "Copy" with a copy icon: it always copies the clip to paste in Discord.
+- Old-style app icons no longer get black corners.
+
+## 0.5.11
+- New main switch: turn clipping completely off and on from the power button at the bottom, the tray menu, the top of Settings, or a key of your own. When it's off nothing is clipped, and the tray icon turns grey.
+- Choose when to clip: Only games (as before), Games + screen (always clipping: the game, otherwise your screen), Always the screen, or Manual. Your old Auto-clipping choice carries over.
+- "Game detected" pop-up: "Not now" skips the game this time, "Never for this game" switches it off for good.
+- Optional key to start/stop clipping (Settings → Recording → Keys). Backspace removes a key you set.
+
+## 0.5.10
+- The desktop and Start menu shortcuts now pick up the new Clipper icon after an update.
+- Fortnite and other Epic, GOG, EA, Battle.net and Riot games show their own icon.
+- Settings → Games shows where every game comes from, Steam included. Minecraft is labelled Java Edition.
+- Minecraft for Windows (Bedrock) is its own game with its own folder, so its switch in Settings → Games works.
+- Editor: track names no longer hide behind their volume sliders, and the play button has the same shape as the buttons beside it.
+
+## 0.5.9
+- New Clipper logo.
+- Auto-clipping can be switched off (A button at the bottom, or Settings → Recording). Off: clipping only turns on and off when you press Start/Stop clipping, and stays on when a game closes (it goes on with your screen).
+- Games from Epic, GOG, Ubisoft Connect, EA, Battle.net, Riot and Xbox are now detected too, not only Steam.
+- Lunar Client is its own game with its own folder; Minecraft and Lunar Client show their real icons.
+- Settings opens as a window over Clipper with Cancel and Save: Cancel puts back what you changed.
+- Scrollbars only show while you scroll; lists fade at the edges when there's more.
+- Smoother details: buttons give a little press, menus and dialogs ease in, the setup guide slides between steps, and a line separates the title bar from the buttons.
+- When clipping is off, the bottom bar shows Clipper's symbol instead of a game controller.
+
+## 0.5.8
+- Game and app icons in the library (on each clip and on the filters) and in Settings → Games.
+- With many games, the library filters put them in one "Games" menu instead of a very long row.
+- "Open folder" opens the folder of the game you filtered on. The folder buttons are now icons.
+- Clip length can be set to any number of seconds with "Custom…".
+- Bell button at the bottom to turn pop-up notifications on or off; the Discord button has a Discord icon.
+- Clearer status at the bottom ("Clipping is off" instead of "No game running"), and the clip timeline stays in the middle of the bar.
+- Smooth transitions between pages, and lists fade out at the edges when there's more to scroll.
+
+## 0.5.7
+- New look: one consistent design everywhere, a slim title bar with the clip buttons on their own bar below it, and Settings behind the gear icon.
+- Settings are grouped by topic (Recording, Storage, Games, Audio, General, Updates, Help), with the switches lined up on the right and each explanation under its setting.
+- Everything, the title bar and window buttons included, now scales with the window size, also when it's made smaller.
+- Without a game, Clipper can now record the screen you're using (the one with the active window) or only the active window. Settings → Recording → "What to record without a game".
+- "Start with Windows" and "Start minimized to the tray" are now separate options.
+- New option: the close button can quit Clipper instead of minimizing it to the tray (Settings → General).
+- Messages at the bottom fade out after a few seconds.
+- Report a problem (GitHub): Clipper now saves all logs (also OBS's logs and crash reports) as one file in your Downloads folder and shows it, so you can drag it into the report.
+- A screenshot or screen recording no longer fails with "OBS did not answer" when OBS takes long to switch to your screen's size.
+- New bottom bar, like a music player: the game or app with its icon and state on the left, how much of the clip length is already recorded in the middle (or the recording time), and quick switches for mic, Discord audio and clip length on the right.
+- The editor has a new, clearer layout in the same style: the video fills the space, play controls and the timeline sit under it, trim and cut tools are grouped, and audio tracks, save options and keys are in a panel on the right.
+- Opening a clip no longer starts playing it; press play (or Space) when you want.
+- The window scales by its size more evenly, so a wide or tall window no longer gets oddly small or huge text.
+- Clip sizes use the unit that fits (KB, MB, GB, TB) instead of "0.0 GB".
+- New game sound choice "Everything except my music": the game, browser and other apps, but not Spotify and other music players (Settings → Audio, the list of music apps can be changed).
+
+## 0.5.6
+- Installing an update can no longer leave the Start menu and desktop shortcuts pointing at a missing Clipper when the copy fails (for example a full disk).
+- Uninstalling no longer closes a separate portable copy of Clipper, and also removes the program folder when you leave the "removed" message open.
+- Starring a clip while the storage limit is cleaning up now always protects it.
+- Choosing a clips folder: Clipper no longer takes over an existing "Clipper" folder that holds other files, or its own program folder.
+- A recording that was still waiting to be recovered in an earlier clips folder is no longer forgotten.
+- Changing the clip length right after a quality change no longer restarts OBS in the middle of it.
+- Screen recording: if the screen picked in Settings is unplugged, Clipper now says so instead of recording another screen. "Main screen" also finds the right screen on non-English Windows.
+- Screen recording and screen clipping no longer start without your mic or other sound when OBS could not add them; you get an error instead.
+- Pressing Record while a game has just started and Clipper still shows the screen now records the game, not the screen.
+- Starting a game while screen clipping is on now switches clipping over to the game, instead of clipping the screen under the game's name.
+- Clipping waits until it can see the game's window, so the first clip of a game is no longer black at the start.
+- If Clipper could not stop clipping after a game closed, it keeps trying.
+- A game you also added as a clip application is now clipped as a game, so a big Discord window can't win from it.
+- Removing an extra audio app now really moves the next app into its slot, without restarting.
+- Editor: "Delete the original" now always deletes the clip you saved, even if you went back or opened another clip while it was saving, and uses the choice made when you pressed Save.
+- Combine now works with clips that have no sound (they get silence).
+- Editor: videos from other programs whose first sound track is not a mix now show all their tracks.
+- Saving two frames in the same second no longer loses one.
+- The first ffmpeg download gives up after 20 minutes on a very slow line instead of waiting for hours.
+- Clips can be opened with the keyboard: Tab to a clip and press Enter or Space.
+
+## 0.5.5
+- Editor: ◀ and ▶ next to the clip name (or Ctrl+← / Ctrl+→) go to the previous or next clip in time, within the folder you picked. With unsaved changes, press twice.
+
+## 0.5.4
+- Clicking a clip now opens it straight in the editor, which plays it right away. The separate video pop-up and the Edit button are gone. Esc goes back to your clips.
+
+## 0.5.3
+- Combine: selected clips are always joined oldest first, whatever order you click them in. Edited clips count by when the original was recorded.
+- Edited clips show when they were edited; hover the date to see when the original was recorded.
+
+## 0.5.2
+- Editor: the start and end handles on the timeline are much easier to grab and drag, and no longer jump to the cursor when you grab them.
+
+## 0.5.1
+- Fixed: after turning "Include test builds" off, a test build that an earlier check had found could still be installed.
+- Apps whose program name ends in a mixed-case ".Exe" no longer show the extension in the app list and track names.
+
+## 0.5.0
+- New stable version: everything from the 0.4.x test builds, now for everyone.
+
+## 0.4.11
+- When an update is available, Clipper tells you once at start, also with pop-up notifications turned off.
+- Saving in the editor can no longer hang on a clip with damaged frames, and a failing fast NVIDIA save no longer makes later saves slower. Clips recorded in 10-bit or 4:4:4 come out playable in Discord again.
+- Clipper no longer hangs on "starting" or "downloading" when OBS or the internet doesn't answer: it tries again.
+- Fixed: after OBS failed to start, quitting or changing quality could close another program. A leftover OBS no longer blocks installing OBS (and no longer wipes its settings).
+- Fixed: stopping clipping or switching between a game's launcher and the game no longer turns auto-clipping off or repeats "Game detected". Changing the clip length while a game starts no longer keeps clipping off.
+- Fixed: starring two clips quickly could lose one star, and a star that failed to save still showed as starred.
+- The clip list is faster with many clips (no reload of every preview after a star or rename), and opening Settings while clipping no longer makes OBS re-check your screens each time.
+- Stopping a screen recording no longer holds up other events for a few seconds, and Clipper doesn't get stuck in screen mode when switching back fails.
+
+## 0.4.10
+- Saving in the editor is faster on NVIDIA cards (trimming, cutting and combining clips).
+
+## 0.4.9
+- Editor: a **Delete the original** option next to Save. The original goes to the recycle bin and its star moves to the new clip. Clipper remembers your choice.
+- Editor: a part you removed can always be restored, even when every part is removed. Shortcuts keep working after you pick a preview speed, and holding a key no longer repeats Split or Save frame.
+- Editor: saving a clip with parts cut out is much faster on long clips, and the fade now applies to every audio track.
+- The storage limit never deletes a clip you just made (before, with starred clips over the limit, new clips disappeared right away).
+- A quality change or a new audio app now applies as soon as clipping stops, instead of after some later restart.
+- Recordings that were still being finished when Clipper quit, updated or crashed now show up under **Recovered**.
+- Clips are written straight onto the drive of your clips folder (no detour via C:), so saving is instant and big recordings can't fill C:.
+- Changing audio settings mid-game no longer gives a few seconds of black or silent video in your clips, and switching "Game sound" no longer loses the game audio.
+- Running a newer clipper.exe while Clipper is open now really switches to the new version.
+- A Minecraft server running in the background no longer starts clipping.
+- Combining clips twice in the same second no longer overwrites the first result, and a key button stops waiting for a key after 10 seconds or when you click elsewhere.
+
+## 0.4.8
+- Editor: **Split** (S) cuts the clip at the playhead, **Remove part** (Delete) cuts that part out (press again to bring it back). Removed parts are skipped while playing and left out when you save.
+- Editor: Undo/Redo (Ctrl+Z / Ctrl+Y), step one frame with , and . , jump with Home/End, Shift+←/→ for 5 s.
+- Editor: preview at 0.25×–2× speed, "Fade in/out" when saving, and **Save frame** (P) saves the current picture next to the clip.
+
+## 0.4.7
+- Deleting the last clip of a game also removes its now-empty folder.
+- Deleting works while the clip is open in the player or editor.
+- "Report a problem" now includes recent errors in the report itself.
+
+## 0.4.5
+- Clips in an earlier clips folder (not moved, or saved while your drive was unplugged) keep showing in Clipper.
+- More reliable: one key press never triggers an action twice, and a damaged OBS file no longer stops recording.
+
+## 0.4.4
+- Picking a clips folder that already holds other files (or a whole drive) makes a **Clipper** folder inside it, so your other files are never touched.
+- New clips go to the new folder right away, also while your old clips are still moving.
+
+## 0.4.3
+- After an update, Clipper shows what's new (like this).
+
+## 0.4.2
+- The clip key reacts to a short tap again, also while a heavy game runs.
+- New **Mono** option for your microphone: for mics you only hear on one side.
+- Keep your clips on another drive: Settings → Recording → Clips folder (your clips can move along).
+- Clipping Discord itself no longer puts every voice in the clip twice.
+- **Report a problem** works again: GitHub opens without an error and the log is on your clipboard.
