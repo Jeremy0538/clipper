@@ -1942,7 +1942,8 @@ fn list_clips(state: tauri::State<'_, AppState>) -> Vec<clips::ClipInfo> {
 /// fails (a file in it is open), the old folder stays in use and the next start
 /// tries again. Returns the folder and a line for the log.
 fn data_folder(app_id_dir: &std::path::Path) -> (PathBuf, Option<String>) {
-    renamed_to_clipper(app_id_dir, "settings.json", "data folder")
+    // settings.json isn't written until something is saved; the log is written at every start.
+    renamed_to_clipper(app_id_dir, &["settings.json", "logs/clipper.log"], "data folder")
 }
 
 /// The window's WebView2 data (`EBWebView`: page storage, cache): `%LOCALAPPDATA%\Clipper`
@@ -1950,21 +1951,22 @@ fn data_folder(app_id_dir: &std::path::Path) -> (PathBuf, Option<String>) {
 /// 0.8.2 testers still saw `nl.jeremyklootwijk.clipper` (owner, 2026-12-19). Renamed
 /// like the data folder; both windows get it explicitly (`data_directory`).
 fn webview_folder(app_id_dir: &std::path::Path) -> (PathBuf, Option<String>) {
-    renamed_to_clipper(app_id_dir, "EBWebView", "webview folder")
+    renamed_to_clipper(app_id_dir, &["EBWebView"], "webview folder")
 }
 
-/// Renames a folder named after the app id to "Clipper" next to it, once. `marker` is a
-/// file or folder only ours has: a "Clipper" folder without it belongs to another
-/// program, and then the old folder stays in use.
-fn renamed_to_clipper(app_id_dir: &std::path::Path, marker: &str, what: &str) -> (PathBuf, Option<String>) {
+/// Renames a folder named after the app id to "Clipper" next to it, once. `markers` are
+/// files or folders only ours has: an existing "Clipper" folder with none of them belongs
+/// to another program, and then the app-id folder is used (also on a fresh install).
+fn renamed_to_clipper(app_id_dir: &std::path::Path, markers: &[&str], what: &str) -> (PathBuf, Option<String>) {
     let new = app_id_dir.with_file_name("Clipper");
-    if !app_id_dir.exists() {
-        return (new, None);
+    let foreign = new.exists() && !markers.iter().any(|m| new.join(m).exists());
+    if foreign {
+        // Someone else's "Clipper" folder: don't mix in, use (or make) the app-id one.
+        return (app_id_dir.to_path_buf(), None);
     }
-    if new.exists() {
-        // Ours (renamed before, the old one came back from an older Clipper): use it.
-        // Someone else's "Clipper" folder: don't mix in, stay in the old one.
-        return if new.join(marker).exists() { (new, None) } else { (app_id_dir.to_path_buf(), None) };
+    if !app_id_dir.exists() || new.exists() {
+        // Nothing to move, or ours already (the old one came back from an older Clipper).
+        return (new, None);
     }
     match std::fs::rename(app_id_dir, &new) {
         Ok(()) => (new.clone(), Some(format!("{what} renamed: {} → {}", app_id_dir.display(), new.display()))),
@@ -2757,6 +2759,19 @@ mod tests {
         // Tauri or an older Clipper made the old one again: keep using ours.
         std::fs::create_dir_all(&old).unwrap();
         assert_eq!(super::webview_folder(&old), (d.join("Clipper"), None));
+    }
+
+    #[test]
+    fn fresh_install_skips_a_foreign_clipper_folder() {
+        let d = crate::testutil::TempDir::new("freshforeign");
+        let old = d.join("nl.jeremyklootwijk.clipper");
+        std::fs::create_dir_all(d.join("Clipper").join("other")).unwrap();
+        assert_eq!(super::data_folder(&old), (old.clone(), None));
+        assert_eq!(super::webview_folder(&old), (old.clone(), None));
+        // Our own fresh folder, before settings.json exists: the log marks it.
+        std::fs::create_dir_all(d.join("Clipper").join("logs")).unwrap();
+        std::fs::write(d.join("Clipper").join("logs").join("clipper.log"), "").unwrap();
+        assert_eq!(super::data_folder(&old), (d.join("Clipper"), None));
     }
 
     #[test]

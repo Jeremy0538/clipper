@@ -307,7 +307,7 @@ mod win {
             if let Some(a) = std::env::var_os("APPDATA") {
                 // Only ours: data_folder leaves another program's "Clipper" folder alone, so must we.
                 let ours = PathBuf::from(&a).join("Clipper");
-                if ours.join("settings.json").exists() {
+                if ours.join("settings.json").exists() || ours.join("logs").join("clipper.log").exists() {
                     dirs.push(ours);
                 }
                 dirs.push(PathBuf::from(a).join("nl.jeremyklootwijk.clipper")); // before 0.8.2
