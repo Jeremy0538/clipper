@@ -23,33 +23,31 @@ pub fn key(path: &Path) -> Option<String> {
     Some(Sha256::digest(k.as_bytes()).iter().take(10).map(|b| format!("{b:02x}")).collect())
 }
 
-/// A finished picture from the cache, with the clip's length. A picture whose
-/// length wasn't known (failed probe) only asks ffprobe again, never ffmpeg.
-async fn cached(tools: &Tools, dir: &Path, key: &str, path: &Path) -> Option<(String, f64)> {
+/// A finished picture from the cache and its length, if that is known.
+fn cached(dir: &Path, key: &str) -> Option<(String, Option<f64>)> {
     let jpg = dir.join(format!("{key}.jpg"));
-    if !jpg.exists() {
-        return None;
-    }
-    let dur_file = dir.join(format!("{key}.dur"));
-    let dur = match std::fs::read_to_string(&dur_file).ok().and_then(|t| t.trim().parse().ok()) {
-        Some(d) => d,
-        None => match duration(tools, path).await {
-            Some(d) => { let _ = std::fs::write(&dur_file, format!("{d}")); d }
-            None => 0.0,
-        },
-    };
-    Some((jpg.to_string_lossy().into_owned(), dur))
+    let dur = std::fs::read_to_string(dir.join(format!("{key}.dur"))).ok().and_then(|t| t.trim().parse().ok());
+    jpg.exists().then(|| (jpg.to_string_lossy().into_owned(), dur))
 }
 
 /// The picture (path of a JPEG) and the length in seconds of a clip.
 pub async fn thumb(tools: &Tools, dir: &Path, path: &Path) -> Result<(String, f64)> {
     let Some(key) = key(path) else { bail!("the clip is gone") };
-    if let Some(hit) = cached(tools, dir, &key, path).await {
-        return Ok(hit);
+    if let Some((jpg, Some(d))) = cached(dir, &key) {
+        return Ok((jpg, d));
     }
     let _slot = SLOTS.acquire().await?;
-    if let Some(hit) = cached(tools, dir, &key, path).await {
-        return Ok(hit); // made while waiting
+    match cached(dir, &key) {
+        Some((jpg, Some(d))) => return Ok((jpg, d)), // made while waiting
+        // A picture whose length wasn't known (failed probe): only ask ffprobe again.
+        Some((jpg, None)) => {
+            let d = duration(tools, path).await;
+            if let Some(d) = d {
+                let _ = std::fs::write(dir.join(format!("{key}.dur")), format!("{d}"));
+            }
+            return Ok((jpg, d.unwrap_or(0.0)));
+        }
+        None => {}
     }
     std::fs::create_dir_all(dir)?;
     let dur = duration(tools, path).await;
