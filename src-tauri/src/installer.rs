@@ -305,7 +305,11 @@ mod win {
         let mut dirs: Vec<PathBuf> = install_dir().into_iter().collect();
         if remove_data {
             if let Some(a) = std::env::var_os("APPDATA") {
-                dirs.push(PathBuf::from(&a).join("Clipper"));
+                // Only ours: data_folder leaves another program's "Clipper" folder alone, so must we.
+                let ours = PathBuf::from(&a).join("Clipper");
+                if ours.join("settings.json").exists() {
+                    dirs.push(ours);
+                }
                 dirs.push(PathBuf::from(a).join("nl.jeremyklootwijk.clipper")); // before 0.8.2
             }
             if let Some(a) = std::env::var_os("LOCALAPPDATA") {
