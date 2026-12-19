@@ -592,16 +592,20 @@ function fitChips() {
 }
 // The Games/Apps chip shows the picked game's name: when its width changes (a long title), it
 // grows or shrinks smoothly from its old width instead of jumping.
-const menuChipWidth = new Map();   // kind → width last shown
+// The width on screen of the chip being replaced (also mid-animation), taken just before the
+// chips are rebuilt (keepMenuChipWidths), so a redraw during the animation carries on from there.
+let menuChipFrom = new Map();   // kind → width shown just before the rebuild
+function keepMenuChipWidths() {
+  menuChipFrom = new Map([...document.querySelectorAll("#folders .chip-menu")].map((b) => [b.dataset.kind, b.getBoundingClientRect().width]));
+}
 function animateMenuChips(f) {
   const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
   for (const b of f.querySelectorAll(".chip-menu")) {
-    if (b.growing) continue;   // already animating (fitChips runs again on a resize): its end width is stored
-    const kind = b.dataset.kind, to = b.offsetWidth, from = menuChipWidth.get(kind);
-    menuChipWidth.set(kind, to);
+    const kind = b.dataset.kind, from = menuChipFrom.get(kind);
+    menuChipFrom.delete(kind);   // used once: a later fitChips (resize) on the same chip does nothing
+    const to = b.offsetWidth;
     if (still || !from || Math.abs(from - to) < 2) continue;
-    b.growing = true;
-    b.animate([{ width: `${from}px` }, { width: `${to}px` }], { duration: 220, easing: "cubic-bezier(.2,.8,.2,1)" }).onfinish = () => { b.growing = false; };
+    b.animate([{ width: `${from}px` }, { width: `${to}px` }], { duration: 220, easing: "cubic-bezier(.2,.8,.2,1)" });
   }
 }
 {
@@ -1002,7 +1006,7 @@ function openGamesMenu(btn, games, kind = "games", countOf = null) {
     item.onclick = () => { closeGamesMenu(); folderFilter = f; refilter(); };
     menu.append(item);
     // A line between "All games" (or "All apps") and the list of games.
-    if (f === group && games.length) { const hr = document.createElement("div"); hr.className = "menu-div"; hr.setAttribute("role", "separator"); menu.append(hr); }
+    if (f === group && games.length) { const hr = document.createElement("div"); hr.className = "menu-div"; hr.setAttribute("aria-hidden", "true"); menu.append(hr); }
   }
   document.body.append(menu);
   const r = btn.getBoundingClientRect(), m = menu.getBoundingClientRect();
@@ -1105,6 +1109,7 @@ async function loadClipsNow(cached = false) {
     ...kinds, ...(sources.length ? [divider(), ...sources] : []), ...(stars.length ? [divider(), ...stars] : [])];
   // Counts keep one width (as wide as the library's total), so a chip doesn't resize when its number changes.
   $("folders").style.setProperty("--count-digits", String(all.length).length);
+  keepMenuChipWidths();
   $("folders").replaceChildren(...els);
   $("folders").classList.toggle("hidden", !all.length);
   fitChips();
