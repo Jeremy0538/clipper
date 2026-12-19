@@ -66,12 +66,15 @@ pub async fn run(app: AppHandle) {
             STUCK.lock().unwrap().clear();
         }
         let audio = st.obs.settings.lock().unwrap().audio.clone();
-        if let Err(e) = sync(&app, &audio, &mut missing).await {
-            clog!("sound sources: {e:#}");
+        // Errors once per kind (OBS not answering would otherwise repeat every scan).
+        match sync(&app, &audio, &mut missing).await {
+            Err(e) => crate::log::once("sound sources", &format!("sound sources: {e:#}")),
+            Ok(_) => crate::log::clear("sound sources"),
         }
         // Every audio source also belongs in the Screen scene, or it is silent there.
-        if let Err(e) = crate::screen::mirror_audio(&st.obs.client).await {
-            clog!("screen sound sources: {e:#}");
+        match crate::screen::mirror_audio(&st.obs.client).await {
+            Err(e) => crate::log::once("screen sound sources", &format!("screen sound sources: {e:#}")),
+            Ok(_) => crate::log::clear("screen sound sources"),
         }
     }
 }

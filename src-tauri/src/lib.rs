@@ -4,6 +4,7 @@ mod clips;
 mod editor;
 mod tools;
 mod thumbs;
+mod mixer;
 mod games;
 mod gpu;
 mod hotkey;
@@ -1050,7 +1051,12 @@ async fn set_theme(state: tauri::State<'_, AppState>, theme: String) -> Result<(
 async fn check_update(state: tauri::State<'_, AppState>) -> Result<Option<updater::Update>, String> {
     let test = state.user.lock().await.test_builds;
     let r = updater::check(test).await.map_err(|e| format!("{e:#}"));
-    clog!("update check: {r:?}");
+    // Only news is logged: "nothing new" every time the page asks said nothing.
+    match &r {
+        Ok(Some(u)) => clog!("update check: {} available", u.version),
+        Ok(None) => crate::log::clear("update check"),
+        Err(e) => crate::log::once("update check", &format!("update check failed: {e}")),
+    }
     r
 }
 
@@ -1226,6 +1232,14 @@ async fn audio_check(state: &AppState) -> String {
             if screen_items.contains(name) { ", in Screen" } else { ", not in Screen" },
             if muted { ", MUTED" } else { "" },
             if target.is_empty() { String::new() } else { format!(", target {target}") }));
+    }
+    // A fresh look (issue #14): muted in the Windows mixer = clips without game/Discord sound.
+    if let Some(pid) = state.obs.pid() {
+        if let Ok((m, _)) = tauri::async_runtime::spawn_blocking(move || mixer::check(pid, false)).await {
+            lines.push(format!("  Clipper's OBS in the Windows mixer: {}{}", m.line(), if m.silenced() { " ← clips have no game/Discord sound" } else { "" }));
+        }
+    } else {
+        lines.push(format!("  {}", mixer::report_line()));
     }
     lines.push("OBS audio log:".into());
     let data = state.obs.data_dir.clone();
@@ -2484,6 +2498,7 @@ pub fn run() {
             tauri::async_runtime::spawn(autobuffer::run(handle.clone()));
             modes::spawn_follow(handle.clone());
             tauri::async_runtime::spawn(soundapps::run(handle.clone()));
+            tauri::async_runtime::spawn(mixer::run(handle.clone()));
             notify::setup(&handle)?;
             if just_installed {
                 clog!("installed to {}", std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default());
@@ -2513,8 +2528,8 @@ pub fn run() {
                                 let _ = h.emit("update-available", u);
                             }
                         }
-                        Ok(None) => { clog!("no update"); let _ = h.emit("update-checked", ()); }
-                        Err(e) => clog!("update check failed: {e:#}"),
+                        Ok(None) => { crate::log::clear("update check"); let _ = h.emit("update-checked", ()); }
+                        Err(e) => crate::log::once("update check", &format!("update check failed: {e:#}")),
                     }
                     tokio::time::sleep(std::time::Duration::from_secs(6 * 3600)).await;
                 }
