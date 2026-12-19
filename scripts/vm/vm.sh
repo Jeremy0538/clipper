@@ -60,6 +60,9 @@ desk() {
 \$s=@'
 $1
 '@
+# A program started here dies with 0xc0000142 when the task ends while it is still
+# loading: give anything started with Start-Process a few seconds.
+if (\$s -match 'Start-Process') { \$s += \"\`nStart-Sleep 4\" }
 Set-Content $T\\desk.ps1 \$s
 Remove-Item \$o -EA SilentlyContinue
 \$a=New-ScheduledTaskAction -Execute powershell.exe -Argument \"-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -Command & { & $T\\desk.ps1 *> \$o }\"
@@ -93,7 +96,13 @@ case $cmd in
   shot)
     out=${1:-/tmp/clipper-vm-shot.png}; tmp=$(mktemp --suffix .ppm)
     $V screenshot $DOM "$tmp" >/dev/null && magick "$tmp" "$out"; rm -f "$tmp"; echo "$out" ;;
-  key) $V send-key $DOM --codeset linux $(printf 'KEY_%s ' "${@^^}") >/dev/null ;;
+  key)
+    keys=()
+    for k in "$@"; do
+      case ${k,,} in alt) k=leftalt ;; ctrl) k=leftctrl ;; shift) k=leftshift ;; win) k=leftmeta ;; esac
+      keys+=("KEY_${k^^}")
+    done
+    $V send-key $DOM --codeset linux "${keys[@]}" >/dev/null ;;
   click)
     tmp=$(mktemp --suffix .png); "$0" shot "$tmp" >/dev/null
     read -r w h < <(identify -format "%w %h" "$tmp"); rm -f "$tmp"

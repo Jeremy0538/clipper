@@ -61,11 +61,13 @@ $V down                                 # always shut it down when done (8 GB RA
 
 - A program started with `desk` must not have its starter exit while it is still loading: the scheduled
   task ends, the program loses its desktop and Windows shows "clipper.exe - Application Error 0xc0000142"
-  (a VM-harness problem, not a Clipper bug). `vm.sh` waits 5 s after `Start-Process`.
+  (a VM-harness problem, not a Clipper bug). `desk` therefore keeps any script that contains
+  `Start-Process` alive 4 s longer (and `start`/`game` wait as well); a program started some other
+  way (`&`, `cmd /c start`) needs its own `Start-Sleep`.
 - Old error dialogs stay on screen after the process is killed; `click` on OK, then `key enter`.
 - The UAC prompt (secure desktop) ignores `click`: answer with keys. "No" has focus, so `key enter`
-  declines; `key leftalt y` accepts. `key` takes Linux key names (`leftalt`, `leftctrl`, `enter`,
-  `esc`, `f8`), pressed together.
+  declines; `key alt y` accepts. `key` takes Linux key names (`enter`, `esc`, `f8`, `tab`; `alt`,
+  `ctrl`, `shift`, `win` mean the left ones), pressed together.
 - Snapshots need the VM off (UEFI VMs can't take live internal snapshots); `snap`/`revert` shut it down.
 - The debug exe opens a console window behind Clipper; harmless.
 - The OBS download is cached in `C:\clipper-test\data\obs`; `start --wipe` removes it too.
