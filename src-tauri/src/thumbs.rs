@@ -74,7 +74,10 @@ pub async fn thumb(tools: &Tools, dir: &Path, path: &Path) -> Result<(String, f6
         let _ = std::fs::remove_file(&tmp);
         bail!("ffmpeg: {}", String::from_utf8_lossy(&out.stderr).lines().last().unwrap_or("no picture"));
     }
-    std::fs::rename(&tmp, &jpg)?;
+    if let Err(e) = std::fs::rename(&tmp, &jpg) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e.into());
+    }
     // Only a real length is kept: after a failed probe the next request tries again.
     if let Some(d) = dur {
         // The picture is in place: a failed write only means the length is probed again later.
@@ -96,8 +99,13 @@ async fn duration(tools: &Tools, path: &Path) -> Option<f64> {
 /// and deleted clips drop out over time).
 pub fn prune(dir: &Path, keep: usize) {
     let Ok(rd) = std::fs::read_dir(dir) else { return };
-    let mut jpgs: Vec<(std::time::SystemTime, PathBuf)> = rd
-        .flatten()
+    let (tmps, files): (Vec<_>, Vec<_>) = rd.flatten().partition(|e| e.file_name().to_string_lossy().ends_with(".tmp.jpg"));
+    // Left by a run that was cut off: at start nothing is being made yet.
+    for e in tmps {
+        let _ = std::fs::remove_file(e.path());
+    }
+    let mut jpgs: Vec<(std::time::SystemTime, PathBuf)> = files
+        .into_iter()
         .filter(|e| e.path().extension().is_some_and(|x| x == "jpg"))
         .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
         .collect();
@@ -125,6 +133,7 @@ mod tests {
             std::fs::write(d.join(format!("{i}.dur")), b"1").unwrap();
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
+        std::fs::write(d.join("9.7.tmp.jpg"), b"x").unwrap();
         prune(&d, 2);
         let mut left: Vec<_> = std::fs::read_dir(&d).unwrap().flatten().map(|e| e.file_name().into_string().unwrap()).collect();
         left.sort();
