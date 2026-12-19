@@ -4,7 +4,7 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
-## 0.8.2-test.5
+## 0.8.2
 - Updates: "Check for updates" works as often as you like: it no longer uses GitHub's API, which allowed only a few checks an hour and could block updating. The check shows "Checking…" and the time with seconds.
 - Clipper's own folder (settings, logs, recorder) is now simply `%APPDATA%\Clipper` instead of `%APPDATA%\nl.jeremyklootwijk.clipper`; it is renamed by itself at the first start.
 
