@@ -24,9 +24,9 @@ UI text and commit messages in English.
   status/settings summary in the description, the end of clipper.log and of the newest OBS log as
   comments). Read those comments first. Everyone else gets a pre-filled **GitHub issue** (redacted:
   user name, window titles, IPs; `report::redact`), so also check `gh issue list`.
-- Logs on Windows: `%APPDATA%\nl.jeremyklootwijk.clipper\logs\clipper.log` (before 0.6.12 in the folder itself; moved at start by `log::prepare`), problem-report zips in `logs\reports` (10 newest kept)
+- Data folder on Windows: `%APPDATA%\Clipper` since 0.8.2 (owner, 2026-12-19; before: `%APPDATA%\nl.jeremyklootwijk.clipper`, renamed at the first start by `data_folder` in lib.rs, which keeps using the old one if the rename fails or a foreign `Clipper` folder exists; WebView2 data stays in `%LOCALAPPDATA%\nl.jeremyklootwijk.clipper`, the app id). Logs: `%APPDATA%\Clipper\logs\clipper.log` (before 0.6.12 in the folder itself; moved at start by `log::prepare`), problem-report zips in `logs\reports` (10 newest kept)
   (Settings → Help → Open log folder). OBS logs are in `obs\config\obs-studio\logs\`
-  under `%APPDATA%\nl.jeremyklootwijk.clipper`. Ask for the relevant lines when a bug report is vague.
+  under `%APPDATA%\Clipper`. Ask for the relevant lines when a bug report is vague.
 - Bug reports live in the owner's **Todoist Inbox** (in Dutch). If you have Todoist, read the
   whole Inbox for new reports, not only the ones you already know. Do not add test checklists to
   Todoist after a release (owner, 2026-11-07); the release notes list what to test.

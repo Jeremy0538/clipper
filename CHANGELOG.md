@@ -6,6 +6,7 @@ them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
 ## 0.8.2-test.5
 - Updates: "Check for updates" visibly checks (at least half a second) and says "just checked" when you click again right away.
+- Clipper's own folder (settings, logs, recorder) is now simply `%APPDATA%\Clipper` instead of `%APPDATA%\nl.jeremyklootwijk.clipper`; it is renamed by itself at the first start.
 
 ## 0.8.2-test.4
 - Library: the date filter has Today, This week, This month and This year, and "Pick dates…" to show the clips between two dates.
