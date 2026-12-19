@@ -11,6 +11,7 @@ use std::process::Stdio;
 /// At most two ffmpeg runs at a time: a library full of new clips mustn't
 /// start dozens at once.
 static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+const LIMIT: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// Cache name for this version of the file: path, size and modified time, so
 /// an edited or replaced clip gets a new picture.
@@ -50,7 +51,13 @@ pub async fn thumb(tools: &Tools, dir: &Path, path: &Path) -> Result<(String, f6
         .arg(path)
         .args(["-map", "0:v:0", "-frames:v", "1", "-vf", "scale=480:-2", "-q:v", "5", "-f", "image2"])
         .arg(&tmp);
-    let out = c.stdin(Stdio::null()).output().await?;
+    // A damaged or stalled file mustn't hold a slot for good: give up after 20 s
+    // (the command is kill_on_drop, so ffmpeg stops with it).
+    let Ok(out) = tokio::time::timeout(LIMIT, c.stdin(Stdio::null()).output()).await else {
+        let _ = std::fs::remove_file(&tmp);
+        bail!("ffmpeg took too long");
+    };
+    let out = out?;
     if !out.status.success() || !tmp.exists() {
         let _ = std::fs::remove_file(&tmp);
         bail!("ffmpeg: {}", String::from_utf8_lossy(&out.stderr).lines().last().unwrap_or("no picture"));
@@ -64,13 +71,11 @@ pub async fn thumb(tools: &Tools, dir: &Path, path: &Path) -> Result<(String, f6
 }
 
 async fn duration(tools: &Tools, path: &Path) -> Option<f64> {
-    let out = command(&tools.ffprobe)
-        .args(["-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1"])
+    let mut c = command(&tools.ffprobe);
+    c.args(["-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1"])
         .arg(path)
-        .stdin(Stdio::null())
-        .output()
-        .await
-        .ok()?;
+        .stdin(Stdio::null());
+    let out = tokio::time::timeout(LIMIT, c.output()).await.ok()?.ok()?;
     String::from_utf8_lossy(&out.stdout).trim().parse().ok()
 }
 
