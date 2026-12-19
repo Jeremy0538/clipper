@@ -102,18 +102,23 @@ it gets the Windows CI run **and** a Mergestorm Vortex review before a release.
   account (`settings_get`). The findings check is `neutral`, so open findings
   don't block the merge button: you do.
 
-## 5. Release a test build
+## 5. Release (test build or for everyone)
 
 1. On `main`, after the PR from step 4 is merged (CHANGELOG entry and the
    commit with the changes are already in it).
 2. Check `git log -1` is the merge and `git status` is clean.
-3. `scripts/release.sh X.Y.Z "notes"`. The notes say what changed **and a
-   numbered list of what to test**, including risky parts and known limits.
-   release.sh builds the exe, commits "Release X.Y.Z", moves `test`, pushes
-   and creates the GitHub pre-release with `clipper.exe`.
+3. `scripts/release.sh X.Y.Z-test.N "notes"` for a test build (pre-release),
+   `scripts/release.sh X.Y.Z "notes"` for a release everyone gets (owner,
+   2026-12-19: every X.Y.Z, also a patch, goes to everyone; test builds have
+   `-test.N`). Untested Windows work goes out as a test build first. The CHANGELOG
+   needs a `## <that version>` heading. The notes say what changed **and, for a
+   test build, a numbered list of what to test**, including risky parts and known
+   limits. release.sh builds the exe, commits "Release …", moves `test`, pushes
+   and creates the GitHub release with `clipper.exe`.
    Note: it commits the version bump on the current branch but pushes the local
    `main` branch, so run it on `main` (step 4 ends there).
-4. Check: `gh release view vX.Y.Z --json isPrerelease,assets`.
+4. Check: `gh release view v<version> --json isPrerelease,assets` (pre-release
+   only for `-test.N`).
 5. Tell the owner: link, what is in it, and the test points. The owner updates
    in the app (Settings → Updates, "Include test builds" on) and reports back.
 
@@ -122,7 +127,8 @@ it gets the Windows CI run **and** a Mergestorm Vortex review before a release.
 - Don't start the next big planned build until the owner has tested the
   previous one, unless they ask for it.
 - Don't add test checklists to Todoist (owner, 2026-11-07).
-- Bugs found in testing go out as the next patch number.
+- Bugs found in testing go out as the next test build (`-test.N+1`); once the
+  owner is happy, the same version without the suffix goes to everyone.
 
 ## Mistakes made before (avoid them)
 

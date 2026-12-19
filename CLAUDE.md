@@ -12,11 +12,12 @@ UI text and commit messages in English.
   `.claude/skills/clipper-workflow/SKILL.md`; UI screenshots without Windows: `scripts/ui-preview/shot.sh`.
 
 - **The Windows desktop is the test machine. Development happens elsewhere** (laptop / cloud agent).
-  You cannot run the Windows build yourself. Every change reaches the tester as a **GitHub
-  pre-release**, and the in-app updater installs it (Settings → Updates, "Include test builds" on).
+  You cannot run the Windows build yourself. A change reaches the tester as a **test build**
+  (`X.Y.Z-test.N`, a GitHub pre-release) or as a release for everyone (`X.Y.Z`); the in-app updater
+  installs it (Settings → Updates, "Include test builds" on for test builds).
 - Loop: change code → check that it compiles for Windows → PR to `main` with Windows CI and a
   Mergestorm Vortex review (since 2026-12-18; fix or dismiss findings, see the skill, step 4) →
-  merge → bump the version and publish a pre-release → the owner updates in the app and tests → the owner reports back with symptoms and
+  merge → bump the version and publish (test build `X.Y.Z-test.N` or release `X.Y.Z`) → the owner updates in the app and tests → the owner reports back with symptoms and
   the log.
 - **Bug reports come with logs:** Settings → Help → "Report a problem". The owner has a
   Todoist token set, so their reports become a task in their Todoist Inbox (title `Clipper X.Y.Z: …`,
@@ -45,7 +46,8 @@ cd src-tauri
 cargo xwin check --tests --target x86_64-pc-windows-msvc   # Windows compile check incl. Windows-only tests (plain `cargo check` on Linux skips Windows code)
 cargo test                                         # unit tests (Linux)
 cd ..
-scripts/release.sh 0.3.1 "What changed, in plain English for the tester"   # build exe, bump, commit, push main+test, gh pre-release
+scripts/release.sh 0.8.2-test.1 "What changed, in plain English for the tester"   # test build: build exe, bump, commit, push main+test, gh pre-release
+scripts/release.sh 0.8.2 "What changed"                                         # release for everyone (latest)
 ```
 
 - **CI:** `.github/workflows/ci.yml` runs `cargo test` + the Tauri release build (`npx tauri build
@@ -55,7 +57,7 @@ scripts/release.sh 0.3.1 "What changed, in plain English for the tester"   # bui
 - `release.sh` bumps `Cargo.toml` and `tauri.conf.json`, builds
   `src-tauri/target/x86_64-pc-windows-msvc/release/clipper.exe`, commits "Release X.Y.Z", moves
   branch `test` to HEAD, pushes `main` and `test`, then runs
-  `gh release create vX.Y.Z clipper.exe --prerelease`. `X.Y.0` versions are published as the latest (stable) release.
+  `gh release create vX.Y.Z clipper.exe` (`--prerelease` for `-test.N`, otherwise `--latest`).
 - **What's new:** every user-facing change gets a short line in `CHANGELOG.md` under `## X.Y.Z`
   (written for players, in English) in the same commit. The exe embeds it and shows the entries
   since the last seen version after an update (`changelog.rs`, `whats_new`); a unit test fails
@@ -63,15 +65,18 @@ scripts/release.sh 0.3.1 "What changed, in plain English for the tester"   # bui
   A release can add pictures to that window: files in `ui/whatsnew/<version>/` plus an entry in
   `WHATS_NEW_MEDIA` (ui/main.js) show as slides above the list (0.6.0 has an intro video + screenshots,
   copies for the GitHub release notes in `docs/release/0.6.0/`).
-- **Version rule (owner, 2026-11-06): `X.Y.0` is a stable release, every `X.Y.N` with N > 0 is a
-  test build (pre-release).** `release.sh` picks stable/pre-release from the version itself (no
-  `--stable` flag any more) and `promote.sh` only accepts `X.Y.0`. Fixes go out as the next patch
-  number (test build); a new stable is the next minor `X.(Y+1).0`.
-- **Stable vs test builds:** new installs have "Include test builds" off (since 0.4.0) and only get
-  GitHub's *latest* (non-pre-)release; the owner has it on. Ship test builds (`X.Y.N`) first; once the owner
-  is happy, release the next `X.Y.0` as stable. `scripts/promote.sh X.Y.0` turns an `X.Y.0` that was
-  published as a pre-release into the latest release (notes = CHANGELOG entries since the previous stable).
-- The updater accepts any release tagged `vX.Y.Z` that is newer than the running version and has
+- **Version rule (owner, 2026-12-19; replaces the X.Y.0-only rule of 2026-11-06): every `X.Y.Z` is a
+  release for everyone**, also a patch with small fixes (`0.8.1`, `0.8.2`). **Test builds carry a suffix:
+  `X.Y.Z-test.N`** (pre-release). By semver `0.8.2-test.1 < 0.8.2`, so testers move on to the real
+  release by themselves, and the updater, changelog and `release.sh` all compare with semver.
+  `release.sh` picks pre-release/latest from the suffix. Bigger features go to the next minor.
+- **Release vs test builds:** new installs have "Include test builds" off (since 0.4.0) and only get
+  GitHub's *latest* (non-pre-)release; the owner has it on. Ship risky or untested work as a test build
+  (`X.Y.Z-test.N`) first, then the same changes as `X.Y.Z`. CHANGELOG: entries under `## X.Y.Z-test.N`
+  (players on releases see them too, they fall between their old and new version) and a `## X.Y.Z`
+  heading for the release. `scripts/promote.sh X.Y.Z` is only for an `X.Y.Z` that was published as a
+  pre-release anyway (notes = CHANGELOG entries since the previous release, test builds included).
+- The updater accepts any release tagged `vX.Y.Z` or `vX.Y.Z-test.N` (the latter only with "Include test builds") that is newer than the running version and has
   an asset named exactly `clipper.exe`. It checks the sha256 digest from the GitHub API.
 - No NSIS/MSI: the exe installs itself (`installer.rs`).
 
@@ -176,8 +181,7 @@ stream tag `name`.
 
 ## Open items (2026-11-02)
 
-- **0.4.1 was the first stable release** (2026-11-02); **0.8.0 is the current stable** (2026-12-17; 0.7.0 was the review release of 0.6.x). New installs only get stable releases; keep
-  shipping test builds and promote one once the owner has tested it.
+- **0.4.1 was the first stable release** (2026-11-02); **0.8.0 is the current release** (2026-12-17; 0.7.0 was the review release of 0.6.x). New installs only get releases (no `-test.N`); ship test builds first for risky work.
 
 - 0.3.0 (setup guide, F8/F9/F10, OBS tray icon removal) needs a Windows test. It is unconfirmed
   whether removing OBS's tray icon works.

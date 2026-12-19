@@ -175,6 +175,18 @@ mod tests {
     fn v(s: &str) -> semver::Version { semver::Version::parse(s).unwrap() }
 
     #[test]
+    fn test_builds_use_a_suffix() {
+        // Since 2026-12-19: X.Y.Z is for everyone, X.Y.Z-test.N a test build.
+        let list = json!([release("v0.8.2-test.1", true), release("v0.8.1", false)]);
+        assert_eq!(pick_release(list.clone(), &v("0.8.0"), false).unwrap().version, "0.8.1");
+        assert_eq!(pick_release(list.clone(), &v("0.8.1"), true).unwrap().version, "0.8.2-test.1");
+        assert!(pick_release(list, &v("0.8.1"), false).is_none());
+        // A tester on a test build moves on to the real release.
+        let list = json!([release("v0.8.2", false), release("v0.8.2-test.2", true)]);
+        assert_eq!(pick_release(list, &v("0.8.2-test.2"), true).unwrap().version, "0.8.2");
+    }
+
+    #[test]
     fn picks_the_newest_newer_release() {
         let list = json!([release("v0.4.0", false), release("v0.5.1", true), release("v0.5.0", false), release("v0.3.0", false)]);
         let u = pick_release(list.clone(), &v("0.4.0"), true).unwrap();
