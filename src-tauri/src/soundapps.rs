@@ -38,7 +38,7 @@ fn wanted(found: Vec<(String, String)>, a: &AudioSettings) -> Vec<(String, Strin
         let exe = exe.to_lowercase();
         // After an update the running Clipper is "clipper.exe.old" (updater.rs): its chime
         // must not be recorded either.
-        exe == "discord.exe" || exe.starts_with("clipper.exe") || exe == "obs64.exe"
+        exe == "discord.exe" || exe.starts_with("clipper.exe") || exe == "obs64.exe" || exe == crate::obs::RECORDER
             || a.music_apps.iter().any(|m| same_exe(m, &exe))
             || a.apps.iter().any(|app| app.exe.to_lowercase() == exe)
     };

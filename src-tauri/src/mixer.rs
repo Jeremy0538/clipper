@@ -6,6 +6,8 @@
 //! Every 20 s Clipper looks at the sessions of its own OBS (by process id) on
 //! every active output device and turns the sound back on when it is muted or
 //! at (almost) 0 %, with a pop-up saying so.
+//! The same check names those sessions "Clipper" with Clipper's icon, so the
+//! mixer tells Clipper's recorder apart from a normal OBS ("OBS Studio").
 
 use crate::clog;
 use tauri::{AppHandle, Manager};
@@ -19,6 +21,11 @@ pub struct Mixer {
     /// Lowest session volume, 0.0–1.0.
     pub volume: f32,
 }
+
+/// What the volume mixer calls Clipper's OBS (instead of "OBS Studio").
+pub const NAME: &str = "Clipper";
+/// Whether the last naming attempt worked (logged once, for a report).
+static NAMED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The volume below which Clipper counts OBS as silenced (and puts it back to 100 %).
 pub const SILENT: f32 = 0.05;
@@ -55,7 +62,10 @@ pub fn check(pid: u32, fix: bool) -> (Mixer, bool) {
         eRender, AudioSessionStateExpired, IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator, ISimpleAudioVolume,
         MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
     };
-    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED};
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED};
+    let name = windows::core::HSTRING::from(NAME);
+    // "<exe>,0": the first icon in Clipper's own exe.
+    let icon = std::env::current_exe().ok().map(|e| windows::core::HSTRING::from(format!("{},0", e.display())));
     let mut m = Mixer { sessions: 0, muted: false, volume: 1.0 };
     let mut changed = false;
     unsafe {
@@ -75,6 +85,23 @@ pub fn check(pid: u32, fix: bool) -> (Mixer, bool) {
                     let Ok(c2) = c.cast::<IAudioSessionControl2>() else { continue };
                     if c2.GetProcessId().ok() != Some(pid) {
                         continue;
+                    }
+                    if fix {
+                        // Named once per session; a session OBS opens later is named at the next check.
+                        let shown = c.GetDisplayName().ok().map(|p| {
+                            let s = p.to_string().unwrap_or_default();
+                            CoTaskMemFree(Some(p.0 as *const _));
+                            s
+                        });
+                        if shown.as_deref() == Some(NAME) {
+                            NAMED.store(true, std::sync::atomic::Ordering::Relaxed);
+                        } else {
+                            let named = c.SetDisplayName(&name, std::ptr::null()).is_ok();
+                            if let Some(icon) = &icon {
+                                let _ = c.SetIconPath(icon, std::ptr::null());
+                            }
+                            NAMED.store(named, std::sync::atomic::Ordering::Relaxed);
+                        }
                     }
                     let Ok(vol) = c.cast::<ISimpleAudioVolume>() else { continue };
                     m.sessions += 1;
@@ -117,7 +144,7 @@ pub async fn run(app: AppHandle) {
         tokio::time::sleep(std::time::Duration::from_secs(20)).await;
         let Some(pid) = app.state::<crate::AppState>().obs.pid() else { continue };
         let Ok((m, fixed)) = tokio::task::spawn_blocking(move || check(pid, true)).await else { continue };
-        let line = m.line();
+        let line = format!("{}{}", m.line(), if m.sessions > 0 && !NAMED.load(std::sync::atomic::Ordering::Relaxed) { ", not renamed" } else { "" });
         if fixed {
             clog!("mixer: Clipper's OBS was {line} in the Windows volume mixer; turned its sound back on");
             if last_notice.is_none_or(|t| t.elapsed() > std::time::Duration::from_secs(600)) {
