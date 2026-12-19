@@ -611,8 +611,8 @@ svg.ico.caret, .chips button svg.ico.caret, #date-filter svg.ico.caret { width:1
 .games-menu .dp-grid button:disabled { color:var(--faint); background:transparent; }
 .games-menu .dp-grid button.in { background:color-mix(in srgb, var(--accent) 20%, transparent); }
 /* A range across weeks: rounded where a row starts and ends. */
-.games-menu .dp-grid button.in:nth-child(7n+1) { border-top-left-radius:8px; border-bottom-left-radius:8px; }
-.games-menu .dp-grid button.in:nth-child(7n) { border-top-right-radius:8px; border-bottom-right-radius:8px; }
+.games-menu .dp-grid button.in:not(.from, .to):nth-child(7n+1) { border-top-left-radius:8px; border-bottom-left-radius:8px; }
+.games-menu .dp-grid button.in:not(.from, .to):nth-child(7n) { border-top-right-radius:8px; border-bottom-right-radius:8px; }
 .games-menu .dp-grid button.from, .games-menu .dp-grid button.to { background:var(--accent); color:var(--on-accent); font-weight:700; }
 .games-menu .dp-grid button.from { border-radius:8px 0 0 8px; }
 .games-menu .dp-grid button.to { border-radius:0 8px 8px 0; }

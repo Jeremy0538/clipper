@@ -403,7 +403,8 @@ function syncLen(v = settings.buffer_secs) {
   const r = $("buffer-len");
   r.min = MIN_LEN; r.max = settings.max_buffer_secs || 300;
   r.value = v;
-  $("buffer-len-out").textContent = fmtLen(+v);
+  // Always minutes:seconds (0:58, 2:00), so the number doesn't switch between "s" and "min" while dragging.
+  $("buffer-len-out").textContent = fmtClock(+v);
   for (const b of $("len-picks").children) b.classList.toggle("on", +b.dataset.s === +v);
 }
 async function setLen(secs) {
