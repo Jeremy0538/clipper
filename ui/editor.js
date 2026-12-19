@@ -77,6 +77,10 @@ function showView(name) {
 }
 
 // Clicking a clip opens it here, paused on the first frame: playing is up to the user.
+// The shortcut list stays folded unless the user opened it (remembered).
+$("ed-keys-box").open = localStorage.getItem("ed-keys-open") === "1";
+$("ed-keys-box").addEventListener("toggle", () => localStorage.setItem("ed-keys-open", $("ed-keys-box").open ? "1" : "0"));
+
 async function openEditor(c) {
   // Each open gets a number; an older open that is still loading stops as soon
   // as it sees a newer one, so tracks of two clips never get mixed.
@@ -608,7 +612,13 @@ function syncNav() {
   const { list, i } = neighbour(0);
   $("ed-prev").disabled = i <= 0;
   $("ed-next").disabled = i < 0 || i >= list.length - 1;
-  $("ed-pos").textContent = i < 0 ? "" : `${i + 1} / ${list.length}`;
+  // When it was recorded (an edit keeps the original's time), then where it is in the list.
+  const c = ed.clip;
+  const when = c ? clipDate(c).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "";
+  $("ed-pos").textContent = [when, i < 0 ? "" : `${i + 1} / ${list.length}`].filter(Boolean).join(" · ");
+  $("ed-pos").title = !c ? "" : c.edited
+    ? `Recorded ${new Date(c.recorded * 1000).toLocaleString()}\nEdited ${new Date(c.modified * 1000).toLocaleString()}`
+    : `Recorded ${new Date(c.modified * 1000).toLocaleString()}`;
 }
 // Unsaved changes (trim, cuts) are lost on a switch: the first press only warns.
 let navArmed = 0;

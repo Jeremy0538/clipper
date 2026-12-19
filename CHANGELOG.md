@@ -6,6 +6,7 @@ them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
 ## 0.8.1
 
+- Editor: the date and time a clip was recorded show under its name, and the keyboard shortcuts are folded away at the bottom (click "Keyboard shortcuts" to see them).
 - Shortcuts: right-click a key in Settings to remove it, also for Save clip, Record and Screenshot (they still work from Clipper and the tray). Esc keeps the old key while you pick a new one.
 - Settings are kept when settings.json can't be read for a moment at startup (for example while a virus scanner checks it), and a setting from a newer test build no longer resets all your other settings when you go back to an older version.
 - "Report a problem" now hides your whole Windows user name, also when it has a space in it.
