@@ -54,7 +54,8 @@ fn cpu_mark() -> String {
 
 /// File in the data folder: "<GPU label> yes|no|failed", whether OBS lists an
 /// AV1 encoder for this card (HDR clips need one), read from OBS's own log.
-/// "failed": listed, but it didn't start; kept, so HDR isn't tried again on this card.
+/// "failed <version>": listed, but it didn't start with this Clipper version; a
+/// new version tries again (a driver or Clipper may be fixed), like the CPU mark.
 const AV1_FILE: &str = "av1-support";
 
 /// Whether OBS's start-up log lists `encoder` under "Available Encoders"
@@ -393,13 +394,19 @@ impl ObsManager {
     /// started once on it.
     pub fn av1_support(&self) -> Option<bool> {
         let v = std::fs::read_to_string(self.data_dir.join(AV1_FILE)).ok()?;
+        if v.trim() == self.av1_failed_line() {
+            return Some(false);
+        }
         let (gpu, answer) = v.trim().rsplit_once(' ')?;
         (gpu == crate::gpu::detect().label()).then_some(answer == "yes")
     }
 
+    fn av1_failed_line(&self) -> String {
+        format!("{} failed {}", crate::gpu::detect().label(), env!("CARGO_PKG_VERSION"))
+    }
+
     fn av1_failed(&self) -> bool {
-        std::fs::read_to_string(self.data_dir.join(AV1_FILE))
-            .is_ok_and(|v| v.trim() == format!("{} failed", crate::gpu::detect().label()))
+        std::fs::read_to_string(self.data_dir.join(AV1_FILE)).is_ok_and(|v| v.trim() == self.av1_failed_line())
     }
 
     fn set_av1_support(&self, answer: &str) {
@@ -451,7 +458,7 @@ impl ObsManager {
             s.hdr = false;
         }
         crate::clog!("AV1 encoder failed: HDR clips off, recording H.264");
-        self.set_av1_support("failed");
+        self.set_av1_support(&format!("failed {}", env!("CARGO_PKG_VERSION")));
         self.restart();
         true
     }

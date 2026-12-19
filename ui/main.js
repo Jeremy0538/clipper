@@ -1791,7 +1791,7 @@ $("opt-hdr").onchange = async (e) => {
     say(e.target.checked
       ? (restarted ? "HDR clips are on." : "HDR clips are on once the game closes or the recording stops.")
       : (restarted ? "HDR clips are off." : "HDR clips are off once the game closes or the recording stops."));
-  } catch (err) { e.target.checked = false; say(err); }
+  } catch (err) { e.target.checked = !e.target.checked; say(err); }
 };
 $("quality").onchange = async (e) => {
   try {
