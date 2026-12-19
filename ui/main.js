@@ -407,7 +407,6 @@ function syncLen(v = settings.buffer_secs) {
   for (const b of $("len-picks").children) b.classList.toggle("on", +b.dataset.s === +v);
 }
 async function setLen(secs) {
-  if (secs === settings.buffer_secs) return syncLen();
   try {
     settings.buffer_secs = await invoke("set_buffer", { secs });
     say(status.buffer ? "Clip length changed (clipping restarted)." : "Clip length saved.");
@@ -611,19 +610,27 @@ function animateMenuChips(f) {
 
 // Selected clips stay in the order they were clicked: that is the order Combine joins them
 // in (the number on each card). Before 0.6.7 they were sorted by age, so the numbers jumped.
+// Shows or hides a toolbar item; one that appears grows in instead of popping up.
+function reveal(el, on) {
+  const was = !el.classList.contains("hidden");
+  el.classList.toggle("hidden", !on);
+  if (on && !was && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    el.animate([{ opacity: 0, transform: "scale(.85)" }, { opacity: 1, transform: "none" }], { duration: 160, easing: "cubic-bezier(.2,.8,.2,1)" });
+  }
+}
 function syncSelection() {
   document.body.classList.toggle("selecting", selecting);
   $("sel-mode").textContent = selecting ? "Done" : "Select";
-  for (const id of ["sel-info", "sel-clear", "sel-all"]) $(id).classList.toggle("hidden", !selecting);
-  for (const d of document.querySelectorAll(".sel-div")) d.classList.toggle("hidden", !selecting);
+  for (const id of ["sel-info", "sel-clear", "sel-all"]) reveal($(id), selecting);
+  for (const d of document.querySelectorAll(".sel-div")) reveal(d, selecting);
   disarmCombine();
   // Combine is always shown while selecting, so it can be found; it works from two videos.
   const canCombine = selected.length >= 2 && !selected.some(isImage);
-  $("sel-combine").classList.toggle("hidden", !selecting);
+  reveal($("sel-combine"), selecting);
   $("sel-combine").disabled = !canCombine;
   $("sel-combine").title = canCombine ? "Join the selected videos into one, in the order of their numbers"
     : selected.some(isImage) ? "Screenshots can't be combined: select only videos" : "Select two or more videos to join them into one";
-  $("sel-delete").classList.toggle("hidden", !selecting || !selected.length);
+  reveal($("sel-delete"), selecting && selected.length > 0);
   disarmDelete();
   // Info, not a button: a count badge and plain text.
   if (selected.length) {
@@ -688,11 +695,11 @@ $("sel-delete").onclick = async (e) => {
 };
 // Combine asks first, in a small menu under the button: keep the original clips or delete them
 // (to the recycle bin). Shift-click combines right away and keeps them.
-function disarmCombine() { if (document.querySelector(".combine-menu")) closeShare(); }
+function disarmCombine() { if (document.querySelector(".combine-menu:not(.closing)")) closeShare(); }
 $("sel-combine").onclick = (e) => {
   e.stopPropagation();
   if (e.shiftKey) return combineSelected(false);
-  if (document.querySelector(".combine-menu")) return closeShare();   // a second click closes it
+  if (document.querySelector(".combine-menu:not(.closing)")) return closeShare();   // a second click closes it
   closeShare();
   const n = selected.length;
   const menu = document.createElement("div");
