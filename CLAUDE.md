@@ -141,6 +141,9 @@ stream tag `name`.
   anti-cheat/antivirus), so Task Manager's Processes tab still says "OBS Studio". The volume mixer shows "Clipper" with
   Clipper's icon (`mixer.rs` sets the session name every 20 s). `kill_orphans` closes both names.
 - A normal OBS can run next to Clipper's: Clipper's OBS starts with `--multi`, its own portable config and websocket port 4466, and `kill_orphans` only closes OBS processes started from `<data>/obs`.
+- `std::sync::Mutex` isn't reentrant and a temporary guard lives to the end of its statement: never lock
+  `obs.settings` (or any Mutex) twice in one expression/struct literal (0.8.3-test.2 deadlocked `get_settings`,
+  so Settings never loaded and the recorder froze). Copy what you need into locals first.
 - The obs-websocket event channel is shared with ~20/s volume meters: never block `watch_events` (file moves run in spawned tasks).
 - `ensure_scene` never sends `"window": ""` to an existing capture input (it would unhook the running game).
 - `RegisterHotKey` swallows the key. That's why we use a listen-only `WH_KEYBOARD_LL` hook.

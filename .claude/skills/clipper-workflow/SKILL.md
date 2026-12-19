@@ -16,6 +16,15 @@ work in, learned over many test builds. Follow it unless the owner says otherwis
   and say which ones are done.
 - Bug reports with logs come via Todoist (owner) or GitHub issues (others):
   read the log comments first (`gh issue list`).
+- The owner often **dictates by voice**: expect speech-to-text slips and read
+  them in context ("testpult" = test build, "EV 1" = AV1, "Blip transfer" = the
+  Blip app, "Watts Nieuw" = What's new). Ask only when two readings lead to
+  different work.
+- "Everything is broken after the update": get the log before guessing. The
+  symptom the owner names (here: the data-folder rename) may not be the cause
+  (it was a deadlock in `get_settings`); `ui: error:` lines show page crashes.
+  A log may come from a tester's PC (user name in the paths); the owner can copy
+  it from the laptop with `scp`.
 - A screenshot shows a symptom, not always the cause. Find the code first
   (`grep` for the UI text) before deciding what to change.
 - Product decisions are the owner's. When feedback conflicts with "Product
@@ -39,6 +48,11 @@ work in, learned over many test builds. Follow it unless the owner says otherwis
   overshoot (owner, 2026-12-16); rows with a switch don't dip), entrances from 97 %, no thin small text, focus ring
   kept, button text on one line, own menus instead of `<select>` where icons
   or styling matter (Windows draws `<select>` lists itself).
+- **Nothing may shift** when state changes (owner, repeatedly): filters,
+  counts and toolbars keep their size (`zero` chips instead of removing them,
+  tabular numbers, fixed widths, `scrollbar-gutter:stable`, six calendar rows).
+  Things that appear or change size **animate** (grow in, fade out, width
+  transitions; skipped with reduced motion). Dates in en-GB, durations as m:ss.
 
 ## 3. Check before saying it works
 
@@ -59,6 +73,15 @@ cd .. && node --check ui/main.js ui/setup.js ui/editor.js ui/toast.js
   lists may scroll).
   Open a menu or a view with the JS argument (`'openSettings()'`,
   `'setupOpen(); su.step=1; suShow()'`). Crop/zoom with `magick` and read the image.
+  Preview traps: headless Chromium has `prefers-reduced-motion` on (override
+  `matchMedia` to see an animation); rAF-driven code doesn't run under virtual
+  time; `MOCK.get_settings` is one shared object, so a "did it change" check needs
+  `MOCK.get_settings=()=>JSON.parse(JSON.stringify(base))`. Never commit the
+  owner's own `scripts/ui-preview/mock.js` edits or `open.sh`.
+- Network code (updater): probe the real service with a temporary `#[ignore]`
+  test (`cargo test --lib <name> -- --ignored --nocapture`), then remove it
+  (`git checkout -- file`). Count GitHub API quota with
+  `curl -s https://api.github.com/rate_limit`.
 - Be honest about what was not verified: OBS, hotkeys, the tray, icons from
   exes, WebView2 rendering only run on Windows. Say so, and put those in the
   test points.
@@ -88,12 +111,24 @@ it gets the Windows CI run **and** a Mergestorm Vortex review before a release.
      dismiss reason. Never decline on your own judgment.
    - Vortex can't judge Windows behaviour (OBS, hotkeys, tray): a fix for such a
      finding goes into the release notes' test points.
+   - Findings are **carried** to later heads (`offDiff` with `carriedFromSha`)
+     even when the code is gone: check each at the live head, and dismiss a
+     stale or already-fixed one with a reason that says where it was fixed.
+   - Re-read your own fix for new failure modes after every review round (an
+     AV1 fallback once nearly made OBS restart forever); Vortex reviews each push.
 4. When CI is green and no finding is open, merge (`gh pr merge --merge
    --delete-branch`), then `git switch main && git pull` before releasing.
    Merge only for a batch the owner asked to release.
 - Cyclone (Mergestorm's agent that pushes fixes) stays off: it can't test on
   Windows. Auto patch, auto land, stacks and Surge are off too (Surge would move
   CI off the Windows runner). Start Cyclone by hand only when the owner asks.
+- A **full-repo review**: push an orphan commit with an empty tree as
+  `review/empty` and the code (no lock files/images) as `review/all`, open a PR
+  `review/all` → `review/empty`, read the review, then close it and delete both
+  branches. CI only runs on PRs into `main`, so this PR gets no failing run.
+- Waiting: `review_wait_pr` returns after ≤45 s; call it again while
+  `in_progress` (a pass takes ~1–5 min). CI: `gh run watch <id> --exit-status`
+  for the run of the pushed head (`gh run list --branch <b> --json databaseId,headSha`).
 - The free plan has 40 review credits a month (`credits` shows what's left).
   Tiny fixes may go straight to `main` without a PR when the owner says so;
   mention it when credits run low.
@@ -117,8 +152,13 @@ it gets the Windows CI run **and** a Mergestorm Vortex review before a release.
    and creates the GitHub release with `clipper.exe`.
    Note: it commits the version bump on the current branch but pushes the local
    `main` branch, so run it on `main` (step 4 ends there).
+   Run it in Herdr (`hc run --bg --name clipper-releaseN --cwd "$PWD" --
+   scripts/release.sh … "$(cat notes.md)"`, then `hc wait`, `hc read`, `hc rm`):
+   the build takes minutes.
 4. Check: `gh release view v<version> --json isPrerelease,assets` (pre-release
-   only for `-test.N`).
+   only for `-test.N`; assets `clipper.exe` **and** `clipper.exe.sha256`, which
+   the updater reads instead of GitHub's rate-limited API) and
+   `git ls-remote origin main test` (both on the release commit).
 5. Tell the owner: link, what is in it, and the test points. The owner updates
    in the app (Settings → Updates, "Include test builds" on) and reports back.
 
@@ -127,6 +167,8 @@ it gets the Windows CI run **and** a Mergestorm Vortex review before a release.
 - Don't start the next big planned build until the owner has tested the
   previous one, unless they ask for it.
 - Don't add test checklists to Todoist (owner, 2026-11-07).
+- A test build that breaks the app (settings don't load, recorder hangs) gets a
+  hotfix test build right away, before anything else in the queue.
 - Bugs found in testing go out as the next test build (`-test.N+1`); once the
   owner is happy, the same version without the suffix goes to everyone.
 
@@ -138,3 +180,9 @@ it gets the Windows CI run **and** a Mergestorm Vortex review before a release.
   preview (mock.js ignores resize listeners for that reason).
 - Saying "works" from a mock screenshot when the real path (OBS, Windows API)
   was never run. Separate "compiles + looks right" from "tested on Windows".
+- **Two locks of the same `std::sync::Mutex` in one statement** (e.g. two
+  struct fields that each call `.lock()`, or a field plus a helper that locks)
+  deadlock: a temporary guard lives to the end of the statement. 0.8.3-test.2
+  froze Settings and the recorder this way. Read locked values into locals first.
+- An encoder/feature OBS may not have must never reach its profile (a hidden
+  OBS error dialog can hang it): check OBS's log ("Available Encoders") first.
