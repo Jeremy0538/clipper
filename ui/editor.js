@@ -254,8 +254,23 @@ function tick() {
 }
 requestAnimationFrame(tick);
 
+// A clip saved with a fade knows it (tag in the file): an end that still has
+// its fade isn't faded again, and the switch says so.
+function fadeNote() {
+  const i = ed.info, parts = keptParts().map(([a, b]) => [Math.max(a, ed.start), Math.min(b, ed.end)]).filter(([a, b]) => b > a);
+  const first = parts.length ? parts[0][0] : ed.start, last = parts.length ? parts[parts.length - 1][1] : ed.end;
+  const kin = !!i && i.fade_in > 0 && first < i.fade_in, kout = !!i && i.fade_out > 0 && last > i.duration - i.fade_out;
+  return kin && kout ? "Already fades in and out: it isn't faded twice."
+    : kin ? "Already fades in: only the end gets a fade."
+    : kout ? "Already fades out: only the start gets a fade." : "";
+}
+function syncFadeNote() {
+  const n = fadeNote(), el = $("ed-fade-note");
+  if (el.textContent !== n) { el.textContent = n; el.classList.toggle("hidden", !n); }
+}
 function renderTimeline() {
   if (!ed.info) return;
+  syncFadeNote();
   const d = ed.info.duration, pct = tlPct;
   const now = ed.shownTime ?? edv.currentTime ?? 0;   // follow the mouse while seeking
   // Playing past the right edge of a zoomed view: turn the page.
