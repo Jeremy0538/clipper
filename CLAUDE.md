@@ -77,7 +77,10 @@ scripts/release.sh 0.8.2 "What changed"                                         
   heading for the release. `scripts/promote.sh X.Y.Z` is only for an `X.Y.Z` that was published as a
   pre-release anyway (notes = CHANGELOG entries since the previous release, test builds included).
 - The updater accepts any release tagged `vX.Y.Z` or `vX.Y.Z-test.N` (the latter only with "Include test builds") that is newer than the running version and has
-  an asset named exactly `clipper.exe`. It checks the sha256 digest from the GitHub API.
+  an asset named exactly `clipper.exe`. Since 0.8.2 checks never use GitHub's API (60 requests an hour per connection; it blocked
+  updating): they read `releases.atom` and the `releases/latest` redirect on github.com, and the hash from `clipper.exe.sha256`,
+  which `release.sh` uploads next to the exe (owner, 2026-12-19: the button must always work). A newer release without that file
+  (uploaded by hand) falls back to one API request, so always publish with `release.sh` or add the `.sha256` asset yourself.
 - No NSIS/MSI: the exe installs itself (`installer.rs`).
 
 ## Architecture
