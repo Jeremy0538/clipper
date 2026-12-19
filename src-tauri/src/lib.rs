@@ -571,7 +571,8 @@ async fn set_quality(app: AppHandle, state: tauri::State<'_, AppState>, quality:
 }
 
 fn hdr_support(obs: &ObsManager) -> &'static str {
-    if obs.settings.lock().unwrap().force_cpu || gpu::detect().obs_av1_encoder().is_none() {
+    let force_cpu = obs.settings.lock().unwrap().force_cpu;
+    if force_cpu || gpu::detect().obs_av1_encoder().is_none() {
         return "no";
     }
     match obs.av1_support() {
@@ -715,6 +716,14 @@ async fn finish_setup(state: tauri::State<'_, AppState>) -> Result<(), String> {
 
 #[tauri::command]
 async fn get_settings(state: tauri::State<'_, AppState>) -> Result<SettingsView, String> {
+    // Read the recorder's settings first, each lock in its own statement: a lock taken inside the
+    // struct below lives until the end of it, and a second lock of the same (non-reentrant)
+    // Mutex then hangs for good (0.8.3-test.2: Settings never loaded and the recorder froze).
+    let (force_cpu, hdr_active) = {
+        let s = state.obs.settings.lock().unwrap();
+        (s.force_cpu, obs::config::hdr_encoder(&s).is_some())
+    };
+    let hdr_support = hdr_support(&state.obs);
     let u = state.user.lock().await;
     Ok(SettingsView {
         hotkey: u.hotkey.clone(),
@@ -750,11 +759,11 @@ async fn get_settings(state: tauri::State<'_, AppState>) -> Result<SettingsView,
         clips_dir: state.clips_dir().to_string_lossy().into_owned(),
         clips_dir_custom: state.clips_dir() != state.default_clips_dir,
         report_ready: report::token(&state.obs.data_dir).is_some(),
-        encoder: if state.obs.settings.lock().unwrap().force_cpu { gpu::Vendor::Cpu } else { gpu::detect() }.label().into(),
-        gpu_encoding: !state.obs.settings.lock().unwrap().force_cpu && gpu::detect() != gpu::Vendor::Cpu,
+        encoder: if force_cpu { gpu::Vendor::Cpu } else { gpu::detect() }.label().into(),
+        gpu_encoding: !force_cpu && gpu::detect() != gpu::Vendor::Cpu,
         hdr: u.hdr,
-        hdr_active: obs::config::hdr_encoder(&state.obs.settings.lock().unwrap()).is_some(),
-        hdr_support: hdr_support(&state.obs),
+        hdr_active,
+        hdr_support,
     })
 }
 
