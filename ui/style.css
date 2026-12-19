@@ -425,8 +425,11 @@ body.in-setup #tab-settings, body.in-setup .dock-btns { visibility:hidden; }
 /* ---------- dialogs ---------- */
 #picker, #whatsnew { position:fixed; inset:0; background:var(--scrim); display:grid; place-items:center; z-index:11; }
 #whatsnew { z-index:12; }
-.picker-box { width:min(520px, 92vw); max-height:80vh; overflow:auto; background:var(--surface); border:1px solid var(--line);
-  border-radius:var(--r-lg); padding:16px 18px; box-shadow:var(--shadow-dialog); }
+.picker-box { width:min(520px, 92vw); max-height:80vh; overflow:hidden; display:flex; flex-direction:column; background:var(--surface);
+  border:1px solid var(--line); border-radius:var(--r-lg); padding:16px 18px 0; box-shadow:var(--shadow-dialog); }
+/* Only the content under the title scrolls (and fades at its edges): the box, its title and button stay whole. */
+.picker-scroll { flex:1 1 auto; min-height:0; overflow:auto; margin:0 -18px; padding:0 18px 16px; }
+.picker-box > .player-head { flex:none; }
 .player-head { display:flex; align-items:center; gap:10px; margin-bottom:8px; }
 #picker-list button { display:flex; justify-content:flex-start; align-items:center; gap:10px; width:100%; height:var(--h-lg); margin:4px 0; }
 #picker-list .picker-icon { width:22px; height:22px; flex:none; object-fit:contain; border-radius:var(--r-sm); }
@@ -520,8 +523,10 @@ body.in-setup #tab-settings, body.in-setup .dock-btns { visibility:hidden; }
 .ed-group { display:flex; align-items:center; gap:6px; padding:4px 4px 4px 10px; background:var(--surface); border:1px solid var(--line); border-radius:var(--r-lg); }
 .ed-group > span { color:var(--dim); font-size:13px; font-weight:600; margin-right:4px; }
 .ed-group button { height:var(--h-md); padding:0 10px; font-size:13px; }
-.ed-side { flex:none; width:300px; overflow:auto; padding:14px 16px 16px; border-left:1px solid var(--line); background:var(--surface-2); display:flex; flex-direction:column; gap:8px; }
-.ed-side > * { flex:none; }
+.ed-side { flex:none; width:300px; overflow:hidden; display:flex; flex-direction:column; border-left:1px solid var(--line); background:var(--surface-2); }
+/* The panel stays whole; only its content scrolls and fades at the edges. */
+.ed-scroll { flex:1 1 auto; min-height:0; overflow:auto; padding:14px 16px 16px; display:flex; flex-direction:column; gap:8px; }
+.ed-scroll > * { flex:none; }
 .ed-side h3 { font-size:13px; font-weight:600; color:var(--dim); margin:10px 0 0; }
 .ed-side h3:first-child { margin-top:0; }
 /* Names get a column of their own; the slider takes the rest and never covers them. */
@@ -654,7 +659,7 @@ details[open]::details-content { height:auto; }
 }
 
 /* Scroll edges: content fades out at an edge where more is hidden (scrollEdges in main.js). */
-.view:not(#view-settings), .set-body, .ed-side, .picker-box { --ft:0px; --fb:0px;
+.view:not(#view-settings), .set-body, .ed-scroll, .picker-scroll { --ft:0px; --fb:0px;
   -webkit-mask-image:linear-gradient(to bottom, transparent, rgb(0 0 0 / .3) calc(var(--ft) * .35), rgb(0 0 0 / .75) calc(var(--ft) * .7), #000 var(--ft), #000 calc(100% - var(--fb)), rgb(0 0 0 / .75) calc(100% - var(--fb) * .7), rgb(0 0 0 / .3) calc(100% - var(--fb) * .35), transparent);
   mask-image:linear-gradient(to bottom, transparent, rgb(0 0 0 / .3) calc(var(--ft) * .35), rgb(0 0 0 / .75) calc(var(--ft) * .7), #000 var(--ft), #000 calc(100% - var(--fb)), rgb(0 0 0 / .75) calc(100% - var(--fb) * .7), rgb(0 0 0 / .3) calc(100% - var(--fb) * .35), transparent); }
 
@@ -707,6 +712,7 @@ details[open]::details-content { height:auto; }
   .ed-main { flex:none; }
   #ed-stage { flex:none; aspect-ratio:16 / 9; }
   .ed-side { flex:none; width:auto; overflow:visible; border-left:0; border-top:1px solid var(--line); }
+  .ed-scroll { overflow:visible; }
 }
 
 /* The gear next to the folder button, in the same style. */
@@ -758,5 +764,3 @@ body.selecting.sel-tight #sel-bar:has(#sel-info.empty) { padding-left:1px; }
 /* The number on a card that was just picked pops in (only that one: syncSelection redraws all). */
 .thumb .order.pop { animation:order-pop .22s cubic-bezier(.3,1.5,.5,1); }
 @keyframes order-pop { from { transform:scale(.4); opacity:0; } }
-/* The whole history is long: keep the title and Close in view while scrolling. */
-#whatsnew .player-head { position:sticky; top:-16px; margin:-16px -18px 8px; padding:16px 18px 8px; background:var(--surface); z-index:1; }

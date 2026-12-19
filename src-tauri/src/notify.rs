@@ -16,7 +16,7 @@ const ASK_MS: u64 = 8000;
 const ASK_H: f64 = 122.0;
 
 /// Create the (hidden) toast window. Windows only; on Linux this is a no-op.
-pub fn setup(app: &AppHandle) -> tauri::Result<()> {
+pub fn setup(app: &AppHandle, webview_dir: Option<&std::path::Path>) -> tauri::Result<()> {
     #[cfg(windows)]
     {
         use tauri::{WebviewUrl, WebviewWindowBuilder};
@@ -30,14 +30,19 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
             .always_on_top(true)
             .skip_taskbar(true)
             .focused(false)
-            .visible(false)
-            .build()?;
+            .visible(false);
+        // Same WebView2 data folder as the main window (one process can't mix them).
+        let w = match webview_dir {
+            Some(d) => w.data_directory(d.to_path_buf()),
+            None => w,
+        }
+        .build()?;
         let _ = w.set_ignore_cursor_events(true);
         if let Ok(hwnd) = w.hwnd() {
             win::make_passive(windows::Win32::Foundation::HWND(hwnd.0));
         }
     }
-    let _ = app;
+    let _ = (app, webview_dir);
     Ok(())
 }
 

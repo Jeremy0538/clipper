@@ -90,7 +90,7 @@
             <button id="ed-zoom-fit" title="Show the whole clip (0)">Fit</button></div>
         </div>
       </div>
-      <aside class="ed-side">
+      <aside class="ed-side"><div class="ed-scroll">
         <h3>Save</h3>
         <div class="group">
           <div class="set"><label class="set-text" for="ed-fade"><b>Fade in and out</b><small id="ed-fade-note" class="hidden"></small></label><input type="checkbox" class="switch" id="ed-fade"></div>
@@ -104,7 +104,7 @@
           <dt><kbd>,</kbd> <kbd>.</kbd></dt><dd>One frame</dd><dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>1 s (Shift: 5 s)</dd><dt><kbd>Ctrl</kbd>+<kbd>←</kbd> <kbd>→</kbd></dt><dd>Other clip</dd><dt><kbd>P</kbd></dt><dd>Screenshot</dd><dt><kbd>+</kbd> <kbd>−</kbd> <kbd>0</kbd></dt><dd>Zoom in / out / fit</dd>
         </dl>
         </details>
-      </aside>
+      </div></aside>
     </div>
   </main>
 
@@ -125,19 +125,23 @@
   <div id="picker" class="hidden">
     <div class="picker-box">
       <div class="player-head"><span id="picker-title">Choose an app</span><span class="spacer"></span><button id="picker-close">Cancel</button></div>
-      <p class="hint">Only apps with an open window are listed. Start the app first if it's missing.</p>
-      <div id="picker-list"></div>
+      <div class="picker-scroll">
+        <p class="hint">Only apps with an open window are listed. Start the app first if it's missing.</p>
+        <div id="picker-list"></div>
+      </div>
     </div>
   </div>
 
   <div id="whatsnew" class="hidden">
     <div class="picker-box">
       <div class="player-head"><b id="whatsnew-title">What's new in Clipper</b><span class="spacer"></span><button id="whatsnew-close" class="primary">Got it</button></div>
-      <div id="whatsnew-media" class="hidden">
-        <div id="wn-slides"></div>
-        <div id="wn-dots"></div>
+      <div class="picker-scroll">
+        <div id="whatsnew-media" class="hidden">
+          <div id="wn-slides"></div>
+          <div id="wn-dots"></div>
+        </div>
+        <div id="whatsnew-list"></div>
       </div>
-      <div id="whatsnew-list"></div>
     </div>
   </div>
 

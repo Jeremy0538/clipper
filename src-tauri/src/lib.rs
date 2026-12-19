@@ -1942,18 +1942,35 @@ fn list_clips(state: tauri::State<'_, AppState>) -> Vec<clips::ClipInfo> {
 /// fails (a file in it is open), the old folder stays in use and the next start
 /// tries again. Returns the folder and a line for the log.
 fn data_folder(app_id_dir: &std::path::Path) -> (PathBuf, Option<String>) {
+    // settings.json isn't written until something is saved; the log is written at every start.
+    renamed_to_clipper(app_id_dir, &["settings.json", "logs/clipper.log"], "data folder")
+}
+
+/// The window's WebView2 data (`EBWebView`: page storage, cache): `%LOCALAPPDATA%\Clipper`
+/// since 0.8.3. Tauri puts it in a folder named after the app id by default, so after
+/// 0.8.2 testers still saw `nl.jeremyklootwijk.clipper` (owner, 2026-12-19). Renamed
+/// like the data folder; both windows get it explicitly (`data_directory`).
+fn webview_folder(app_id_dir: &std::path::Path) -> (PathBuf, Option<String>) {
+    renamed_to_clipper(app_id_dir, &["EBWebView"], "webview folder")
+}
+
+/// Renames a folder named after the app id to "Clipper" next to it, once. `markers` are
+/// files or folders only ours has: an existing "Clipper" folder with none of them belongs
+/// to another program, and then the app-id folder is used (also on a fresh install).
+fn renamed_to_clipper(app_id_dir: &std::path::Path, markers: &[&str], what: &str) -> (PathBuf, Option<String>) {
     let new = app_id_dir.with_file_name("Clipper");
-    if !app_id_dir.exists() {
+    let foreign = new.exists() && !markers.iter().any(|m| new.join(m).exists());
+    if foreign {
+        // Someone else's "Clipper" folder: don't mix in, use (or make) the app-id one.
+        return (app_id_dir.to_path_buf(), None);
+    }
+    if !app_id_dir.exists() || new.exists() {
+        // Nothing to move, or ours already (the old one came back from an older Clipper).
         return (new, None);
     }
-    if new.exists() {
-        // Ours (renamed before, the old one came back from an older Clipper): use it.
-        // Someone else's "Clipper" folder: don't mix in, stay in the old one.
-        return if new.join("settings.json").exists() { (new, None) } else { (app_id_dir.to_path_buf(), None) };
-    }
     match std::fs::rename(app_id_dir, &new) {
-        Ok(()) => (new.clone(), Some(format!("data folder renamed: {} → {}", app_id_dir.display(), new.display()))),
-        Err(e) => (app_id_dir.to_path_buf(), Some(format!("ERROR data folder not renamed yet ({e}); using {}", app_id_dir.display()))),
+        Ok(()) => (new.clone(), Some(format!("{what} renamed: {} → {}", app_id_dir.display(), new.display()))),
+        Err(e) => (app_id_dir.to_path_buf(), Some(format!("ERROR {what} not renamed yet ({e}); using {}", app_id_dir.display()))),
     }
 }
 
@@ -2349,6 +2366,23 @@ pub fn run() {
             if let Some(m) = moved {
                 clog!("{m}");
             }
+            // The main window is made here, not by Tauri from the config ("create": false), so its
+            // WebView2 data goes into %LOCALAPPDATA%\Clipper instead of a folder named after the app id.
+            let webview_dir = if cfg!(windows) {
+                let (d, m) = webview_folder(&app.path().app_local_data_dir()?);
+                if let Some(m) = m {
+                    clog!("{m}");
+                }
+                Some(d)
+            } else {
+                None
+            };
+            let main_cfg = app.config().app.windows.iter().find(|w| w.label == "main").cloned().ok_or("no main window in the config")?;
+            let mut main = tauri::WebviewWindowBuilder::from_config(app.handle(), &main_cfg)?;
+            if let Some(d) = &webview_dir {
+                main = main.data_directory(d.clone());
+            }
+            main.build()?;
             installer::refresh_shortcuts(&data_dir);
             let settings_file = data_dir.join("settings.json");
             let user = UserSettings::load(&settings_file);
@@ -2583,7 +2617,7 @@ pub fn run() {
             modes::spawn_follow(handle.clone());
             tauri::async_runtime::spawn(soundapps::run(handle.clone()));
             tauri::async_runtime::spawn(mixer::run(handle.clone()));
-            notify::setup(&handle)?;
+            notify::setup(&handle, webview_dir.as_deref())?;
             if just_installed {
                 clog!("installed to {}", std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default());
                 let h = handle.clone();
@@ -2710,6 +2744,33 @@ mod tests {
         assert!(note.unwrap().starts_with("data folder renamed"));
         assert!(dir.join("settings.json").exists() && dir.join("obs").exists() && !old.exists());
         // Next start: nothing to do.
+        assert_eq!(super::data_folder(&old), (d.join("Clipper"), None));
+    }
+
+    #[test]
+    fn webview_folder_is_renamed_and_kept() {
+        let d = crate::testutil::TempDir::new("webviewfolder");
+        let old = d.join("nl.jeremyklootwijk.clipper");
+        std::fs::create_dir_all(old.join("EBWebView")).unwrap();
+        let (dir, note) = super::webview_folder(&old);
+        assert_eq!(dir, d.join("Clipper"));
+        assert!(note.unwrap().starts_with("webview folder renamed"));
+        assert!(dir.join("EBWebView").exists() && !old.exists());
+        // Tauri or an older Clipper made the old one again: keep using ours.
+        std::fs::create_dir_all(&old).unwrap();
+        assert_eq!(super::webview_folder(&old), (d.join("Clipper"), None));
+    }
+
+    #[test]
+    fn fresh_install_skips_a_foreign_clipper_folder() {
+        let d = crate::testutil::TempDir::new("freshforeign");
+        let old = d.join("nl.jeremyklootwijk.clipper");
+        std::fs::create_dir_all(d.join("Clipper").join("other")).unwrap();
+        assert_eq!(super::data_folder(&old), (old.clone(), None));
+        assert_eq!(super::webview_folder(&old), (old.clone(), None));
+        // Our own fresh folder, before settings.json exists: the log marks it.
+        std::fs::create_dir_all(d.join("Clipper").join("logs")).unwrap();
+        std::fs::write(d.join("Clipper").join("logs").join("clipper.log"), "").unwrap();
         assert_eq!(super::data_folder(&old), (d.join("Clipper"), None));
     }
 
