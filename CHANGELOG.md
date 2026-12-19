@@ -6,6 +6,7 @@ them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
 ## 0.8.2-test.1
 - Library: cards show a still picture of each clip (made once and remembered) instead of a live video each, so switching filters no longer reloads every preview, and clicking filters quickly can't crash Clipper any more.
+- Library: nothing moves any more when you switch filters: the Games chip keeps one width when you pick a game, the summary line keeps its place, and the buttons on the right no longer shift when the scrollbar comes or goes.
 
 ## 0.8.1
 

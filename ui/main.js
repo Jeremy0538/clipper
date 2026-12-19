@@ -586,8 +586,24 @@ function fitChips() {
   // Step 1: chips as icons. Step 2: the selection bar drops its words and dividers too.
   f.classList.remove("compact");
   document.body.classList.remove("sel-tight");
-  if (wraps()) f.classList.add("compact");
+  steadyMenuChips(f);
+  if (wraps()) { f.classList.add("compact"); steadyMenuChips(f); }
   if (wraps()) document.body.classList.add("sel-tight");
+}
+// The Games/Apps chip shows the picked game's name: give it one width that fits the longest
+// name (capped), so choosing a game doesn't move the chips after it.
+const measureCtx = document.createElement("canvas").getContext("2d");
+function steadyMenuChips(f) {
+  for (const b of f.querySelectorAll(".chip-menu")) {
+    b.style.width = "";
+    const name = b.querySelector(".chip-name");
+    if (!name || f.classList.contains("compact")) continue;   // narrow window: room counts more
+    measureCtx.font = getComputedStyle(name).font;
+    const w = (t) => measureCtx.measureText(t).width;
+    const longest = Math.max(...JSON.parse(b.dataset.names).map(w));
+    const extra = b.offsetWidth - name.scrollWidth;   // icon, count, arrow and padding
+    b.style.width = `${Math.ceil(Math.min(260, extra + longest + 2))}px`;
+  }
 }
 {
   let w = 0;
@@ -1065,7 +1081,13 @@ async function loadClipsNow(cached = false) {
       e.stopPropagation();
       openGamesMenu(b, list, kind, (f) => count(kindFilter, f, starOnly));
     }, "chip-menu");
-    if (one) b.prepend(iconImg(folderIcon(one), "chip-icon"));
+    // The name in its own span (shortened with "…" when long); fitChips gives the chip one width.
+    const nameNode = one ? b.firstChild : b.querySelector(".lbl");
+    const nameSpan = document.createElement("span"); nameSpan.className = "chip-name" + (one ? "" : " lbl");
+    nameSpan.textContent = one || label;
+    nameNode.replaceWith(nameSpan);
+    b.dataset.names = JSON.stringify([label, ...list]);
+    if (one) { b.dataset.one = "1"; b.prepend(iconImg(folderIcon(one), "chip-icon")); }
     b.title = kind === "apps" ? "Show apps (the arrow picks one app)" : "Show games (the arrow picks one game)";
     b.setAttribute("aria-haspopup", "listbox");
     b.insertAdjacentHTML("beforeend", `<span class="chip-caret" title="${kind === "apps" ? "Pick one app" : "Pick one game"}">${CARET_SVG}</span>`);
