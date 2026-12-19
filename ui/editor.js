@@ -149,6 +149,12 @@ async function openEditor(c) {
       ed.info.thumbs = th;
       ed.drawKey = null;   // the filmstrip can show now
       for (const [, f] of th.slice(0, 400)) thumbImg(f);   // load them all (the cache serves scrubbing too)
+      // Then up to 4 a second for a closer filmstrip (loaded when shown, not all at once).
+      return invoke("editor_thumbs_dense").then((dense) => {
+        if (ed.info?.path !== forPath || dense.length <= th.length) return;
+        ed.info.thumbs = dense;
+        ed.drawKey = null;
+      });
     }).catch((e) => uiLog("scrub images: " + e));
     uiLog(`editor ready: ${ed.tracks.length} tracks decoded (${ed.tracks.map((t) => `${t.s.name} ${t.buf.duration.toFixed(1)}s`).join(", ")})`);
     $("ed-status").textContent = "";

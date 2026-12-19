@@ -1690,6 +1690,9 @@ async fn tools_for(app: &AppHandle) -> Result<tools::Tools, String> {
 async fn editor_open(app: AppHandle, path: String) -> Result<editor::ClipInfo, String> {
     let st = app.state::<AppState>();
     let seq = st.editor_seq.fetch_add(1, Ordering::SeqCst) + 1;
+    // Work for the clip open before (its picture passes) stops: a heavy
+    // ffmpeg per clip clicked through would pile up otherwise.
+    for a in st.editor_work.lock().unwrap().drain(..) { a.abort(); }
     let p = clips::checked_in(&st.clip_dirs(), &path)?;
     let tools = tools_for(&app).await?;
     // A fresh folder per opened clip (named by its open number): scrub images
@@ -1770,6 +1773,24 @@ async fn editor_thumbs(app: AppHandle) -> Result<Vec<(f64, String)>, String> {
         .await
         .unwrap_or_default();
     clog!("editor: {} scrub images in {:.1} s", th.len(), t0.elapsed().as_secs_f64());
+    Ok(th)
+}
+
+/// More scrub images (up to 4 a second), after editor_thumbs. Stopped when
+/// another clip is opened or the editor closes.
+#[tauri::command]
+async fn editor_thumbs_dense(app: AppHandle) -> Result<Vec<(f64, String)>, String> {
+    let st = app.state::<AppState>();
+    let info = st.editor.lock().await.clone().ok_or("No clip is open in the editor")?;
+    let tools = tools_for(&app).await?;
+    let cache = std::path::PathBuf::from(&info.cache);
+    let t0 = std::time::Instant::now();
+    let th = editor_job(&st, async move {
+        editor::dense_thumbs(&tools, std::path::Path::new(&info.path), &cache, info.start, info.duration).await
+    })
+    .await
+    .ok_or("stopped")?;
+    clog!("editor: {} filmstrip images in {:.1} s", th.len(), t0.elapsed().as_secs_f64());
     Ok(th)
 }
 
@@ -2216,7 +2237,7 @@ pub fn run() {
             remove_custom_game, set_meters,
             delete_clip, reveal_clip, open_clips_folder, game_icons,
             check_update, install_update, set_theme,
-            pick_pictures, editor_open, editor_export, editor_close, editor_track, editor_thumbs, editor_frame, ui_log, set_frame_color,
+            pick_pictures, editor_open, editor_export, editor_close, editor_track, editor_thumbs, editor_thumbs_dense, editor_frame, ui_log, set_frame_color,
             screenshot, rename_clip, set_favorite, set_storage_limit, combine_clips, finish_setup,
             set_report_token, report_problem, report_github, share_clip, pick_folder, set_clips_dir, whats_new, changelog_all,
             set_clipping_enabled, set_clip_mode, toast_action, set_toast_kind, page_ready, set_ui_scale, set_share_mb, shared_sizes

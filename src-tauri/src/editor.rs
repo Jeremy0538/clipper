@@ -91,6 +91,28 @@ pub async fn keyframe_thumbs(tools: &Tools, path: &Path, cache: &Path, start: f6
         .collect()
 }
 
+/// Up to 4 pictures a second (every frame decoded, small), made after the
+/// keyframe pass: the filmstrip and the scrub images then follow the video
+/// closely instead of jumping a second at a time. At most ~1200 pictures.
+pub async fn dense_thumbs(tools: &Tools, path: &Path, cache: &Path, start: f64, duration: f64) -> Vec<(f64, String)> {
+    let rate = (1200.0 / duration.max(1.0)).clamp(0.5, 4.0);
+    let mut c = command(&tools.ffmpeg);
+    c.args(["-hide_banner", "-v", "info", "-hwaccel", "auto", "-i"])
+        .arg(path)
+        .args(["-map", "0:v:0", "-an", "-vf", &format!("fps={rate:.3},scale=480:-2,showinfo"), "-q:v", "8"])
+        .arg(cache.join("d%05d.jpg"));
+    let Ok(out) = c.stdin(Stdio::null()).output().await else { return vec![] };
+    if !out.status.success() { return vec![]; }
+    let log = String::from_utf8_lossy(&out.stderr);
+    log.lines()
+        .filter(|l| l.contains("Parsed_showinfo") && l.contains(" n:"))
+        .filter_map(|l| l.split("pts_time:").nth(1)?.split_whitespace().next()?.parse::<f64>().ok())
+        .enumerate()
+        .map(|(i, t)| ((t - start).max(0.0), cache.join(format!("d{:05}.jpg", i + 1)).to_string_lossy().into_owned()))
+        .filter(|(_, f)| Path::new(f).exists())
+        .collect()
+}
+
 #[derive(Deserialize, Debug)]
 pub struct ExportRequest {
     pub path: String,
