@@ -82,9 +82,17 @@ cd .. && node --check ui/main.js ui/setup.js ui/editor.js ui/toast.js
   test (`cargo test --lib <name> -- --ignored --nocapture`), then remove it
   (`git checkout -- file`). Count GitHub API quota with
   `curl -s https://api.github.com/rate_limit`.
-- Be honest about what was not verified: OBS, hotkeys, the tray, icons from
-  exes, WebView2 rendering only run on Windows. Say so, and put those in the
-  test points.
+- **Windows behaviour: test it in the Windows VM** (`scripts/vm/README.md`).
+  It is the agents' own machine on Prism; the owner never touches it. For any
+  change to OBS, hotkeys, capture, audio, the tray, the installer/updater, data
+  folders or WebView2 rendering: `vm.sh up`, build (`vm.sh build`, in hc),
+  `vm.sh deploy`, `vm.sh start --fresh --skip-setup`, `vm.sh game 120`,
+  `vm.sh key f8`, then `vm.sh log`, `vm.sh fetch` (streams + loudness per track)
+  and `vm.sh shot` to look. `vm.sh down` when done. Before a test build, run at
+  least that clip path once on the new build.
+- Be honest about what was not verified. The VM has no real GPU (x264 only: no
+  NVENC/AMF/AV1/HDR), no anti-cheat games, one 100 % monitor. Say so, and put
+  those in the test points.
 - Add a unit test for new pure logic (settings migration, parsing, layout math).
 
 ## 4. Review on a pull request (Mergestorm Vortex)

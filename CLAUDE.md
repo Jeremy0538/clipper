@@ -12,9 +12,12 @@ UI text and commit messages in English.
   `.claude/skills/clipper-workflow/SKILL.md`; UI screenshots without Windows: `scripts/ui-preview/shot.sh`.
 
 - **The Windows desktop is the test machine. Development happens elsewhere** (laptop / cloud agent).
-  You cannot run the Windows build yourself. A change reaches the tester as a **test build**
-  (`X.Y.Z-test.N`, a GitHub pre-release) or as a release for everyone (`X.Y.Z`); the in-app updater
-  installs it (Settings → Updates, "Include test builds" on for test builds).
+  On Prism (the owner's Linux desktop) agents have their **own Windows 11 VM** to run and test the
+  Windows build themselves (headless, `scripts/vm/vm.sh`, see `scripts/vm/README.md`; owner, 2026-12-19:
+  the VM is only for agents, the owner never wants to deal with it). It has no real GPU, so encoder/HDR
+  and real-game behaviour still need the owner. Elsewhere (cloud agents) there is no VM.
+  A change reaches the tester as a **test build** (`X.Y.Z-test.N`, a GitHub pre-release) or as a
+  release for everyone (`X.Y.Z`); the in-app updater installs it (Settings → Updates, "Include test builds" on for test builds).
 - Loop: change code → check that it compiles for Windows → PR to `main` with Windows CI and a
   Mergestorm Vortex review (since 2026-12-18; fix or dismiss findings, see the skill, step 4) →
   merge → bump the version and publish (test build `X.Y.Z-test.N` or release `X.Y.Z`) → the owner updates in the app and tests → the owner reports back with symptoms and

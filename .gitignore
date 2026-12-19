@@ -4,3 +4,4 @@ src-tauri/gen/
 dev-data/
 .claude/settings.local.json
 server/target/
+scripts/vm/testgame/target/
