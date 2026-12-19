@@ -135,6 +135,11 @@ stream tag `name`.
   (WGC, method 2).
 - Settings that need an OBS restart (quality, track mask) while clipping/recording set `restart_pending`; `watch_events` restarts OBS once both outputs have stopped. Exception (owner, 2026-12-16): in the modes whose buffer never stops (Games + screen, Always the screen, Manual) `restart_for_settings` restarts OBS right away (not during a recording) and tells the user the buffer is lost; don't turn that back into waiting.
 - OBS 32 sometimes answers `RemoveInput` with success yet keeps the input (0.6.0–0.6.12 then "removed" the same "Sound:" inputs every 9 s, thousands of times). `soundapps::remove_input` takes it out of both scenes first, checks it is gone, and otherwise leaves it alone until OBS restarts.
+- Clipper's OBS runs as `clipper-recorder.exe` since 0.8.3 (owner, 2026-12-19: a real split from a normal OBS): a plain copy
+  of `obs64.exe` in the same folder (`obs::recorder_exe`, refreshed when OBS changes), so tools that act on "obs64.exe" and
+  Windows' per-program volume leave it alone; the exe is deliberately **not** edited (its signature must stay valid for
+  anti-cheat/antivirus), so Task Manager's Processes tab still says "OBS Studio". The volume mixer shows "Clipper" with
+  Clipper's icon (`mixer.rs` sets the session name every 20 s). `kill_orphans` closes both names.
 - A normal OBS can run next to Clipper's: Clipper's OBS starts with `--multi`, its own portable config and websocket port 4466, and `kill_orphans` only closes OBS processes started from `<data>/obs`.
 - The obs-websocket event channel is shared with ~20/s volume meters: never block `watch_events` (file moves run in spawned tasks).
 - `ensure_scene` never sends `"window": ""` to an existing capture input (it would unhook the running game).

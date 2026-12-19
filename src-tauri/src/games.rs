@@ -400,7 +400,7 @@ pub struct RunningApp {
 }
 
 /// Programs that are never offered in the "add an app" lists.
-const NOT_APPS: &[&str] = &["clipper.exe", "obs64.exe", "explorer.exe", "textinputhost.exe",
+const NOT_APPS: &[&str] = &["clipper.exe", "obs64.exe", crate::obs::RECORDER, "explorer.exe", "textinputhost.exe",
     "applicationframehost.exe", "systemsettings.exe", "shellexperiencehost.exe",
     "searchhost.exe", "startmenuexperiencehost.exe", "lockapp.exe", "msedgewebview2.exe",
     // Background helpers with a (hidden or helper) window, nothing to clip (tester, 0.6.6).

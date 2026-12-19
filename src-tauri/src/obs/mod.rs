@@ -52,6 +52,48 @@ fn cpu_mark() -> String {
     format!("{} {}", crate::gpu::detect().label(), env!("CARGO_PKG_VERSION"))
 }
 
+/// The name Clipper's OBS runs under (Windows): a copy of `obs64.exe` next to it,
+/// so it can't be mistaken for a normal OBS. Tools that act on "obs64.exe" (a
+/// Stream Deck mute button) leave it alone, Windows remembers its volume apart
+/// from OBS's, and Task Manager's Details show it as Clipper's. Only the file
+/// name differs: the exe itself is untouched, so OBS's signature stays valid
+/// (anti-cheat and antivirus trust it as before). The volume mixer gets the
+/// name "Clipper" from `mixer.rs`.
+pub const RECORDER: &str = "clipper-recorder.exe";
+
+/// The exe to start: the recorder copy, made or refreshed (after an OBS update)
+/// from `obs64.exe`; `obs64.exe` itself when the copy can't be made.
+fn recorder_exe(obs: &std::path::Path) -> PathBuf {
+    if !cfg!(windows) {
+        return obs.to_path_buf();
+    }
+    refresh_copy(obs, &obs.with_file_name(RECORDER))
+}
+
+fn refresh_copy(obs: &std::path::Path, copy: &std::path::Path) -> PathBuf {
+    let same = |a: &std::path::Path, b: &std::path::Path| -> Option<bool> {
+        let (a, b) = (std::fs::metadata(a).ok()?, std::fs::metadata(b).ok()?);
+        Some(a.len() == b.len() && a.modified().ok()? == b.modified().ok()?)
+    };
+    if same(obs, copy) == Some(true) {
+        return copy.to_path_buf();
+    }
+    match std::fs::copy(obs, copy) {
+        Ok(_) => {
+            // Same modified time as OBS's (CopyFile keeps it; set it anyway), so the next start sees it as the same.
+            if let Ok(t) = std::fs::metadata(obs).and_then(|m| m.modified()) {
+                let _ = std::fs::File::options().write(true).open(copy).and_then(|f| f.set_modified(t));
+            }
+            crate::clog!("recorder: copied OBS to {RECORDER}");
+            copy.to_path_buf()
+        }
+        Err(e) => {
+            crate::clog!("ERROR recorder copy failed ({e}); starting obs64.exe");
+            obs.to_path_buf()
+        }
+    }
+}
+
 impl ObsManager {
     /// Process id of the running OBS (None while it is not running).
     pub fn pid(&self) -> Option<u32> {
@@ -124,7 +166,7 @@ impl ObsManager {
         #[cfg(not(windows))]
         setup::ensure_dev_media(&self.data_dir)?;
 
-        let mut cmd = Command::new(&self.paths.exe);
+        let mut cmd = Command::new(recorder_exe(&self.paths.exe));
         cmd.current_dir(&self.paths.cwd)
             .args(&self.paths.extra_args)
             .args([
@@ -307,7 +349,9 @@ impl ObsManager {
         if !cfg!(windows) {
             return;
         }
-        let exe = self.paths.exe.to_string_lossy().to_lowercase();
+        // Both names: OBS ran as obs64.exe before 0.8.3, and still does when the copy failed.
+        let exes = [self.paths.exe.clone(), self.paths.exe.with_file_name(RECORDER)]
+            .map(|e| e.to_string_lossy().to_lowercase());
         let killed = tokio::task::spawn_blocking(move || {
             let mut sys = sysinfo::System::new();
             sys.refresh_processes_specifics(
@@ -317,7 +361,7 @@ impl ObsManager {
             );
             let mut n = 0;
             for p in sys.processes().values() {
-                if p.exe().is_some_and(|e| e.to_string_lossy().to_lowercase() == exe) && p.kill() {
+                if p.exe().is_some_and(|e| exes.contains(&e.to_string_lossy().to_lowercase())) && p.kill() {
                     n += 1;
                 }
             }
@@ -574,5 +618,24 @@ fn hide_tray_icon(pid: u32) -> i32 {
             }
         }
         n
+    }
+}
+
+#[cfg(test)]
+mod recorder_tests {
+    #[test]
+    fn copy_is_made_and_refreshed() {
+        let d = crate::testutil::TempDir::new("recorder");
+        let obs = d.join("obs64.exe");
+        let copy = d.join(super::RECORDER);
+        std::fs::write(&obs, b"v1").unwrap();
+        assert_eq!(super::refresh_copy(&obs, &copy), copy);
+        assert_eq!(std::fs::read(&copy).unwrap(), b"v1");
+        // A new OBS version (different size): copied again.
+        std::fs::write(&obs, b"v2-longer").unwrap();
+        super::refresh_copy(&obs, &copy);
+        assert_eq!(std::fs::read(&copy).unwrap(), b"v2-longer");
+        // The copy can't be made: OBS itself.
+        assert_eq!(super::refresh_copy(&d.join("missing.exe"), &d.join("x").join("y.exe")), d.join("missing.exe"));
     }
 }
