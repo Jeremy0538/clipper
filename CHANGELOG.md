@@ -4,6 +4,9 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.8.4-test.1
+- Fixed: on PCs with an older Microsoft Visual C++ Runtime the recorder never started ("could not connect to OBS") and an "Outdated Visual C++ Runtime" message kept popping up. Clipper now installs Microsoft's runtime itself (Windows asks for permission once); if you say no, it tells you where to get it and starts recording by itself once it is installed.
+
 ## 0.8.3
 - The last folder still named "nl.jeremyklootwijk.clipper" (in %LOCALAPPDATA%, the window's own cache) is now called "Clipper" too.
 - Scrolling in What's new, app lists and the editor's side panel: only the text fades at the edges; the window, its title and its buttons stay sharp.
