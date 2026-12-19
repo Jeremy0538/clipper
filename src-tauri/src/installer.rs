@@ -313,6 +313,11 @@ mod win {
                 dirs.push(PathBuf::from(a).join("nl.jeremyklootwijk.clipper")); // before 0.8.2
             }
             if let Some(a) = std::env::var_os("LOCALAPPDATA") {
+                // The window's WebView2 data, %LOCALAPPDATA%\Clipper since 0.8.3 (only ours: it has EBWebView).
+                let ours = PathBuf::from(&a).join("Clipper");
+                if ours.join("EBWebView").exists() {
+                    dirs.push(ours);
+                }
                 dirs.push(PathBuf::from(a).join("nl.jeremyklootwijk.clipper"));
             }
         }

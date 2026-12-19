@@ -5,6 +5,7 @@ stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
 ## 0.8.3-test.4
+- The last folder still named "nl.jeremyklootwijk.clipper" (in %LOCALAPPDATA%, the window's own cache) is now called "Clipper" too.
 - Scrolling in What's new, app lists and the editor's side panel: only the text fades at the edges; the window, its title and its buttons stay sharp.
 
 ## 0.8.3-test.3
