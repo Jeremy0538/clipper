@@ -144,10 +144,17 @@ impl ObsClient {
     /// `call` with its own wait for the answer, for requests that OBS can take
     /// long over (a video reset at 4K with a hardware encoder).
     pub async fn call_timeout(&self, request: &str, data: Value, wait: Duration) -> Result<Value> {
-        let tx = self.tx.lock().await.clone().ok_or_else(|| anyhow!("OBS is not connected"))?;
         let id = self.next_id.fetch_add(1, Ordering::Relaxed).to_string();
         let (s, r) = oneshot::channel();
-        self.pending.lock().await.insert(id.clone(), s);
+        // Register while holding the sender slot: a teardown (slot → None, then
+        // pending cleared) then comes either before (not connected) or after
+        // (cleared: "connection closed" at once, not a 10 s "did not answer").
+        let tx = {
+            let slot = self.tx.lock().await;
+            let tx = slot.clone().ok_or_else(|| anyhow!("OBS is not connected"))?;
+            self.pending.lock().await.insert(id.clone(), s);
+            tx
+        };
         let msg = json!({ "op": 6, "d": { "requestType": request, "requestId": id, "requestData": data } });
         if let Err(e) = tx.send(Message::Text(msg.to_string().into())) {
             self.pending.lock().await.remove(&id);

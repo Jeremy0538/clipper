@@ -182,7 +182,12 @@ async fn remove_input(obs: &crate::obs::ws::ObsClient, name: &str) -> bool {
     let _ = obs.call("RemoveInput", json!({ "inputName": name })).await;
     let gone = match obs.call("GetInputList", json!({})).await {
         Ok(list) => !list["inputs"].as_array().into_iter().flatten().any(|i| i["inputName"] == name),
-        Err(_) => false,
+        // Unknown (the list didn't come): not "stuck", the next sync looks again.
+        // Marking it stuck would hide a new source of the same program later.
+        Err(e) => {
+            clog!("sound source {}: could not check its removal ({e:#}); checked again later", name.trim_start_matches(PREFIX));
+            return false;
+        }
     };
     if !gone {
         STUCK.lock().unwrap().push(name.to_string());

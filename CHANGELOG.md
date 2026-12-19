@@ -4,6 +4,27 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.8.1
+
+- Library: the Games and Apps filters switch on and off with a click like the others; the arrow on them picks one game or app. The filters no longer jump around while you click: they stay put and show 0 when nothing matches.
+- Editor: a clip saved with "Fade in and out" remembers its fades, so editing it again never fades the same start or end twice; the switch tells you when a clip already fades.
+- Editor: dragging over the timeline now shows every frame instead of jumping a second at a time, so you can find the exact moment, and the filmstrip in the timeline shows up to four pictures a second. Zoom in (+ or the mouse wheel) for single frames, and , and . step one frame.
+- Editor: the date and time a clip was recorded show under its name, and the keyboard shortcuts are folded away at the bottom (click "Keyboard shortcuts" to see them).
+- Shortcuts: right-click a key in Settings to remove it, also for Save clip, Record and Screenshot (they still work from Clipper and the tray). Esc keeps the old key while you pick a new one.
+- Settings are kept when settings.json can't be read for a moment at startup (for example while a virus scanner checks it), and a setting from a newer test build no longer resets all your other settings when you go back to an older version.
+- "Report a problem" now hides your whole Windows user name, also when it has a space in it.
+- When an update can't start the new version (for example because antivirus blocks it), Clipper puts the old version back, so updating again works.
+- Copy/Share and the Start menu shortcuts work with folder and clip names that contain curly quotes (’).
+- A clip saved long after a game closed no longer lands in that game's folder.
+- Clipping still starts for a game when only its game sound can't be routed; the picture is recorded and the problem is reported.
+- Lunar Client is detected in more setups, and games with names like "Crash Bandicoot" get their own icon.
+- Adding an app no longer makes Settings hang while its icon is read.
+- The screen picker in Settings shows the screen you picked after reopening Settings.
+- Following the active screen or window tries again when switching fails, instead of staying on the old one.
+- Pop-ups: a new pop-up that arrives right after you click "Not now" is no longer hidden.
+- Editor: the message after saving with "Delete the original" now says what really failed.
+- Buttons use the intended font size and weight.
+
 ## 0.8.0
 
 - Clipper no longer switches to recording everything you hear by itself when it thinks game sound is silent. Game sound always comes from the source you picked in Settings, so music no longer ends up in clips by surprise.

@@ -87,8 +87,9 @@ pub struct AppState {
     /// The settings page is open: forward audio levels to it.
     pub meters: AtomicBool,
     pub screen: AtomicBool,
-    /// The last game seen: clips saved just after it closed still go to its folder.
-    pub last_game: std::sync::Mutex<Option<String>>,
+    /// The last game seen and when it closed (None while it runs): clips saved
+    /// just after it closed still go to its folder.
+    pub last_game: std::sync::Mutex<Option<(String, Option<std::time::Instant>)>>,
     /// Folder for the recording that is running (decided when it starts).
     pub rec_folder: std::sync::Mutex<Option<String>>,
     /// The buffer saved at the start of a recording, to go in front of it.
@@ -728,10 +729,8 @@ async fn set_hotkey(state: tauri::State<'_, AppState>, hotkey: hotkey::Hotkey, w
         Some("buffer") => hotkey::Slot::Buffer,
         _ => hotkey::Slot::Clip,
     };
-    // An empty key clears the optional slots (Backspace in the page).
-    if hotkey.is_none() && !matches!(slot, hotkey::Slot::Master | hotkey::Slot::Buffer) {
-        return Err("This action needs a key".into());
-    }
+    // An empty key removes it (right-click in the page); every action also has
+    // a button in Clipper or the tray, so none of them needs a key.
     let mut u = state.user.lock().await;
     let same = |o: &hotkey::Hotkey| !o.is_none() && o.vk() == hotkey.vk() && o.shift == hotkey.shift && o.ctrl == hotkey.ctrl && o.alt == hotkey.alt;
     let others = [(hotkey::Slot::Clip, &u.hotkey), (hotkey::Slot::Record, &u.record_hotkey), (hotkey::Slot::Screenshot, &u.screenshot_hotkey),
@@ -776,8 +775,11 @@ async fn set_clip_mode(app: AppHandle, mode: settings::ClipMode) -> Result<(), S
 
 /// A button in the "Game detected" toast: skip the game now or for good.
 #[tauri::command]
-async fn toast_action(app: AppHandle, action: String, game: String) -> Result<(), String> {
-    notify::hide(&app);
+async fn toast_action(app: AppHandle, action: String, game: String, hide: Option<bool>) -> Result<(), String> {
+    // Not when a newer pop-up replaced this one in the meantime (it would be cut off).
+    if hide != Some(false) {
+        notify::hide(&app);
+    }
     let st = app.state::<AppState>();
     match action.as_str() {
         "never" => {
@@ -969,10 +971,12 @@ async fn list_running_apps() -> Result<Vec<games::RunningApp>, String> {
 
 #[tauri::command]
 async fn add_custom_game(state: tauri::State<'_, AppState>, app: games::AppRef) -> Result<(), String> {
+    // The icon first: extracting it takes a while, and holding the settings lock
+    // meanwhile would stall the Settings page and the OBS event follower.
+    keep_app_icon(state.obs.data_dir.clone(), app.clone()).await;
     let mut u = state.user.lock().await;
     u.custom_games.retain(|g| !g.exe.eq_ignore_ascii_case(&app.exe));
     clog!("clip application added: {} ({})", app.name, app.exe);
-    keep_app_icon(state.obs.data_dir.clone(), app.clone()).await;
     u.custom_games.push(app);
     u.save(&state.settings_file).map_err(|e| e.to_string())
 }
@@ -1686,6 +1690,9 @@ async fn tools_for(app: &AppHandle) -> Result<tools::Tools, String> {
 async fn editor_open(app: AppHandle, path: String) -> Result<editor::ClipInfo, String> {
     let st = app.state::<AppState>();
     let seq = st.editor_seq.fetch_add(1, Ordering::SeqCst) + 1;
+    // Work for the clip open before (its picture passes) stops: a heavy
+    // ffmpeg per clip clicked through would pile up otherwise.
+    for a in st.editor_work.lock().unwrap().drain(..) { a.abort(); }
     let p = clips::checked_in(&st.clip_dirs(), &path)?;
     let tools = tools_for(&app).await?;
     // A fresh folder per opened clip (named by its open number): scrub images
@@ -1766,6 +1773,24 @@ async fn editor_thumbs(app: AppHandle) -> Result<Vec<(f64, String)>, String> {
         .await
         .unwrap_or_default();
     clog!("editor: {} scrub images in {:.1} s", th.len(), t0.elapsed().as_secs_f64());
+    Ok(th)
+}
+
+/// More scrub images (up to 4 a second), after editor_thumbs. Stopped when
+/// another clip is opened or the editor closes.
+#[tauri::command]
+async fn editor_thumbs_dense(app: AppHandle) -> Result<Vec<(f64, String)>, String> {
+    let st = app.state::<AppState>();
+    let info = st.editor.lock().await.clone().ok_or("No clip is open in the editor")?;
+    let tools = tools_for(&app).await?;
+    let cache = std::path::PathBuf::from(&info.cache);
+    let t0 = std::time::Instant::now();
+    let th = editor_job(&st, async move {
+        editor::dense_thumbs(&tools, std::path::Path::new(&info.path), &cache, info.start, info.duration).await
+    })
+    .await
+    .ok_or("stopped")?;
+    clog!("editor: {} filmstrip images in {:.1} s", th.len(), t0.elapsed().as_secs_f64());
     Ok(th)
 }
 
@@ -1867,13 +1892,13 @@ async fn watch_events(app: AppHandle) {
                 // Skipped right after "Clipper on/off" or "Game detected": they said it already.
                 if state == "OBS_WEBSOCKET_OUTPUT_STARTED" && !notify::covered_by_lead() && !buffer_quiet() {
                     let st = app.state::<AppState>();
-                    let key = st.user.lock().await.hotkey.label();
+                    let key = st.user.lock().await.hotkey.clone();
                     let game = st.status.lock().await.game.clone();
                     let title = match game {
                         Some(g) if !st.screen.load(Ordering::SeqCst) => format!("Clipping {g}"),
                         _ => "Clipping desktop".into(),
                     };
-                    notify::info(&app, title, format!("{key} saves a clip"));
+                    notify::info(&app, title, key.saves_hint());
                 }
                 if state == "OBS_WEBSOCKET_OUTPUT_STOPPED" && !notify::covered_by_lead() && !buffer_quiet() {
                     let st = app.state::<AppState>();
@@ -1931,8 +1956,9 @@ async fn watch_events(app: AppHandle) {
                         _ => clips::DESKTOP.into(),
                     };
                     *st.rec_folder.lock().unwrap() = Some(name);
-                    let key = st.user.lock().await.record_hotkey.label();
-                    notify::info(&app, "Recording", format!("{key} stops it"));
+                    let key = st.user.lock().await.record_hotkey.clone();
+                    let detail = if key.is_none() { "Stop it in Clipper or the tray".to_string() } else { format!("{} stops it", key.label()) };
+                    notify::info(&app, "Recording", detail);
                 }
                 if state == "OBS_WEBSOCKET_OUTPUT_STOPPED" {
                     let st = app.state::<AppState>();
@@ -2131,11 +2157,20 @@ async fn join_lead(app: &AppHandle, lead: PathBuf, rec: PathBuf, dir: &std::path
 /// (another drive): never holds up the event follower.
 async fn store_clip(app: &AppHandle, src: String) {
     let st = app.state::<AppState>();
-    let game = match st.status.lock().await.game.clone() {
+    let running = st.status.lock().await.game.clone(); // not held below (the settings lock)
+    let game = match running {
         _ if st.screen.load(Ordering::SeqCst) => Some(clips::DESKTOP.to_string()),
         Some(g) => Some(g),
-        // The game closed a moment ago: still its clip.
-        None => st.last_game.lock().unwrap().clone(),
+        // The game closed a moment ago: still its clip, as long as the buffer can
+        // still hold its footage. Later: no game, same as when none was seen.
+        None => {
+            let within = std::time::Duration::from_secs(st.user.lock().await.buffer_secs as u64 + 5);
+            let last = st.last_game.lock().unwrap().clone();
+            match last {
+                Some((g, closed)) if closed.is_none_or(|t| t.elapsed() <= within) => Some(g),
+                _ => None,
+            }
+        }
     };
     let (app, dir) = (app.clone(), st.clips_dir());
     tauri::async_runtime::spawn(async move {
@@ -2202,7 +2237,7 @@ pub fn run() {
             remove_custom_game, set_meters,
             delete_clip, reveal_clip, open_clips_folder, game_icons,
             check_update, install_update, set_theme,
-            pick_pictures, editor_open, editor_export, editor_close, editor_track, editor_thumbs, editor_frame, ui_log, set_frame_color,
+            pick_pictures, editor_open, editor_export, editor_close, editor_track, editor_thumbs, editor_thumbs_dense, editor_frame, ui_log, set_frame_color,
             screenshot, rename_clip, set_favorite, set_storage_limit, combine_clips, finish_setup,
             set_report_token, report_problem, report_github, share_clip, pick_folder, set_clips_dir, whats_new, changelog_all,
             set_clipping_enabled, set_clip_mode, toast_action, set_toast_kind, page_ready, set_ui_scale, set_share_mb, shared_sizes

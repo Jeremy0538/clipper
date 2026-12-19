@@ -46,6 +46,30 @@ pub struct ClipInfo {
     pub start: f64,
     /// This clip's own temp folder (tracks + scrub images).
     pub cache: String,
+    /// Fades the file already has (s, 0 = none), from the tag an export writes:
+    /// a kept faded end is never faded a second time.
+    pub fade_in: f64,
+    pub fade_out: f64,
+}
+
+/// The file's own record of its fades, in its "comment" tag, so it travels
+/// with the file (moves, renames, copies).
+const FADES_TAG: &str = "Clipper fades:";
+fn fades_comment(fin: f64, fout: f64) -> String {
+    format!("{FADES_TAG} in={fin:.3} out={fout:.3}")
+}
+/// (fade in, fade out) in seconds from a comment tag; (0, 0) without one.
+pub fn parse_fades(comment: &str) -> (f64, f64) {
+    let Some(rest) = comment.trim().strip_prefix(FADES_TAG) else { return (0.0, 0.0) };
+    let val = |k: &str| rest.split_whitespace().find_map(|w| w.strip_prefix(k)).and_then(|v| v.parse::<f64>().ok())
+        .filter(|v| v.is_finite() && *v > 0.0).unwrap_or(0.0);
+    (val("in="), val("out="))
+}
+/// The fades recorded in a file (for combining clips).
+async fn file_fades(tools: &Tools, path: &Path) -> (f64, f64) {
+    let mut c = command(&tools.ffprobe);
+    c.args(["-v", "error", "-show_entries", "format_tags=comment", "-of", "default=nw=1:nk=1"]).arg(path);
+    match run(c).await { Ok(out) => parse_fades(&String::from_utf8_lossy(&out.stdout)), Err(_) => (0.0, 0.0) }
 }
 
 /// One small image per keyframe (≈ every second). Only keyframes are decoded,
@@ -63,6 +87,28 @@ pub async fn keyframe_thumbs(tools: &Tools, path: &Path, cache: &Path, start: f6
         .filter_map(|l| l.split("pts_time:").nth(1)?.split_whitespace().next()?.parse::<f64>().ok())
         .enumerate()
         .map(|(i, t)| ((t - start).max(0.0), cache.join(format!("k{:05}.jpg", i + 1)).to_string_lossy().into_owned()))
+        .filter(|(_, f)| Path::new(f).exists())
+        .collect()
+}
+
+/// Up to 4 pictures a second (every frame decoded, small), made after the
+/// keyframe pass: the filmstrip and the scrub images then follow the video
+/// closely instead of jumping a second at a time. At most ~1200 pictures.
+pub async fn dense_thumbs(tools: &Tools, path: &Path, cache: &Path, start: f64, duration: f64) -> Vec<(f64, String)> {
+    let rate = (1200.0 / duration.max(1.0)).clamp(0.5, 4.0);
+    let mut c = command(&tools.ffmpeg);
+    c.args(["-hide_banner", "-v", "info", "-hwaccel", "auto", "-i"])
+        .arg(path)
+        .args(["-map", "0:v:0", "-an", "-vf", &format!("fps={rate:.3},scale=480:-2,showinfo"), "-q:v", "8"])
+        .arg(cache.join("d%05d.jpg"));
+    let Ok(out) = c.stdin(Stdio::null()).output().await else { return vec![] };
+    if !out.status.success() { return vec![]; }
+    let log = String::from_utf8_lossy(&out.stderr);
+    log.lines()
+        .filter(|l| l.contains("Parsed_showinfo") && l.contains(" n:"))
+        .filter_map(|l| l.split("pts_time:").nth(1)?.split_whitespace().next()?.parse::<f64>().ok())
+        .enumerate()
+        .map(|(i, t)| ((t - start).max(0.0), cache.join(format!("d{:05}.jpg", i + 1)).to_string_lossy().into_owned()))
         .filter(|(_, f)| Path::new(f).exists())
         .collect()
 }
@@ -167,7 +213,7 @@ pub async fn probe(tools: &Tools, path: &Path) -> Result<ClipInfo> {
 async fn probe_into(tools: &Tools, cache: Option<&Path>, path: &Path) -> Result<ClipInfo> {
     let mut c = command(&tools.ffprobe);
     c.args(["-v", "error", "-show_entries",
-            "format=duration,start_time:stream=index,codec_type,width,height,avg_frame_rate:stream_tags=name,title,handler_name",
+            "format=duration,start_time:format_tags=comment:stream=index,codec_type,width,height,avg_frame_rate:stream_tags=name,title,handler_name",
             "-of", "json"]).arg(path);
     let probe: serde_json::Value = serde_json::from_slice(&run(c).await?.stdout)?;
     let duration: f64 = probe["format"]["duration"].as_str().and_then(|d| d.parse().ok()).context("no duration")?;
@@ -205,6 +251,7 @@ async fn probe_into(tools: &Tools, cache: Option<&Path>, path: &Path) -> Result<
         run(c).await.context("could not read the audio tracks")?;
     }
     let start: f64 = probe["format"]["start_time"].as_str().and_then(|d| d.parse().ok()).unwrap_or(0.0);
+    let (fade_in, fade_out) = parse_fades(probe["format"]["tags"]["comment"].as_str().unwrap_or(""));
     Ok(ClipInfo {
         path: path.to_string_lossy().into_owned(),
         name: path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
@@ -216,6 +263,8 @@ async fn probe_into(tools: &Tools, cache: Option<&Path>, path: &Path) -> Result<
         thumbs: vec![],
         start,
         cache: cache.map(|c| c.to_string_lossy().into_owned()).unwrap_or_default(),
+        fade_in,
+        fade_out,
     })
 }
 
@@ -416,8 +465,17 @@ pub async fn export(
     let trimmed = start > 0.05 || end < info.duration - 0.05;
     let length = ranges.iter().map(|(a, b)| b - a).sum::<f64>().max(0.1);
     let fade = if req.fade > 0.0 { req.fade.min(length / 3.0) } else { 0.0 };
+    // An end that keeps the file's own fade (not trimmed past it) isn't faded again.
+    let kept_in = info.fade_in > 0.0 && start < info.fade_in;
+    let kept_out = info.fade_out > 0.0 && end > info.duration - info.fade_out;
+    let fin = if kept_in { 0.0 } else { fade };
+    let fout = if kept_out { 0.0 } else { fade };
+    // What the new file has: a kept fade (what is left of it), or the new one.
+    let has_in = if kept_in { info.fade_in - start } else { fin };
+    let has_out = if kept_out { info.fade_out - (info.duration - end) } else { fout };
+    let faded = fin > 0.0 || fout > 0.0;
     // Cuts and fades go through the filter graph (on the GPU or the CPU, see `on_gpu`).
-    let video_graph = cut || fade > 0.0;
+    let video_graph = cut || faded;
     // Fit-to-size: total bits / seconds, minus the audio, with 7 % headroom for the container.
     // Capped at the "High" recording bitrate: a big limit (Nitro, 1 GB) must not
     // make the file larger than the original.
@@ -429,7 +487,7 @@ pub async fn export(
         }
     }
     let fit_kbps = req.target_mb.map(|mb| ((mb * 8000.0 * 0.93 / length) - 128.0).clamp(250.0, 40_000.0) as u32);
-    let reencode = trimmed || cut || fade > 0.0 || fit_kbps.is_some();
+    let reencode = trimmed || cut || faded || fit_kbps.is_some();
     // Video bitrate of the original (file size minus ~160 kb/s per audio track).
     // A trimmed copy may not use more per second than that, or it ends up
     // bigger than the clip it was cut from.
@@ -549,12 +607,15 @@ pub async fn export(
             }
             video_label = "[0:v:0]".into();
         }
-        let afade = format!("afade=t=in:st=0:d={fade:.3},afade=t=out:st={:.3}:d={fade:.3}", length - fade);
+        let mut af: Vec<String> = vec![];
+        if fin > 0.0 { af.push(format!("afade=t=in:st=0:d={fin:.3}")); }
+        if fout > 0.0 { af.push(format!("afade=t=out:st={:.3}:d={fout:.3}", length - fout)); }
+        let afade = af.join(",");
         if !mixed.is_empty() {
             for (k, (t, v)) in mixed.iter().enumerate() {
                 graph.push(format!("{}volume={:.3}[s{k}]", mix_label[&t.index], v.clamp(0.0, 20.0)));
             }
-            let fades = if fade > 0.0 { format!(",{afade}") } else { String::new() };
+            let fades = if faded { format!(",{afade}") } else { String::new() };
             let ins: String = (0..mixed.len()).map(|k| format!("[s{k}]")).collect();
             graph.push(if mixed.len() == 1 {
                 format!("[s0]anull{fades}[mix]")
@@ -567,7 +628,7 @@ pub async fn export(
         if sources_mapped {
             for (k, (t, _)) in keep.iter().enumerate() {
                 let l = &own_label[&t.index];
-                if fade > 0.0 {
+                if faded {
                     graph.push(format!("{l}{afade}[f{k}]"));
                     own_maps.push(format!("[f{k}]"));
                 } else if cut {
@@ -578,9 +639,8 @@ pub async fn export(
             }
         }
         let mut vf: Vec<String> = vec![];
-        if fade > 0.0 {
-            vf.push(format!("fade=t=in:st=0:d={fade:.3},fade=t=out:st={:.3}:d={fade:.3}", length - fade));
-        }
+        if fin > 0.0 { vf.push(format!("fade=t=in:st=0:d={fin:.3}")); }
+        if fout > 0.0 { vf.push(format!("fade=t=out:st={:.3}:d={fout:.3}", length - fout)); }
         if let Some(h) = max_h {
             vf.push(if on_gpu { format!("scale_cuda=-2:{h}") } else { format!("scale=-2:{h}") });
         }
@@ -635,6 +695,9 @@ pub async fn export(
                 }
             }
         }
+        // The file's record of its fades (an empty comment drops an old one).
+        let tag = if has_in > 0.0 || has_out > 0.0 { fades_comment(has_in, has_out) } else { String::new() };
+        c.args(["-metadata".to_string(), format!("comment={tag}")]);
         c.args(["-movflags", "+faststart", "-f", "mp4"]).arg(&part);
         c
     };
@@ -650,7 +713,7 @@ pub async fn export(
     // it has failed, so a failing GPU path doesn't double every save.
     if gpu == "h264_nvenc"
         && reencode
-        && fade == 0.0
+        && !faded
         && ranges.len() <= MAX_GPU_PARTS
         && !GPU_PATH_FAILED.load(Ordering::Relaxed)
         && matches!(pix_fmt(tools, src).await.as_deref(), Some("yuv420p" | "yuvj420p" | "nv12"))
@@ -692,6 +755,52 @@ async fn test_env() -> (Tools, PathBuf, ClipInfo) {
     let tools = crate::tools::ensure(&out, |_| {}).await.unwrap();
     let info = open(&tools, &out.join("cache"), &clip).await.unwrap();
     (tools, out, info)
+}
+
+/// Average brightness (0-255) of the frame at `t` s.
+#[cfg(test)]
+async fn luma_at(tools: &Tools, path: &Path, t: f64) -> f64 {
+    let mut c = command(&tools.ffmpeg);
+    c.args(["-v", "error", "-ss", &format!("{t:.3}"), "-i"]).arg(path)
+        .args(["-frames:v", "1", "-vf", "format=gray,scale=1:1", "-f", "rawvideo", "-"]);
+    run(c).await.unwrap().stdout[0] as f64
+}
+
+/// A faded clip edited again with "Fade in and out" on keeps one fade, not two.
+/// Run: CLIPPER_TEST_CLIP=<mp4> CLIPPER_TEST_OUT=<dir> cargo test fade_is_not_doubled -- --ignored
+#[tokio::test]
+#[ignore]
+async fn fade_is_not_doubled() {
+    let (tools, out, info) = test_env().await;
+    let d = info.duration;
+    let req = |info: &ClipInfo, start: f64, end: f64| ExportRequest {
+        path: info.path.clone(), start, end, volumes: vec![], target_mb: None, keep: vec![], fade: 0.5 };
+    let once = export(&tools, &out, &info, &req(&info, 0.0, d), |_| {}).await.unwrap();
+    let i1 = probe(&tools, &once).await.unwrap();
+    assert!((i1.fade_in - 0.5).abs() < 0.01 && (i1.fade_out - 0.5).abs() < 0.01, "{} {}", i1.fade_in, i1.fade_out);
+    let twice = export(&tools, &out, &i1, &req(&i1, 0.0, i1.duration), |_| {}).await.unwrap();
+    let i2 = probe(&tools, &twice).await.unwrap();
+    assert!((i2.fade_in - 0.5).abs() < 0.01 && (i2.fade_out - 0.5).abs() < 0.01);
+    // Halfway into the fade: one fade gives about half the brightness, a double one a quarter.
+    let (a, b) = (luma_at(&tools, &once, 0.25).await, luma_at(&tools, &twice, 0.25).await);
+    assert!((a - b).abs() <= 6.0, "fade applied twice: {a} vs {b}");
+    // Trimmed past the old fade: the new start fades in again.
+    let trimmed = export(&tools, &out, &i2, &req(&i2, 2.0, i2.duration), |_| {}).await.unwrap();
+    let i3 = probe(&tools, &trimmed).await.unwrap();
+    assert!((i3.fade_in - 0.5).abs() < 0.01 && (i3.fade_out - 0.5).abs() < 0.01);
+    assert!(luma_at(&tools, &trimmed, 0.02).await < 30.0, "no new fade-in after trimming");
+}
+
+#[cfg(test)]
+mod fade_tag_tests {
+    #[test]
+    fn fades_tag_round_trips() {
+        assert_eq!(super::parse_fades(&super::fades_comment(0.5, 0.25)), (0.5, 0.25));
+        assert_eq!(super::parse_fades(&super::fades_comment(0.5, 0.0)), (0.5, 0.0));
+        assert_eq!(super::parse_fades("Recorded with OBS"), (0.0, 0.0));
+        assert_eq!(super::parse_fades(""), (0.0, 0.0));
+        assert_eq!(super::parse_fades("Clipper fades: in=NaN out=-1"), (0.0, 0.0));
+    }
 }
 
 #[cfg(test)]
@@ -802,6 +911,7 @@ pub async fn combine(tools: &Tools, out_dir: &Path, paths: &[PathBuf], progress:
     }
     graph += &format!("concat=n={}:v=1:a=1[v][a]", paths.len());
 
+    let fades = (file_fades(tools, &paths[0]).await.0, file_fades(tools, &paths[paths.len() - 1]).await.1);
     let gpu = crate::gpu::detect().ffmpeg_encoder();
     let encoders: Vec<&'static str> = if gpu == "libx264" { vec!["libx264"] } else { vec![gpu, "libx264"] };
     let mut last_err = String::new();
@@ -813,6 +923,9 @@ pub async fn combine(tools: &Tools, out_dir: &Path, paths: &[PathBuf], progress:
         }
         c.args(["-filter_complex", &graph, "-map", "[v]", "-map", "[a]"]);
         c.args(video_args(encoder, Rate::Quality));
+        // Its ends are the first clip's start and the last clip's end, fades included.
+        let tag = if fades.0 > 0.0 || fades.1 > 0.0 { fades_comment(fades.0, fades.1) } else { String::new() };
+        c.args(["-metadata".to_string(), format!("comment={tag}")]);
         c.args(["-c:a", "aac", "-b:a", "192k", "-metadata:s:a:0", "title=Mix", "-metadata:s:a:0", "handler_name=Mix",
                 "-movflags", "+faststart", "-f", "mp4"]).arg(&part);
         let Some(err) = run_with_progress(c, total, &progress).await? else {

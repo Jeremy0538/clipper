@@ -5,8 +5,9 @@ const ed = { info: null, start: 0, end: 0, tracks: [], ctx: null, playingFrom: n
   // The clip split into parts; a part with keep=false is cut out on save.
   segs: [], undo: [], redo: [], rate: 1, view: { a: 0, b: 1 } };
 const edv = $("ed-video");
-// While dragging, show the nearest keyframe image instantly and only seek the
-// real video when the mouse is released (seeking a big clip is slow).
+// While dragging, the real video seeks along (never queued: always to the latest
+// spot), so every frame can be reached. The nearest keyframe image (about one a
+// second) only fills in while the shown frame is still far from the cursor.
 function thumbAt(t) {
   const th = ed.info?.thumbs || [];
   if (!th.length) return null;
@@ -14,12 +15,18 @@ function thumbAt(t) {
   while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (th[mid][0] <= t) lo = mid; else hi = mid - 1; }
   return th[lo][1];
 }
+const SCRUB_FAR = 0.75;   // s between the shown frame and the cursor before the image fills in
+// Time of the frame really on screen: currentTime jumps to a seek's target at
+// once, long before that frame is decoded.
+let landed = 0;
 function preview(t) {
-  ed.shownTime = t;
-  const f = thumbAt(t);
-  if (!f) return seekTo(t);   // no images: fall back to seeking
-  $("ed-scrub").src = convertFileSrc(f);
-  $("ed-scrub").classList.add("on");
+  const far = Math.abs(landed - t) > SCRUB_FAR;   // measured before seekTo moves currentTime
+  seekTo(t);
+  const f = far && thumbAt(t);
+  if (f) {
+    $("ed-scrub").src = convertFileSrc(f);
+    $("ed-scrub").classList.add("on");
+  }
 }
 function endPreview() {
   if (ed.shownTime == null) return;
@@ -36,9 +43,19 @@ function seekTo(t) {
   if (edv.seeking) { seekWanted = t; return; }
   edv.currentTime = t + 0.0005;   // a hair past the frame's start, or the frame before may show
 }
+edv.addEventListener("timeupdate", () => { if (!edv.seeking) landed = edv.currentTime; });
+edv.addEventListener("loadedmetadata", () => { landed = edv.currentTime; });   // another clip
 edv.addEventListener("seeked", () => {
-  if (seekWanted !== null) { const t = seekWanted; seekWanted = null; edv.currentTime = t + 0.0005; }
-  else ed.shownTime = null;
+  landed = edv.currentTime;
+  if (seekWanted !== null) {
+    const t = seekWanted; seekWanted = null;
+    // Close enough to the cursor: the real frame replaces the keyframe image.
+    if (Math.abs(landed - t) <= SCRUB_FAR) $("ed-scrub").classList.remove("on");
+    edv.currentTime = t + 0.0005;
+  } else {
+    ed.shownTime = null;
+    $("ed-scrub").classList.remove("on");
+  }
 });
 // m:ss.cc, rounded to hundredths first: 119.997 s is "2:00.00", not "1:60.00".
 const fmtT = (s) => { const t = Math.round(s * 100) / 100; return `${Math.floor(t / 60)}:${(t % 60).toFixed(2).padStart(5, "0")}`; };
@@ -77,6 +94,10 @@ function showView(name) {
 }
 
 // Clicking a clip opens it here, paused on the first frame: playing is up to the user.
+// The shortcut list stays folded unless the user opened it (remembered).
+$("ed-keys-box").open = localStorage.getItem("ed-keys-open") === "1";
+$("ed-keys-box").addEventListener("toggle", () => localStorage.setItem("ed-keys-open", $("ed-keys-box").open ? "1" : "0"));
+
 async function openEditor(c) {
   // Each open gets a number; an older open that is still loading stops as soon
   // as it sees a newer one, so tracks of two clips never get mixed.
@@ -128,6 +149,12 @@ async function openEditor(c) {
       ed.info.thumbs = th;
       ed.drawKey = null;   // the filmstrip can show now
       for (const [, f] of th.slice(0, 400)) thumbImg(f);   // load them all (the cache serves scrubbing too)
+      // Then up to 4 a second for a closer filmstrip (loaded when shown, not all at once).
+      return invoke("editor_thumbs_dense").then((dense) => {
+        if (ed.info?.path !== forPath || dense.length <= th.length) return;
+        ed.info.thumbs = dense;
+        ed.drawKey = null;
+      });
     }).catch((e) => uiLog("scrub images: " + e));
     uiLog(`editor ready: ${ed.tracks.length} tracks decoded (${ed.tracks.map((t) => `${t.s.name} ${t.buf.duration.toFixed(1)}s`).join(", ")})`);
     $("ed-status").textContent = "";
@@ -233,8 +260,23 @@ function tick() {
 }
 requestAnimationFrame(tick);
 
+// A clip saved with a fade knows it (tag in the file): an end that still has
+// its fade isn't faded again, and the switch says so.
+function fadeNote() {
+  const i = ed.info, parts = keptParts().map(([a, b]) => [Math.max(a, ed.start), Math.min(b, ed.end)]).filter(([a, b]) => b > a);
+  const first = parts.length ? parts[0][0] : ed.start, last = parts.length ? parts[parts.length - 1][1] : ed.end;
+  const kin = !!i && i.fade_in > 0 && first < i.fade_in, kout = !!i && i.fade_out > 0 && last > i.duration - i.fade_out;
+  return kin && kout ? "Already fades in and out: it isn't faded twice."
+    : kin ? "Already fades in: only the end gets a fade."
+    : kout ? "Already fades out: only the start gets a fade." : "";
+}
+function syncFadeNote() {
+  const n = fadeNote(), el = $("ed-fade-note");
+  if (el.textContent !== n) { el.textContent = n; el.classList.toggle("hidden", !n); }
+}
 function renderTimeline() {
   if (!ed.info) return;
+  syncFadeNote();
   const d = ed.info.duration, pct = tlPct;
   const now = ed.shownTime ?? edv.currentTime ?? 0;   // follow the mouse while seeking
   // Playing past the right edge of a zoomed view: turn the page.
@@ -608,7 +650,13 @@ function syncNav() {
   const { list, i } = neighbour(0);
   $("ed-prev").disabled = i <= 0;
   $("ed-next").disabled = i < 0 || i >= list.length - 1;
-  $("ed-pos").textContent = i < 0 ? "" : `${i + 1} / ${list.length}`;
+  // When it was recorded (an edit keeps the original's time), then where it is in the list.
+  const c = ed.clip;
+  const when = c ? clipDate(c).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "";
+  $("ed-pos").textContent = [when, i < 0 ? "" : `${i + 1} / ${list.length}`].filter(Boolean).join(" · ");
+  $("ed-pos").title = !c ? "" : c.edited
+    ? `Recorded ${new Date(c.recorded * 1000).toLocaleString()}\nEdited ${new Date(c.modified * 1000).toLocaleString()}`
+    : `Recorded ${new Date(c.modified * 1000).toLocaleString()}`;
 }
 // Unsaved changes (trim, cuts) are lost on a switch: the first press only warns.
 let navArmed = 0;
@@ -689,9 +737,12 @@ $("ed-export").onclick = async () => {
       try {
         releaseMedia(original); if (shown) releaseMedia(shown);
         await invoke("delete_clip", { path: original });
-        if (starred) await invoke("set_favorite", { path: out, on: true });
         uiLog("editor: original moved to the recycle bin");
         say("Saved · the original is in the recycle bin.");
+        if (starred) {
+          try { await invoke("set_favorite", { path: out, on: true }); }
+          catch (err) { say("Saved · the original is in the recycle bin, but the star could not be kept: " + err); }
+        }
       } catch (err) { say("Saved: " + out + " · could not delete the original: " + err); }
       await loadClips();
       // Show the saved copy: it keeps the original's time, so ◀ ▶ go on from the same place.

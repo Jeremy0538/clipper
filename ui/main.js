@@ -267,11 +267,12 @@ function render() {
   // The main switch and the mode cover the other modes; only Manual needs the button.
   $("toggle").classList.toggle("hidden", mode !== "manual");
   $("toggle").title = !on ? "Clipping is turned off (bottom bar or Settings)" : "Keep the last minutes ready so you can save a clip";
-  const recKey = settings?.record_hotkey_label;
+  const recKey = keyName(settings?.record_hotkey_label);
   $("record").title = (status.recording ? "Stop recording" : "Record") + (recKey ? ` (${recKey})` : "");
   $("record").setAttribute("aria-label", status.recording ? "Stop recording" : "Record");
   $("record").classList.toggle("rec", !!status.recording);
-  $("save-key").textContent = settings?.hotkey_label || "";
+  $("save-key").textContent = keyName(settings?.hotkey_label);
+  $("save-key").classList.toggle("hidden", !keyName(settings?.hotkey_label));
   $("save").title = `Save the last ${fmtLen(settings?.buffer_secs || 120)}`;
   $("record").disabled = !ready;
   $("save").disabled = !status.buffer;
@@ -988,41 +989,48 @@ async function loadClipsNow() {
       b.setAttribute("aria-label", label); b.title = label;
     } else b.append(label);
     const i = document.createElement("span"); i.className = "count"; i.textContent = n; b.append(i);
+    b.classList.toggle("zero", !n && !active);
     b.classList.toggle("active", active);
     b.onclick = onclick;
     return b;
   };
+  // A chip stays as long as the library has such items (its count may drop to 0 under the other
+  // filters): chips that came and went with every click made the whole row jump around.
   const kindChip = (k, label, icon) => {
-    const n = count(k, folderFilter, starOnly);
-    if (!n && kindFilter !== k) return [];
-    return [chip(label, icon, n, kindFilter === k, () => { kindFilter = kindFilter === k ? "" : k; loadClips(); })];
+    if (!count(k, "", false) && kindFilter !== k) return [];
+    return [chip(label, icon, count(k, folderFilter, starOnly), kindFilter === k, () => { kindFilter = kindFilter === k ? "" : k; loadClips(); })];
   };
-  // Games (and apps, when more than one) open a menu; one game or app is a plain chip.
+  // Games (and apps, when more than one) toggle like every chip; their arrow opens a menu to pick
+  // one game or app. One game or app is a plain chip.
   const srcChip = (kind, list, all_, label, icon) => {
     const n = count(kindFilter, all_, starOnly);
     const on = folderFilter === all_ || list.includes(folderFilter);
-    if (!n && !on) return [];
+    if (!list.length && !on) return [];
     const one = list.includes(folderFilter) ? folderFilter : null;
-    if (list.length < 2) return [chip(label, icon, n, on, () => { folderFilter = on ? "" : all_; loadClips(); })];
+    const toggle = () => { closeGamesMenu(); folderFilter = on ? "" : all_; loadClips(); };
+    if (list.length < 2) return [chip(label, icon, n, on, toggle)];
     const b = chip(one || label, one ? null : icon, one ? count(kindFilter, one, starOnly) : n, on, (e) => {
+      if (!e.target.closest(".chip-caret")) return toggle();
       e.stopPropagation();
       openGamesMenu(b, list, kind, (f) => count(kindFilter, f, starOnly));
     }, "chip-menu");
     if (one) b.prepend(iconImg(folderIcon(one), "chip-icon"));
-    b.title = kind === "apps" ? "Show one app" : "Show one game";
+    b.title = kind === "apps" ? "Show apps (the arrow picks one app)" : "Show games (the arrow picks one game)";
     b.setAttribute("aria-haspopup", "listbox");
-    b.insertAdjacentHTML("beforeend", CARET_SVG);
+    b.insertAdjacentHTML("beforeend", `<span class="chip-caret" title="${kind === "apps" ? "Pick one app" : "Pick one game"}">${CARET_SVG}</span>`);
     return [b];
   };
   const divider = () => { const d = document.createElement("i"); d.className = "chip-div"; return d; };
   const kinds = [...kindChip("recording", "Recordings", "rec"), ...kindChip("clip", "Clips", "clip"), ...kindChip("screenshot", "Screenshots", "shot")];
   const sources = [...srcChip("games", games, GROUP_GAMES, "Games", "game"), ...srcChip("apps", appNames, GROUP_APPS, "Apps", "app")];
   const dn = count(kindFilter, "Desktop", starOnly);
-  if (dn || folderFilter === "Desktop") sources.push(chip("Desktop", "desk", dn, folderFilter === "Desktop", () => { folderFilter = folderFilter === "Desktop" ? "" : "Desktop"; loadClips(); }));
+  if (count("", "Desktop", false) || folderFilter === "Desktop") sources.push(chip("Desktop", "desk", dn, folderFilter === "Desktop", () => { folderFilter = folderFilter === "Desktop" ? "" : "Desktop"; loadClips(); }));
   const sn = count(kindFilter, folderFilter, true);
-  const stars = sn || starOnly ? [chip("Starred", "star", sn, starOnly, () => { starOnly = !starOnly; loadClips(); })] : [];
+  const stars = anyStar || starOnly ? [chip("Starred", "star", sn, starOnly, () => { starOnly = !starOnly; loadClips(); })] : [];
   const els = [chip("All", null, all.length, !kindFilter && !folderFilter && !starOnly, () => { kindFilter = ""; folderFilter = ""; starOnly = false; loadClips(); }),
     ...kinds, ...(sources.length ? [divider(), ...sources] : []), ...(stars.length ? [divider(), ...stars] : [])];
+  // Counts keep one width (as wide as the library's total), so a chip doesn't resize when its number changes.
+  $("folders").style.setProperty("--count-digits", String(all.length).length);
   $("folders").replaceChildren(...els);
   $("folders").classList.toggle("hidden", !all.length);
   fitChips();
@@ -1054,7 +1062,7 @@ async function loadClipsNow() {
   const total = $("clip-count");
   if (!clips.length) {
     total.replaceChildren(all.length ? "Nothing here with these filters"
-      : "No clips yet: start a game and press " + (settings?.hotkey_label || "the clip key"));
+      : "No clips yet: start a game and press " + (keyName(settings?.hotkey_label) || "Save clip"));
     $("clip-kinds").replaceChildren();
   } else {
     total.textContent = `${noun(clips.length, "item")} · ${fmtSize(bytes)}`;
@@ -1248,6 +1256,9 @@ for (const p of ["", "su-"]) {
   $(p + "clips-dir-default").onclick = () => changeClipsFolder(true, $(p + "clips-move").checked);
 }
 
+/// A key label for text, "" when the action has no key ("Not set").
+function keyName(label) { return label && label !== "Not set" ? label : ""; }
+
 function syncKeyLabels() {
   const labels = { clip: settings.hotkey_label, record: settings.record_hotkey_label, screenshot: settings.screenshot_hotkey_label,
     master: settings.master_hotkey_label, buffer: settings.buffer_hotkey_label };
@@ -1270,6 +1281,12 @@ for (const b of document.querySelectorAll(".keybtn")) {
     // Never keep waiting: a key typed much later (or elsewhere) must not become the hotkey.
     listenTimer = setTimeout(stopListening, 10000);
   };
+  // Right-click removes the key, as in most apps (also while it waits for keys).
+  b.oncontextmenu = (e) => {
+    e.preventDefault();
+    stopListening();
+    saveKey(b, null);
+  };
 }
 window.addEventListener("blur", stopListening);
 document.addEventListener("pointerdown", (e) => { if (listening && e.target !== listening) stopListening(); }, true);
@@ -1281,13 +1298,17 @@ window.addEventListener("keydown", async (e) => {
   listening = false;
   clearTimeout(listenTimer);
   btn.classList.remove("listening");
-  if (e.code === "Escape") return loadSettings();
-  // Backspace removes the key of the optional actions (on/off, start/stop).
-  const optional = ["master", "buffer"].includes(btn.dataset.which);
-  const clear = optional && e.code === "Backspace" && !e.shiftKey && !e.ctrlKey && !e.altKey;
+  // Esc leaves the key as it was.
+  if (e.code === "Escape") return syncKeyLabels();
+  saveKey(btn, { code: e.code, shift: e.shiftKey, ctrl: e.ctrlKey, alt: e.altKey });
+});
+
+/// Store a new key for a key button; `null` removes it.
+async function saveKey(btn, key) {
+  const clear = !key;
   try {
     const label = await invoke("set_hotkey", {
-      hotkey: clear ? { code: "", shift: false, ctrl: false, alt: false } : { code: e.code, shift: e.shiftKey, ctrl: e.ctrlKey, alt: e.altKey },
+      hotkey: key || { code: "", shift: false, ctrl: false, alt: false },
       which: btn.dataset.which,
     });
     settings[{ clip: "hotkey_label", record: "record_hotkey_label", screenshot: "screenshot_hotkey_label",
@@ -1296,7 +1317,7 @@ window.addEventListener("keydown", async (e) => {
     document.dispatchEvent(new Event("keys-changed"));
     say(clear ? "Key removed." : "Key saved.");
   } catch (err) { say(err); loadSettings(); }
-});
+}
 
 // Settings and the setup guide show the same options: keep both in step.
 function syncStartup() {
@@ -1528,7 +1549,8 @@ async function loadMonitors() {
 }
 $("storage-limit").onchange = (e) => invoke("set_storage_limit", { gb: +e.target.value })
   .then(() => say(+e.target.value ? "Storage limit saved." : "No storage limit."), say);
-$("screen-monitor").onchange = (e) => invoke("set_screen_monitor", { monitor: e.target.value }).then(() => say("Saved."), say);
+$("screen-monitor").onchange = (e) => invoke("set_screen_monitor", { monitor: e.target.value })
+  .then(() => { settings.screen_monitor = e.target.value; say("Saved."); }, say);
 
 // ---------- app picker ----------
 // `skip`: exe names that are in the list already (not offered again).

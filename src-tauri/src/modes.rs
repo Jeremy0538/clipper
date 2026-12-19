@@ -126,6 +126,7 @@ pub async fn start_replay_buffer(app: &AppHandle) -> Result<(), String> {
     match st.obs.ensure_incoming() {
         crate::obs::Incoming::Recreated => {
             if st.obs.client.call("StartReplayBuffer", json!({})).await.is_ok() {
+                st.obs.buffer_started();
                 return Ok(());
             }
         }
@@ -184,15 +185,16 @@ pub async fn set_clipping_enabled(app: &AppHandle, on: bool) -> Result<(), Strin
     set_status(app, |s| s.clipping_enabled = on).await;
     clog!("clipping {}", if on { "turned on" } else { "turned off" });
     // One message that says what happens now; the buffer's own toast is skipped after it.
-    let (mode, key) = { let u = st.user.lock().await; (u.mode(), u.hotkey.label()) };
+    let (mode, key) = { let u = st.user.lock().await; (u.mode(), u.hotkey.clone()) };
+    let saves = if key.is_none() { String::new() } else { format!(" · {} saves", key.label()) };
     let (game, buffer) = { let s = st.status.lock().await; (s.game.clone(), s.buffer) };
     // Only when the buffer is about to start or stop: its own toast is then skipped.
     let follows = if on { mode != ClipMode::Manual && (mode != ClipMode::Games || game.is_some()) } else { buffer };
     let detail = if on {
         match (mode, game) {
             (ClipMode::Manual, _) => "Press Start clipping".to_string(),
-            (ClipMode::Screen, _) | (ClipMode::GamesScreen, None) => format!("Clipping desktop · {key} saves"),
-            (_, Some(g)) => format!("Clipping {g} · {key} saves"),
+            (ClipMode::Screen, _) | (ClipMode::GamesScreen, None) => format!("Clipping desktop{saves}"),
+            (_, Some(g)) => format!("Clipping {g}{saves}"),
             (ClipMode::Games, None) => "Waiting for a game".to_string(),
         }
     } else {

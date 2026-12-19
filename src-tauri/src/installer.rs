@@ -143,14 +143,18 @@ mod win {
             lnks.push(PathBuf::from(a).join("Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar\\Clipper.lnk"));
         }
         // Only the ones that exist: a shortcut the user deleted stays deleted.
-        let mut n = 0;
+        let (mut n, mut failed) = (0, 0);
         for lnk in lnks.iter().filter(|l| l.is_file()) {
-            make_shortcut(lnk, &target);
-            n += 1;
+            if make_shortcut(lnk, &target) { n += 1 } else { failed += 1 }
         }
         unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
         // Rebuilds Explorer's icon cache for the current user (Windows 10/11).
         let _ = Command::new("ie4uinit.exe").arg("-show").creation_flags(NO_WINDOW).status();
+        if failed > 0 {
+            // No marker: try again at the next start (PowerShell blocked once).
+            crate::clog!("ERROR {failed} shortcut(s) could not be refreshed for {version}; retried at the next start");
+            return;
+        }
         let _ = std::fs::write(&marker, version);
         crate::clog!("shortcuts refreshed for {version} ({n} found)");
     }
@@ -173,23 +177,26 @@ mod win {
         unsafe { MessageBoxW(None, PCWSTR(t.as_ptr()), PCWSTR(c.as_ptr()), style) == IDYES }
     }
 
-    fn powershell(script: &str) -> bool {
+    /// Paths go in as environment variables (`$env:CLIPPER_…`), never inside the
+    /// script text: PowerShell also ends a '…' string at typographic quotes
+    /// (’ in "O’Brien"), so quoting them by hand isn't safe.
+    fn powershell(script: &str, env: &[(&str, &Path)]) -> bool {
         Command::new("powershell")
             .args(["-NoProfile", "-NonInteractive", "-Command", script])
+            .envs(env.iter().map(|(k, v)| (*k, v.as_os_str())))
             .creation_flags(NO_WINDOW)
             .status()
             .map(|s| s.success())
             .unwrap_or(false)
     }
 
-    fn make_shortcut(lnk: &Path, target: &Path) {
-        let q = |p: &Path| p.to_string_lossy().replace('\'', "''");
+    fn make_shortcut(lnk: &Path, target: &Path) -> bool {
         let dir = target.parent().unwrap_or(target);
-        powershell(&format!(
-            "$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{}'); $s.TargetPath='{}'; \
-             $s.WorkingDirectory='{}'; $s.IconLocation='{},0'; $s.Description='Clipper'; $s.Save()",
-            q(lnk), q(target), q(dir), q(target)
-        ));
+        powershell(
+            "$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:CLIPPER_LNK); $s.TargetPath=$env:CLIPPER_EXE; \
+             $s.WorkingDirectory=$env:CLIPPER_DIR; $s.IconLocation=\"$env:CLIPPER_EXE,0\"; $s.Description='Clipper'; $s.Save()",
+            &[("CLIPPER_LNK", lnk), ("CLIPPER_EXE", target), ("CLIPPER_DIR", dir)],
+        )
     }
 
     /// Ok(true): installed and the installed copy was started (caller exits).
@@ -223,7 +230,7 @@ mod win {
             }
         }
         for lnk in shortcut_paths() {
-            make_shortcut(&lnk, &target);
+            let _ = make_shortcut(&lnk, &target);
         }
         let (key, _) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(UNINSTALL_KEY)?;
         let exe = target.display().to_string();
@@ -276,13 +283,15 @@ mod win {
         );
         // Stop the installed Clipper (and with it, its OBS), not a portable copy elsewhere.
         if let Some(dir) = install_dir() {
-            let exe = dir.join("clipper.exe").to_string_lossy().replace('\'', "''");
-            powershell(&format!(
-                "Get-Process clipper -ErrorAction SilentlyContinue | \
-                 Where-Object {{ $_.Id -ne {} -and $_.Path -eq '{}' }} | Stop-Process -Force",
-                std::process::id(),
-                exe
-            ));
+            let exe = dir.join("clipper.exe");
+            powershell(
+                &format!(
+                    "Get-Process clipper -ErrorAction SilentlyContinue | \
+                     Where-Object {{ $_.Id -ne {} -and $_.Path -eq $env:CLIPPER_EXE }} | Stop-Process -Force",
+                    std::process::id()
+                ),
+                &[("CLIPPER_EXE", &exe)],
+            );
         }
         for lnk in shortcut_paths() {
             let _ = std::fs::remove_file(lnk);
