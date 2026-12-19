@@ -102,9 +102,14 @@ case $cmd in
   snap)
     [ -n "${1:-}" ] || { echo "usage: snap <name>" >&2; exit 2; }
     "$0" down >/dev/null
+    # Create under a new name first: a failed create must not lose the old snapshot.
+    qemu-img snapshot -c "$1.new" "$DISK"
     qemu-img snapshot -d "$1" "$DISK" 2>/dev/null || true
-    qemu-img snapshot -c "$1" "$DISK" && echo "snapshot $1 (VM is off; vm.sh up to start)" ;;
+    qemu-img snapshot -c "$1" "$DISK" && qemu-img snapshot -d "$1.new" "$DISK" \
+      && echo "snapshot $1 (VM is off; vm.sh up to start)" ;;
   revert)
+    [ -n "${1:-}" ] || { echo "usage: revert <name>" >&2; exit 2; }
+    qemu-img snapshot -l -U "$DISK" | awk 'NR>2 {print $2}' | grep -qx "$1" || { echo "no snapshot $1" >&2; exit 1; }
     "$0" down >/dev/null
     qemu-img snapshot -a "$1" "$DISK" && echo "disk back at $1" && "$0" up ;;
   snaps) qemu-img snapshot -l -U "$DISK" ;;
@@ -158,9 +163,13 @@ case $cmd in
   clips) ps "$DATA; \$c = if (\$d -like '$T*') { '$T\\clips' } else { 'C:\\Users\\Quickemu\\Videos\\Clipper' }; Get-ChildItem -Recurse -File \$c -EA SilentlyContinue | ? Name -ne '.clipper-clips' | Select @{n='File';e={\$_.FullName.Substring(\$c.Length+1)}},@{n='MB';e={[math]::Round(\$_.Length/1MB,1)}},LastWriteTime | Format-Table -AutoSize | Out-String -Width 200" ;;
   fetch)
     # Copies the clips folder here and prints duration, streams and loudness per file.
-    out=${1:-$KEYDIR/clips}; rm -rf "$out"; mkdir -p "$out"
-    src=$(ps "$DATA; if (\$d -like '$T*') { '$T\\clips' } else { 'C:\\Users\\Quickemu\\Videos\\Clipper' }" | tr -d '\r')
-    "${SCP[@]}" -r "Quickemu@127.0.0.1:${src//\\//}/*" "$out/" 2>/dev/null || { echo "no clips"; exit 0; }
+    out=${1:-$KEYDIR/clips}
+    src=$(psq "$DATA; \$c = if (\$d -like '$T*') { '$T\\clips' } else { 'C:\\Users\\Quickemu\\Videos\\Clipper' }; if (Get-ChildItem -Recurse -File \$c -EA SilentlyContinue | ? Name -ne '.clipper-clips') { \$c }" | tr -d '\r')
+    [ -n "$src" ] || { echo "no clips"; exit 0; }
+    # Copy into a new folder first; the previous copy is replaced only when this worked.
+    tmp=$(mktemp -d "$out.XXXX")
+    "${SCP[@]}" -r "Quickemu@127.0.0.1:${src//\\//}/*" "$tmp/" || { rm -rf "$tmp"; echo "copying the clips failed" >&2; exit 1; }
+    rm -rf "$out"; mv "$tmp" "$out"
     find "$out" -type f \( -name '*.mp4' -o -name '*.mkv' -o -name '*.mov' \) -print0 | while IFS= read -r -d '' f; do
       echo "== ${f#$out/}"
       ffprobe -v error -show_entries format=duration:stream=index,codec_type,codec_name,width,height,r_frame_rate:stream_tags=name,title \
