@@ -16,9 +16,13 @@ function thumbAt(t) {
   return th[lo][1];
 }
 const SCRUB_FAR = 0.75;   // s between the shown frame and the cursor before the image fills in
+// Time of the frame really on screen: currentTime jumps to a seek's target at
+// once, long before that frame is decoded.
+let landed = 0;
 function preview(t) {
+  const far = Math.abs(landed - t) > SCRUB_FAR;   // measured before seekTo moves currentTime
   seekTo(t);
-  const f = Math.abs(edv.currentTime - t) > SCRUB_FAR && thumbAt(t);
+  const f = far && thumbAt(t);
   if (f) {
     $("ed-scrub").src = convertFileSrc(f);
     $("ed-scrub").classList.add("on");
@@ -39,11 +43,14 @@ function seekTo(t) {
   if (edv.seeking) { seekWanted = t; return; }
   edv.currentTime = t + 0.0005;   // a hair past the frame's start, or the frame before may show
 }
+edv.addEventListener("timeupdate", () => { if (!edv.seeking) landed = edv.currentTime; });
+edv.addEventListener("loadedmetadata", () => { landed = edv.currentTime; });   // another clip
 edv.addEventListener("seeked", () => {
+  landed = edv.currentTime;
   if (seekWanted !== null) {
     const t = seekWanted; seekWanted = null;
     // Close enough to the cursor: the real frame replaces the keyframe image.
-    if (Math.abs(edv.currentTime - t) <= SCRUB_FAR) $("ed-scrub").classList.remove("on");
+    if (Math.abs(landed - t) <= SCRUB_FAR) $("ed-scrub").classList.remove("on");
     edv.currentTime = t + 0.0005;
   } else {
     ed.shownTime = null;
