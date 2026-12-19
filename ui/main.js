@@ -257,7 +257,8 @@ function render() {
   const mode = settings?.clip_mode || "games";
   // Clipper also clips apps and the desktop: no "No game running" while it is simply off.
   $("game-name").textContent = desk ? "Desktop" : status.game || (busy ? "Your screen" : on ? "Not clipping" : "Clipping is off");
-  $("game-kind").textContent = !ready ? (err ? "Recorder problem" : status.obs.startsWith("downloading") ? "Downloading the recorder…" : "Starting the recorder…")
+  $("game-kind").textContent = !ready ? (err ? "Recorder problem" : status.obs.startsWith("downloading") ? "Downloading the recorder…"
+      : status.obs.startsWith("installing") ? "Installing the Visual C++ runtime…" : "Starting the recorder…")
     : status.recording ? "Recording" : status.buffer ? "Active" : !on ? "Turned off: nothing is clipped"
     : mode === "games" && !status.game ? "Turns on when a game starts" : "Press Start clipping";
   if (status.game !== lastIconGame) { lastIconGame = status.game; if (status.game) loadIcons(); }

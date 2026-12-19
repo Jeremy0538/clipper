@@ -4,6 +4,7 @@
 pub mod config;
 pub mod download;
 pub mod setup;
+pub mod vcruntime;
 pub mod ws;
 
 use anyhow::{bail, Result};
@@ -35,6 +36,8 @@ pub struct ObsManager {
     restarting: AtomicBool,
     /// Switched to x264 this session; the mark is written once a buffer starts on it.
     cpu_mark_pending: AtomicBool,
+    /// The Visual C++ runtime install was tried this session (one admin prompt at most).
+    vc_install_tried: AtomicBool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -135,6 +138,7 @@ impl ObsManager {
             quitting: AtomicBool::new(false),
             restarting: AtomicBool::new(false),
             cpu_mark_pending: AtomicBool::new(false),
+            vc_install_tried: AtomicBool::new(false),
         }))
     }
 
@@ -161,6 +165,49 @@ impl ObsManager {
         }
     }
 
+    /// OBS exits with its own dialog when the Visual C++ runtime is too old
+    /// (see vcruntime.rs). Install it (once per session, one admin prompt); if that
+    /// fails, say so once and wait until it is there instead of starting OBS again
+    /// and again (every start added a dialog on the user's screen).
+    #[cfg(windows)]
+    async fn ensure_vcruntime(&self, report: &impl Fn(String)) {
+        let have = vcruntime::installed();
+        if !vcruntime::too_old(have) {
+            return;
+        }
+        crate::clog!("Visual C++ runtime {} is too old for OBS (needs 14.{} or newer)", vcruntime::show(have), vcruntime::MIN_MINOR);
+        let mut why = None;
+        if !self.vc_install_tried.swap(true, Ordering::SeqCst) {
+            report("installing the Visual C++ runtime".into());
+            let result = vcruntime::install(&self.data_dir).await;
+            crate::clog!("Visual C++ runtime install: {result:?}");
+            why = match result {
+                Ok(vcruntime::Outcome::Installed) => None,
+                Ok(vcruntime::Outcome::NeedsRestart) => Some("Restart Windows to finish installing it.".to_string()),
+                Ok(vcruntime::Outcome::Failed(r)) => Some(format!("Clipper could not install it: {r}.")),
+                Err(e) => Some(format!("Clipper could not install it: {e:#}.")),
+            };
+            let now = vcruntime::installed();
+            if !vcruntime::too_old(now) {
+                crate::clog!("Visual C++ runtime is now {}", vcruntime::show(now));
+                return;
+            }
+        }
+        report(format!(
+            "error: OBS needs a newer Microsoft Visual C++ Runtime (this PC has {}). {}Install it from {} and Clipper goes on by itself.",
+            vcruntime::show(have),
+            why.map(|w| w + " ").unwrap_or_default(),
+            vcruntime::URL
+        ));
+        while vcruntime::too_old(vcruntime::installed()) {
+            if self.quitting.load(Ordering::SeqCst) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_secs(10)).await;
+        }
+        crate::clog!("Visual C++ runtime is now {}", vcruntime::show(vcruntime::installed()));
+    }
+
     async fn run_once(&self, report: &impl Fn(String)) -> Result<()> {
         // Before an install too: a leftover OBS running from <data>/obs keeps its
         // files locked, and the install could never replace them.
@@ -172,6 +219,11 @@ impl ObsManager {
                 report("downloading OBS 0%".into());
                 download::install(&root, |p| report(format!("downloading OBS {p}%"))).await?;
             }
+        }
+        #[cfg(windows)]
+        self.ensure_vcruntime(report).await;
+        if self.quitting.load(Ordering::SeqCst) {
+            return Ok(());
         }
         let settings = self.settings.lock().unwrap().clone();
         let incoming = self.incoming.lock().unwrap().clone();

@@ -121,6 +121,7 @@ async function suReady() {
   $("su-obs").parentElement.classList.toggle("ok", ready);
   $("su-obs").textContent = ready ? "The recorder is ready."
     : o.startsWith("downloading") ? `Downloading the recorder… ${o.replace(/\D+/g, "")}%`
+    : o.startsWith("installing") ? "Installing the Microsoft Visual C++ runtime the recorder needs. Windows may ask for permission."
     : o.startsWith("error") ? "The recorder had a problem; Clipper keeps retrying. " + o.replace(/^error:\s*/, "")
     : "Getting the recorder ready…";
   $("su-find-mic").disabled = $("su-level-mic").disabled = !ready || su.busy;
