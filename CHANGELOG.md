@@ -4,7 +4,7 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
-## 0.8.2
+## 0.8.2-test.1
 - Library: cards show a still picture of each clip (made once and remembered) instead of a live video each, so switching filters no longer reloads every preview, and clicking filters quickly can't crash Clipper any more.
 
 ## 0.8.1
