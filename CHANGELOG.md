@@ -7,6 +7,7 @@ them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 ## 0.8.3-test.1
 - Clipper's recorder no longer looks like a normal OBS: it runs as "clipper-recorder.exe" and the Windows volume mixer shows it as "Clipper" with Clipper's icon, so muting OBS (or a Stream Deck OBS button) doesn't hit Clipper's sound.
 - Library: "Pick dates…" opens a calendar in the menu: click the first day and the last, and the days in between are shown. Days with clips have a dot.
+- The bottoms of letters like g and y are no longer cut off in dropdowns, filters and other places that shorten long text.
 
 ## 0.8.2
 - Updates: "Check for updates" works as often as you like: it no longer uses GitHub's API, which allowed only a few checks an hour and could block updating. The check shows "Checking…" and the time with seconds.

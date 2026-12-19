@@ -88,6 +88,10 @@ select:hover, input[type=search]:hover { background:var(--ctl-hover); }
 select.enhanced { display:none; }
 .select-btn { justify-content:space-between; gap:8px; min-width:0; padding:0 9px 0 12px; font-weight:500; text-align:left; }
 .select-btn .sel-text { min-width:0; overflow:hidden; text-overflow:ellipsis; }
+/* Text cut off with "…" clips everything outside its line box, and buttons set line-height:1,
+   so the tails of g, j, p, q and y were cut off. These get a line box tall enough for them. */
+.select-btn .sel-text, .chips button.chip-menu .chip-name, .dock-now b, .dock-now small, #ed-tracks .track b,
+.report-pic > span, .games-menu button > span { line-height:1.35; }
 .select-btn .caret { flex:none; width:14px; height:14px; stroke-width:2.4; opacity:.7; transition:rotate .18s cubic-bezier(.2,.8,.2,1); }
 .select-btn.open { background:var(--ctl-hover); }
 .select-btn.open .caret { rotate:180deg; }
