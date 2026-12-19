@@ -105,6 +105,13 @@ pub async fn install(dir: &Path) -> Result<Outcome> {
 
 #[cfg(windows)]
 fn run_signed(exe: &Path) -> Result<Outcome> {
+    // Lock the file from the signature check until Windows has started it: shared
+    // for reading only, so nothing can rewrite, rename or delete it in between
+    // (the data folder is writable by any program of this user). Starting it still
+    // works: Windows only reads the file.
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_SHARE_READ: u32 = 1;
+    let _lock = std::fs::OpenOptions::new().read(true).share_mode(FILE_SHARE_READ).open(exe)?;
     let signer = win::microsoft_signer(exe)?;
     if signer != "Microsoft Corporation" {
         bail!("the installer is signed by \"{signer}\", not by Microsoft");
@@ -146,10 +153,12 @@ mod win {
             let mut data = WINTRUST_DATA {
                 cbStruct: size_of::<WINTRUST_DATA>() as u32,
                 dwUIChoice: WTD_UI_NONE,
-                fdwRevocationChecks: WTD_REVOKE_NONE,
+                // It runs as admin: a revoked certificate must fail.
+                fdwRevocationChecks: WTD_REVOKE_WHOLECHAIN,
                 dwUnionChoice: WTD_CHOICE_FILE,
                 Anonymous: WINTRUST_DATA_0 { pFile: &mut file },
                 dwStateAction: WTD_STATEACTION_VERIFY,
+                dwProvFlags: WTD_REVOCATION_CHECK_CHAIN,
                 ..Default::default()
             };
             let mut action = WINTRUST_ACTION_GENERIC_VERIFY_V2;
