@@ -5,8 +5,9 @@ const ed = { info: null, start: 0, end: 0, tracks: [], ctx: null, playingFrom: n
   // The clip split into parts; a part with keep=false is cut out on save.
   segs: [], undo: [], redo: [], rate: 1, view: { a: 0, b: 1 } };
 const edv = $("ed-video");
-// While dragging, show the nearest keyframe image instantly and only seek the
-// real video when the mouse is released (seeking a big clip is slow).
+// While dragging, the real video seeks along (never queued: always to the latest
+// spot), so every frame can be reached. The nearest keyframe image (about one a
+// second) only fills in while the shown frame is still far from the cursor.
 function thumbAt(t) {
   const th = ed.info?.thumbs || [];
   if (!th.length) return null;
@@ -14,12 +15,14 @@ function thumbAt(t) {
   while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (th[mid][0] <= t) lo = mid; else hi = mid - 1; }
   return th[lo][1];
 }
+const SCRUB_FAR = 0.75;   // s between the shown frame and the cursor before the image fills in
 function preview(t) {
-  ed.shownTime = t;
-  const f = thumbAt(t);
-  if (!f) return seekTo(t);   // no images: fall back to seeking
-  $("ed-scrub").src = convertFileSrc(f);
-  $("ed-scrub").classList.add("on");
+  seekTo(t);
+  const f = Math.abs(edv.currentTime - t) > SCRUB_FAR && thumbAt(t);
+  if (f) {
+    $("ed-scrub").src = convertFileSrc(f);
+    $("ed-scrub").classList.add("on");
+  }
 }
 function endPreview() {
   if (ed.shownTime == null) return;
@@ -37,8 +40,15 @@ function seekTo(t) {
   edv.currentTime = t + 0.0005;   // a hair past the frame's start, or the frame before may show
 }
 edv.addEventListener("seeked", () => {
-  if (seekWanted !== null) { const t = seekWanted; seekWanted = null; edv.currentTime = t + 0.0005; }
-  else ed.shownTime = null;
+  if (seekWanted !== null) {
+    const t = seekWanted; seekWanted = null;
+    // Close enough to the cursor: the real frame replaces the keyframe image.
+    if (Math.abs(edv.currentTime - t) <= SCRUB_FAR) $("ed-scrub").classList.remove("on");
+    edv.currentTime = t + 0.0005;
+  } else {
+    ed.shownTime = null;
+    $("ed-scrub").classList.remove("on");
+  }
 });
 // m:ss.cc, rounded to hundredths first: 119.997 s is "2:00.00", not "1:60.00".
 const fmtT = (s) => { const t = Math.round(s * 100) / 100; return `${Math.floor(t / 60)}:${(t % 60).toFixed(2).padStart(5, "0")}`; };
