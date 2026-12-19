@@ -45,4 +45,8 @@ vfiles=(src-tauri/Cargo.toml src-tauri/tauri.conf.json src-tauri/Cargo.lock)
 git diff --quiet HEAD -- "${vfiles[@]}" || git commit -qm "Release $ver" -- "${vfiles[@]}"
 git branch -f test HEAD
 git push -q origin main test
-gh release create "v$ver" "$exe" --target test $flag --title "Clipper $ver" --notes "$notes"
+# The updater reads this checksum from github.com instead of GitHub's rate-limited API.
+sumdir=$(mktemp -d)
+(cd "$(dirname "$exe")" && sha256sum clipper.exe) > "$sumdir/clipper.exe.sha256"
+gh release create "v$ver" "$exe" "$sumdir/clipper.exe.sha256" --target test $flag --title "Clipper $ver" --notes "$notes"
+rm -rf "$sumdir"

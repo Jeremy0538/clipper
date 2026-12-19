@@ -1886,6 +1886,28 @@ fn list_clips(state: tauri::State<'_, AppState>) -> Vec<clips::ClipInfo> {
     v
 }
 
+/// Clipper's data folder: `%APPDATA%\Clipper` (owner, 2026-12-19). Before
+/// 0.8.2 it was named after the app id (`%APPDATA%\nl.jeremyklootwijk.clipper`):
+/// that folder is renamed on the first start (same drive, so instant; OBS's
+/// config is rewritten every start, so no stored path breaks). If the rename
+/// fails (a file in it is open), the old folder stays in use and the next start
+/// tries again. Returns the folder and a line for the log.
+fn data_folder(app_id_dir: &std::path::Path) -> (PathBuf, Option<String>) {
+    let new = app_id_dir.with_file_name("Clipper");
+    if !app_id_dir.exists() {
+        return (new, None);
+    }
+    if new.exists() {
+        // Ours (renamed before, the old one came back from an older Clipper): use it.
+        // Someone else's "Clipper" folder: don't mix in, stay in the old one.
+        return if new.join("settings.json").exists() { (new, None) } else { (app_id_dir.to_path_buf(), None) };
+    }
+    match std::fs::rename(app_id_dir, &new) {
+        Ok(()) => (new.clone(), Some(format!("data folder renamed: {} → {}", app_id_dir.display(), new.display()))),
+        Err(e) => (app_id_dir.to_path_buf(), Some(format!("ERROR data folder not renamed yet ({e}); using {}", app_id_dir.display()))),
+    }
+}
+
 /// Still picture and length for a library card (made once, cached). Errors
 /// when ffmpeg isn't installed yet: the card then falls back to a video.
 #[tauri::command]
@@ -2268,13 +2290,16 @@ pub fn run() {
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
-            let data_dir = match dir_from_env("CLIPPER_DATA_DIR") {
-                Some(d) => d,
-                None => app.path().app_data_dir()?,
+            let (data_dir, moved) = match dir_from_env("CLIPPER_DATA_DIR") {
+                Some(d) => (d, None),
+                None => data_folder(&app.path().app_data_dir()?),
             };
             std::fs::create_dir_all(&data_dir)?;
             // First, so whatever goes wrong below (an unreadable settings.json) is logged.
             log::init(log::prepare(&data_dir));
+            if let Some(m) = moved {
+                clog!("{m}");
+            }
             installer::refresh_shortcuts(&data_dir);
             let settings_file = data_dir.join("settings.json");
             let user = UserSettings::load(&settings_file);
@@ -2615,6 +2640,31 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn data_folder_is_renamed_once() {
+        let d = crate::testutil::TempDir::new("datafolder");
+        let old = d.join("nl.jeremyklootwijk.clipper");
+        std::fs::create_dir_all(old.join("obs")).unwrap();
+        std::fs::write(old.join("settings.json"), "{}").unwrap();
+        let (dir, note) = super::data_folder(&old);
+        assert_eq!(dir, d.join("Clipper"));
+        assert!(note.unwrap().starts_with("data folder renamed"));
+        assert!(dir.join("settings.json").exists() && dir.join("obs").exists() && !old.exists());
+        // Next start: nothing to do.
+        assert_eq!(super::data_folder(&old), (d.join("Clipper"), None));
+    }
+
+    #[test]
+    fn someone_elses_clipper_folder_is_left_alone() {
+        let d = crate::testutil::TempDir::new("datafolder-other");
+        let old = d.join("nl.jeremyklootwijk.clipper");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("settings.json"), "{}").unwrap();
+        std::fs::create_dir_all(d.join("Clipper")).unwrap(); // another program's
+        assert_eq!(super::data_folder(&old), (old.clone(), None));
+        assert!(old.join("settings.json").exists());
+    }
+
     #[test]
     fn zoom_is_the_chosen_size_unless_the_window_is_too_small() {
         use super::zoom_for;

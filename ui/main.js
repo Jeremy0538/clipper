@@ -1629,15 +1629,21 @@ $("theme").onchange = (e) => { applyTheme(e.target.value); invoke("set_theme", {
 let pendingUpdate = null;
 function showUpdate(u) {
   pendingUpdate = u;
-  const at = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const at = new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
   $("update-text").textContent = u ? `Version ${u.version} is available` : `You have the latest version (checked ${at})`;
   $("install-update").classList.toggle("hidden", !u);
   $("tab-settings").classList.toggle("has-update", !!u);
   document.querySelector('.set-nav [data-sec="updates"]').classList.toggle("has-update", !!u);
 }
 $("check-update").onclick = async () => {
+  // Every click really checks (github.com pages, no hourly limit); "Checking…" stays
+  // at least half a second so a fast answer still shows the click did something.
+  $("check-update").disabled = true;
   $("update-text").textContent = "Checking…";
-  try { showUpdate(await invoke("check_update")); } catch (err) { $("update-text").textContent = String(err); }
+  const [r] = await Promise.allSettled([invoke("check_update"), new Promise((ok) => setTimeout(ok, 500))]);
+  $("check-update").disabled = false;
+  if (r.status === "fulfilled") showUpdate(r.value);
+  else $("update-text").textContent = String(r.reason);
 };
 $("install-update").onclick = async () => {
   if (!pendingUpdate) return;

@@ -29,106 +29,122 @@ fn client() -> Result<reqwest::Client> {
         .build()?)
 }
 
-/// The last API answer per URL, with the release feed's fingerprint at that
-/// time. GitHub's API allows 60 requests an hour per internet connection (a
-/// 304 counts too); the feed on github.com doesn't count. So a check first
-/// reads the feed, and asks the API only when a release was added or changed.
-/// An answer is reused for at most `KEEP` (a check between a release being made
-/// and its exe being uploaded must not stick), so spamming costs at most ~4 API
-/// requests an hour.
-static ANSWERS: std::sync::Mutex<Vec<(String, String, Vec<u8>, std::time::Instant)>> = std::sync::Mutex::new(Vec::new());
-const KEEP: std::time::Duration = std::time::Duration::from_secs(15 * 60);
-/// The last result and when it was made: within `FRESH` a check reuses it
-/// without asking GitHub at all (spamming "Check for updates").
-static LAST: std::sync::Mutex<Option<(std::time::Instant, bool, Option<Update>)>> = std::sync::Mutex::new(None);
-const FRESH: std::time::Duration = std::time::Duration::from_secs(10);
 /// One check at a time: clicks during a check wait for its answer.
 static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Newest release newer than this build, if any.
+///
+/// GitHub's API allows only 60 requests an hour per internet connection, so
+/// checks don't use it: they read github.com itself (no such limit), so
+/// "Check for updates" can be clicked as often as anyone likes:
+/// - the release feed (`releases.atom`, the 10 newest releases of any kind),
+/// - the "latest" redirect (`releases/latest` → `releases/tag/vX.Y.Z`), so a
+///   release behind more than 10 test builds is still found,
+/// - `clipper.exe.sha256` next to the exe (release.sh uploads it), which also
+///   proves the release has its exe.
+/// Only a newer release without that file (made by hand) falls back to one API
+/// request. Test builds are told apart by their `-test.N` suffix.
 pub async fn check(include_test_builds: bool) -> Result<Option<Update>> {
     let _one = ONE.lock().await;
-    if let Some((at, test, found)) = LAST.lock().unwrap().clone() {
-        if test == include_test_builds && at.elapsed() < FRESH {
-            *FOUND.lock().unwrap() = found.clone();
-            return Ok(found);
-        }
-    }
     // Forget an earlier result first: if this check fails or finds nothing, an
     // update from another channel must not stay installable.
     *FOUND.lock().unwrap() = None;
-    // Stable users: GitHub's "latest" release, however many test builds came
-    // after it. Testers: the newest releases of any kind.
+    let found = find(include_test_builds).await?;
+    *FOUND.lock().unwrap() = found.clone();
+    Ok(found)
+}
+
+async fn find(include_test_builds: bool) -> Result<Option<Update>> {
+    let web = client()?;
+    let (feed, latest) = tokio::join!(
+        async { web.get(format!("https://github.com/{REPO}/releases.atom")).send().await?.error_for_status()?.text().await },
+        latest_tag(),
+    );
+    let mut versions = match &feed {
+        Ok(text) => feed_versions(text),
+        Err(_) => vec![],
+    };
+    versions.extend(latest.ok().flatten());
+    if versions.is_empty() {
+        // Neither page answered: offline, or GitHub is down.
+        bail!("Could not reach GitHub: {}", feed.err().map(|e| e.to_string()).unwrap_or_else(|| "no releases".into()));
+    }
+    for v in candidates(versions, &current(), include_test_builds) {
+        let url = format!("https://github.com/{REPO}/releases/download/v{v}/{ASSET}");
+        let resp = web.get(format!("{url}.sha256")).send().await?;
+        if resp.status() == reqwest::StatusCode::NOT_FOUND {
+            // No checksum file: made by hand, or its exe isn't uploaded yet.
+            crate::log::once("update sha", &format!("update check: v{v} has no {ASSET}.sha256; asking the API"));
+            return api_check(include_test_builds).await;
+        }
+        let text = resp.error_for_status()?.text().await?;
+        let Some(sha) = parse_sha(&text) else { bail!("v{v}: unreadable {ASSET}.sha256") };
+        return Ok(Some(Update { version: v.to_string(), notes: String::new(), url, sha256: sha }));
+    }
+    Ok(None)
+}
+
+/// The tag GitHub's "latest" release redirects to (stable releases only).
+async fn latest_tag() -> Result<Option<semver::Version>> {
+    let resp = reqwest::Client::builder()
+        .user_agent(concat!("Clipper/", env!("CARGO_PKG_VERSION")))
+        .timeout(std::time::Duration::from_secs(30))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?
+        .get(format!("https://github.com/{REPO}/releases/latest"))
+        .send()
+        .await?;
+    Ok(resp.headers().get("location").and_then(|l| l.to_str().ok()).and_then(tag_version))
+}
+
+/// `…/releases/tag/v0.8.2` or `tag:github.com,2008:Repository/1/v0.8.2` → 0.8.2.
+fn tag_version(s: &str) -> Option<semver::Version> {
+    semver::Version::parse(s.rsplit('/').next()?.trim().trim_start_matches('v')).ok()
+}
+
+/// The release versions in the feed (newest first, at most 10).
+fn feed_versions(atom: &str) -> Vec<semver::Version> {
+    atom.split("<entry>").skip(1)
+        .filter_map(|e| tag_version(e.split("<id>").nth(1)?.split('<').next()?))
+        .collect()
+}
+
+/// Versions newer than `mine`, newest first. Test builds (`-test.N`) only for
+/// testers; any other pre-release suffix never.
+fn candidates(mut versions: Vec<semver::Version>, mine: &semver::Version, include_test_builds: bool) -> Vec<semver::Version> {
+    versions.retain(|v| v > mine && (v.pre.is_empty() || (include_test_builds && v.pre.as_str().starts_with("test."))));
+    versions.sort_by(|a, b| b.cmp(a));
+    versions.dedup();
+    versions
+}
+
+/// The hash in a `sha256sum`-style file (`<64 hex>  clipper.exe`, or just the hash).
+fn parse_sha(text: &str) -> Option<String> {
+    let h = text.split_whitespace().next()?.to_lowercase();
+    (h.len() == 64 && h.chars().all(|c| c.is_ascii_hexdigit())).then_some(h)
+}
+
+/// The old way, for a release without a checksum file: one API request.
+async fn api_check(include_test_builds: bool) -> Result<Option<Update>> {
     let url = if include_test_builds {
         format!("https://api.github.com/repos/{REPO}/releases?per_page=50")
     } else {
         format!("https://api.github.com/repos/{REPO}/releases/latest")
     };
-    let kept = ANSWERS.lock().unwrap().iter().find(|(u, _, _, _)| *u == url).map(|(_, f, b, at)| (f.clone(), b.clone(), *at));
-    let print = feed_fingerprint().await;
-    // No release added or changed since the last API answer: use that one.
-    if let (Some((was, body, at)), Some(now)) = (&kept, &print) {
-        if was == now && at.elapsed() < KEEP {
-            return finish(body, include_test_builds);
-        }
-    }
     let resp = client()?.get(&url).header("Accept", "application/vnd.github+json").send().await?;
     let status = resp.status();
-    let bytes = if status == reqwest::StatusCode::FORBIDDEN || status == reqwest::StatusCode::TOO_MANY_REQUESTS {
-        // GitHub's hourly limit (per internet connection, so other apps count too).
+    if status == reqwest::StatusCode::FORBIDDEN || status == reqwest::StatusCode::TOO_MANY_REQUESTS {
         let reset = resp.headers().get("x-ratelimit-reset").and_then(|v| v.to_str().ok()?.parse::<i64>().ok());
-        match kept {
-            Some((_, b, _)) => b, // the last known answer is better than an error
-            None => bail!("GitHub allows only a few update checks an hour; try again {}", match reset {
-                Some(t) => chrono::DateTime::from_timestamp(t, 0)
-                    .map(|d| format!("after {}", d.with_timezone(&chrono::Local).format("%H:%M")))
-                    .unwrap_or_else(|| "later".into()),
-                None => "later".into(),
-            }),
-        }
-    } else if status == reqwest::StatusCode::NOT_FOUND {
-        if !include_test_builds {
-            *LAST.lock().unwrap() = Some((std::time::Instant::now(), include_test_builds, None));
-            return Ok(None); // no stable release yet
-        }
-        bail!("Update server not reachable (the release page is not public)");
-    } else {
-        let resp = resp.error_for_status()?;
-        let b = resp.bytes().await?.to_vec();
-        if let Some(print) = print {
-            let mut a = ANSWERS.lock().unwrap();
-            a.retain(|(u, _, _, _)| *u != url);
-            a.push((url.clone(), print, b.clone(), std::time::Instant::now()));
-        }
-        b
-    };
-    finish(&bytes, include_test_builds)
-}
-
-fn finish(bytes: &[u8], include_test_builds: bool) -> Result<Option<Update>> {
-    let body: serde_json::Value = serde_json::from_slice(bytes)?;
-    let found = pick_release(body, &current(), include_test_builds);
-    *FOUND.lock().unwrap() = found.clone();
-    *LAST.lock().unwrap() = Some((std::time::Instant::now(), include_test_builds, found.clone()));
-    Ok(found)
-}
-
-/// The newest entries of the release feed (tags and their update times): it
-/// changes when a release is added or edited. None when the feed can't be read
-/// (the API is asked then).
-async fn feed_fingerprint() -> Option<String> {
-    let resp = client().ok()?.get(format!("https://github.com/{REPO}/releases.atom")).send().await.ok()?;
-    let text = resp.error_for_status().ok()?.text().await.ok()?;
-    fingerprint(&text)
-}
-
-fn fingerprint(atom: &str) -> Option<String> {
-    let mut parts = vec![];
-    for entry in atom.split("<entry>").skip(1).take(10) {
-        let field = |tag: &str| entry.split(&format!("<{tag}>")).nth(1)?.split('<').next().map(str::to_string);
-        parts.push(format!("{}@{}", field("id")?, field("updated")?));
+        bail!("GitHub is busy; try again {}", match reset.and_then(|t| chrono::DateTime::from_timestamp(t, 0)) {
+            Some(d) => format!("after {}", d.with_timezone(&chrono::Local).format("%H:%M")),
+            None => "later".into(),
+        });
     }
-    (!parts.is_empty()).then(|| parts.join("|"))
+    if status == reqwest::StatusCode::NOT_FOUND && !include_test_builds {
+        return Ok(None); // no stable release yet
+    }
+    let body: serde_json::Value = serde_json::from_slice(&resp.error_for_status()?.bytes().await?)?;
+    Ok(pick_release(body, &current(), include_test_builds))
 }
 
 /// The newest usable release in a GitHub API answer (one release object or a
@@ -252,11 +268,30 @@ mod tests {
     fn v(s: &str) -> semver::Version { semver::Version::parse(s).unwrap() }
 
     #[test]
-    fn feed_fingerprint_follows_the_entries() {
-        let feed = |t: &str| format!("<feed><id>x</id><updated>f</updated><entry><id>tag:v0.8.2</id><updated>{t}</updated></entry><entry><id>tag:v0.8.1</id><updated>a</updated></entry></feed>");
-        assert_eq!(fingerprint(&feed("b")).unwrap(), "tag:v0.8.2@b|tag:v0.8.1@a");
-        assert_ne!(fingerprint(&feed("b")), fingerprint(&feed("c")), "an edited release changes it");
-        assert!(fingerprint("<feed></feed>").is_none());
+    fn feed_lists_release_versions() {
+        let feed = "<feed><id>tag:github.com,2008:https://github.com/x/clipper/releases</id>\
+            <entry><id>tag:github.com,2008:Repository/1/v0.8.2-test.4</id></entry>\
+            <entry><id>tag:github.com,2008:Repository/1/v0.8.1</id></entry>\
+            <entry><id>tag:github.com,2008:Repository/1/nightly</id></entry></feed>";
+        assert_eq!(feed_versions(feed), vec![v("0.8.2-test.4"), v("0.8.1")]);
+        assert_eq!(tag_version("https://github.com/x/clipper/releases/tag/v0.8.1"), Some(v("0.8.1")));
+        assert!(feed_versions("<html>rate limited</html>").is_empty());
+    }
+
+    #[test]
+    fn candidates_follow_the_channel() {
+        let all = vec![v("0.8.2-test.4"), v("0.8.1"), v("0.8.2-beta.1"), v("0.8.0"), v("0.8.1")];
+        assert_eq!(candidates(all.clone(), &v("0.8.0"), false), vec![v("0.8.1")]);
+        assert_eq!(candidates(all.clone(), &v("0.8.0"), true), vec![v("0.8.2-test.4"), v("0.8.1")]);
+        assert!(candidates(all, &v("0.8.2-test.4"), true).is_empty());
+    }
+
+    #[test]
+    fn checksum_file_is_read() {
+        let h = "ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef0123456789";
+        assert_eq!(parse_sha(&format!("{h}  clipper.exe\n")).unwrap(), h.to_lowercase());
+        assert_eq!(parse_sha(h).unwrap(), h.to_lowercase());
+        assert!(parse_sha("Not Found").is_none());
     }
 
     #[test]
@@ -309,3 +344,4 @@ mod tests {
         assert_eq!(pick_release(list, &v("0.4.0"), true).unwrap().version, "0.6.0");
     }
 }
+

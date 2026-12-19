@@ -264,9 +264,10 @@ mod win {
 
     /// The clips folder from settings.json (empty = the default, Videos\Clipper).
     fn clips_folder_text() -> String {
+        // %APPDATA%\Clipper since 0.8.2, the app-id folder before (not renamed yet).
         let picked = std::env::var_os("APPDATA")
-            .map(|a| PathBuf::from(a).join("nl.jeremyklootwijk.clipper").join("settings.json"))
-            .and_then(|f| std::fs::read_to_string(f).ok())
+            .and_then(|a| ["Clipper", "nl.jeremyklootwijk.clipper"].iter()
+                .find_map(|d| std::fs::read_to_string(PathBuf::from(&a).join(d).join("settings.json")).ok()))
             .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
             .and_then(|v| v["clips_dir"].as_str().map(str::to_string))
             .filter(|d| !d.is_empty());
@@ -304,7 +305,12 @@ mod win {
         let mut dirs: Vec<PathBuf> = install_dir().into_iter().collect();
         if remove_data {
             if let Some(a) = std::env::var_os("APPDATA") {
-                dirs.push(PathBuf::from(a).join("nl.jeremyklootwijk.clipper"));
+                // Only ours: data_folder leaves another program's "Clipper" folder alone, so must we.
+                let ours = PathBuf::from(&a).join("Clipper");
+                if ours.join("settings.json").exists() {
+                    dirs.push(ours);
+                }
+                dirs.push(PathBuf::from(a).join("nl.jeremyklootwijk.clipper")); // before 0.8.2
             }
             if let Some(a) = std::env::var_os("LOCALAPPDATA") {
                 dirs.push(PathBuf::from(a).join("nl.jeremyklootwijk.clipper"));
