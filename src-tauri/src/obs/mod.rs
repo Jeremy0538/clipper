@@ -53,6 +53,11 @@ fn cpu_mark() -> String {
 }
 
 impl ObsManager {
+    /// Process id of the running OBS (None while it is not running).
+    pub fn pid(&self) -> Option<u32> {
+        *self.pid.lock().unwrap()
+    }
+
     pub fn new(data_dir: PathBuf, mut settings: Settings) -> Result<Arc<Self>> {
         let incoming = data_dir.join("incoming");
         std::fs::create_dir_all(&incoming)?;

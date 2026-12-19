@@ -4,6 +4,7 @@ mod clips;
 mod editor;
 mod tools;
 mod thumbs;
+mod mixer;
 mod games;
 mod gpu;
 mod hotkey;
@@ -1226,6 +1227,14 @@ async fn audio_check(state: &AppState) -> String {
             if screen_items.contains(name) { ", in Screen" } else { ", not in Screen" },
             if muted { ", MUTED" } else { "" },
             if target.is_empty() { String::new() } else { format!(", target {target}") }));
+    }
+    // A fresh look (issue #14): muted in the Windows mixer = clips without game/Discord sound.
+    if let Some(pid) = state.obs.pid() {
+        if let Ok((m, _)) = tauri::async_runtime::spawn_blocking(move || mixer::check(pid, false)).await {
+            lines.push(format!("  Clipper's OBS in the Windows mixer: {}{}", m.line(), if m.silenced() { " ← clips have no game/Discord sound" } else { "" }));
+        }
+    } else {
+        lines.push(format!("  {}", mixer::report_line()));
     }
     lines.push("OBS audio log:".into());
     let data = state.obs.data_dir.clone();
@@ -2484,6 +2493,7 @@ pub fn run() {
             tauri::async_runtime::spawn(autobuffer::run(handle.clone()));
             modes::spawn_follow(handle.clone());
             tauri::async_runtime::spawn(soundapps::run(handle.clone()));
+            tauri::async_runtime::spawn(mixer::run(handle.clone()));
             notify::setup(&handle)?;
             if just_installed {
                 clog!("installed to {}", std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default());

@@ -4,6 +4,9 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.8.2-test.3
+- When Windows' volume mixer (or another app) mutes Clipper's recorder, Clipper turns its sound back on and tells you: before, clips then had no game or Discord sound, only the microphone. "Report a problem" shows the mixer state too.
+
 ## 0.8.2-test.2
 - Library: the Games filter no longer keeps a fixed width; it grows smoothly to fit the game you pick.
 - Library: a line in the Games menu separates "All games" from the games.

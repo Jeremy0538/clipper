@@ -101,6 +101,7 @@ Tauri v2 (Rust) + plain HTML/JS in `ui/` (no bundler, `withGlobalTauri`).
 | `gpu.rs` | DXGI vendor → OBS + ffmpeg encoder (NVENC/AMF/QSV/x264), CPU fallback |
 | `updater.rs`, `installer.rs`, `autostart.rs` | GitHub-release updater, self-install to `%LOCALAPPDATA%\Programs\Clipper` + uninstall, HKCU Run |
 | `settings.rs` | `settings.json` (serde defaults, so new fields are safe) |
+| `mixer.rs` | Issue #14: every 20 s checks Clipper's own OBS (by PID) in the Windows volume mixer on every active output device; muted or under 5 % = loopback capture is silent too (clips only have the mic), so it unmutes / sets 100 % and shows a pop-up (at most every 10 min); the state is a line in the report's Audio check |
 | `report.rs` | "Report a problem" → Todoist API v1 with the user's own token (`<data>/todoist-token`, never in the repo); otherwise a short pre-filled GitHub issue URL (Windows cuts long URLs) with the redacted log on the clipboard and the zip in `<data>/logs/reports`, shown in Explorer to drag in (owner: without Explorer the log never got attached); the details include an "Audio check" per audio source (`audio_check` in lib.rs), since testers rarely attach the log |
 | `ui/main.js` | Clips, Settings, status. `ui/editor.js` editor. `ui/setup.js` first-start setup guide (shown while `setup_done` is false), ending with a 10 s test clip |
 
