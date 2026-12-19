@@ -293,6 +293,9 @@ body.moving-clips #clips, body.moving-clips #folders { opacity:.35; pointer-even
 .share-head { font-size:13px; color:var(--dim); padding:4px 10px 6px; font-weight:600; }
 .share-menu button { flex-direction:column; align-items:flex-start; gap:3px; height:auto; text-align:left; border-color:transparent; background:transparent; padding:8px 10px; border-radius:calc(var(--r-lg) - 6px); }
 .share-menu button small { font-weight:400; color:var(--dim); font-size:12.5px; }
+.share-menu.closing { pointer-events:none; }
+.combine-menu { transform-origin:top left; }
+.share-menu button.danger-opt b { color:var(--danger); }
 .share-menu button:hover:not(:disabled) { background:var(--ctl-hover); }
 .share-menu button.share-opt { flex-direction:row; align-items:center; justify-content:space-between; gap:14px; width:100%; }
 .share-opt > span { display:flex; flex-direction:column; gap:3px; }
@@ -728,7 +731,6 @@ body.selecting #sel-bar #sel-info { display:inline-flex; align-items:center; gap
 #sel-bar:has(.armed) .sel-word, #sel-bar:has(.armed) .sel-div, body.sel-tight .sel-word, body.sel-tight .sel-div, body.sel-tight #sel-info.empty { display:none !important; }
 body.selecting.sel-tight #sel-bar:has(#sel-info.empty) { padding-left:1px; }
 #sel-bar .sel-div { width:1px; height:18px; margin:0 2px; background:color-mix(in srgb, var(--accent) 30%, var(--line)); }
-#sel-combine.armed { animation:arm .18s ease-out; box-shadow:0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent); }
 @keyframes sel-bar-in { from { clip-path:inset(0 0 0 100% round 10px); } to { clip-path:inset(0 0 0 0 round 10px); } }
 @keyframes sel-item-in { from { opacity:0; transform:translateX(10px); } }
 /* The number on a card that was just picked pops in (only that one: syncSelection redraws all). */

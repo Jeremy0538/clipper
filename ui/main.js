@@ -342,7 +342,7 @@ $("clip-mode").onchange = (e) => setMode(e.target.value);
 // The bottom bar's power button: a small menu with the switch and the modes.
 $("q-mode").onclick = (e) => {
   e.stopPropagation();
-  const open = document.querySelector(".share-menu");
+  const open = document.querySelector(".share-menu:not(.closing)");
   closeShare();
   if (open?.dataset.for === "mode") return;
   const menu = document.createElement("div");
@@ -686,31 +686,59 @@ $("sel-delete").onclick = async (e) => {
   say(failed.length ? `Moved ${ok} to the recycle bin; ${failed.length} failed: ${failed[0]}` : `Moved ${ok} to the recycle bin.`);
   loadClips();
 };
-// Combine asks first, like Delete: the first click arms it ("Combine 3?"), a second within 3 s combines.
-function disarmCombine() {
-  const c = $("sel-combine");
-  clearTimeout(c.armTimer);
-  if (c.classList.contains("armed")) { c.classList.remove("armed"); c.textContent = "Combine"; }
-}
-$("sel-combine").onclick = async (e) => {
-  const c = $("sel-combine");
-  if (!e.shiftKey && !c.classList.contains("armed")) {
-    c.classList.add("armed");
-    c.textContent = `Combine ${selected.length}?`;
-    c.armTimer = setTimeout(disarmCombine, 3000);
-    return;
-  }
-  disarmCombine();
+// Combine asks first, in a small menu under the button: keep the original clips or delete them
+// (to the recycle bin). Shift-click combines right away and keeps them.
+function disarmCombine() { if (document.querySelector(".combine-menu")) closeShare(); }
+$("sel-combine").onclick = (e) => {
+  e.stopPropagation();
+  if (e.shiftKey) return combineSelected(false);
+  if (document.querySelector(".combine-menu")) return closeShare();   // a second click closes it
+  closeShare();
+  const n = selected.length;
+  const menu = document.createElement("div");
+  menu.className = "share-menu combine-menu";
+  const head = document.createElement("div");
+  head.className = "share-head";
+  head.textContent = `Combine ${n} videos`;
+  const opt = (label, sub, del) => {
+    const b = document.createElement("button");
+    b.className = "share-opt" + (del ? " danger-opt" : "");
+    b.innerHTML = "<span><b></b><small></small></span>";
+    b.querySelector("b").textContent = label;
+    b.querySelector("small").textContent = sub;
+    b.onclick = (ev) => { ev.stopPropagation(); closeShare(); combineSelected(del); };
+    return b;
+  };
+  menu.append(head,
+    opt("Keep the clips", "Adds the combined video; the clips stay", false),
+    opt("Delete the clips", `Adds the combined video; the ${n} clips go to the recycle bin`, true));
+  document.body.append(menu);
+  const r = $("sel-combine").getBoundingClientRect(), m = menu.getBoundingClientRect();
+  menu.style.top = `${Math.max(4, r.bottom + 4 + m.height > innerHeight ? r.top - 4 - m.height : r.bottom + 4)}px`;
+  menu.style.left = `${Math.max(4, Math.min(r.left, innerWidth - m.width - 4))}px`;
+};
+async function combineSelected(deleteOld) {
+  const paths = [...selected];
   $("sel-combine").disabled = true;
   say("Combining… (first time: downloading ffmpeg)");
   try {
-    await invoke("combine_clips", { paths: selected });
-    selected = []; selecting = false; syncSelection();
-    say("Combined into a new clip.");
-    loadClips();
-  } catch (err) { say("Combine failed: " + err); }
-  finally { syncSelection(); }
-};
+    await invoke("combine_clips", { paths });
+  } catch (err) { say("Combine failed: " + err); syncSelection(); return; }
+  let failed = 0;
+  if (deleteOld) {
+    // The combined video is made: now the originals can go (the cards fade out first).
+    for (const card of document.querySelectorAll(".clip.selected")) card.classList.add("removing");
+    for (const path of paths) {
+      releaseMedia(path);
+      try { await invoke("delete_clip", { path }); } catch { failed++; }
+    }
+    await afterAnim(240);
+  }
+  selected = []; selecting = false; syncSelection();
+  say(!deleteOld ? "Combined into a new clip." : failed ? `Combined; ${failed} clip(s) could not be moved to the recycle bin.`
+    : `Combined into a new clip; the ${paths.length} clips are in the recycle bin.`);
+  loadClips();
+}
 listen("combine-progress", (e) => say(`Combining… ${e.payload}%`));
 
 function clipCard(c) {
@@ -828,7 +856,15 @@ const SHARE = [
   { mb: null, label: "Original file", sub: "full quality" },
 ];
 let shareBusy = false;
-function closeShare() { document.querySelector(".share-menu")?.remove(); }
+// Menus fade out quickly instead of vanishing.
+function closeShare() {
+  const m = document.querySelector(".share-menu:not(.closing)");
+  if (!m) return;
+  m.classList.add("closing");
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return m.remove();
+  m.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: "scale(.97)" }], { duration: 120, easing: "ease-in" })
+    .onfinish = () => m.remove();
+}
 document.addEventListener("click", (e) => { if (!e.target.closest(".share-menu")) closeShare(); });
 window.addEventListener("keydown", (e) => { if (e.key === "Escape") closeShare(); });
 
@@ -840,7 +876,7 @@ function shareDefault() {
 
 // The arrow next to Copy: copy once in another size. The default (highlighted) is set in Settings.
 function openShare(anchor, btn, c) {
-  const open = document.querySelector(".share-menu");
+  const open = document.querySelector(".share-menu:not(.closing)");
   closeShare();
   if (open?.dataset.path === c.path) return;   // second click closes it
   const def = shareDefault();
