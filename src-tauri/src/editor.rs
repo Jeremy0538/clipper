@@ -50,6 +50,32 @@ pub struct ClipInfo {
     /// a kept faded end is never faded a second time.
     pub fade_in: f64,
     pub fade_out: f64,
+    /// HDR video (PQ): pictures and SDR copies are tone-mapped, and an
+    /// edit keeps it HDR (AV1) when the graphics card can.
+    pub hdr: bool,
+}
+
+/// HDR → normal (SDR, Rec. 709) colours, for pictures and copies meant to play
+/// everywhere (Discord). Without it an HDR clip looks grey and washed out. The
+/// input is given (PQ, BT.2020, as OBS records HDR): zscale stops with "no path
+/// between colorspaces" when a file's own colour tags are missing.
+pub const TONEMAP: &str = "zscale=tin=smpte2084:min=bt2020nc:pin=bt2020:rin=tv:t=linear:npl=203,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p";
+
+/// `TONEMAP,` for an HDR clip, nothing otherwise: put in front of a picture's filter chain.
+pub fn to_sdr(hdr: bool) -> String {
+    if hdr { format!("{TONEMAP},") } else { String::new() }
+}
+
+/// PQ only: what Clipper records (and TONEMAP expects). HLG files stay as they are.
+fn hdr_transfer(t: &str) -> bool {
+    t == "smpte2084"
+}
+
+/// Whether the clip is HDR (for callers without a ClipInfo).
+pub async fn is_hdr(tools: &Tools, path: &Path) -> bool {
+    let mut c = command(&tools.ffprobe);
+    c.args(["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=color_transfer", "-of", "default=nw=1:nk=1"]).arg(path);
+    run(c).await.is_ok_and(|o| hdr_transfer(String::from_utf8_lossy(&o.stdout).trim()))
 }
 
 /// The file's own record of its fades, in its "comment" tag, so it travels
@@ -74,11 +100,11 @@ async fn file_fades(tools: &Tools, path: &Path) -> (f64, f64) {
 
 /// One small image per keyframe (≈ every second). Only keyframes are decoded,
 /// so this takes a few seconds even for a 5-minute 1440p clip.
-pub async fn keyframe_thumbs(tools: &Tools, path: &Path, cache: &Path, start: f64) -> Vec<(f64, String)> {
+pub async fn keyframe_thumbs(tools: &Tools, path: &Path, cache: &Path, start: f64, hdr: bool) -> Vec<(f64, String)> {
     let mut c = command(&tools.ffmpeg);
     c.args(["-hide_banner", "-v", "info", "-hwaccel", "auto", "-skip_frame", "nokey", "-i"])
         .arg(path)
-        .args(["-map", "0:v:0", "-an", "-vf", "scale=640:-2,showinfo", "-fps_mode", "passthrough", "-q:v", "7"])
+        .args(["-map", "0:v:0", "-an", "-vf", &format!("{}scale=640:-2,showinfo", to_sdr(hdr)), "-fps_mode", "passthrough", "-q:v", "7"])
         .arg(cache.join("k%05d.jpg"));
     let Ok(out) = c.stdin(Stdio::null()).output().await else { return vec![] };
     let log = String::from_utf8_lossy(&out.stderr);
@@ -94,12 +120,12 @@ pub async fn keyframe_thumbs(tools: &Tools, path: &Path, cache: &Path, start: f6
 /// Up to 4 pictures a second (every frame decoded, small), made after the
 /// keyframe pass: the filmstrip and the scrub images then follow the video
 /// closely instead of jumping a second at a time. At most ~1200 pictures.
-pub async fn dense_thumbs(tools: &Tools, path: &Path, cache: &Path, start: f64, duration: f64) -> Vec<(f64, String)> {
+pub async fn dense_thumbs(tools: &Tools, path: &Path, cache: &Path, start: f64, duration: f64, hdr: bool) -> Vec<(f64, String)> {
     let rate = (1200.0 / duration.max(1.0)).clamp(0.5, 4.0);
     let mut c = command(&tools.ffmpeg);
     c.args(["-hide_banner", "-v", "info", "-hwaccel", "auto", "-i"])
         .arg(path)
-        .args(["-map", "0:v:0", "-an", "-vf", &format!("fps={rate:.3},scale=480:-2,showinfo"), "-q:v", "8"])
+        .args(["-map", "0:v:0", "-an", "-vf", &format!("fps={rate:.3},{}scale=480:-2,showinfo", to_sdr(hdr)), "-q:v", "8"])
         .arg(cache.join("d%05d.jpg"));
     let Ok(out) = c.stdin(Stdio::null()).output().await else { return vec![] };
     if !out.status.success() { return vec![]; }
@@ -213,7 +239,7 @@ pub async fn probe(tools: &Tools, path: &Path) -> Result<ClipInfo> {
 async fn probe_into(tools: &Tools, cache: Option<&Path>, path: &Path) -> Result<ClipInfo> {
     let mut c = command(&tools.ffprobe);
     c.args(["-v", "error", "-show_entries",
-            "format=duration,start_time:format_tags=comment:stream=index,codec_type,width,height,avg_frame_rate:stream_tags=name,title,handler_name",
+            "format=duration,start_time:format_tags=comment:stream=index,codec_type,width,height,avg_frame_rate,color_transfer:stream_tags=name,title,handler_name",
             "-of", "json"]).arg(path);
     let probe: serde_json::Value = serde_json::from_slice(&run(c).await?.stdout)?;
     let duration: f64 = probe["format"]["duration"].as_str().and_then(|d| d.parse().ok()).context("no duration")?;
@@ -265,6 +291,7 @@ async fn probe_into(tools: &Tools, cache: Option<&Path>, path: &Path) -> Result<
         cache: cache.map(|c| c.to_string_lossy().into_owned()).unwrap_or_default(),
         fade_in,
         fade_out,
+        hdr: hdr_transfer(video["color_transfer"].as_str().unwrap_or("")),
     })
 }
 
@@ -320,8 +347,12 @@ pub async fn save_frame(tools: &Tools, info: &ClipInfo, time: f64) -> Result<Pat
     let mut c = command(&tools.ffmpeg);
     c.args(["-hide_banner", "-v", "error", "-y", "-ss", &format!("{:.3}", time.clamp(0.0, (info.duration - 1.0 / info.fps.max(1.0)).max(0.0)))])
         .arg("-i").arg(src)
-        .args(["-map", "0:v:0", "-frames:v", "1", "-update", "1", "-f", "image2", "-c:v", "png"])
-        .arg(&part);
+        .args(["-map", "0:v:0", "-frames:v", "1", "-update", "1", "-f", "image2", "-c:v", "png"]);
+    // A screenshot is a normal picture: an HDR frame is tone-mapped (8-bit RGB).
+    if info.hdr {
+        c.args(["-vf", &format!("{TONEMAP},format=rgb24")]);
+    }
+    c.arg(&part);
     let done = match run(c).await.context("could not save the frame") {
         Ok(_) if part.exists() => {
             // The name may have been taken by another save meanwhile.
@@ -397,11 +428,14 @@ fn video_args(encoder: &str, rate: Rate) -> Vec<String> {
         "h264_nvenc" => vec!["-c:v", "h264_nvenc", "-preset", "p4", "-rc", "vbr"],
         "h264_amf" => vec!["-c:v", "h264_amf", "-quality", "quality"],
         "h264_qsv" => vec!["-c:v", "h264_qsv", "-preset", "medium"],
+        // HDR edits: 10-bit AV1 in Rec. 2100 PQ, like the recording.
+        "av1_nvenc" | "av1_amf" | "av1_qsv" => vec!["-c:v", encoder, "-pix_fmt", "p010le", "-color_primaries", "bt2020",
+            "-color_trc", "smpte2084", "-colorspace", "bt2020nc"],
         _ => vec!["-c:v", "libx264", "-preset", "veryfast"],
     };
     let gop = match rate {
         Rate::Vbr { b, max, buf, gop } => {
-            if encoder == "h264_amf" {
+            if encoder == "h264_amf" || encoder == "av1_amf" {
                 a.extend(["-rc", "vbr_peak"]);
             }
             a.extend(["-b:v", b, "-maxrate", max, "-bufsize", buf]);
@@ -639,6 +673,11 @@ pub async fn export(
             }
         }
         let mut vf: Vec<String> = vec![];
+        // An HDR clip made into H.264 (Discord, or a card without AV1): normal colours.
+        let av1 = encoder.starts_with("av1_");
+        if info.hdr && !av1 && reencode {
+            vf.push(TONEMAP.into());
+        }
         if fin > 0.0 { vf.push(format!("fade=t=in:st=0:d={fin:.3}")); }
         if fout > 0.0 { vf.push(format!("fade=t=out:st={:.3}:d={fout:.3}", length - fout)); }
         if let Some(h) = max_h {
@@ -676,7 +715,7 @@ pub async fn export(
                 c.args(video_args(encoder, Rate::Vbr { b: &sb, max: &smax, buf: &sbuf, gop: "60" }));
             }
         }
-        if !on_gpu {
+        if !on_gpu && !av1 {
             c.args(["-pix_fmt", "yuv420p"]);
         }
         if !keep.is_empty() {
@@ -720,6 +759,13 @@ pub async fn export(
     {
         encoders.push((gpu, true));
     }
+    // An HDR clip stays HDR (AV1) when edited, if this card records AV1; a copy
+    // for Discord becomes normal H.264 (it plays everywhere), as does any later try.
+    if info.hdr && reencode && fit_kbps.is_none() {
+        if let Some(av1) = crate::gpu::detect().ffmpeg_av1_encoder() {
+            encoders.push((av1, false));
+        }
+    }
     if gpu != "libx264" {
         encoders.push((gpu, false));
     }
@@ -733,6 +779,10 @@ pub async fn export(
             return Ok(out);
         };
         crate::clog!("export with {encoder}{} failed: {err}", if on_gpu { " (all on GPU)" } else { "" });
+        if encoder.starts_with("av1_") {
+            // Better a correct normal-colour edit than none: the next try tone-maps to H.264.
+            crate::clog!("export: AV1 failed, so this HDR edit is saved in normal colours (H.264)");
+        }
         if on_gpu {
             GPU_PATH_FAILED.store(true, Ordering::Relaxed);
         }
@@ -872,16 +922,18 @@ mod fit_tests {
 /// different source tracks).
 pub async fn combine(tools: &Tools, out_dir: &Path, paths: &[PathBuf], progress: impl Fn(u32)) -> Result<PathBuf> {
     anyhow::ensure!(paths.len() >= 2, "Pick at least two clips");
-    let (mut lens, mut sound) = (vec![], vec![]);
+    let (mut lens, mut sound, mut hdr) = (vec![], vec![], vec![]);
     let (mut w, mut h) = (0u32, 0u32);
     for (i, p) in paths.iter().enumerate() {
         let mut c = command(&tools.ffprobe);
-        c.args(["-v", "error", "-show_entries", "format=duration:stream=codec_type,width,height", "-of", "json"]).arg(p);
+        c.args(["-v", "error", "-show_entries", "format=duration:stream=codec_type,width,height,color_transfer", "-of", "json"]).arg(p);
         let v: serde_json::Value = serde_json::from_slice(&run(c).await?.stdout)?;
         let d: f64 = v["format"]["duration"].as_str().and_then(|d| d.parse().ok()).context("no duration")?;
         let streams = v["streams"].as_array().cloned().unwrap_or_default();
         // A clip without sound gets silence of its own length.
         sound.push(streams.iter().any(|s| s["codec_type"] == "audio"));
+        // HDR clips are tone-mapped: the combined video is normal H.264, so mixed clips match.
+        hdr.push(streams.iter().any(|s| s["codec_type"] == "video" && hdr_transfer(s["color_transfer"].as_str().unwrap_or(""))));
         if i == 0 {
             let vs = streams.iter().find(|s| s["codec_type"] == "video").context("no video")?;
             w = vs["width"].as_u64().unwrap_or(1920) as u32 & !1;
@@ -898,7 +950,8 @@ pub async fn combine(tools: &Tools, out_dir: &Path, paths: &[PathBuf], progress:
     let mut graph = String::new();
     for i in 0..paths.len() {
         graph += &format!(
-            "[{i}:v:0]scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=60,format=yuv420p[v{i}];"
+            "[{i}:v:0]{}scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=60,format=yuv420p[v{i}];",
+            to_sdr(hdr[i])
         );
         graph += &if sound[i] {
             format!("[{i}:a:0]aformat=sample_rates=48000:channel_layouts=stereo[a{i}];")

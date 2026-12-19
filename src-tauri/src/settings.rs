@@ -65,6 +65,9 @@ pub struct UserSettings {
     pub screen_monitor: String,
     /// "high" | "balanced" | "small"
     pub quality: String,
+    /// HDR clips (AV1, 10-bit, Rec. 2100 PQ): only used when the graphics card
+    /// records AV1 (owner, 2026-12-19: no HEVC; without AV1, H.264 as always).
+    pub hdr: bool,
     /// The first-start setup guide was finished (or skipped).
     pub setup_done: bool,
     /// Clips folder chosen by the user ("" = Videos\Clipper).
@@ -145,7 +148,7 @@ impl Default for AudioSettings {
 
 impl Default for UserSettings {
     fn default() -> Self {
-        Self { hotkey: Hotkey::default(), record_hotkey: Hotkey::default_record(), screenshot_hotkey: Hotkey::default_screenshot(), storage_limit_gb: 0.0, buffer_secs: 120, sound: true, toast: true, toast_off: vec![], auto_clip: true, clipping_enabled: true, clip_mode: None, master_hotkey: Hotkey::none(), buffer_hotkey: Hotkey::none(), audio: AudioSettings::default(), disabled_games: vec![], custom_games: vec![], autostart: true, autostart_tray: true, close_to_tray: true, test_builds: false, theme: "system".into(), ui_scale: 0.0, share_mb: 0, screen_monitor: "primary".into(), quality: "balanced".into(), setup_done: false, clips_dir: String::new(), last_version: String::new(), old_clips_dirs: vec![], minecraft_split: true }
+        Self { hotkey: Hotkey::default(), record_hotkey: Hotkey::default_record(), screenshot_hotkey: Hotkey::default_screenshot(), storage_limit_gb: 0.0, buffer_secs: 120, sound: true, toast: true, toast_off: vec![], auto_clip: true, clipping_enabled: true, clip_mode: None, master_hotkey: Hotkey::none(), buffer_hotkey: Hotkey::none(), audio: AudioSettings::default(), disabled_games: vec![], custom_games: vec![], autostart: true, autostart_tray: true, close_to_tray: true, test_builds: false, theme: "system".into(), ui_scale: 0.0, share_mb: 0, screen_monitor: "primary".into(), quality: "balanced".into(), hdr: false, setup_done: false, clips_dir: String::new(), last_version: String::new(), old_clips_dirs: vec![], minecraft_split: true }
     }
 }
 
@@ -164,6 +167,7 @@ pub enum ClipMode {
 }
 
 impl UserSettings {
+
     pub fn mode(&self) -> ClipMode {
         self.clip_mode.unwrap_or(if self.auto_clip { ClipMode::Games } else { ClipMode::Manual })
     }

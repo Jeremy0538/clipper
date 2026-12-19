@@ -23,6 +23,27 @@ impl Vendor {
         }
     }
 
+    /// OBS's AV1 encoder on this GPU, for HDR clips. Whether the card really has
+    /// it is read from OBS's log (`obs::av1_in_log`): OBS lists it only then.
+    pub fn obs_av1_encoder(self) -> Option<&'static str> {
+        match self {
+            Vendor::Nvidia => Some("obs_nvenc_av1_tex"),
+            Vendor::Amd => Some("av1_texture_amf"),
+            Vendor::Intel => Some("obs_qsv11_av1"),
+            Vendor::Cpu => None,
+        }
+    }
+
+    /// ffmpeg's AV1 encoder on this GPU, for editing HDR clips without losing HDR.
+    pub fn ffmpeg_av1_encoder(self) -> Option<&'static str> {
+        match self {
+            Vendor::Nvidia => Some("av1_nvenc"),
+            Vendor::Amd => Some("av1_amf"),
+            Vendor::Intel => Some("av1_qsv"),
+            Vendor::Cpu => None,
+        }
+    }
+
     /// ffmpeg encoder for editor exports.
     pub fn ffmpeg_encoder(self) -> &'static str {
         match self {

@@ -23,6 +23,7 @@ pub struct Mixer {
 }
 
 /// What the volume mixer calls Clipper's OBS (instead of "OBS Studio").
+#[cfg_attr(not(windows), allow(dead_code))]
 pub const NAME: &str = "Clipper";
 /// Whether the last naming attempt worked (logged once, for a report).
 static NAMED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

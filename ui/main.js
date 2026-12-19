@@ -105,7 +105,7 @@ for (const tab of document.querySelectorAll(".tab")) {
 let settingsSnap = null;
 // What Cancel puts back (see cancelSettings); Save/Cancel only show when one differs.
 const UNDOABLE = ["sound", "toast", "autostart", "autostart_tray", "close_to_tray", "test_builds", "clipping_enabled", "clip_mode",
-  "ui_scale", "share_mb", "toast_off", "buffer_secs", "quality", "screen_monitor", "storage_limit_gb", "theme", "audio",
+  "ui_scale", "share_mb", "toast_off", "buffer_secs", "quality", "hdr", "screen_monitor", "storage_limit_gb", "theme", "audio",
   "hotkey", "record_hotkey", "screenshot_hotkey", "master_hotkey", "buffer_hotkey"];
 function settingsDiffer(a, b, ga, gb) {
   const norm = (k, v) => k === "ui_scale" ? (v === 1 ? 0 : v || 0) : k === "share_mb" ? (v || 0) : k === "toast_off" ? [...(v || [])].sort() : v;
@@ -180,6 +180,7 @@ async function cancelSettings() {
     }
     if (now.buffer_secs !== o.buffer_secs) await run("set_buffer", { secs: o.buffer_secs });
     if (now.quality !== o.quality) await run("set_quality", { quality: o.quality });
+    if (!!now.hdr !== !!o.hdr) await run("set_hdr", { on: !!o.hdr });
     if (now.screen_monitor !== o.screen_monitor) await run("set_screen_monitor", { monitor: o.screen_monitor });
     if (now.storage_limit_gb !== o.storage_limit_gb) await run("set_storage_limit", { gb: o.storage_limit_gb });
     if (now.theme !== o.theme) { await run("set_theme", { theme: o.theme }); applyTheme(o.theme); }
@@ -1432,6 +1433,7 @@ async function loadSettings() {
   loadMonitors();
   syncLen();
   $("opt-sound").checked = settings.sound;
+  syncHdr();
   $("opt-toast").checked = settings.toast;
   syncClipping();
   $("ui-scale").value = !settings.ui_scale || settings.ui_scale === 1 ? "0" : String(settings.ui_scale);
@@ -1771,6 +1773,26 @@ const VOLUMES = { "a-game-volume": "game_volume", "a-discord-volume": "discord_v
 let devicesLoaded = false, devicesTried = false, devicesLoading = false;
 
 // ---------- quality / screen ----------
+// HDR clips: only with a graphics card that records AV1 (no HEVC; owner, 2026-12-19).
+function syncHdr() {
+  const sup = settings.hdr_support;
+  $("opt-hdr").checked = !!settings.hdr && sup === "yes";
+  $("opt-hdr").disabled = sup !== "yes";
+  $("hdr-hint").textContent = sup === "yes"
+    ? "Keeps the bright colours of HDR games on an HDR screen. Recorded in AV1: plays in Clipper, Chrome and Discord, but older phones may play it badly. Copies for Discord get normal colours."
+    : sup === "no"
+      ? "Needs a graphics card that records AV1 (NVIDIA RTX 40, AMD RX 7000, Intel Arc or newer). Clips stay in normal colours."
+      : "Clipper checks whether your graphics card records AV1 once the recorder has started.";
+}
+$("opt-hdr").onchange = async (e) => {
+  try {
+    const restarted = await invoke("set_hdr", { on: e.target.checked });
+    settings.hdr = e.target.checked;
+    say(e.target.checked
+      ? (restarted ? "HDR clips are on." : "HDR clips are on once the game closes or the recording stops.")
+      : (restarted ? "HDR clips are off." : "HDR clips are off once the game closes or the recording stops."));
+  } catch (err) { e.target.checked = !e.target.checked; say(err); }
+};
 $("quality").onchange = async (e) => {
   try {
     const restarted = await invoke("set_quality", { quality: e.target.value });
@@ -1967,7 +1989,15 @@ $("a-mic-boost").oninput = (e) => { e.target.nextElementSibling.textContent = "+
 for (const id of Object.keys(VOLUMES)) volInit($(id), saveAudio);
 
 // ---------- events ----------
-listen("status", (e) => { status = e.payload; render(); });
+listen("status", (e) => {
+  const was = status?.obs;
+  status = e.payload;
+  render();
+  // The recorder just started: it may have found out whether this card records AV1 (HDR clips).
+  if (status.obs === "ready" && was !== "ready" && settings) {
+    invoke("get_settings").then((s) => { settings.hdr_support = s.hdr_support; settings.hdr_active = s.hdr_active; syncHdr(); }).catch(() => {});
+  }
+});
 // Changed outside the page (tray menu, a toast button): show the new values.
 listen("settings-changed", () => { foldExternal(); loadSettings().then(() => { syncClipping(); if (games.length) loadGames(); }); });
 // A change from the tray, a key or a toast while Settings is open is not the
