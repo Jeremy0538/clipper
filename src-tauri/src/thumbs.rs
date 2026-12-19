@@ -43,7 +43,10 @@ pub async fn thumb(tools: &Tools, dir: &Path, path: &Path) -> Result<(String, f6
     std::fs::create_dir_all(dir)?;
     let dur = duration(tools, path).await;
     let jpg = dir.join(format!("{key}.jpg"));
-    let tmp = dir.join(format!("{key}.tmp.jpg"));
+    // Its own temporary name per run: two requests for one clip mustn't write the same file.
+    static RUN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let run = RUN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = dir.join(format!("{key}.{run}.tmp.jpg"));
     // One second in (past a black first frame), the start for very short clips.
     let at = if dur.unwrap_or(0.0) > 2.0 { 1.0 } else { 0.0 };
     let mut c = command(&tools.ffmpeg);
