@@ -79,7 +79,8 @@ pub async fn thumb(tools: &Tools, dir: &Path, path: &Path) -> Result<(String, f6
     std::fs::rename(&tmp, &jpg)?;
     // Only a real length is kept: after a failed probe the next request tries again.
     if let Some(d) = dur {
-        std::fs::write(dir.join(format!("{key}.dur")), format!("{d}"))?;
+        // The picture is in place: a failed write only means the length is probed again later.
+        let _ = std::fs::write(dir.join(format!("{key}.dur")), format!("{d}"));
     }
     Ok((jpg.to_string_lossy().into_owned(), dur.unwrap_or(0.0)))
 }
