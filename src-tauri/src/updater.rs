@@ -29,8 +29,31 @@ fn client() -> Result<reqwest::Client> {
         .build()?)
 }
 
+/// The last API answer per URL, with the release feed's fingerprint at that
+/// time. GitHub's API allows 60 requests an hour per internet connection (a
+/// 304 counts too); the feed on github.com doesn't count. So a check first
+/// reads the feed, and asks the API only when a release was added or changed.
+/// An answer is reused for at most `KEEP` (a check between a release being made
+/// and its exe being uploaded must not stick), so spamming costs at most ~4 API
+/// requests an hour.
+static ANSWERS: std::sync::Mutex<Vec<(String, String, Vec<u8>, std::time::Instant)>> = std::sync::Mutex::new(Vec::new());
+const KEEP: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+/// The last result and when it was made: within `FRESH` a check reuses it
+/// without asking GitHub at all (spamming "Check for updates").
+static LAST: std::sync::Mutex<Option<(std::time::Instant, bool, Option<Update>)>> = std::sync::Mutex::new(None);
+const FRESH: std::time::Duration = std::time::Duration::from_secs(10);
+/// One check at a time: clicks during a check wait for its answer.
+static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// Newest release newer than this build, if any.
 pub async fn check(include_test_builds: bool) -> Result<Option<Update>> {
+    let _one = ONE.lock().await;
+    if let Some((at, test, found)) = LAST.lock().unwrap().clone() {
+        if test == include_test_builds && at.elapsed() < FRESH {
+            *FOUND.lock().unwrap() = found.clone();
+            return Ok(found);
+        }
+    }
     // Forget an earlier result first: if this check fails or finds nothing, an
     // update from another channel must not stay installable.
     *FOUND.lock().unwrap() = None;
@@ -41,17 +64,71 @@ pub async fn check(include_test_builds: bool) -> Result<Option<Update>> {
     } else {
         format!("https://api.github.com/repos/{REPO}/releases/latest")
     };
-    let resp = client()?.get(url).header("Accept", "application/vnd.github+json").send().await?;
-    if resp.status() == reqwest::StatusCode::NOT_FOUND {
+    let kept = ANSWERS.lock().unwrap().iter().find(|(u, _, _, _)| *u == url).map(|(_, f, b, at)| (f.clone(), b.clone(), *at));
+    let print = feed_fingerprint().await;
+    // No release added or changed since the last API answer: use that one.
+    if let (Some((was, body, at)), Some(now)) = (&kept, &print) {
+        if was == now && at.elapsed() < KEEP {
+            return finish(body, include_test_builds);
+        }
+    }
+    let resp = client()?.get(&url).header("Accept", "application/vnd.github+json").send().await?;
+    let status = resp.status();
+    let bytes = if status == reqwest::StatusCode::FORBIDDEN || status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+        // GitHub's hourly limit (per internet connection, so other apps count too).
+        let reset = resp.headers().get("x-ratelimit-reset").and_then(|v| v.to_str().ok()?.parse::<i64>().ok());
+        match kept {
+            Some((_, b, _)) => b, // the last known answer is better than an error
+            None => bail!("GitHub allows only a few update checks an hour; try again {}", match reset {
+                Some(t) => chrono::DateTime::from_timestamp(t, 0)
+                    .map(|d| format!("after {}", d.with_timezone(&chrono::Local).format("%H:%M")))
+                    .unwrap_or_else(|| "later".into()),
+                None => "later".into(),
+            }),
+        }
+    } else if status == reqwest::StatusCode::NOT_FOUND {
         if !include_test_builds {
+            *LAST.lock().unwrap() = Some((std::time::Instant::now(), include_test_builds, None));
             return Ok(None); // no stable release yet
         }
         bail!("Update server not reachable (the release page is not public)");
-    }
-    let body: serde_json::Value = serde_json::from_slice(&resp.error_for_status()?.bytes().await?)?;
+    } else {
+        let resp = resp.error_for_status()?;
+        let b = resp.bytes().await?.to_vec();
+        if let Some(print) = print {
+            let mut a = ANSWERS.lock().unwrap();
+            a.retain(|(u, _, _, _)| *u != url);
+            a.push((url.clone(), print, b.clone(), std::time::Instant::now()));
+        }
+        b
+    };
+    finish(&bytes, include_test_builds)
+}
+
+fn finish(bytes: &[u8], include_test_builds: bool) -> Result<Option<Update>> {
+    let body: serde_json::Value = serde_json::from_slice(bytes)?;
     let found = pick_release(body, &current(), include_test_builds);
     *FOUND.lock().unwrap() = found.clone();
+    *LAST.lock().unwrap() = Some((std::time::Instant::now(), include_test_builds, found.clone()));
     Ok(found)
+}
+
+/// The newest entries of the release feed (tags and their update times): it
+/// changes when a release is added or edited. None when the feed can't be read
+/// (the API is asked then).
+async fn feed_fingerprint() -> Option<String> {
+    let resp = client().ok()?.get(format!("https://github.com/{REPO}/releases.atom")).send().await.ok()?;
+    let text = resp.error_for_status().ok()?.text().await.ok()?;
+    fingerprint(&text)
+}
+
+fn fingerprint(atom: &str) -> Option<String> {
+    let mut parts = vec![];
+    for entry in atom.split("<entry>").skip(1).take(10) {
+        let field = |tag: &str| entry.split(&format!("<{tag}>")).nth(1)?.split('<').next().map(str::to_string);
+        parts.push(format!("{}@{}", field("id")?, field("updated")?));
+    }
+    (!parts.is_empty()).then(|| parts.join("|"))
 }
 
 /// The newest usable release in a GitHub API answer (one release object or a
@@ -173,6 +250,14 @@ mod tests {
         })
     }
     fn v(s: &str) -> semver::Version { semver::Version::parse(s).unwrap() }
+
+    #[test]
+    fn feed_fingerprint_follows_the_entries() {
+        let feed = |t: &str| format!("<feed><id>x</id><updated>f</updated><entry><id>tag:v0.8.2</id><updated>{t}</updated></entry><entry><id>tag:v0.8.1</id><updated>a</updated></entry></feed>");
+        assert_eq!(fingerprint(&feed("b")).unwrap(), "tag:v0.8.2@b|tag:v0.8.1@a");
+        assert_ne!(fingerprint(&feed("b")), fingerprint(&feed("c")), "an edited release changes it");
+        assert!(fingerprint("<feed></feed>").is_none());
+    }
 
     #[test]
     fn test_builds_use_a_suffix() {

@@ -1051,7 +1051,12 @@ async fn set_theme(state: tauri::State<'_, AppState>, theme: String) -> Result<(
 async fn check_update(state: tauri::State<'_, AppState>) -> Result<Option<updater::Update>, String> {
     let test = state.user.lock().await.test_builds;
     let r = updater::check(test).await.map_err(|e| format!("{e:#}"));
-    clog!("update check: {r:?}");
+    // Only news is logged: "nothing new" every time the page asks said nothing.
+    match &r {
+        Ok(Some(u)) => clog!("update check: {} available", u.version),
+        Ok(None) => crate::log::clear("update check"),
+        Err(e) => crate::log::once("update check", &format!("update check failed: {e}")),
+    }
     r
 }
 
@@ -2523,8 +2528,8 @@ pub fn run() {
                                 let _ = h.emit("update-available", u);
                             }
                         }
-                        Ok(None) => { clog!("no update"); let _ = h.emit("update-checked", ()); }
-                        Err(e) => clog!("update check failed: {e:#}"),
+                        Ok(None) => { crate::log::clear("update check"); let _ = h.emit("update-checked", ()); }
+                        Err(e) => crate::log::once("update check", &format!("update check failed: {e:#}")),
                     }
                     tokio::time::sleep(std::time::Duration::from_secs(6 * 3600)).await;
                 }

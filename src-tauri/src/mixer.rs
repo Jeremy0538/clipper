@@ -107,7 +107,7 @@ pub fn check(_pid: u32, _fix: bool) -> (Mixer, bool) {
     (Mixer { sessions: 0, muted: false, volume: 1.0 }, false)
 }
 
-/// Checks right after OBS starts and every 20 s after that.
+/// Checks every 20 s while OBS runs (the first check 20 s after Clipper starts).
 pub async fn run(app: AppHandle) {
     let mut last_line = String::new();
     // Something that keeps muting OBS (a Stream Deck button) mustn't bring a pop-up every 20 s:
@@ -122,7 +122,7 @@ pub async fn run(app: AppHandle) {
             clog!("mixer: Clipper's OBS was {line} in the Windows volume mixer; turned its sound back on");
             if last_notice.is_none_or(|t| t.elapsed() > std::time::Duration::from_secs(600)) {
                 last_notice = Some(std::time::Instant::now());
-                crate::notify::notice(&app, "Clipper was muted in Windows",
+                crate::notify::info(&app, "Clipper was muted in Windows",
                     "The volume mixer had muted Clipper's recorder, so clips had no game or Discord sound. It's back on.");
             }
         } else if line != last_line {

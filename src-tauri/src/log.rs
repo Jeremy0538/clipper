@@ -58,6 +58,30 @@ macro_rules! clog {
     ($($t:tt)*) => { $crate::log::line(&format!($($t)*)) };
 }
 
+/// What each repeating check logged last (`once`).
+static REPEATS: Mutex<Option<std::collections::HashMap<String, String>>> = Mutex::new(None);
+
+/// Logs `msg` only when it differs from what `key` logged last: a check that
+/// fails every few seconds (OBS restarting) writes its error once, not hundreds
+/// of times. `clear(key)` after a success, so the next failure is logged again.
+pub fn once(key: &str, msg: &str) {
+    let mut g = REPEATS.lock().unwrap_or_else(|e| e.into_inner());
+    let map = g.get_or_insert_with(Default::default);
+    if map.get(key).map(String::as_str) == Some(msg) {
+        return;
+    }
+    map.insert(key.to_string(), msg.to_string());
+    drop(g);
+    line(msg);
+}
+
+/// Forget what `key` logged (it works again).
+pub fn clear(key: &str) {
+    if let Some(map) = REPEATS.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        map.remove(key);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

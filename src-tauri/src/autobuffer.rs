@@ -275,9 +275,12 @@ pub async fn run(app: AppHandle) {
                         })).await.map(|_| ()),
                         Err(e) => Err(e),
                     };
+                    let key = format!("show/hide {input}");
                     if let Err(e) = r {
-                        clog!("ERROR {} {input}: {e:#}", if on { "show" } else { "hide" });
+                        crate::log::once(&key, &format!("ERROR {} {input}: {e:#}", if on { "show" } else { "hide" }));
                         ok = false;
+                    } else {
+                        crate::log::clear(&key);
                     }
                 }
                 let inputs: &[&str] = if app_audio { &[video, GAME_AUDIO] } else { &[video] };
@@ -307,7 +310,7 @@ pub async fn run(app: AppHandle) {
                             if failed_target.as_ref() != Some(&want) {
                                 report_error(&app, format!("Could not target {}: {e:#}", game.name));
                             } else {
-                                clog!("ERROR could not target {} (again): {e:#}", game.name);
+                                crate::log::once("target again", &format!("ERROR could not target {} (again): {e:#}", game.name));
                             }
                         }
                     }
@@ -317,6 +320,7 @@ pub async fn run(app: AppHandle) {
             if ok {
                 targeted = Some(want);
                 failed_target = None;
+                crate::log::clear("target again");
             } else {
                 failed_target = Some(want);
             }
