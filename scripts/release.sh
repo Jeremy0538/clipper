@@ -39,9 +39,10 @@ fi
 grep "Built application" "$log" || true
 exe=src-tauri/target/x86_64-pc-windows-msvc/release/clipper.exe
 # Only the version bump: other edits in progress stay out of the release commit.
-git add src-tauri/Cargo.toml src-tauri/tauri.conf.json src-tauri/Cargo.lock
-# Nothing staged = the version was already set (a re-run): no commit needed.
-git diff --cached --quiet || git commit -qm "Release $ver"
+vfiles=(src-tauri/Cargo.toml src-tauri/tauri.conf.json src-tauri/Cargo.lock)
+# Commit only these paths, also when other changes are staged.
+# Unchanged = the version was already set (a re-run): no commit needed.
+git diff --quiet HEAD -- "${vfiles[@]}" || git commit -qm "Release $ver" -- "${vfiles[@]}"
 git branch -f test HEAD
 git push -q origin main test
 gh release create "v$ver" "$exe" --target test $flag --title "Clipper $ver" --notes "$notes"
