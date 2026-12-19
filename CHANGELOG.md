@@ -4,6 +4,10 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.8.2-test.4
+- Library: the date filter has Today, This week, This month and This year, and "Pick dates…" to show the clips between two dates.
+- Clip length moved out of the bottom bar into Settings → Clipping, as a slider (10 seconds up to the maximum, in 5-second steps) with quick picks.
+
 ## 0.8.2-test.3
 - When Windows' volume mixer (or another app) mutes Clipper's recorder, Clipper turns its sound back on and tells you: before, clips then had no game or Discord sound, only the microphone. "Report a problem" shows the mixer state too.
 - Checking for updates over and over no longer runs into GitHub's hourly limit: Clipper first looks whether anything changed and only then asks GitHub for the details.
