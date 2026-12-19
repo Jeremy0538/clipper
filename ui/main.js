@@ -2084,7 +2084,7 @@ async function showWhatsNew(all = false) {
     return [h, ul];
   }));
   $("whatsnew").classList.remove("hidden");
-  $("whatsnew").querySelector(".picker-box").scrollTop = 0;
+  $("whatsnew").querySelector(".picker-scroll").scrollTop = 0;
 }
 $("show-changelog").onclick = () => showWhatsNew(true);
 $("whatsnew-close").onclick = () => {
@@ -2108,7 +2108,7 @@ function scrollEdges(el) {
   el.style.setProperty("--ft", fade(el.scrollTop));
   el.style.setProperty("--fb", fade(el.scrollHeight - el.clientHeight - el.scrollTop));
 }
-for (const el of document.querySelectorAll(".view:not(#view-settings), .set-body, .ed-side, .picker-box")) {
+for (const el of document.querySelectorAll(".view:not(#view-settings), .set-body, .ed-scroll, .picker-scroll")) {
   el.addEventListener("scroll", () => scrollEdges(el), { passive: true });
   new ResizeObserver(() => scrollEdges(el)).observe(el);
   new MutationObserver(() => scrollEdges(el)).observe(el, { childList: true, subtree: true });

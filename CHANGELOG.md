@@ -4,6 +4,9 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.8.3-test.4
+- Scrolling in What's new, app lists and the editor's side panel: only the text fades at the edges; the window, its title and its buttons stay sharp.
+
 ## 0.8.3-test.3
 - Fixed: in 0.8.3-test.2 Settings didn't load and the recorder could freeze (shortcuts, Save, the HDR switch and more seemed broken).
 
