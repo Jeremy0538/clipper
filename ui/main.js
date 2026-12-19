@@ -1627,17 +1627,26 @@ $("theme").onchange = (e) => { applyTheme(e.target.value); invoke("set_theme", {
 
 // ---------- updates ----------
 let pendingUpdate = null;
-function showUpdate(u) {
+// Clipper reuses an answer for 10 s (updater.rs, GitHub's hourly limit): a click within that
+// time says "just checked" instead of repeating the same time, so the click visibly did something.
+let lastAsked = 0;
+function showUpdate(u, reused = false) {
   pendingUpdate = u;
-  const at = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  $("update-text").textContent = u ? `Version ${u.version} is available` : `You have the latest version (checked ${at})`;
+  const at = new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  $("update-text").textContent = u ? `Version ${u.version} is available`
+    : reused ? "You have the latest version (just checked)" : `You have the latest version (checked ${at})`;
   $("install-update").classList.toggle("hidden", !u);
   $("tab-settings").classList.toggle("has-update", !!u);
   document.querySelector('.set-nav [data-sec="updates"]').classList.toggle("has-update", !!u);
 }
 $("check-update").onclick = async () => {
   $("update-text").textContent = "Checking…";
-  try { showUpdate(await invoke("check_update")); } catch (err) { $("update-text").textContent = String(err); }
+  const reused = Date.now() - lastAsked < 10000;
+  if (!reused) lastAsked = Date.now();
+  // "Checking…" stays at least half a second: an answer from the last 10 s comes back at once.
+  const [r] = await Promise.allSettled([invoke("check_update"), new Promise((ok) => setTimeout(ok, 500))]);
+  if (r.status === "fulfilled") showUpdate(r.value, reused);
+  else $("update-text").textContent = String(r.reason);
 };
 $("install-update").onclick = async () => {
   if (!pendingUpdate) return;

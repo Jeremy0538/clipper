@@ -4,6 +4,9 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.8.2-test.5
+- Updates: "Check for updates" visibly checks (at least half a second) and says "just checked" when you click again right away.
+
 ## 0.8.2-test.4
 - Library: the date filter has Today, This week, This month and This year, and "Pick dates…" to show the clips between two dates.
 - Clip length moved out of the bottom bar into Settings → Clipping, as a slider (10 seconds up to the maximum) with quick picks.
