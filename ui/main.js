@@ -267,11 +267,12 @@ function render() {
   // The main switch and the mode cover the other modes; only Manual needs the button.
   $("toggle").classList.toggle("hidden", mode !== "manual");
   $("toggle").title = !on ? "Clipping is turned off (bottom bar or Settings)" : "Keep the last minutes ready so you can save a clip";
-  const recKey = settings?.record_hotkey_label;
+  const recKey = keyName(settings?.record_hotkey_label);
   $("record").title = (status.recording ? "Stop recording" : "Record") + (recKey ? ` (${recKey})` : "");
   $("record").setAttribute("aria-label", status.recording ? "Stop recording" : "Record");
   $("record").classList.toggle("rec", !!status.recording);
-  $("save-key").textContent = settings?.hotkey_label || "";
+  $("save-key").textContent = keyName(settings?.hotkey_label);
+  $("save-key").classList.toggle("hidden", !keyName(settings?.hotkey_label));
   $("save").title = `Save the last ${fmtLen(settings?.buffer_secs || 120)}`;
   $("record").disabled = !ready;
   $("save").disabled = !status.buffer;
@@ -1054,7 +1055,7 @@ async function loadClipsNow() {
   const total = $("clip-count");
   if (!clips.length) {
     total.replaceChildren(all.length ? "Nothing here with these filters"
-      : "No clips yet: start a game and press " + (settings?.hotkey_label || "the clip key"));
+      : "No clips yet: start a game and press " + (keyName(settings?.hotkey_label) || "Save clip"));
     $("clip-kinds").replaceChildren();
   } else {
     total.textContent = `${noun(clips.length, "item")} · ${fmtSize(bytes)}`;
@@ -1248,6 +1249,9 @@ for (const p of ["", "su-"]) {
   $(p + "clips-dir-default").onclick = () => changeClipsFolder(true, $(p + "clips-move").checked);
 }
 
+/// A key label for text, "" when the action has no key ("Not set").
+function keyName(label) { return label && label !== "Not set" ? label : ""; }
+
 function syncKeyLabels() {
   const labels = { clip: settings.hotkey_label, record: settings.record_hotkey_label, screenshot: settings.screenshot_hotkey_label,
     master: settings.master_hotkey_label, buffer: settings.buffer_hotkey_label };
@@ -1270,6 +1274,12 @@ for (const b of document.querySelectorAll(".keybtn")) {
     // Never keep waiting: a key typed much later (or elsewhere) must not become the hotkey.
     listenTimer = setTimeout(stopListening, 10000);
   };
+  // Right-click removes the key, as in most apps (also while it waits for keys).
+  b.oncontextmenu = (e) => {
+    e.preventDefault();
+    stopListening();
+    saveKey(b, null);
+  };
 }
 window.addEventListener("blur", stopListening);
 document.addEventListener("pointerdown", (e) => { if (listening && e.target !== listening) stopListening(); }, true);
@@ -1281,13 +1291,17 @@ window.addEventListener("keydown", async (e) => {
   listening = false;
   clearTimeout(listenTimer);
   btn.classList.remove("listening");
-  if (e.code === "Escape") return loadSettings();
-  // Backspace removes the key of the optional actions (on/off, start/stop).
-  const optional = ["master", "buffer"].includes(btn.dataset.which);
-  const clear = optional && e.code === "Backspace" && !e.shiftKey && !e.ctrlKey && !e.altKey;
+  // Esc leaves the key as it was.
+  if (e.code === "Escape") return syncKeyLabels();
+  saveKey(btn, { code: e.code, shift: e.shiftKey, ctrl: e.ctrlKey, alt: e.altKey });
+});
+
+/// Store a new key for a key button; `null` removes it.
+async function saveKey(btn, key) {
+  const clear = !key;
   try {
     const label = await invoke("set_hotkey", {
-      hotkey: clear ? { code: "", shift: false, ctrl: false, alt: false } : { code: e.code, shift: e.shiftKey, ctrl: e.ctrlKey, alt: e.altKey },
+      hotkey: key || { code: "", shift: false, ctrl: false, alt: false },
       which: btn.dataset.which,
     });
     settings[{ clip: "hotkey_label", record: "record_hotkey_label", screenshot: "screenshot_hotkey_label",
@@ -1296,7 +1310,7 @@ window.addEventListener("keydown", async (e) => {
     document.dispatchEvent(new Event("keys-changed"));
     say(clear ? "Key removed." : "Key saved.");
   } catch (err) { say(err); loadSettings(); }
-});
+}
 
 // Settings and the setup guide show the same options: keep both in step.
 function syncStartup() {

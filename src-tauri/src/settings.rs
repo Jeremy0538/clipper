@@ -196,13 +196,15 @@ impl UserSettings {
                 }
             },
         };
-        if s.hotkey.vk().is_none() {
+        // Only a key this build can't use goes back to the default; an empty one
+        // was removed on purpose (right-click in Settings) and stays removed.
+        if !s.hotkey.is_none() && s.hotkey.vk().is_none() {
             s.hotkey = Hotkey::default();
         }
-        if s.record_hotkey.vk().is_none() {
+        if !s.record_hotkey.is_none() && s.record_hotkey.vk().is_none() {
             s.record_hotkey = Hotkey::default_record();
         }
-        if s.screenshot_hotkey.vk().is_none() {
+        if !s.screenshot_hotkey.is_none() && s.screenshot_hotkey.vk().is_none() {
             s.screenshot_hotkey = Hotkey::default_screenshot();
         }
         s.buffer_secs = s.buffer_secs.clamp(MIN_BUFFER_SECS, MAX_BUFFER_SECS);
@@ -388,6 +390,22 @@ mod tests {
         assert_eq!(back.clip_mode, None);
         assert_eq!(back.audio.game_mode, GameAudioMode::Game);
         assert!(f.with_extension("broken.json").is_file());
+    }
+
+    #[test]
+    fn removed_keys_stay_removed() {
+        let d = dir("nokeys");
+        let f = d.join("settings.json");
+        let mut s = UserSettings::default();
+        s.hotkey = Hotkey::none();
+        s.screenshot_hotkey = Hotkey::none();
+        s.record_hotkey = Hotkey { code: "NoSuchKey".into(), shift: false, ctrl: false, alt: false };
+        s.save(&f).unwrap();
+        let back = UserSettings::load(&f);
+        assert!(back.hotkey.is_none() && back.screenshot_hotkey.is_none());
+        // A key this build can't use still falls back to the default.
+        assert_eq!(back.record_hotkey.code, Hotkey::default_record().code);
+        assert_eq!(Hotkey::none().saves_hint(), "Save clip in Clipper or the tray");
     }
 
     #[test]

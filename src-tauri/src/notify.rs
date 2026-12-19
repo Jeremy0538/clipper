@@ -92,12 +92,12 @@ pub fn game_detected(app: &AppHandle, game: &str) {
             if !u.toast || u.toast_off.iter().any(|k| k == "game") {
                 return;
             }
-            (u.theme.clone(), u.hotkey.label())
+            (u.theme.clone(), u.hotkey.saves_hint())
         };
         // Says that clipping starts: the buffer's own toast is not needed after it.
         mark_lead();
         let _ = app.emit_to(TOAST, "toast", json!({
-            "kind": "info", "title": format!("Clipping {game}"), "detail": format!("{key} saves a clip"), "theme": theme,
+            "kind": "info", "title": format!("Clipping {game}"), "detail": key, "theme": theme,
             "context": game, "actions": [["not_now", "Not now"], ["never", "Never for this game"]],
         }));
         present(&app, ASK_H, ASK_MS, true).await;

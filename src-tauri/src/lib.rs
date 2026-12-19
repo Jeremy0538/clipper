@@ -729,10 +729,8 @@ async fn set_hotkey(state: tauri::State<'_, AppState>, hotkey: hotkey::Hotkey, w
         Some("buffer") => hotkey::Slot::Buffer,
         _ => hotkey::Slot::Clip,
     };
-    // An empty key clears the optional slots (Backspace in the page).
-    if hotkey.is_none() && !matches!(slot, hotkey::Slot::Master | hotkey::Slot::Buffer) {
-        return Err("This action needs a key".into());
-    }
+    // An empty key removes it (right-click in the page); every action also has
+    // a button in Clipper or the tray, so none of them needs a key.
     let mut u = state.user.lock().await;
     let same = |o: &hotkey::Hotkey| !o.is_none() && o.vk() == hotkey.vk() && o.shift == hotkey.shift && o.ctrl == hotkey.ctrl && o.alt == hotkey.alt;
     let others = [(hotkey::Slot::Clip, &u.hotkey), (hotkey::Slot::Record, &u.record_hotkey), (hotkey::Slot::Screenshot, &u.screenshot_hotkey),
@@ -1873,13 +1871,13 @@ async fn watch_events(app: AppHandle) {
                 // Skipped right after "Clipper on/off" or "Game detected": they said it already.
                 if state == "OBS_WEBSOCKET_OUTPUT_STARTED" && !notify::covered_by_lead() && !buffer_quiet() {
                     let st = app.state::<AppState>();
-                    let key = st.user.lock().await.hotkey.label();
+                    let key = st.user.lock().await.hotkey.clone();
                     let game = st.status.lock().await.game.clone();
                     let title = match game {
                         Some(g) if !st.screen.load(Ordering::SeqCst) => format!("Clipping {g}"),
                         _ => "Clipping desktop".into(),
                     };
-                    notify::info(&app, title, format!("{key} saves a clip"));
+                    notify::info(&app, title, key.saves_hint());
                 }
                 if state == "OBS_WEBSOCKET_OUTPUT_STOPPED" && !notify::covered_by_lead() && !buffer_quiet() {
                     let st = app.state::<AppState>();
@@ -1937,8 +1935,9 @@ async fn watch_events(app: AppHandle) {
                         _ => clips::DESKTOP.into(),
                     };
                     *st.rec_folder.lock().unwrap() = Some(name);
-                    let key = st.user.lock().await.record_hotkey.label();
-                    notify::info(&app, "Recording", format!("{key} stops it"));
+                    let key = st.user.lock().await.record_hotkey.clone();
+                    let detail = if key.is_none() { "Stop it in Clipper or the tray".to_string() } else { format!("{} stops it", key.label()) };
+                    notify::info(&app, "Recording", detail);
                 }
                 if state == "OBS_WEBSOCKET_OUTPUT_STOPPED" {
                     let st = app.state::<AppState>();

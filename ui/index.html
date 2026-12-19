@@ -171,12 +171,12 @@
 
       <section class="step" data-title="Shortcuts">
         <h2>Your keys</h2>
-        <p class="lead">Click a key, then press the new combination. The key still reaches your game, so pick one you don't use in-game.</p>
+        <p class="lead">Click a key, then press the new combination; right-click removes it. The key still reaches your game, so pick one you don't use in-game.</p>
         <div class="group">
-          <div class="set"><div class="set-text"><b>Save clip</b></div><button class="keybtn" data-which="clip">…</button></div>
-          <div class="set"><div class="set-text"><b>Start/stop recording</b></div><button class="keybtn" data-which="record">…</button></div>
-          <div class="set"><div class="set-text"><b>Screenshot</b></div><button class="keybtn" data-which="screenshot">…</button></div>
-          <div class="set"><div class="set-text"><b>Turn clipping on/off</b><small>Optional. Backspace removes it.</small></div><button class="keybtn" data-which="master">…</button></div>
+          <div class="set"><div class="set-text"><b>Save clip</b></div><button class="keybtn" title="Click, then press the new key combination. Right-click removes the key." data-which="clip">…</button></div>
+          <div class="set"><div class="set-text"><b>Start/stop recording</b></div><button class="keybtn" title="Click, then press the new key combination. Right-click removes the key." data-which="record">…</button></div>
+          <div class="set"><div class="set-text"><b>Screenshot</b></div><button class="keybtn" title="Click, then press the new key combination. Right-click removes the key." data-which="screenshot">…</button></div>
+          <div class="set"><div class="set-text"><b>Turn clipping on/off</b><small>Optional.</small></div><button class="keybtn" title="Click, then press the new key combination. Right-click removes the key." data-which="master">…</button></div>
           <div class="set"><label class="set-text" for="su-buffer"><b>Clip length</b><small>How far back a clip goes. Longer uses a little more memory, not more disk space.</small></label><select id="su-buffer">
             <option value="30">30 seconds</option><option value="60">1 minute</option>
             <option value="90">1.5 minutes</option><option value="120">2 minutes</option>
@@ -373,13 +373,13 @@
 
     <section class="sec hidden" data-sec="keys">
       <h2>Shortcuts</h2>
-      <p class="lead">Click a key, then press the new key or combination. They work everywhere, also in a game.</p>
+      <p class="lead">Click a key, then press the new key or combination; Esc keeps the old one. Right-click a key to remove it. They work everywhere, also in a game.</p>
       <div class="group">
-        <div class="set"><div class="set-text"><b>Save clip</b><small>Saves the last minutes while clipping is on.</small></div><button id="hotkey" class="keybtn" data-which="clip" title="Click, then press the new key combination">…</button></div>
-        <div class="set"><div class="set-text"><b>Start/stop recording</b></div><button id="record-hotkey" class="keybtn" data-which="record" title="Click, then press the new key combination">…</button></div>
-        <div class="set"><div class="set-text"><b>Screenshot</b></div><button id="screenshot-hotkey" class="keybtn" data-which="screenshot" title="Click, then press the new key combination">…</button></div>
-        <div class="set"><div class="set-text"><b>Turn clipping on/off</b><small>The main switch. No key unless you set one.</small></div><button id="master-hotkey" class="keybtn" data-which="master" title="Click, then press the new key combination. Backspace removes the key.">…</button></div>
-        <div class="set"><div class="set-text"><b>Start/stop clipping</b><small>Same as the Start clipping button. Handy with "Manual".</small></div><button id="buffer-hotkey" class="keybtn" data-which="buffer" title="Click, then press the new key combination. Backspace removes the key.">…</button></div>
+        <div class="set"><div class="set-text"><b>Save clip</b><small>Saves the last minutes while clipping is on.</small></div><button id="hotkey" class="keybtn" data-which="clip" title="Click, then press the new key combination. Right-click removes the key.">…</button></div>
+        <div class="set"><div class="set-text"><b>Start/stop recording</b></div><button id="record-hotkey" class="keybtn" data-which="record" title="Click, then press the new key combination. Right-click removes the key.">…</button></div>
+        <div class="set"><div class="set-text"><b>Screenshot</b></div><button id="screenshot-hotkey" class="keybtn" data-which="screenshot" title="Click, then press the new key combination. Right-click removes the key.">…</button></div>
+        <div class="set"><div class="set-text"><b>Turn clipping on/off</b><small>The main switch. No key unless you set one.</small></div><button id="master-hotkey" class="keybtn" data-which="master" title="Click, then press the new key combination. Right-click removes the key.">…</button></div>
+        <div class="set"><div class="set-text"><b>Start/stop clipping</b><small>Same as the Start clipping button. Handy with "Manual".</small></div><button id="buffer-hotkey" class="keybtn" data-which="buffer" title="Click, then press the new key combination. Right-click removes the key.">…</button></div>
       </div>
     </section>
 

@@ -104,6 +104,10 @@ impl Hotkey {
     pub fn is_none(&self) -> bool {
         self.code.is_empty()
     }
+    /// For pop-ups: how to save a clip with this as the clip key.
+    pub fn saves_hint(&self) -> String {
+        if self.is_none() { "Save clip in Clipper or the tray".into() } else { format!("{} saves a clip", self.label()) }
+    }
     /// Default record key: F9 (Alt+F9/F10 are NVIDIA's overlay keys).
     pub fn default_record() -> Self {
         Self { code: "F9".into(), shift: false, ctrl: false, alt: false }
@@ -126,7 +130,8 @@ pub fn set_armed(on: bool) {
 }
 
 pub fn apply(slot: Slot, h: &Hotkey) -> Result<(), String> {
-    if h.is_none() && matches!(slot, Slot::Master | Slot::Buffer) {
+    // No key (removed with a right-click in Settings): the slot never fires.
+    if h.is_none() {
         VK[slot as usize].store(0, Ordering::SeqCst);
         return Ok(());
     }
