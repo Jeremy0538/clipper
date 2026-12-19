@@ -40,11 +40,11 @@ pub async fn thumb(tools: &Tools, dir: &Path, path: &Path) -> Result<(String, f6
         return Ok(hit); // made while waiting
     }
     std::fs::create_dir_all(dir)?;
-    let dur = duration(tools, path).await.unwrap_or(0.0);
+    let dur = duration(tools, path).await;
     let jpg = dir.join(format!("{key}.jpg"));
     let tmp = dir.join(format!("{key}.tmp.jpg"));
     // One second in (past a black first frame), the start for very short clips.
-    let at = if dur > 2.0 { 1.0 } else { 0.0 };
+    let at = if dur.unwrap_or(0.0) > 2.0 { 1.0 } else { 0.0 };
     let mut c = command(&tools.ffmpeg);
     c.args(["-hide_banner", "-v", "error", "-y", "-ss", &format!("{at}"), "-i"])
         .arg(path)
@@ -56,8 +56,11 @@ pub async fn thumb(tools: &Tools, dir: &Path, path: &Path) -> Result<(String, f6
         bail!("ffmpeg: {}", String::from_utf8_lossy(&out.stderr).lines().last().unwrap_or("no picture"));
     }
     std::fs::rename(&tmp, &jpg)?;
-    std::fs::write(dir.join(format!("{key}.dur")), format!("{dur}"))?;
-    Ok((jpg.to_string_lossy().into_owned(), dur))
+    // Only a real length is kept: after a failed probe the next request tries again.
+    if let Some(d) = dur {
+        std::fs::write(dir.join(format!("{key}.dur")), format!("{d}"))?;
+    }
+    Ok((jpg.to_string_lossy().into_owned(), dur.unwrap_or(0.0)))
 }
 
 async fn duration(tools: &Tools, path: &Path) -> Option<f64> {

@@ -474,7 +474,7 @@ let videosLoading = 0;
 function nextVideo() {
   while (videosLoading < 2 && videoQueue.length) {
     const v = videoQueue.shift();
-    if (!v.isConnected) continue;
+    if (!v.isConnected) { v.parked = true; continue; }   // card hidden by a filter: queued again when shown
     videosLoading++;
     let done = false;
     const finish = () => { if (done) return; done = true; videosLoading--; nextVideo(); };
@@ -964,7 +964,7 @@ const cardKey = (c) => [c.path, c.name, c.modified, c.recorded, c.edited, c.size
 // and clicking filters quickly coalesces into one redraw per frame.
 let clipsLoading = null, clipsAgain = false, lastAll = null, refilterFrame = 0;
 function loadClips(cached = false) {
-  if (clipsLoading) { clipsAgain = clipsAgain || !cached ? "fresh" : clipsAgain || "cached"; return clipsLoading; }
+  if (clipsLoading) { clipsAgain = clipsAgain === "fresh" || !cached ? "fresh" : "cached"; return clipsLoading; }
   clipsLoading = loadClipsNow(cached && lastAll).catch((e) => say(e)).finally(() => {
     clipsLoading = null;
     const again = clipsAgain; clipsAgain = false;
@@ -1126,6 +1126,8 @@ async function loadClipsNow(cached = false) {
   const box = $("clips");
   cards.forEach((c, i) => { if (box.children[i] !== c) box.insertBefore(c, box.children[i] || null); });
   while (box.children.length > cards.length) box.lastElementChild.remove();
+  for (const v of box.querySelectorAll("video")) if (v.parked) { v.parked = false; videoQueue.push(v); }
+  nextVideo();
   selected = selected.filter((p) => all.some((c) => c.path === p));
   syncSelection();
   const bytes = clips.reduce((n, c) => n + c.size, 0);
