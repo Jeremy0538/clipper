@@ -342,7 +342,7 @@ $("clip-mode").onchange = (e) => setMode(e.target.value);
 // The bottom bar's power button: a small menu with the switch and the modes.
 $("q-mode").onclick = (e) => {
   e.stopPropagation();
-  const open = document.querySelector(".share-menu");
+  const open = document.querySelector(".share-menu:not(.closing)");
   closeShare();
   if (open?.dataset.for === "mode") return;
   const menu = document.createElement("div");
@@ -396,21 +396,15 @@ for (const c of document.querySelectorAll("#toast-kinds [data-kind]")) {
 $("q-mic").onclick = () => { $("a-mic-enabled").checked = !settings.audio.mic_enabled; saveAudio(); };
 $("q-discord").onclick = () => { $("a-discord-enabled").checked = !settings.audio.discord_enabled; saveAudio(); };
 
-// ---- clip length: fixed choices plus "Custom…" (a seconds field in place of the menu) ----
+// ---- clip length: a slider in Settings (10 s to the maximum, 5 s steps) with quick picks ----
 const MIN_LEN = 10;
 const fmtLen = (s) => s < 60 ? `${s} s` : s % 60 ? `${fmtClock(s)} min` : `${s / 60} min`;
-// Both menus (dock and Settings) show the current length, also when it is no fixed choice.
-function syncLen() {
-  const v = settings.buffer_secs;
-  for (const sel of [$("q-buffer"), $("buffer-len")]) {
-    for (const o of [...sel.options]) if (o.dataset.extra && +o.value !== v) o.remove();
-    if (![...sel.options].some((o) => o.value === String(v))) {
-      const o = new Option(fmtLen(v), v);
-      o.dataset.extra = "1";
-      sel.insertBefore(o, [...sel.options].find((x) => x.value === "custom" || +x.value > v) || null);
-    }
-    sel.value = String(v);
-  }
+function syncLen(v = settings.buffer_secs) {
+  const r = $("buffer-len");
+  r.min = MIN_LEN; r.max = settings.max_buffer_secs || 300;
+  r.value = v;
+  $("buffer-len-out").textContent = fmtLen(+v);
+  for (const b of $("len-picks").children) b.classList.toggle("on", +b.dataset.s === +v);
 }
 async function setLen(secs) {
   try {
@@ -420,41 +414,10 @@ async function setLen(secs) {
   syncLen();
   tickDock();
 }
-function customLen(sel) {
-  const max = settings.max_buffer_secs || 300;
-  const inp = document.createElement("input");
-  inp.type = "number"; inp.min = MIN_LEN; inp.max = max; inp.step = 1;
-  inp.value = settings.buffer_secs;
-  inp.className = "len-custom " + (sel.id === "q-buffer" ? "dock-len" : "");
-  inp.title = `Clip length in seconds (${MIN_LEN} to ${max}). Enter to save, Esc to cancel.`;
-  sel.hidden = true;
-  sel.after(inp);
-  inp.focus(); inp.select();
-  let done = false;
-  const finish = (save) => {
-    if (done) return; done = true;
-    const v = Math.round(+inp.value);
-    inp.remove(); sel.hidden = false;
-    if (save && v > 0) {
-      const c = Math.min(max, Math.max(MIN_LEN, v));
-      if (c !== v) say(`A clip can be ${MIN_LEN} to ${max} seconds: set to ${c} s.`);
-      setLen(c);
-    } else syncLen();
-  };
-  inp.onkeydown = (e) => {
-    e.stopPropagation();
-    if (e.key === "Escape") return finish(false);
-    if (e.key !== "Enter") return;
-    const v = Math.round(+inp.value);
-    if (v >= MIN_LEN && v <= max) return finish(true);
-    say(`A clip can be ${MIN_LEN} to ${max} seconds.`);
-    inp.classList.remove("shake"); void inp.offsetWidth; inp.classList.add("shake");
-  };
-  inp.onblur = () => finish(true);
-}
-for (const id of ["q-buffer", "buffer-len"]) {
-  $(id).onchange = (e) => e.target.value === "custom" ? customLen(e.target) : setLen(+e.target.value);
-}
+// Dragging shows the length; letting go saves it (saving restarts the buffer, so not on every step).
+$("buffer-len").oninput = (e) => syncLen(+e.target.value);
+$("buffer-len").onchange = (e) => setLen(+e.target.value);
+for (const b of $("len-picks").children) b.onclick = (e) => { e.preventDefault(); setLen(+b.dataset.s); };
 
 $("toggle").onclick = () => invoke(status.buffer ? "stop_buffer" : "start_buffer").catch(say);
 $("record").onclick = () => invoke("toggle_recording").catch(say);
@@ -647,19 +610,27 @@ function animateMenuChips(f) {
 
 // Selected clips stay in the order they were clicked: that is the order Combine joins them
 // in (the number on each card). Before 0.6.7 they were sorted by age, so the numbers jumped.
+// Shows or hides a toolbar item; one that appears grows in instead of popping up.
+function reveal(el, on) {
+  const was = !el.classList.contains("hidden");
+  el.classList.toggle("hidden", !on);
+  if (on && !was && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    el.animate([{ opacity: 0, transform: "scale(.85)" }, { opacity: 1, transform: "none" }], { duration: 160, easing: "cubic-bezier(.2,.8,.2,1)" });
+  }
+}
 function syncSelection() {
   document.body.classList.toggle("selecting", selecting);
   $("sel-mode").textContent = selecting ? "Done" : "Select";
-  for (const id of ["sel-info", "sel-clear", "sel-all"]) $(id).classList.toggle("hidden", !selecting);
-  for (const d of document.querySelectorAll(".sel-div")) d.classList.toggle("hidden", !selecting);
+  for (const id of ["sel-info", "sel-clear", "sel-all"]) reveal($(id), selecting);
+  for (const d of document.querySelectorAll(".sel-div")) reveal(d, selecting);
   disarmCombine();
   // Combine is always shown while selecting, so it can be found; it works from two videos.
   const canCombine = selected.length >= 2 && !selected.some(isImage);
-  $("sel-combine").classList.toggle("hidden", !selecting);
+  reveal($("sel-combine"), selecting);
   $("sel-combine").disabled = !canCombine;
   $("sel-combine").title = canCombine ? "Join the selected videos into one, in the order of their numbers"
     : selected.some(isImage) ? "Screenshots can't be combined: select only videos" : "Select two or more videos to join them into one";
-  $("sel-delete").classList.toggle("hidden", !selecting || !selected.length);
+  reveal($("sel-delete"), selecting && selected.length > 0);
   disarmDelete();
   // Info, not a button: a count badge and plain text.
   if (selected.length) {
@@ -722,31 +693,59 @@ $("sel-delete").onclick = async (e) => {
   say(failed.length ? `Moved ${ok} to the recycle bin; ${failed.length} failed: ${failed[0]}` : `Moved ${ok} to the recycle bin.`);
   loadClips();
 };
-// Combine asks first, like Delete: the first click arms it ("Combine 3?"), a second within 3 s combines.
-function disarmCombine() {
-  const c = $("sel-combine");
-  clearTimeout(c.armTimer);
-  if (c.classList.contains("armed")) { c.classList.remove("armed"); c.textContent = "Combine"; }
-}
-$("sel-combine").onclick = async (e) => {
-  const c = $("sel-combine");
-  if (!e.shiftKey && !c.classList.contains("armed")) {
-    c.classList.add("armed");
-    c.textContent = `Combine ${selected.length}?`;
-    c.armTimer = setTimeout(disarmCombine, 3000);
-    return;
-  }
-  disarmCombine();
+// Combine asks first, in a small menu under the button: keep the original clips or delete them
+// (to the recycle bin). Shift-click combines right away and keeps them.
+function disarmCombine() { if (document.querySelector(".combine-menu:not(.closing)")) closeShare(); }
+$("sel-combine").onclick = (e) => {
+  e.stopPropagation();
+  if (e.shiftKey) return combineSelected(false);
+  if (document.querySelector(".combine-menu:not(.closing)")) return closeShare();   // a second click closes it
+  closeShare();
+  const n = selected.length;
+  const menu = document.createElement("div");
+  menu.className = "share-menu combine-menu";
+  const head = document.createElement("div");
+  head.className = "share-head";
+  head.textContent = `Combine ${n} videos`;
+  const opt = (label, sub, del) => {
+    const b = document.createElement("button");
+    b.className = "share-opt" + (del ? " danger-opt" : "");
+    b.innerHTML = "<span><b></b><small></small></span>";
+    b.querySelector("b").textContent = label;
+    b.querySelector("small").textContent = sub;
+    b.onclick = (ev) => { ev.stopPropagation(); closeShare(); combineSelected(del); };
+    return b;
+  };
+  menu.append(head,
+    opt("Keep the clips", "Adds the combined video; the clips stay", false),
+    opt("Delete the clips", `Adds the combined video; the ${n} clips go to the recycle bin`, true));
+  document.body.append(menu);
+  const r = $("sel-combine").getBoundingClientRect(), m = menu.getBoundingClientRect();
+  menu.style.top = `${Math.max(4, r.bottom + 4 + m.height > innerHeight ? r.top - 4 - m.height : r.bottom + 4)}px`;
+  menu.style.left = `${Math.max(4, Math.min(r.left, innerWidth - m.width - 4))}px`;
+};
+async function combineSelected(deleteOld) {
+  const paths = [...selected];
   $("sel-combine").disabled = true;
   say("Combining… (first time: downloading ffmpeg)");
   try {
-    await invoke("combine_clips", { paths: selected });
-    selected = []; selecting = false; syncSelection();
-    say("Combined into a new clip.");
-    loadClips();
-  } catch (err) { say("Combine failed: " + err); }
-  finally { syncSelection(); }
-};
+    await invoke("combine_clips", { paths });
+  } catch (err) { say("Combine failed: " + err); syncSelection(); return; }
+  let failed = 0;
+  if (deleteOld) {
+    // The combined video is made: now the originals can go (the cards fade out first).
+    for (const card of document.querySelectorAll(".clip.selected")) card.classList.add("removing");
+    for (const path of paths) {
+      releaseMedia(path);
+      try { await invoke("delete_clip", { path }); } catch { failed++; }
+    }
+    await afterAnim(240);
+  }
+  selected = []; selecting = false; syncSelection();
+  say(!deleteOld ? "Combined into a new clip." : failed ? `Combined; ${failed} clip(s) could not be moved to the recycle bin.`
+    : `Combined into a new clip; the ${paths.length} clips are in the recycle bin.`);
+  loadClips();
+}
 listen("combine-progress", (e) => say(`Combining… ${e.payload}%`));
 
 function clipCard(c) {
@@ -864,7 +863,15 @@ const SHARE = [
   { mb: null, label: "Original file", sub: "full quality" },
 ];
 let shareBusy = false;
-function closeShare() { document.querySelector(".share-menu")?.remove(); }
+// Menus fade out quickly instead of vanishing.
+function closeShare() {
+  const m = document.querySelector(".share-menu:not(.closing)");
+  if (!m) return;
+  m.classList.add("closing");
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return m.remove();
+  m.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: "scale(.97)" }], { duration: 120, easing: "ease-in" })
+    .onfinish = () => m.remove();
+}
 document.addEventListener("click", (e) => { if (!e.target.closest(".share-menu")) closeShare(); });
 window.addEventListener("keydown", (e) => { if (e.key === "Escape") closeShare(); });
 
@@ -876,7 +883,7 @@ function shareDefault() {
 
 // The arrow next to Copy: copy once in another size. The default (highlighted) is set in Settings.
 function openShare(anchor, btn, c) {
-  const open = document.querySelector(".share-menu");
+  const open = document.querySelector(".share-menu:not(.closing)");
   closeShare();
   if (open?.dataset.path === c.path) return;   // second click closes it
   const def = shareDefault();
@@ -1190,6 +1197,13 @@ async function loadClipsNow(cached = false) {
   }
 }
 
+// Switching to the next/previous clip or screenshot: the picture slides in a little from that side.
+function slideIn(el, dir) {
+  if (!dir || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  el.animate([{ opacity: 0.2, transform: `translateX(${dir * 28}px)` }, { opacity: 1, transform: "none" }],
+    { duration: 220, easing: "cubic-bezier(.2,.8,.2,1)" });
+}
+
 // ---------- screenshot viewer ----------
 // A screenshot opens big over the app; ← → go through the screenshots shown.
 let viewing = null;
@@ -1212,7 +1226,7 @@ function closeViewer() {
 function stepViewer(d) {
   const list = viewList(), i = list.findIndex((x) => x.path === viewing?.path);
   const next = list[i + d];
-  if (next) openViewer(next);
+  if (next) { openViewer(next); slideIn($("viewer-img"), d); }
 }
 $("viewer-prev").onclick = (e) => { e.stopPropagation(); stepViewer(-1); };
 $("viewer-next").onclick = (e) => { e.stopPropagation(); stepViewer(1); };
@@ -1232,25 +1246,44 @@ let dateFilter = "";   // "", "today", "week", "m:2026-12", "y:2026"
 const clipDate = (c) => new Date((c.recorded ?? c.modified) * 1000);
 const monthKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
 const monthName = (key) => { const [y, m] = key.split("-"); return new Date(+y, +m - 1, 1).toLocaleString("en-GB", { month: "long", year: "numeric" }); };
+// Start of today / this week (Monday) / this month / this year, local time.
+function periodStart(f) {
+  const n = new Date(), d = new Date(n.getFullYear(), n.getMonth(), n.getDate());
+  if (f === "week") d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+  if (f === "month") d.setDate(1);
+  if (f === "year") d.setMonth(0, 1);
+  return d;
+}
+const PERIODS = [["today", "Today"], ["week", "This week"], ["month", "This month"], ["year", "This year"]];
+// "r:2026-12-01:2026-12-19" = picked dates, both days included.
+const dayStart = (s) => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d); };
+const fmtDay = (s) => dayStart(s).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: dayStart(s).getFullYear() === new Date().getFullYear() ? undefined : "numeric" });
 function dateMatch(c, f) {
   if (!f) return true;
-  const d = clipDate(c), now = new Date();
-  if (f === "today") return d.toDateString() === now.toDateString();
-  if (f === "week") return now - d < 7 * 864e5;
+  const d = clipDate(c);
+  if (PERIODS.some(([k]) => k === f)) return d >= periodStart(f);
+  if (f.startsWith("r:")) {
+    const [, a, b] = f.split(":"), end = dayStart(b); end.setDate(end.getDate() + 1);
+    return d >= dayStart(a) && d < end;
+  }
   if (f.startsWith("m:")) return monthKey(d) === f.slice(2);
   if (f.startsWith("y:")) return String(d.getFullYear()) === f.slice(2);
   return true;
 }
-const dateLabel = (f) => !f ? "All dates" : f === "today" ? "Today" : f === "week" ? "Last 7 days"
-  : f.startsWith("m:") ? monthName(f.slice(2)) : f.slice(2);
+function dateLabel(f) {
+  if (!f) return "All dates";
+  const p = PERIODS.find(([k]) => k === f);
+  if (p) return p[1];
+  if (f.startsWith("r:")) { const [, a, b] = f.split(":"); return a === b ? fmtDay(a) : `${fmtDay(a)} – ${fmtDay(b)}`; }
+  return f.startsWith("m:") ? monthName(f.slice(2)) : f.slice(2);
+}
 function renderDateFilter(all, list) {
   const btn = $("date-filter");
-  const months = new Set(all.map((c) => monthKey(clipDate(c))));
-  const useful = months.size > 1 || all.length >= 40;
-  btn.classList.toggle("hidden", !useful);
-  if (!useful) dateFilter = "";
-  let shown = list.filter((c) => dateMatch(c, dateFilter));
-  if (dateFilter && !shown.length) { dateFilter = ""; shown = list; }   // nothing left under another folder
+  // Always there once the library has clips; a period that has nothing just shows 0
+  // (like the other filters) instead of switching itself off.
+  btn.classList.toggle("hidden", !all.length);
+  if (!all.length) dateFilter = "";
+  const shown = list.filter((c) => dateMatch(c, dateFilter));
   btn.classList.toggle("active", !!dateFilter);
   btn.replaceChildren();
   btn.insertAdjacentHTML("afterbegin", '<svg class="ico" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>');
@@ -1263,7 +1296,9 @@ function openDateMenu(btn, list) {
   if (closeGamesMenu()) return;   // same kind of list; a second click closes it
   const count = (f) => list.filter((c) => dateMatch(c, f)).length;
   const rows = [["", "All dates", list.length]];
-  for (const f of ["today", "week"]) { const n = count(f); if (n) rows.push([f, dateLabel(f), n]); }
+  for (const [f, label] of PERIODS) rows.push([f, label, count(f), count(f) ? "" : "empty"]);
+  rows.push(["pick", "Pick dates…", null, "pick"]);
+  rows.push(["-"]);
   const byYear = new Map();
   for (const c of list) {
     const d = clipDate(c), y = String(d.getFullYear());
@@ -1281,14 +1316,16 @@ function openDateMenu(btn, list) {
   menu.setAttribute("role", "listbox");
   menu.owner = btn;
   for (const [f, label, n, kind] of rows) {
+    if (f === "-") { const hr = document.createElement("div"); hr.className = "menu-div"; hr.setAttribute("aria-hidden", "true"); menu.append(hr); continue; }
     const item = document.createElement("button");
     item.setAttribute("role", "option");
     if (kind) item.classList.add(kind);
-    item.classList.toggle("on", f === dateFilter);
+    item.classList.toggle("on", f === dateFilter || (f === "pick" && dateFilter.startsWith("r:")));
     const name = document.createElement("span"); name.textContent = label;
-    const num = document.createElement("small"); num.textContent = n;
-    item.append(name, num);
-    item.onclick = () => { closeGamesMenu(); dateFilter = f; refilter(); };
+    item.append(name);
+    if (n !== null) { const num = document.createElement("small"); num.textContent = n; item.append(num); }
+    item.onclick = f === "pick" ? (e) => { e.stopPropagation(); showDatePicker(menu, item); }
+      : () => { closeGamesMenu(); dateFilter = f; refilter(); };
     menu.append(item);
   }
   document.body.append(menu);
@@ -1299,6 +1336,30 @@ function openDateMenu(btn, list) {
   btn.classList.add("open");
   btn.setAttribute("aria-expanded", "true");
   menu.querySelector(".on")?.scrollIntoView({ block: "nearest" });
+}
+
+// "Pick dates…": a From / To pair right under the item, in the same menu.
+function showDatePicker(menu, item) {
+  if (menu.querySelector(".date-pick")) return menu.querySelector(".date-pick input").focus();
+  const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  const [, a0, b0] = dateFilter.startsWith("r:") ? dateFilter.split(":") : [, iso(periodStart("week")), iso(new Date())];
+  const box = document.createElement("div");
+  box.className = "date-pick";
+  box.innerHTML = `<label>From <input type="date" id="dp-from"></label><label>To <input type="date" id="dp-to"></label><button class="primary small" id="dp-show">Show</button>`;
+  item.after(box);
+  const from = box.querySelector("#dp-from"), to = box.querySelector("#dp-to");
+  from.value = a0; to.value = b0; from.max = to.max = iso(new Date());
+  const show = () => {
+    let a = from.value, b = to.value;
+    if (!a || !b) return say("Pick both dates.");
+    if (a > b) [a, b] = [b, a];
+    closeGamesMenu(); dateFilter = `r:${a}:${b}`; refilter();
+  };
+  box.querySelector("#dp-show").onclick = (e) => { e.stopPropagation(); show(); };
+  box.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); show(); } };
+  // The menu keeps its place; it may need more room now.
+  menu.style.maxHeight = `${Math.max(menu.offsetHeight, parseFloat(menu.style.maxHeight) || 0)}px`;
+  from.focus();
 }
 
 // ---------- settings: recording ----------

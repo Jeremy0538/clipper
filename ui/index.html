@@ -25,7 +25,7 @@
       <button class="tab home active hidden" data-view="clips" title="Clips">Clips</button></div>
     <div class="chip-row"><div id="folders" class="chips"></div>
       <div class="chip-tools">
-      <button id="date-filter" class="small chip-menu hidden" aria-haspopup="listbox" title="Show the clips of one day, month or year"></button>
+      <button id="date-filter" class="small chip-menu hidden" aria-haspopup="listbox" title="Show the clips of today, this week, this month, this year or dates you pick"></button>
       <div id="sel-bar">
         <span id="sel-info" class="hidden"></span>
         <i class="sel-div hidden"></i>
@@ -355,12 +355,9 @@
       </div>
       <h3>Clips</h3>
       <div class="group">
-        <div class="set"><label class="set-text" for="buffer-len"><b>Clip length</b><small>How far back a clip goes when you press the clip key.</small></label><select id="buffer-len">
-          <option value="30">30 seconds</option><option value="60">1 minute</option>
-          <option value="90">1.5 minutes</option><option value="120">2 minutes</option>
-          <option value="180">3 minutes</option><option value="240">4 minutes</option>
-          <option value="300">5 minutes</option><option value="custom">Custom…</option>
-        </select></div>
+        <div class="set"><label class="set-text" for="buffer-len"><b>Clip length</b><small>How far back a clip goes when you press the clip key.</small>
+          <span class="len-picks" id="len-picks"><button type="button" data-s="30">30 s</button><button type="button" data-s="60">1 min</button><button type="button" data-s="120">2 min</button><button type="button" data-s="180">3 min</button><button type="button" data-s="300">5 min</button></span></label>
+          <div class="slider len-slider"><input type="range" id="buffer-len" min="10" max="300" step="1" aria-label="Clip length"><output id="buffer-len-out"></output></div></div>
         <div class="set"><label class="set-text" for="quality"><b>Quality</b><small>Resolution stays the same; only the amount of data per second changes.</small></label><select id="quality">
           <option value="high">High (biggest files)</option>
           <option value="balanced">Balanced (about half the size)</option>
@@ -518,10 +515,6 @@
       <button id="q-discord" class="qbtn" title="Record Discord audio"><svg viewBox="0 0 24 24"><path d="M8.5 6.5a14 14 0 0 0-3.5 1.2C3.3 10.4 2.7 13.6 3 16.8c1.4 1.1 3 1.8 4.5 2.2l1-1.8M15.5 6.5c1.2.3 2.4.7 3.5 1.2 1.7 2.7 2.3 5.9 2 9.1-1.4 1.1-3 1.8-4.5 2.2l-1-1.8M7 16.5c3.2 1.5 6.8 1.5 10 0M8.5 6.5 9 7.6c2-.4 4-.4 6 0l.5-1.1"/><circle cx="9.3" cy="12.7" r="1.2"/><circle cx="14.7" cy="12.7" r="1.2"/><path class="off" d="M4 4l16 16"/></svg></button>
       <button id="q-mode" class="qbtn" title="Clipping: on/off and when to clip"><svg viewBox="0 0 24 24"><path d="M7.5 6.6a7.5 7.5 0 1 0 9 0"/><path d="M12 3v8"/></svg></button>
       <button id="q-toast" class="qbtn" title="Pop-up notifications"><svg viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15Z"/><path d="M10 20.5a2 2 0 0 0 4 0"/><path class="off" d="M4 4l16 16"/></svg></button>
-      <select id="q-buffer" title="Clip length: how far back a clip goes">
-        <option value="30">30 s</option><option value="60">1 min</option><option value="90">1.5 min</option>
-        <option value="120">2 min</option><option value="180">3 min</option><option value="240">4 min</option><option value="300">5 min</option><option value="custom">Custom…</option>
-      </select>
     </div>
   </footer>
   <script src="select.js"></script>
