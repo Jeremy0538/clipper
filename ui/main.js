@@ -586,23 +586,22 @@ function fitChips() {
   // Step 1: chips as icons. Step 2: the selection bar drops its words and dividers too.
   f.classList.remove("compact");
   document.body.classList.remove("sel-tight");
-  steadyMenuChips(f);
-  if (wraps()) { f.classList.add("compact"); steadyMenuChips(f); }
+  if (wraps()) f.classList.add("compact");
   if (wraps()) document.body.classList.add("sel-tight");
+  animateMenuChips(f);
 }
-// The Games/Apps chip shows the picked game's name: give it one width that fits the longest
-// name (capped), so choosing a game doesn't move the chips after it.
-const measureCtx = document.createElement("canvas").getContext("2d");
-function steadyMenuChips(f) {
+// The Games/Apps chip shows the picked game's name: when its width changes (a long title), it
+// grows or shrinks smoothly from its old width instead of jumping.
+const menuChipWidth = new Map();   // kind → width last shown
+function animateMenuChips(f) {
+  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
   for (const b of f.querySelectorAll(".chip-menu")) {
-    b.style.width = "";
-    const name = b.querySelector(".chip-name");
-    if (!name || f.classList.contains("compact")) continue;   // narrow window: room counts more
-    measureCtx.font = getComputedStyle(name).font;
-    const w = (t) => measureCtx.measureText(t).width;
-    const longest = Math.max(...JSON.parse(b.dataset.names).map(w));
-    const extra = b.offsetWidth - name.scrollWidth;   // icon, count, arrow and padding
-    b.style.width = `${Math.ceil(Math.min(260, extra + longest + 2))}px`;
+    if (b.growing) continue;   // already animating (fitChips runs again on a resize): its end width is stored
+    const kind = b.dataset.kind, to = b.offsetWidth, from = menuChipWidth.get(kind);
+    menuChipWidth.set(kind, to);
+    if (still || !from || Math.abs(from - to) < 2) continue;
+    b.growing = true;
+    b.animate([{ width: `${from}px` }, { width: `${to}px` }], { duration: 220, easing: "cubic-bezier(.2,.8,.2,1)" }).onfinish = () => { b.growing = false; };
   }
 }
 {
@@ -1002,6 +1001,8 @@ function openGamesMenu(btn, games, kind = "games", countOf = null) {
     if (countOf) { const n = document.createElement("span"); n.className = "count"; n.textContent = countOf(f); item.append(n); item.classList.toggle("empty", !countOf(f)); }
     item.onclick = () => { closeGamesMenu(); folderFilter = f; refilter(); };
     menu.append(item);
+    // A line between "All games" (or "All apps") and the list of games.
+    if (f === group && games.length) { const hr = document.createElement("div"); hr.className = "menu-div"; hr.setAttribute("role", "separator"); menu.append(hr); }
   }
   document.body.append(menu);
   const r = btn.getBoundingClientRect(), m = menu.getBoundingClientRect();
@@ -1086,8 +1087,8 @@ async function loadClipsNow(cached = false) {
     const nameSpan = document.createElement("span"); nameSpan.className = "chip-name" + (one ? "" : " lbl");
     nameSpan.textContent = one || label;
     nameNode.replaceWith(nameSpan);
-    b.dataset.names = JSON.stringify([label, ...list]);
-    if (one) { b.dataset.one = "1"; b.prepend(iconImg(folderIcon(one), "chip-icon")); }
+    b.dataset.kind = kind;
+    if (one) b.prepend(iconImg(folderIcon(one), "chip-icon"));
     b.title = kind === "apps" ? "Show apps (the arrow picks one app)" : "Show games (the arrow picks one game)";
     b.setAttribute("aria-haspopup", "listbox");
     b.insertAdjacentHTML("beforeend", `<span class="chip-caret" title="${kind === "apps" ? "Pick one app" : "Pick one game"}">${CARET_SVG}</span>`);

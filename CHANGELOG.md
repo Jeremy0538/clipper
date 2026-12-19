@@ -4,6 +4,10 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.8.2-test.2
+- Library: the Games filter no longer keeps a fixed width; it grows smoothly to fit the game you pick.
+- Library: a line in the Games menu separates "All games" from the games.
+
 ## 0.8.2-test.1
 - Library: cards show a still picture of each clip (made once and remembered) instead of a live video each, so switching filters no longer reloads every preview, and clicking filters quickly can't crash Clipper any more.
 - Library: nothing moves any more when you switch filters: the Games chip keeps one width when you pick a game, the summary line keeps its place, and the buttons on the right no longer shift when the scrollbar comes or goes.
