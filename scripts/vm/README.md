@@ -9,6 +9,7 @@ headless and is only driven through `scripts/vm/vm.sh`.
 - libvirt `qemu:///session` domain `windows-11`, disk `~/VMs/windows-11/disk.qcow2` (6 cores, 8 GB,
   QXL display 1920x1200, ich9 sound with speakers + microphone, passt user networking).
 - User `Quickemu` / `quickemu`, local admin, logs on automatically, no lock screen, screen never off.
+  UAC is **on** (like on players' PCs) in both snapshots; SSH sessions still get the admin token.
 - SSH on `127.0.0.1:2222` (key `~/VMs/clipper-test/id_ed25519`, default shell PowerShell 5.1); Clipper's
   OBS websocket forwarded to `127.0.0.1:4466`. The QEMU guest agent works too (`ga.py`, as SYSTEM, no
   network needed).
@@ -62,6 +63,9 @@ $V down                                 # always shut it down when done (8 GB RA
   task ends, the program loses its desktop and Windows shows "clipper.exe - Application Error 0xc0000142"
   (a VM-harness problem, not a Clipper bug). `vm.sh` waits 5 s after `Start-Process`.
 - Old error dialogs stay on screen after the process is killed; `click` on OK, then `key enter`.
+- The UAC prompt (secure desktop) ignores `click`: answer with keys. "No" has focus, so `key enter`
+  declines; `key leftalt y` accepts. `key` takes Linux key names (`leftalt`, `leftctrl`, `enter`,
+  `esc`, `f8`), pressed together.
 - Snapshots need the VM off (UEFI VMs can't take live internal snapshots); `snap`/`revert` shut it down.
 - The debug exe opens a console window behind Clipper; harmless.
 - The OBS download is cached in `C:\clipper-test\data\obs`; `start --wipe` removes it too.

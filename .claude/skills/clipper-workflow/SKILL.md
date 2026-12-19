@@ -90,6 +90,10 @@ cd .. && node --check ui/main.js ui/setup.js ui/editor.js ui/toast.js
   `vm.sh key f8`, then `vm.sh log`, `vm.sh fetch` (streams + loudness per track)
   and `vm.sh shot` to look. `vm.sh down` when done. Before a test build, run at
   least that clip path once on the new build.
+  VM traps: start programs through `vm.sh start`/`desk` (a starter that exits
+  at once makes Windows kill the new program with 0xc0000142); the UAC prompt
+  only takes keys (`key enter` = No, `key leftalt y` = Yes); snapshot `clean`
+  has the too-old VC++ runtime 14.38, `base` the current one, UAC on in both.
 - Be honest about what was not verified. The VM has no real GPU (x264 only: no
   NVENC/AMF/AV1/HDR), no anti-cheat games, one 100 % monitor. Say so, and put
   those in the test points.
