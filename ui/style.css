@@ -592,11 +592,29 @@ svg.ico.caret, .chips button svg.ico.caret, #date-filter svg.ico.caret { width:1
 .date-menu button.year { font-weight:600; }
 .date-menu button.sub { padding-left:20px; }
 .date-menu button.empty { color:var(--faint); }
-.date-pick { display:flex; flex-wrap:wrap; align-items:flex-end; gap:8px; padding:6px 10px 10px; }
-.date-pick label { display:flex; flex-direction:column; gap:3px; font-size:12px; color:var(--dim); }
-.date-pick input { height:var(--h-sm, 30px); padding:0 8px; font-size:13px; }
-.games-menu .date-pick button { margin-left:auto; width:auto; padding:0 16px; justify-content:center; background:var(--accent); color:var(--on-accent); font-weight:600; }
-.games-menu .date-pick button:hover { background:color-mix(in srgb, var(--accent) 85%, white); }
+.date-pick { padding:2px 6px 8px; }
+.dp-head { display:flex; align-items:center; justify-content:space-between; height:34px; }
+.dp-head b { font-size:13.5px; font-weight:600; }
+.games-menu .date-pick .dp-nav { width:30px; height:30px; padding:0; justify-content:center; font-size:19px; line-height:1; color:var(--dim); }
+.games-menu .date-pick .dp-nav:disabled { opacity:.3; background:transparent; }
+.dp-week, .dp-grid { display:grid; grid-template-columns:repeat(7, 34px); }
+.dp-week span { padding:4px 0; text-align:center; font-size:11.5px; color:var(--dim); }
+.games-menu .dp-grid button { position:relative; width:34px; height:32px; padding:0; justify-content:center; border-radius:0;
+  font-size:13px; font-variant-numeric:tabular-nums; }
+.games-menu .dp-grid button.today { color:var(--accent); font-weight:700; }
+.games-menu .dp-grid button.has::after { content:""; position:absolute; left:50%; bottom:4px; width:4px; height:4px; margin-left:-2px;
+  border-radius:50%; background:var(--accent); }
+.games-menu .dp-grid button:disabled { color:var(--faint); background:transparent; }
+.games-menu .dp-grid button.in { background:color-mix(in srgb, var(--accent) 20%, transparent); }
+/* A range across weeks: rounded where a row starts and ends. */
+.games-menu .dp-grid button.in:nth-child(7n+1) { border-top-left-radius:8px; border-bottom-left-radius:8px; }
+.games-menu .dp-grid button.in:nth-child(7n) { border-top-right-radius:8px; border-bottom-right-radius:8px; }
+.games-menu .dp-grid button.from, .games-menu .dp-grid button.to { background:var(--accent); color:var(--on-accent); font-weight:700; }
+.games-menu .dp-grid button.from { border-radius:8px 0 0 8px; }
+.games-menu .dp-grid button.to { border-radius:0 8px 8px 0; }
+.games-menu .dp-grid button.from.to { border-radius:8px; }
+.games-menu .dp-grid button.from::after, .games-menu .dp-grid button.to::after { background:var(--on-accent); }
+.dp-hint { min-height:16px; padding:6px 2px 0; font-size:12px; color:var(--dim); }
 /* The chosen item, in every menu: a tinted background. */
 .games-menu button.on, .share-menu button.on, .share-menu button.on:hover:not(:disabled) { background:color-mix(in srgb, var(--accent) 18%, transparent); color:var(--fg); }
 .games-menu button.on { font-weight:600; }

@@ -1324,7 +1324,7 @@ function openDateMenu(btn, list) {
     const name = document.createElement("span"); name.textContent = label;
     item.append(name);
     if (n !== null) { const num = document.createElement("small"); num.textContent = n; item.append(num); }
-    item.onclick = f === "pick" ? (e) => { e.stopPropagation(); showDatePicker(menu, item); }
+    item.onclick = f === "pick" ? (e) => { e.stopPropagation(); showDatePicker(menu, item, list); }
       : () => { closeGamesMenu(); dateFilter = f; refilter(); };
     menu.append(item);
   }
@@ -1338,28 +1338,82 @@ function openDateMenu(btn, list) {
   menu.querySelector(".on")?.scrollIntoView({ block: "nearest" });
 }
 
-// "Pick dates…": a From / To pair right under the item, in the same menu.
-function showDatePicker(menu, item) {
-  if (menu.querySelector(".date-pick")) return menu.querySelector(".date-pick input").focus();
+// "Pick dates…": a month calendar right under the item, in the same menu. Click the first
+// day, then the last (the days in between light up while you point); the second click shows
+// them. Days with clips have a dot; future days can't be picked. Six rows always, so the
+// menu keeps its size from month to month.
+function showDatePicker(menu, item, list) {
+  const open = menu.querySelector(".date-pick");
+  if (open) return open.remove();   // a second click on "Pick dates…" folds it away
   const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-  const [, a0, b0] = dateFilter.startsWith("r:") ? dateFilter.split(":") : [, iso(periodStart("week")), iso(new Date())];
+  const today = iso(new Date());
+  const perDay = new Map();
+  for (const c of list) { const k = iso(clipDate(c)); perDay.set(k, (perDay.get(k) || 0) + 1); }
+  let [, start, end] = dateFilter.startsWith("r:") ? dateFilter.split(":") : [];
+  let picking = false, hover = null;
+  const first = start ? new Date(start + "T00:00") : new Date();
+  let view = new Date(first.getFullYear(), first.getMonth(), 1);
   const box = document.createElement("div");
   box.className = "date-pick";
-  box.innerHTML = `<label>From <input type="date" id="dp-from"></label><label>To <input type="date" id="dp-to"></label><button class="primary small" id="dp-show">Show</button>`;
-  item.after(box);
-  const from = box.querySelector("#dp-from"), to = box.querySelector("#dp-to");
-  from.value = a0; to.value = b0; from.max = to.max = iso(new Date());
-  const show = () => {
-    let a = from.value, b = to.value;
-    if (!a || !b) return say("Pick both dates.");
-    if (a > b) [a, b] = [b, a];
-    closeGamesMenu(); dateFilter = `r:${a}:${b}`; refilter();
+  box.innerHTML = `<div class="dp-head"><button class="dp-nav" aria-label="Previous month">‹</button><b></b><button class="dp-nav" aria-label="Next month">›</button></div>
+    <div class="dp-week">${["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"].map((d) => `<span>${d}</span>`).join("")}</div>
+    <div class="dp-grid"></div><div class="dp-hint"></div>`;
+  const [prev, next] = box.querySelectorAll(".dp-nav");
+  const grid = box.querySelector(".dp-grid");
+  const paint = () => {
+    // The range shown: while picking, from the first day to the day pointed at.
+    let a = start, b = picking ? (hover || start) : end;
+    if (a && b && a > b) [a, b] = [b, a];
+    for (const d of grid.querySelectorAll("button[data-day]")) {
+      const k = d.dataset.day;
+      d.classList.toggle("in", !!a && k >= a && k <= b);
+      d.classList.toggle("from", k === a);
+      d.classList.toggle("to", k === b);
+    }
+    box.querySelector(".dp-hint").textContent = picking ? `From ${fmtDay(start)}: now click the last day`
+      : start ? (start === end ? fmtDay(start) : `${fmtDay(start)} – ${fmtDay(end)}`) + " · click a day to pick again"
+      : "Click the first day, then the last";
   };
-  box.querySelector("#dp-show").onclick = (e) => { e.stopPropagation(); show(); };
-  box.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); show(); } };
+  const render = () => {
+    box.querySelector(".dp-head b").textContent = view.toLocaleDateString("en-GB", { month: "long", year: "numeric" });
+    next.disabled = iso(new Date(view.getFullYear(), view.getMonth() + 1, 1)) > today;
+    const cells = [];
+    const lead = (view.getDay() + 6) % 7, days = new Date(view.getFullYear(), view.getMonth() + 1, 0).getDate();
+    for (let i = 0; i < 42; i++) {
+      const n = i - lead + 1;
+      if (n < 1 || n > days) { const s = document.createElement("span"); cells.push(s); continue; }
+      const k = iso(new Date(view.getFullYear(), view.getMonth(), n));
+      const d = document.createElement("button");
+      d.dataset.day = k;
+      d.textContent = n;
+      d.disabled = k > today;
+      if (k === today) d.classList.add("today");
+      const c = perDay.get(k);
+      if (c) { d.classList.add("has"); d.title = `${c} ${c === 1 ? "item" : "items"}`; }
+      d.onmouseenter = () => { if (picking) { hover = k; paint(); } };
+      d.onclick = (e) => {
+        e.stopPropagation();
+        if (!picking) { start = end = k; picking = true; hover = k; return paint(); }
+        let [a, b] = start <= k ? [start, k] : [k, start];
+        closeGamesMenu(); dateFilter = `r:${a}:${b}`; refilter();
+      };
+      cells.push(d);
+    }
+    grid.replaceChildren(...cells);
+    paint();
+  };
+  const step = (by) => (e) => { e.stopPropagation(); view = new Date(view.getFullYear(), view.getMonth() + by, 1); render(); };
+  prev.onclick = step(-1);
+  next.onclick = step(1);
+  grid.onmouseleave = () => { if (picking) { hover = null; paint(); } };
+  item.after(box);
+  render();
   // The menu keeps its place; it may need more room now.
   menu.style.maxHeight = `${Math.max(menu.offsetHeight, parseFloat(menu.style.maxHeight) || 0)}px`;
-  from.focus();
+  box.scrollIntoView({ block: "nearest" });
+  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    box.animate([{ opacity: 0, transform: "translateY(-4px)" }, { opacity: 1, transform: "none" }], { duration: 160, easing: "ease-out" });
+  }
 }
 
 // ---------- settings: recording ----------
