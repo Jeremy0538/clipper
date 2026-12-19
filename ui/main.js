@@ -491,6 +491,37 @@ function videoFallback(thumb) {
   thumb.querySelector("img").replaceWith(v);
   videoQueue.push(v); nextVideo();
 }
+// Hover preview (like YouTube): resting on a card plays the clip muted after a short pause. One
+// shared player for the whole library, let go of the file as soon as the mouse leaves, so it
+// never adds up to many players (that is what crashed the library before).
+const hoverVideo = document.createElement("video");
+hoverVideo.className = "hover-preview";
+hoverVideo.muted = true; hoverVideo.loop = true; hoverVideo.playsInline = true; hoverVideo.preload = "auto";
+let hoverTimer = 0, hoverThumb = null;
+function stopHover() {
+  clearTimeout(hoverTimer); hoverTimer = 0;
+  if (!hoverThumb) return;
+  hoverThumb = null;
+  hoverVideo.classList.remove("on");
+  hoverVideo.pause();
+  hoverVideo.removeAttribute("src");
+  hoverVideo.load();   // let go of the file (Windows can't delete or move it while open)
+  hoverVideo.remove();
+}
+function startHover(thumb) {
+  stopHover();
+  hoverTimer = setTimeout(() => {
+    if (!thumb.isConnected || !thumb.matches(":hover") || selecting) return;
+    hoverThumb = thumb;
+    hoverVideo.src = thumb.dataset.src + "#t=1";
+    thumb.querySelector(".dur").before(hoverVideo);
+    hoverVideo.play().catch(() => {});
+  }, 450);
+}
+hoverVideo.addEventListener("playing", () => hoverVideo.classList.add("on"));
+hoverVideo.addEventListener("error", stopHover);
+document.addEventListener("visibilitychange", () => { if (document.hidden) stopHover(); });
+window.addEventListener("blur", stopHover);
 function showThumb(thumb, t) {
   const img = thumb.querySelector("img");
   if (img) img.src = t.src;
@@ -736,6 +767,8 @@ function clipCard(c) {
     thumb.dataset.path = c.path; thumb.dataset.key = key;
     if (memo?.key === key) showThumb(thumb, memo);   // made before: no wait, no new request
     else lazy.observe(thumb);
+    thumb.addEventListener("mouseenter", () => startHover(thumb));
+    thumb.addEventListener("mouseleave", stopHover);
   }
   const nameEl = el.querySelector(".name");
   const shown = shortName(c.name);
@@ -784,6 +817,7 @@ function clipCard(c) {
   el.dataset.path = c.path;
   const thumb = el.querySelector(".thumb");
   thumb.onclick = () => {
+    stopHover();
     if (selecting) {
       const i = selected.indexOf(c.path);
       if (i >= 0) selected.splice(i, 1); else selected.push(c.path);
@@ -1132,6 +1166,7 @@ async function loadClipsNow(cached = false) {
   const box = $("clips");
   cards.forEach((c, i) => { if (box.children[i] !== c) box.insertBefore(c, box.children[i] || null); });
   while (box.children.length > cards.length) box.lastElementChild.remove();
+  if (hoverThumb && !hoverThumb.isConnected) stopHover();   // its card was filtered away
   for (const v of box.querySelectorAll("video")) if (v.parked) { v.parked = false; videoQueue.push(v); }
   nextVideo();
   selected = selected.filter((p) => all.some((c) => c.path === p));
