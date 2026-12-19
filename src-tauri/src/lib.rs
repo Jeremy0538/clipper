@@ -3,6 +3,7 @@ mod autostart;
 mod clips;
 mod editor;
 mod tools;
+mod thumbs;
 mod games;
 mod gpu;
 mod hotkey;
@@ -1871,6 +1872,15 @@ fn list_clips(state: tauri::State<'_, AppState>) -> Vec<clips::ClipInfo> {
     v
 }
 
+/// Still picture and length for a library card (made once, cached). Errors
+/// when ffmpeg isn't installed yet: the card then falls back to a video.
+#[tauri::command]
+async fn clip_thumb(state: tauri::State<'_, AppState>, path: String) -> Result<(String, f64), String> {
+    let p = clips::checked_in(&state.clip_dirs(), &path)?;
+    let tools = tools::installed(&state.obs.data_dir).ok_or("ffmpeg isn't installed yet")?;
+    thumbs::thumb(&tools, &state.obs.data_dir.join("thumbs"), &p).await.map_err(|e| format!("{e:#}"))
+}
+
 /// Follow OBS events: buffer on/off, and adopt saved replays into the clips folder.
 async fn watch_events(app: AppHandle) {
     let mut rx = app.state::<AppState>().obs.client.subscribe();
@@ -2230,7 +2240,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .invoke_handler(tauri::generate_handler![
-            get_status, start_buffer, stop_buffer, save_clip, list_clips, get_settings, set_hotkey,
+            get_status, start_buffer, stop_buffer, save_clip, list_clips, clip_thumb, get_settings, set_hotkey,
             set_buffer, set_option, open_log_folder, set_audio,
             list_audio_devices, list_games, set_game_enabled, list_running_apps, add_custom_game, toggle_recording, list_monitors,
             set_screen_monitor, set_quality,
@@ -2467,6 +2477,10 @@ pub fn run() {
             }));
             tauri::async_runtime::spawn(watch_events(handle.clone()));
             tauri::async_runtime::spawn(recover_leftovers(handle.clone(), std::time::SystemTime::now()));
+            {
+                let dir = handle.state::<AppState>().obs.data_dir.join("thumbs");
+                tauri::async_runtime::spawn_blocking(move || thumbs::prune(&dir, 3000));
+            }
             tauri::async_runtime::spawn(autobuffer::run(handle.clone()));
             modes::spawn_follow(handle.clone());
             tauri::async_runtime::spawn(soundapps::run(handle.clone()));
