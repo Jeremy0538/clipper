@@ -4,6 +4,9 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.8.3-test.3
+- Fixed: in 0.8.3-test.2 Settings didn't load and the recorder could freeze (shortcuts, Save, the HDR switch and more seemed broken).
+
 ## 0.8.3-test.2
 - HDR clips (Settings → Clipping): with a graphics card that records AV1 (NVIDIA RTX 40, AMD RX 7000, Intel Arc or newer), clips of HDR games keep their bright colours. Editing keeps them HDR; card pictures, saved frames, combined videos and copies for Discord get normal colours. Without AV1, clips stay as they are.
 
