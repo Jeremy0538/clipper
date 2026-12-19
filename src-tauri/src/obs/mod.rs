@@ -52,6 +52,18 @@ fn cpu_mark() -> String {
     format!("{} {}", crate::gpu::detect().label(), env!("CARGO_PKG_VERSION"))
 }
 
+/// File in the data folder: "<GPU label> yes|no", whether OBS lists an AV1
+/// encoder for this card (HDR clips need one). Read from OBS's own log.
+const AV1_FILE: &str = "av1-support";
+
+/// Whether OBS's start-up log lists `encoder` under "Available Encoders"
+/// (`<time>: \t- obs_nvenc_av1_tex (NVIDIA NVENC AV1)`). None: no such list.
+pub fn av1_in_log(log: &str, encoder: &str) -> Option<bool> {
+    let block = &log[log.find("Available Encoders:")?..];
+    let block = &block[..block.find("Audio Encoders:").unwrap_or(block.len())];
+    Some(block.lines().any(|l| l.split("- ").nth(1).and_then(|r| r.split_whitespace().next()) == Some(encoder)))
+}
+
 /// The name Clipper's OBS runs under (Windows): a copy of `obs64.exe` next to it,
 /// so it can't be mistaken for a normal OBS. Tools that act on "obs64.exe" (a
 /// Stream Deck mute button) leave it alone, Windows remembers its volume apart
@@ -236,6 +248,7 @@ impl ObsManager {
             match r {
                 Ok(()) => {
                     let _ = setup::set_track_names(&self.client, &settings.audio).await;
+                    self.check_av1();
                     break;
                 }
                 Err(e) if t0.elapsed() < Duration::from_secs(60) => {
@@ -373,6 +386,57 @@ impl ObsManager {
             crate::clog!("closed {killed} leftover OBS process(es)");
             tokio::time::sleep(Duration::from_secs(2)).await;
         }
+    }
+
+    /// Whether this graphics card records AV1 (HDR clips): None until OBS has
+    /// started once on it.
+    pub fn av1_support(&self) -> Option<bool> {
+        let v = std::fs::read_to_string(self.data_dir.join(AV1_FILE)).ok()?;
+        let (gpu, answer) = v.trim().rsplit_once(' ')?;
+        (gpu == crate::gpu::detect().label()).then_some(answer == "yes")
+    }
+
+    fn set_av1_support(&self, yes: bool) {
+        let _ = std::fs::write(self.data_dir.join(AV1_FILE), format!("{} {}", crate::gpu::detect().label(), if yes { "yes" } else { "no" }));
+    }
+
+    /// OBS is up: read from its log whether it has an AV1 encoder for this card.
+    /// HDR on without one (another card now) turns HDR off and restarts OBS.
+    fn check_av1(&self) {
+        let Some(encoder) = crate::gpu::detect().obs_av1_encoder() else {
+            self.set_av1_support(false);
+            return;
+        };
+        let newest = std::fs::read_dir(self.paths.config.join("logs")).ok().and_then(|d| {
+            d.flatten()
+                .filter(|e| e.path().extension().is_some_and(|x| x == "txt"))
+                .max_by_key(|e| e.metadata().and_then(|m| m.modified()).ok())
+        });
+        let Some(found) = newest.and_then(|e| std::fs::read_to_string(e.path()).ok()).and_then(|t| av1_in_log(&t, encoder)) else { return };
+        if self.av1_support() != Some(found) {
+            crate::clog!("AV1 for HDR clips: {}", if found { "available" } else { "this graphics card has no AV1 encoder" });
+            self.set_av1_support(found);
+        }
+        if !found && std::mem::take(&mut self.settings.lock().unwrap().hdr) {
+            crate::clog!("HDR clips on without an AV1 encoder: recording normally");
+            self.restart();
+        }
+    }
+
+    /// The AV1 encoder didn't start (HDR clips): record normally (H.264) from now
+    /// on and remember that this card can't. False when HDR wasn't in use.
+    pub fn fall_back_to_sdr(&self) -> bool {
+        {
+            let mut s = self.settings.lock().unwrap();
+            if config::hdr_encoder(&s).is_none() {
+                return false;
+            }
+            s.hdr = false;
+        }
+        crate::clog!("AV1 encoder failed: HDR clips off, recording H.264");
+        self.set_av1_support(false);
+        self.restart();
+        true
     }
 
     /// The GPU encoder could not start: switch to x264 once and restart OBS.
@@ -623,6 +687,17 @@ fn hide_tray_icon(pid: u32) -> i32 {
 
 #[cfg(test)]
 mod recorder_tests {
+    #[test]
+    fn av1_is_read_from_the_log() {
+        let log = "16:18:36.088: Available Encoders:\n16:18:36.088:   Video Encoders:\n\
+                   16:18:36.088: \t- obs_nvenc_h264_tex (NVIDIA NVENC H.264)\n16:18:36.088: \t- obs_nvenc_av1_tex (NVIDIA NVENC AV1)\n\
+                   16:18:36.088:   Audio Encoders:\n16:18:36.088: \t- ffmpeg_aac (FFmpeg AAC)\n";
+        assert_eq!(super::av1_in_log(log, "obs_nvenc_av1_tex"), Some(true));
+        assert_eq!(super::av1_in_log(log, "av1_texture_amf"), Some(false));
+        assert_eq!(super::av1_in_log(log, "ffmpeg_aac"), Some(false), "audio encoders don't count");
+        assert_eq!(super::av1_in_log("no list yet", "obs_nvenc_av1_tex"), None);
+    }
+
     #[test]
     fn copy_is_made_and_refreshed() {
         let d = crate::testutil::TempDir::new("recorder");

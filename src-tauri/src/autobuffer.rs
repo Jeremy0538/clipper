@@ -208,7 +208,7 @@ pub async fn run(app: AppHandle) {
                             clog!("buffer started again after the recorder restarted");
                             st.resume_buffer.store(false, Ordering::SeqCst);
                         }
-                        Err(e) if e == crate::modes::CPU_FALLBACK => {}
+                        Err(e) if crate::modes::is_fallback(&e) => {}
                         Err(e) => {
                             st.resume_buffer.store(false, Ordering::SeqCst);
                             report_error(&app, format!("Could not start clipping again: {e}"));
@@ -232,7 +232,7 @@ pub async fn run(app: AppHandle) {
                         clog!("buffer started for the screen ({mode:?})");
                     }
                     // OBS restarts on the CPU encoder; the next tick tries again.
-                    Err(e) if e == crate::modes::CPU_FALLBACK => {}
+                    Err(e) if crate::modes::is_fallback(&e) => {}
                     Err(e) if e.contains("not connected") || e.contains("did not answer") || e.contains("connection closed") => {}
                     Err(e) => {
                         report_error(&app, format!("Could not start clipping the screen: {e}"));
@@ -358,7 +358,7 @@ pub async fn run(app: AppHandle) {
                     clog!("buffer auto-started for {}", game.name);
                 }
                 // OBS restarts on the CPU encoder; the next scan starts it again.
-                Err(e) if e == crate::modes::CPU_FALLBACK => {}
+                Err(e) if crate::modes::is_fallback(&e) => {}
                 // OBS went away: the supervisor restarts it, try again then.
                 Err(e) if e.contains("not connected") || e.contains("did not answer") || e.contains("connection closed") => {}
                 Err(e) => {

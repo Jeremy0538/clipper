@@ -570,6 +570,33 @@ async fn set_quality(app: AppHandle, state: tauri::State<'_, AppState>, quality:
     Ok(restart_for_settings(&state, &app).await)
 }
 
+fn hdr_support(obs: &ObsManager) -> &'static str {
+    if obs.settings.lock().unwrap().force_cpu || gpu::detect().obs_av1_encoder().is_none() {
+        return "no";
+    }
+    match obs.av1_support() {
+        Some(true) => "yes",
+        Some(false) => "no",
+        None => "unknown",
+    }
+}
+
+/// HDR clips on/off. On only when the card records AV1 (else an error).
+#[tauri::command]
+async fn set_hdr(app: AppHandle, state: tauri::State<'_, AppState>, on: bool) -> Result<bool, String> {
+    if on && hdr_support(&state.obs) != "yes" {
+        return Err("Your graphics card can't record AV1, which HDR clips need.".into());
+    }
+    {
+        let mut u = state.user.lock().await;
+        u.hdr = on;
+        u.save(&state.settings_file).map_err(|e| e.to_string())?;
+    }
+    state.obs.settings.lock().unwrap().hdr = on;
+    clog!("HDR clips: {}", if on { "on (AV1)" } else { "off" });
+    Ok(restart_for_settings(&state, &app).await)
+}
+
 /// A setting that needs an OBS restart changed. Restart now unless a recording
 /// runs, or a game buffer in Games mode will stop by itself when the game
 /// closes: those restart later (`restart_pending`). In the modes whose buffer
@@ -635,6 +662,11 @@ struct SettingsView {
     /// Which chip encodes, e.g. "NVIDIA (NVENC)".
     encoder: String,
     gpu_encoding: bool,
+    /// HDR clips wanted, and in use right now.
+    hdr: bool,
+    hdr_active: bool,
+    /// "yes" | "no" | "unknown": does this card record AV1 (OBS hasn't started on it yet = unknown).
+    hdr_support: &'static str,
 }
 
 /// The changes of every version up to this one, for Settings → Updates.
@@ -716,6 +748,9 @@ async fn get_settings(state: tauri::State<'_, AppState>) -> Result<SettingsView,
         report_ready: report::token(&state.obs.data_dir).is_some(),
         encoder: if state.obs.settings.lock().unwrap().force_cpu { gpu::Vendor::Cpu } else { gpu::detect() }.label().into(),
         gpu_encoding: !state.obs.settings.lock().unwrap().force_cpu && gpu::detect() != gpu::Vendor::Cpu,
+        hdr: u.hdr,
+        hdr_active: obs::config::hdr_encoder(&state.obs.settings.lock().unwrap()).is_some(),
+        hdr_support: hdr_support(&state.obs),
     })
 }
 
@@ -1267,7 +1302,8 @@ async fn report_summary_base(state: &AppState) -> String {
             std::env::consts::OS,
             chrono::Local::now().format("%Y-%m-%d %H:%M:%S"),
             s.obs, s.buffer, s.recording, s.screen, s.game.as_deref().unwrap_or("none"),
-            u.quality, obs.width, obs.height, gpu::detect().label(), if obs.force_cpu { ", forced CPU" } else { "" },
+            u.quality, obs.width, obs.height, gpu::detect().label(),
+            format!("{}{}", if obs.force_cpu { ", forced CPU" } else { "" }, if obs.hdr { ", HDR (AV1)" } else { "" }),
             u.buffer_secs, u.screen_monitor,
             serde_json::to_string(&u.audio).unwrap_or_default(),
             u.custom_games.iter().map(|g| g.name.as_str()).collect::<Vec<_>>().join(", "),
@@ -1784,7 +1820,7 @@ async fn editor_thumbs(app: AppHandle) -> Result<Vec<(f64, String)>, String> {
     let tools = tools_for(&app).await?;
     let cache = std::path::PathBuf::from(&info.cache);
     let t0 = std::time::Instant::now();
-    let th = editor_job(&st, async move { editor::keyframe_thumbs(&tools, std::path::Path::new(&info.path), &cache, info.start).await })
+    let th = editor_job(&st, async move { editor::keyframe_thumbs(&tools, std::path::Path::new(&info.path), &cache, info.start, info.hdr).await })
         .await
         .unwrap_or_default();
     clog!("editor: {} scrub images in {:.1} s", th.len(), t0.elapsed().as_secs_f64());
@@ -1801,7 +1837,7 @@ async fn editor_thumbs_dense(app: AppHandle) -> Result<Vec<(f64, String)>, Strin
     let cache = std::path::PathBuf::from(&info.cache);
     let t0 = std::time::Instant::now();
     let th = editor_job(&st, async move {
-        editor::dense_thumbs(&tools, std::path::Path::new(&info.path), &cache, info.start, info.duration).await
+        editor::dense_thumbs(&tools, std::path::Path::new(&info.path), &cache, info.start, info.duration, info.hdr).await
     })
     .await
     .ok_or("stopped")?;
@@ -2286,7 +2322,7 @@ pub fn run() {
             pick_pictures, editor_open, editor_export, editor_close, editor_track, editor_thumbs, editor_thumbs_dense, editor_frame, ui_log, set_frame_color,
             screenshot, rename_clip, set_favorite, set_storage_limit, combine_clips, finish_setup,
             set_report_token, report_problem, report_github, share_clip, pick_folder, set_clips_dir, whats_new, changelog_all,
-            set_clipping_enabled, set_clip_mode, toast_action, set_toast_kind, page_ready, set_ui_scale, set_share_mb, shared_sizes
+            set_clipping_enabled, set_clip_mode, set_hdr, toast_action, set_toast_kind, page_ready, set_ui_scale, set_share_mb, shared_sizes
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -2390,6 +2426,12 @@ pub fn run() {
                 settings.height = m.size().height & !1;
             }
             let obs = ObsManager::new(data_dir, settings)?;
+            // HDR only on a card known to record AV1: an encoder OBS doesn't have must never reach its profile.
+            if user.hdr {
+                let ok = hdr_support(&obs) == "yes";
+                obs.settings.lock().unwrap().hdr = ok;
+                if !ok { clog!("HDR clips wanted, but AV1 isn't known to work here: recording normally"); }
+            }
             obs.set_incoming(incoming_dir(&clips_dir));
             app.manage(AppState {
                 obs: obs.clone(),

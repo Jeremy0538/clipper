@@ -33,11 +33,14 @@ pub struct Settings {
     pub quality: String,
     /// The GPU encoder failed to start: use x264 on the CPU.
     pub force_cpu: bool,
+    /// HDR clips: the user wants them and the card records AV1 (checked before
+    /// it is set: an encoder OBS doesn't have must never reach its profile).
+    pub hdr: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { buffer_secs: 120, fps: 60, width: 1920, height: 1080, bitrate_kbps: 40_000, audio: Default::default(), quality: "balanced".into(), force_cpu: false }
+        Self { buffer_secs: 120, fps: 60, width: 1920, height: 1080, bitrate_kbps: 40_000, audio: Default::default(), quality: "balanced".into(), force_cpu: false, hdr: false }
     }
 }
 
@@ -93,6 +96,11 @@ pub fn vendor(s: &Settings) -> crate::gpu::Vendor {
     if s.force_cpu { crate::gpu::Vendor::Cpu } else { crate::gpu::detect() }
 }
 
+/// The AV1 encoder when HDR clips are on (never on the CPU), else None (H.264).
+pub fn hdr_encoder(s: &Settings) -> Option<&'static str> {
+    if s.hdr { vendor(s).obs_av1_encoder() } else { None }
+}
+
 fn encoder_settings(s: &Settings) -> serde_json::Value {
     use crate::gpu::Vendor;
     let (rc, bitrate, max) = match s.quality.as_str() {
@@ -100,6 +108,23 @@ fn encoder_settings(s: &Settings) -> serde_json::Value {
         "small" => ("VBR", 12_000, 20_000),
         _ => ("VBR", 20_000, 35_000),
     };
+    // AV1 (HDR): profile "main" carries 10-bit; AMF's AV1 has no B-frames.
+    if hdr_encoder(s).is_some() {
+        return match vendor(s) {
+            Vendor::Nvidia => serde_json::json!({
+                "rate_control": rc, "bitrate": bitrate, "max_bitrate": max,
+                "keyint_sec": 1, "preset2": "p5", "profile": "main", "bf": 2, "lookahead": true,
+            }),
+            Vendor::Amd => serde_json::json!({
+                "rate_control": rc, "bitrate": bitrate, "max_bitrate": max,
+                "keyint_sec": 1, "preset": "quality", "profile": "main",
+            }),
+            _ => serde_json::json!({
+                "rate_control": rc, "bitrate": bitrate, "max_bitrate": max,
+                "keyint_sec": 1, "target_usage": "TU4", "profile": "main",
+            }),
+        };
+    }
     match vendor(s) {
         Vendor::Nvidia => serde_json::json!({
             "rate_control": rc, "bitrate": bitrate, "max_bitrate": max,
@@ -179,13 +204,19 @@ pub fn write_all(paths: &ObsPaths, s: &Settings, incoming: &Path, password: &str
              [AdvOut]\nRecType=Standard\nRecFilePath={rec}\nRecFormat2=mp4\nRecEncoder={encoder}\n\
              RecTracks={tracks}\nRecRB=true\nRecRBTime={secs}\nRecRBSize=8192\nRecRBPrefix=Replay\n\
              Track1Name=Mix\nTrack2Name=Game\nTrack3Name=Discord\nTrack4Name=Mic\n\n\
-             [Video]\nBaseCX={w}\nBaseCY={h}\nOutputCX={ow}\nOutputCY={oh}\nFPSType=0\nFPSCommon={fps}\n\n\
+             [Video]\nBaseCX={w}\nBaseCY={h}\nOutputCX={ow}\nOutputCY={oh}\nFPSType=0\nFPSCommon={fps}\n{color}\n\
              [Audio]\nSampleRate=48000\nChannelSetup=Stereo\n",
             rec = ini_path(incoming),
             ow = output_size(s.width, s.height).0,
             oh = output_size(s.width, s.height).1,
             tracks = super::setup::track_mask(&s.audio),
-            encoder = vendor(s).obs_encoder(),
+            encoder = hdr_encoder(s).unwrap_or(vendor(s).obs_encoder()),
+            // HDR: 10-bit P010 in Rec. 2100 (PQ); otherwise OBS's normal 8-bit Rec. 709.
+            color = if hdr_encoder(s).is_some() {
+                "ColorFormat=P010\nColorSpace=2100PQ\nColorRange=Partial\nSdrWhiteLevel=300\nHdrNominalPeakLevel=1000\n"
+            } else {
+                "ColorFormat=NV12\nColorSpace=709\nColorRange=Partial\n"
+            },
             secs = rb_time(s.buffer_secs),
             w = s.width,
             h = s.height,
@@ -364,6 +395,27 @@ mod tests {
         let scene: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(c.join("basic/scenes").join(format!("{COLLECTION}.json"))).unwrap()).unwrap();
         assert_eq!(scene["modules"]["scripts-tool"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn hdr_profile_uses_av1_and_rec2100() {
+        let dir = crate::testutil::TempDir::new("hdr-profile");
+        let paths = ObsPaths { exe: "obs".into(), cwd: dir.to_path_buf(), config: dir.join("c"), xdg_config_home: None, extra_args: vec![] };
+        let read = |s: &Settings| {
+            write_all(&paths, s, &dir.join("in"), "pw123").unwrap();
+            fs::read_to_string(paths.config.join("basic/profiles").join(PROFILE).join("basic.ini")).unwrap()
+        };
+        let mut s = Settings { hdr: true, ..Default::default() };
+        if let Some(av1) = crate::gpu::Vendor::Nvidia.obs_av1_encoder() {
+            assert_eq!(av1, "obs_nvenc_av1_tex");
+        }
+        // On a CPU there is no AV1: HDR is ignored and the profile stays normal.
+        s.force_cpu = true;
+        let basic = read(&s);
+        assert_eq!(ini_value(&basic, "RecEncoder"), "obs_x264");
+        assert_eq!(ini_value(&basic, "ColorFormat"), "NV12");
+        assert_eq!(ini_value(&basic, "ColorSpace"), "709");
+        assert!(hdr_encoder(&s).is_none());
     }
 
     #[test]

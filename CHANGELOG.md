@@ -4,6 +4,9 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.8.3-test.2
+- HDR clips (Settings → Clipping): with a graphics card that records AV1 (NVIDIA RTX 40, AMD RX 7000, Intel Arc or newer), clips of HDR games keep their bright colours. Editing keeps them HDR; card pictures, saved frames, combined videos and copies for Discord get normal colours. Without AV1, clips stay as they are.
+
 ## 0.8.3-test.1
 - Clipper's recorder no longer looks like a normal OBS: it runs as "clipper-recorder.exe" and the Windows volume mixer shows it as "Clipper" with Clipper's icon, so muting OBS (or a Stream Deck OBS button) doesn't hit Clipper's sound.
 - Library: "Pick dates…" opens a calendar in the menu: click the first day and the last, and the days in between are shown. Days with clips have a dot.

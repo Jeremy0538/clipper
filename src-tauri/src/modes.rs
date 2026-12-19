@@ -135,6 +135,12 @@ pub async fn start_replay_buffer(app: &AppHandle) -> Result<(), String> {
         }
         crate::obs::Incoming::There => {}
     }
+    // HDR first: an AV1 encoder that won't start falls back to normal clips, not to the CPU.
+    if st.obs.fall_back_to_sdr() {
+        let _ = st.user.lock().await.hdr_off_and_save(&st.settings_file);
+        crate::notify::info(app, "HDR clips are off", "Your graphics card couldn't record AV1, so clips are recorded normally");
+        return Err(HDR_FALLBACK.into());
+    }
     if st.obs.fall_back_to_cpu() {
         crate::notify::info(app, "Using CPU encoding", "GPU encoder didn't start");
         return Err(CPU_FALLBACK.into());
@@ -145,6 +151,12 @@ pub async fn start_replay_buffer(app: &AppHandle) -> Result<(), String> {
 /// The error of a start that switched to CPU encoding (OBS restarts): not a
 /// failure to report, the start is tried again once OBS is back.
 pub const CPU_FALLBACK: &str = "The GPU encoder didn't start, so Clipper switched to CPU encoding. Start clipping again in a moment.";
+/// The same for HDR clips: the AV1 encoder didn't start, OBS restarts with H.264.
+pub const HDR_FALLBACK: &str = "Your graphics card couldn't record HDR (AV1), so Clipper turned HDR clips off. Start clipping again in a moment.";
+/// A start that failed only because Clipper switched encoders (OBS restarts and the start is tried again).
+pub fn is_fallback(e: &str) -> bool {
+    e == CPU_FALLBACK || e == HDR_FALLBACK
+}
 
 /// "Stop clipping" by hand: stays stopped until Start clipping, the next game
 /// (in the game modes), the main switch or a mode change.

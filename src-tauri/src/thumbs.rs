@@ -58,10 +58,12 @@ pub async fn thumb(tools: &Tools, dir: &Path, path: &Path) -> Result<(String, f6
     let tmp = dir.join(format!("{key}.{run}.tmp.jpg"));
     // One second in (past a black first frame), the start for very short clips.
     let at = if dur.unwrap_or(0.0) > 2.0 { 1.0 } else { 0.0 };
+    // HDR clips are tone-mapped, or the picture comes out grey.
+    let vf = format!("{}scale=480:-2", crate::editor::to_sdr(crate::editor::is_hdr(tools, path).await));
     let mut c = command(&tools.ffmpeg);
     c.args(["-hide_banner", "-v", "error", "-y", "-ss", &format!("{at}"), "-i"])
         .arg(path)
-        .args(["-map", "0:v:0", "-frames:v", "1", "-vf", "scale=480:-2", "-q:v", "5", "-f", "image2"])
+        .args(["-map", "0:v:0", "-frames:v", "1", "-vf", &vf, "-q:v", "5", "-f", "image2"])
         .arg(&tmp);
     // A damaged or stalled file mustn't hold a slot for good: give up after 20 s
     // (the command is kill_on_drop, so ffmpeg stops with it).
