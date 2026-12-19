@@ -182,10 +182,10 @@ case $cmd in
     find "$out" -type f \( -name '*.mp4' -o -name '*.mkv' -o -name '*.mov' \) -print0 | while IFS= read -r -d '' f; do
       echo "== ${f#$out/}"
       ffprobe -v error -show_entries format=duration:stream=index,codec_type,codec_name,width,height,r_frame_rate:stream_tags=name,title \
-        -of compact=p=0:nk=0 "$f"
+        -of compact=p=0:nk=0 "$f" </dev/null
       for a in $(ffprobe -v error -select_streams a -show_entries stream=index -of csv=p=0 "$f"); do
         printf 'stream %s loudness: ' "$a"
-        ffmpeg -v info -nostats -i "$f" -map "0:$a" -af volumedetect -f null - 2>&1 | grep -oE 'mean_volume: [-0-9.]+ dB' || echo '?'
+        ffmpeg -nostdin -v info -nostats -i "$f" -map "0:$a" -af volumedetect -f null - 2>&1 | grep -oE 'mean_volume: [-0-9.]+ dB' || echo '?'
       done
     done
     echo "copied to $out" ;;
