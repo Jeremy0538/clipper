@@ -268,7 +268,7 @@ body.selecting .thumb:hover::after { content:"+"; }
 .viewer-arrow { position:absolute; top:50%; translate:0 -50%; width:44px !important; height:44px; border-radius:50%;
   background:var(--surface); border:1px solid var(--ctl-border); }
 .viewer-arrow:hover:not(:disabled) { background:var(--ctl-hover); }
-.viewer-arrow:disabled { opacity:0; pointer-events:none; }
+.viewer-arrow:disabled { opacity:.3; cursor:default; }   /* at the first/last item: greyed, not gone */
 .viewer-arrow svg.ico { width:22px; height:22px; }
 #viewer-prev { left:16px; }
 #viewer-next { right:16px; }
