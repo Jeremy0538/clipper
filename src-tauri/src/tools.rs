@@ -30,6 +30,21 @@ pub fn command(exe: &Path) -> tokio::process::Command {
     c
 }
 
+/// The tools when they are already installed (never downloads).
+#[cfg(not(windows))]
+pub fn installed(_data_dir: &Path) -> Option<Tools> {
+    Some(Tools { ffmpeg: "ffmpeg".into(), ffprobe: "ffprobe".into() })
+}
+
+#[cfg(windows)]
+pub fn installed(data_dir: &Path) -> Option<Tools> {
+    let root = data_dir.join("ffmpeg");
+    let tools = Tools { ffmpeg: root.join("bin").join("ffmpeg.exe"), ffprobe: root.join("bin").join("ffprobe.exe") };
+    let ok = std::fs::read_to_string(root.join("clipper-ffmpeg-version")).map(|v| v.trim() == VERSION).unwrap_or(false)
+        && tools.ffmpeg.exists() && tools.ffprobe.exists();
+    ok.then_some(tools)
+}
+
 #[cfg(not(windows))]
 pub async fn ensure(_data_dir: &Path, _progress: impl Fn(u32)) -> Result<Tools> {
     Ok(Tools { ffmpeg: "ffmpeg".into(), ffprobe: "ffprobe".into() })

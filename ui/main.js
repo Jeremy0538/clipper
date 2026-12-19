@@ -463,12 +463,54 @@ $("save").onclick = () => invoke("save_clip").catch(say);
 // ---------- clips ----------
 
 // Thumbnails only load when the card scrolls into view (big clips are heavy).
+// Cards show a still picture made once per clip by ffmpeg (clip_thumb, cached in <data>/thumbs),
+// not a live <video>: a video per card loaded again on every filter switch, and many players
+// starting at once could crash the page. Without ffmpeg (not downloaded yet) a card falls back
+// to the video, at most two loading at a time.
+const thumbMemo = new Map();   // path → { src, dur, key } for this session
+let thumbsOff = false;         // ffmpeg isn't installed: use videos
+const videoQueue = [];
+let videosLoading = 0;
+function nextVideo() {
+  while (videosLoading < 2 && videoQueue.length) {
+    const v = videoQueue.shift();
+    if (!v.isConnected) continue;
+    videosLoading++;
+    let done = false;
+    const finish = () => { if (done) return; done = true; videosLoading--; nextVideo(); };
+    v.addEventListener("loadeddata", finish, { once: true });
+    v.addEventListener("error", finish, { once: true });
+    setTimeout(finish, 8000);
+    v.src = v.dataset.src + "#t=1";
+  }
+}
+function videoFallback(thumb) {
+  const v = document.createElement("video");
+  v.muted = true; v.preload = "metadata"; v.dataset.src = thumb.dataset.src;
+  v.onloadedmetadata = () => { thumb.querySelector(".dur").textContent = fmtClock(v.duration); };
+  thumb.querySelector("img").replaceWith(v);
+  videoQueue.push(v); nextVideo();
+}
+function showThumb(thumb, t) {
+  const img = thumb.querySelector("img");
+  if (img) img.src = t.src;
+  if (t.dur > 0) thumb.querySelector(".dur").textContent = fmtClock(t.dur);
+}
 const lazy = new IntersectionObserver((entries) => {
   for (const e of entries) {
     if (!e.isIntersecting) continue;
-    const v = e.target;
-    v.src = v.dataset.src + "#t=1";
-    lazy.unobserve(v);
+    const thumb = e.target, path = thumb.dataset.path, key = thumb.dataset.key;
+    lazy.unobserve(thumb);
+    if (thumbsOff) { videoFallback(thumb); continue; }
+    invoke("clip_thumb", { path }).then(([file, dur]) => {
+      const t = { src: convertFileSrc(file), dur, key };
+      thumbMemo.set(path, t);
+      showThumb(thumb, t);
+    }).catch((err) => {
+      if (String(err).includes("isn't installed")) thumbsOff = true;
+      else uiLog(`card picture failed: ${err}`);
+      videoFallback(thumb);
+    });
   }
 }, { rootMargin: "200px" });
 
@@ -501,7 +543,7 @@ function refreshIcons() {
     const want = folderIcon(img.title);
     if (img.getAttribute("src") !== want) img.src = want;
   }
-  if (document.querySelector("#folders .chip-icon")) loadClips();   // a chip with a game's icon: redraw the chips (cards are kept)
+  if (document.querySelector("#folders .chip-icon")) refilter();   // a chip with a game's icon: redraw the chips (cards are kept)
 }
 
 // ---- select clips: combine (in the order clicked) or delete ----
@@ -661,7 +703,7 @@ function clipCard(c) {
   const el = document.createElement("div");
   el.className = "clip";
   const isImg = c.kind === "image";
-  el.innerHTML = `<div class="thumb${isImg ? " img" : ""}" title="${isImg ? "View" : "Play and edit"}">${isImg ? "<img alt=''>" : "<video muted preload='metadata'></video><span class='dur'></span>"}</div>
+  el.innerHTML = `<div class="thumb${isImg ? " img" : ""}" title="${isImg ? "View" : "Play and edit"}">${isImg ? "<img alt=''>" : "<img alt=''><span class='dur'></span>"}</div>
     <div class="meta"><div><div class="name-row"><div class="name" title="Double-click to rename"></div></div><div class="sub"></div></div>
       <button class="star iconbtn" aria-label="Star"><svg class="ico" viewBox="0 0 24 24"><path d="m12 3.2 2.7 5.6 6.1.8-4.5 4.2 1.1 6.1L12 17l-5.4 2.9 1.1-6.1-4.5-4.2 6.1-.8Z"/></svg></button></div>
     <div class="actions"><span class="split"><button data-a="share" class="primary" title="Copy it to paste in Discord (Ctrl+V)"><svg class="ico" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2.5"/><path d="M16 8V5.5A2.5 2.5 0 0 0 13.5 3h-7A2.5 2.5 0 0 0 4 5.5v9A2.5 2.5 0 0 0 6.5 17H8"/></svg>Copy</button>${isImg ? "" : `<button data-a="share-more" class="primary" title="Copy in another size (for Discord)" aria-label="Other sizes"><svg class="ico" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>`}</span>
@@ -670,10 +712,11 @@ function clipCard(c) {
   if (isImg) {
     el.querySelector("img").src = convertFileSrc(c.path);
   } else {
-    const v = el.querySelector("video");
-    v.dataset.src = convertFileSrc(c.path);
-    v.onloadedmetadata = () => { el.querySelector(".dur").textContent = fmtClock(v.duration); };
-    lazy.observe(v);
+    const thumb = el.querySelector(".thumb"), key = cardKey(c), memo = thumbMemo.get(c.path);
+    thumb.dataset.src = convertFileSrc(c.path);
+    thumb.dataset.path = c.path; thumb.dataset.key = key;
+    if (memo?.key === key) showThumb(thumb, memo);   // made before: no wait, no new request
+    else lazy.observe(thumb);
   }
   const nameEl = el.querySelector(".name");
   const shown = shortName(c.name);
@@ -901,14 +944,21 @@ function shortName(name) {
 const cardKey = (c) => [c.path, c.name, c.modified, c.recorded, c.edited, c.size, !!c.favorite, c.folder].join("\u0001");
 // One load at a time; calls during a load ask for one more run afterwards, so
 // an older answer can never be drawn over a newer one.
-let clipsLoading = null, clipsAgain = false;
-function loadClips() {
-  if (clipsLoading) { clipsAgain = true; return clipsLoading; }
-  clipsLoading = loadClipsNow().catch((e) => say(e)).finally(() => {
+// A filter change only redraws from the last list (refilter): it doesn't scan the disk again,
+// and clicking filters quickly coalesces into one redraw per frame.
+let clipsLoading = null, clipsAgain = false, lastAll = null, refilterFrame = 0;
+function loadClips(cached = false) {
+  if (clipsLoading) { clipsAgain = clipsAgain || !cached ? "fresh" : clipsAgain || "cached"; return clipsLoading; }
+  clipsLoading = loadClipsNow(cached && lastAll).catch((e) => say(e)).finally(() => {
     clipsLoading = null;
-    if (clipsAgain) { clipsAgain = false; loadClips(); }
+    const again = clipsAgain; clipsAgain = false;
+    if (again) loadClips(again === "cached");
   });
   return clipsLoading;
+}
+function refilter() {
+  if (refilterFrame) return;
+  refilterFrame = requestAnimationFrame(() => { refilterFrame = 0; loadClips(true); });
 }
 function closeGamesMenu() {
   const m = document.querySelector(".games-menu");
@@ -934,7 +984,7 @@ function openGamesMenu(btn, games, kind = "games", countOf = null) {
     item.append(iconImg(f !== group ? folderIcon(f) : kind === "apps" ? "icons/app.svg" : "icons/game.svg", "chip-icon"),
       f !== group ? f : kind === "apps" ? "All apps" : "All games");
     if (countOf) { const n = document.createElement("span"); n.className = "count"; n.textContent = countOf(f); item.append(n); item.classList.toggle("empty", !countOf(f)); }
-    item.onclick = () => { closeGamesMenu(); folderFilter = f; loadClips(); };
+    item.onclick = () => { closeGamesMenu(); folderFilter = f; refilter(); };
     menu.append(item);
   }
   document.body.append(menu);
@@ -951,8 +1001,9 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeGames
 window.addEventListener("resize", closeGamesMenu);
 $("clips")?.addEventListener("scroll", closeGamesMenu);
 let shownClips = [];   // the clips under the current filter (the editor's ◀ ▶ walks these)
-async function loadClipsNow() {
-  const all = await invoke("list_clips");
+async function loadClipsNow(cached = false) {
+  const all = cached ? lastAll : await invoke("list_clips");
+  lastAll = all;
   clipTime.clear();
   for (const c of all) clipTime.set(c.path, c.recorded ?? c.modified);
   const folders = [...new Set(all.map((c) => c.folder).filter(Boolean))].sort((a, b) => a.localeCompare(b));
@@ -998,7 +1049,7 @@ async function loadClipsNow() {
   // filters): chips that came and went with every click made the whole row jump around.
   const kindChip = (k, label, icon) => {
     if (!count(k, "", false) && kindFilter !== k) return [];
-    return [chip(label, icon, count(k, folderFilter, starOnly), kindFilter === k, () => { kindFilter = kindFilter === k ? "" : k; loadClips(); })];
+    return [chip(label, icon, count(k, folderFilter, starOnly), kindFilter === k, () => { kindFilter = kindFilter === k ? "" : k; refilter(); })];
   };
   // Games (and apps, when more than one) toggle like every chip; their arrow opens a menu to pick
   // one game or app. One game or app is a plain chip.
@@ -1007,7 +1058,7 @@ async function loadClipsNow() {
     const on = folderFilter === all_ || list.includes(folderFilter);
     if (!list.length && !on) return [];
     const one = list.includes(folderFilter) ? folderFilter : null;
-    const toggle = () => { closeGamesMenu(); folderFilter = on ? "" : all_; loadClips(); };
+    const toggle = () => { closeGamesMenu(); folderFilter = on ? "" : all_; refilter(); };
     if (list.length < 2) return [chip(label, icon, n, on, toggle)];
     const b = chip(one || label, one ? null : icon, one ? count(kindFilter, one, starOnly) : n, on, (e) => {
       if (!e.target.closest(".chip-caret")) return toggle();
@@ -1024,10 +1075,10 @@ async function loadClipsNow() {
   const kinds = [...kindChip("recording", "Recordings", "rec"), ...kindChip("clip", "Clips", "clip"), ...kindChip("screenshot", "Screenshots", "shot")];
   const sources = [...srcChip("games", games, GROUP_GAMES, "Games", "game"), ...srcChip("apps", appNames, GROUP_APPS, "Apps", "app")];
   const dn = count(kindFilter, "Desktop", starOnly);
-  if (count("", "Desktop", false) || folderFilter === "Desktop") sources.push(chip("Desktop", "desk", dn, folderFilter === "Desktop", () => { folderFilter = folderFilter === "Desktop" ? "" : "Desktop"; loadClips(); }));
+  if (count("", "Desktop", false) || folderFilter === "Desktop") sources.push(chip("Desktop", "desk", dn, folderFilter === "Desktop", () => { folderFilter = folderFilter === "Desktop" ? "" : "Desktop"; refilter(); }));
   const sn = count(kindFilter, folderFilter, true);
-  const stars = anyStar || starOnly ? [chip("Starred", "star", sn, starOnly, () => { starOnly = !starOnly; loadClips(); })] : [];
-  const els = [chip("All", null, all.length, !kindFilter && !folderFilter && !starOnly, () => { kindFilter = ""; folderFilter = ""; starOnly = false; loadClips(); }),
+  const stars = anyStar || starOnly ? [chip("Starred", "star", sn, starOnly, () => { starOnly = !starOnly; refilter(); })] : [];
+  const els = [chip("All", null, all.length, !kindFilter && !folderFilter && !starOnly, () => { kindFilter = ""; folderFilter = ""; starOnly = false; refilter(); }),
     ...kinds, ...(sources.length ? [divider(), ...sources] : []), ...(stars.length ? [divider(), ...stars] : [])];
   // Counts keep one width (as wide as the library's total), so a chip doesn't resize when its number changes.
   $("folders").style.setProperty("--count-digits", String(all.length).length);
@@ -1044,7 +1095,9 @@ async function loadClipsNow() {
     fresh.set(k, el);
     return el;
   });
-  cardCache.clear();
+  // Cards of clips hidden by the filter are kept too: switching back reuses them (picture loaded).
+  const inLibrary = new Set(all.map(cardKey));
+  for (const k of [...cardCache.keys()]) if (!inLibrary.has(k)) cardCache.delete(k);
   for (const [k, el] of fresh) cardCache.set(k, el);
   // Only insert, move or drop what changed: a card that is taken out and put back loses its
   // preview frame (it reloads), so cards that stay where they are are left alone.
@@ -1170,7 +1223,7 @@ function openDateMenu(btn, list) {
     const name = document.createElement("span"); name.textContent = label;
     const num = document.createElement("small"); num.textContent = n;
     item.append(name, num);
-    item.onclick = () => { closeGamesMenu(); dateFilter = f; loadClips(); };
+    item.onclick = () => { closeGamesMenu(); dateFilter = f; refilter(); };
     menu.append(item);
   }
   document.body.append(menu);
