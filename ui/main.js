@@ -989,41 +989,48 @@ async function loadClipsNow() {
       b.setAttribute("aria-label", label); b.title = label;
     } else b.append(label);
     const i = document.createElement("span"); i.className = "count"; i.textContent = n; b.append(i);
+    b.classList.toggle("zero", !n && !active);
     b.classList.toggle("active", active);
     b.onclick = onclick;
     return b;
   };
+  // A chip stays as long as the library has such items (its count may drop to 0 under the other
+  // filters): chips that came and went with every click made the whole row jump around.
   const kindChip = (k, label, icon) => {
-    const n = count(k, folderFilter, starOnly);
-    if (!n && kindFilter !== k) return [];
-    return [chip(label, icon, n, kindFilter === k, () => { kindFilter = kindFilter === k ? "" : k; loadClips(); })];
+    if (!count(k, "", false) && kindFilter !== k) return [];
+    return [chip(label, icon, count(k, folderFilter, starOnly), kindFilter === k, () => { kindFilter = kindFilter === k ? "" : k; loadClips(); })];
   };
-  // Games (and apps, when more than one) open a menu; one game or app is a plain chip.
+  // Games (and apps, when more than one) toggle like every chip; their arrow opens a menu to pick
+  // one game or app. One game or app is a plain chip.
   const srcChip = (kind, list, all_, label, icon) => {
     const n = count(kindFilter, all_, starOnly);
     const on = folderFilter === all_ || list.includes(folderFilter);
-    if (!n && !on) return [];
+    if (!list.length && !on) return [];
     const one = list.includes(folderFilter) ? folderFilter : null;
-    if (list.length < 2) return [chip(label, icon, n, on, () => { folderFilter = on ? "" : all_; loadClips(); })];
+    const toggle = () => { closeGamesMenu(); folderFilter = on ? "" : all_; loadClips(); };
+    if (list.length < 2) return [chip(label, icon, n, on, toggle)];
     const b = chip(one || label, one ? null : icon, one ? count(kindFilter, one, starOnly) : n, on, (e) => {
+      if (!e.target.closest(".chip-caret")) return toggle();
       e.stopPropagation();
       openGamesMenu(b, list, kind, (f) => count(kindFilter, f, starOnly));
     }, "chip-menu");
     if (one) b.prepend(iconImg(folderIcon(one), "chip-icon"));
-    b.title = kind === "apps" ? "Show one app" : "Show one game";
+    b.title = kind === "apps" ? "Show apps (the arrow picks one app)" : "Show games (the arrow picks one game)";
     b.setAttribute("aria-haspopup", "listbox");
-    b.insertAdjacentHTML("beforeend", CARET_SVG);
+    b.insertAdjacentHTML("beforeend", `<span class="chip-caret" title="${kind === "apps" ? "Pick one app" : "Pick one game"}">${CARET_SVG}</span>`);
     return [b];
   };
   const divider = () => { const d = document.createElement("i"); d.className = "chip-div"; return d; };
   const kinds = [...kindChip("recording", "Recordings", "rec"), ...kindChip("clip", "Clips", "clip"), ...kindChip("screenshot", "Screenshots", "shot")];
   const sources = [...srcChip("games", games, GROUP_GAMES, "Games", "game"), ...srcChip("apps", appNames, GROUP_APPS, "Apps", "app")];
   const dn = count(kindFilter, "Desktop", starOnly);
-  if (dn || folderFilter === "Desktop") sources.push(chip("Desktop", "desk", dn, folderFilter === "Desktop", () => { folderFilter = folderFilter === "Desktop" ? "" : "Desktop"; loadClips(); }));
+  if (count("", "Desktop", false) || folderFilter === "Desktop") sources.push(chip("Desktop", "desk", dn, folderFilter === "Desktop", () => { folderFilter = folderFilter === "Desktop" ? "" : "Desktop"; loadClips(); }));
   const sn = count(kindFilter, folderFilter, true);
-  const stars = sn || starOnly ? [chip("Starred", "star", sn, starOnly, () => { starOnly = !starOnly; loadClips(); })] : [];
+  const stars = anyStar || starOnly ? [chip("Starred", "star", sn, starOnly, () => { starOnly = !starOnly; loadClips(); })] : [];
   const els = [chip("All", null, all.length, !kindFilter && !folderFilter && !starOnly, () => { kindFilter = ""; folderFilter = ""; starOnly = false; loadClips(); }),
     ...kinds, ...(sources.length ? [divider(), ...sources] : []), ...(stars.length ? [divider(), ...stars] : [])];
+  // Counts keep one width (as wide as the library's total), so a chip doesn't resize when its number changes.
+  $("folders").style.setProperty("--count-digits", String(all.length).length);
   $("folders").replaceChildren(...els);
   $("folders").classList.toggle("hidden", !all.length);
   fitChips();
