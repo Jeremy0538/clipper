@@ -592,7 +592,11 @@ async fn set_hdr(app: AppHandle, state: tauri::State<'_, AppState>, on: bool) ->
         u.hdr = on;
         u.save(&state.settings_file).map_err(|e| e.to_string())?;
     }
-    state.obs.settings.lock().unwrap().hdr = on;
+    {
+        let mut s = state.obs.settings.lock().unwrap();
+        s.hdr = on;
+        s.hdr_wanted = on;
+    }
     clog!("HDR clips: {}", if on { "on (AV1)" } else { "off" });
     Ok(restart_for_settings(&state, &app).await)
 }
@@ -2429,8 +2433,12 @@ pub fn run() {
             // HDR only on a card known to record AV1: an encoder OBS doesn't have must never reach its profile.
             if user.hdr {
                 let ok = hdr_support(&obs) == "yes";
-                obs.settings.lock().unwrap().hdr = ok;
-                if !ok { clog!("HDR clips wanted, but AV1 isn't known to work here: recording normally"); }
+                {
+                    let mut s = obs.settings.lock().unwrap();
+                    s.hdr_wanted = true;
+                    s.hdr = ok;
+                }
+                if !ok { clog!("HDR clips wanted, but AV1 isn't known to work here yet: recording normally"); }
             }
             obs.set_incoming(incoming_dir(&clips_dir));
             app.manage(AppState {

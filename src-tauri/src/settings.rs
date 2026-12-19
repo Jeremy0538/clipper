@@ -167,11 +167,6 @@ pub enum ClipMode {
 }
 
 impl UserSettings {
-    /// HDR clips turned off because the AV1 encoder didn't start.
-    pub fn hdr_off_and_save(&mut self, file: &Path) -> std::io::Result<()> {
-        self.hdr = false;
-        self.save(file)
-    }
 
     pub fn mode(&self) -> ClipMode {
         self.clip_mode.unwrap_or(if self.auto_clip { ClipMode::Games } else { ClipMode::Manual })

@@ -1989,7 +1989,15 @@ $("a-mic-boost").oninput = (e) => { e.target.nextElementSibling.textContent = "+
 for (const id of Object.keys(VOLUMES)) volInit($(id), saveAudio);
 
 // ---------- events ----------
-listen("status", (e) => { status = e.payload; render(); });
+listen("status", (e) => {
+  const was = status?.obs;
+  status = e.payload;
+  render();
+  // The recorder just started: it may have found out whether this card records AV1 (HDR clips).
+  if (status.obs === "ready" && was !== "ready" && settings) {
+    invoke("get_settings").then((s) => { settings.hdr_support = s.hdr_support; settings.hdr_active = s.hdr_active; syncHdr(); }).catch(() => {});
+  }
+});
 // Changed outside the page (tray menu, a toast button): show the new values.
 listen("settings-changed", () => { foldExternal(); loadSettings().then(() => { syncClipping(); if (games.length) loadGames(); }); });
 // A change from the tray, a key or a toast while Settings is open is not the

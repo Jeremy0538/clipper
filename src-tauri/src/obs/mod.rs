@@ -52,8 +52,9 @@ fn cpu_mark() -> String {
     format!("{} {}", crate::gpu::detect().label(), env!("CARGO_PKG_VERSION"))
 }
 
-/// File in the data folder: "<GPU label> yes|no", whether OBS lists an AV1
-/// encoder for this card (HDR clips need one). Read from OBS's own log.
+/// File in the data folder: "<GPU label> yes|no|failed", whether OBS lists an
+/// AV1 encoder for this card (HDR clips need one), read from OBS's own log.
+/// "failed": listed, but it didn't start; kept, so HDR isn't tried again on this card.
 const AV1_FILE: &str = "av1-support";
 
 /// Whether OBS's start-up log lists `encoder` under "Available Encoders"
@@ -396,17 +397,26 @@ impl ObsManager {
         (gpu == crate::gpu::detect().label()).then_some(answer == "yes")
     }
 
-    fn set_av1_support(&self, yes: bool) {
-        let _ = std::fs::write(self.data_dir.join(AV1_FILE), format!("{} {}", crate::gpu::detect().label(), if yes { "yes" } else { "no" }));
+    fn av1_failed(&self) -> bool {
+        std::fs::read_to_string(self.data_dir.join(AV1_FILE))
+            .is_ok_and(|v| v.trim() == format!("{} failed", crate::gpu::detect().label()))
+    }
+
+    fn set_av1_support(&self, answer: &str) {
+        let _ = std::fs::write(self.data_dir.join(AV1_FILE), format!("{} {answer}", crate::gpu::detect().label()));
     }
 
     /// OBS is up: read from its log whether it has an AV1 encoder for this card.
     /// HDR on without one (another card now) turns HDR off and restarts OBS.
     fn check_av1(&self) {
         let Some(encoder) = crate::gpu::detect().obs_av1_encoder() else {
-            self.set_av1_support(false);
+            self.set_av1_support("no");
             return;
         };
+        // Listed but failed to start before: the log can't overrule that.
+        if self.av1_failed() {
+            return;
+        }
         let newest = std::fs::read_dir(self.paths.config.join("logs")).ok().and_then(|d| {
             d.flatten()
                 .filter(|e| e.path().extension().is_some_and(|x| x == "txt"))
@@ -415,10 +425,17 @@ impl ObsManager {
         let Some(found) = newest.and_then(|e| std::fs::read_to_string(e.path()).ok()).and_then(|t| av1_in_log(&t, encoder)) else { return };
         if self.av1_support() != Some(found) {
             crate::clog!("AV1 for HDR clips: {}", if found { "available" } else { "this graphics card has no AV1 encoder" });
-            self.set_av1_support(found);
+            self.set_av1_support(if found { "yes" } else { "no" });
         }
-        if !found && std::mem::take(&mut self.settings.lock().unwrap().hdr) {
-            crate::clog!("HDR clips on without an AV1 encoder: recording normally");
+        // The recorder follows the user's choice as far as the card allows (their
+        // choice itself is kept: the switch shows it off while AV1 isn't there).
+        let change = {
+            let mut s = self.settings.lock().unwrap();
+            let want = s.hdr_wanted && found && !s.force_cpu;
+            (s.hdr != want).then(|| { s.hdr = want; want })
+        };
+        if let Some(on) = change {
+            crate::clog!("{}", if on { "AV1 confirmed: HDR clips on" } else { "HDR clips on without an AV1 encoder: recording normally" });
             self.restart();
         }
     }
@@ -434,7 +451,7 @@ impl ObsManager {
             s.hdr = false;
         }
         crate::clog!("AV1 encoder failed: HDR clips off, recording H.264");
-        self.set_av1_support(false);
+        self.set_av1_support("failed");
         self.restart();
         true
     }

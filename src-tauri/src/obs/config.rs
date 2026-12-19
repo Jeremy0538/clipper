@@ -36,11 +36,13 @@ pub struct Settings {
     /// HDR clips: the user wants them and the card records AV1 (checked before
     /// it is set: an encoder OBS doesn't have must never reach its profile).
     pub hdr: bool,
+    /// The user's choice (settings.json): `hdr` follows it once AV1 is confirmed.
+    pub hdr_wanted: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { buffer_secs: 120, fps: 60, width: 1920, height: 1080, bitrate_kbps: 40_000, audio: Default::default(), quality: "balanced".into(), force_cpu: false, hdr: false }
+        Self { buffer_secs: 120, fps: 60, width: 1920, height: 1080, bitrate_kbps: 40_000, audio: Default::default(), quality: "balanced".into(), force_cpu: false, hdr: false, hdr_wanted: false }
     }
 }
 

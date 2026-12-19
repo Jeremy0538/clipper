@@ -137,7 +137,6 @@ pub async fn start_replay_buffer(app: &AppHandle) -> Result<(), String> {
     }
     // HDR first: an AV1 encoder that won't start falls back to normal clips, not to the CPU.
     if st.obs.fall_back_to_sdr() {
-        let _ = st.user.lock().await.hdr_off_and_save(&st.settings_file);
         crate::notify::info(app, "HDR clips are off", "Your graphics card couldn't record AV1, so clips are recorded normally");
         return Err(HDR_FALLBACK.into());
     }

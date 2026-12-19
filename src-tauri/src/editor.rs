@@ -779,6 +779,10 @@ pub async fn export(
             return Ok(out);
         };
         crate::clog!("export with {encoder}{} failed: {err}", if on_gpu { " (all on GPU)" } else { "" });
+        if encoder.starts_with("av1_") {
+            // Better a correct normal-colour edit than none: the next try tone-maps to H.264.
+            crate::clog!("export: AV1 failed, so this HDR edit is saved in normal colours (H.264)");
+        }
         if on_gpu {
             GPU_PATH_FAILED.store(true, Ordering::Relaxed);
         }
