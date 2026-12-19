@@ -491,6 +491,37 @@ function videoFallback(thumb) {
   thumb.querySelector("img").replaceWith(v);
   videoQueue.push(v); nextVideo();
 }
+// Hover preview (like YouTube): resting on a card plays the clip muted after a short pause. One
+// shared player for the whole library, let go of the file as soon as the mouse leaves, so it
+// never adds up to many players (that is what crashed the library before).
+const hoverVideo = document.createElement("video");
+hoverVideo.className = "hover-preview";
+hoverVideo.muted = true; hoverVideo.loop = true; hoverVideo.playsInline = true; hoverVideo.preload = "auto";
+let hoverTimer = 0, hoverThumb = null;
+function stopHover() {
+  clearTimeout(hoverTimer); hoverTimer = 0;
+  if (!hoverThumb) return;
+  hoverThumb = null;
+  hoverVideo.classList.remove("on");
+  hoverVideo.pause();
+  hoverVideo.removeAttribute("src");
+  hoverVideo.load();   // let go of the file (Windows can't delete or move it while open)
+  hoverVideo.remove();
+}
+function startHover(thumb) {
+  stopHover();
+  hoverTimer = setTimeout(() => {
+    if (!thumb.isConnected || !thumb.matches(":hover") || selecting) return;
+    hoverThumb = thumb;
+    hoverVideo.src = thumb.dataset.src + "#t=1";
+    thumb.querySelector(".dur").before(hoverVideo);
+    hoverVideo.play().catch(() => {});
+  }, 450);
+}
+hoverVideo.addEventListener("playing", () => hoverVideo.classList.add("on"));
+hoverVideo.addEventListener("error", stopHover);
+document.addEventListener("visibilitychange", () => { if (document.hidden) stopHover(); });
+window.addEventListener("blur", stopHover);
 function showThumb(thumb, t) {
   const img = thumb.querySelector("img");
   if (img) img.src = t.src;
@@ -586,23 +617,26 @@ function fitChips() {
   // Step 1: chips as icons. Step 2: the selection bar drops its words and dividers too.
   f.classList.remove("compact");
   document.body.classList.remove("sel-tight");
-  steadyMenuChips(f);
-  if (wraps()) { f.classList.add("compact"); steadyMenuChips(f); }
+  if (wraps()) f.classList.add("compact");
   if (wraps()) document.body.classList.add("sel-tight");
+  animateMenuChips(f);
 }
-// The Games/Apps chip shows the picked game's name: give it one width that fits the longest
-// name (capped), so choosing a game doesn't move the chips after it.
-const measureCtx = document.createElement("canvas").getContext("2d");
-function steadyMenuChips(f) {
+// The Games/Apps chip shows the picked game's name: when its width changes (a long title), it
+// grows or shrinks smoothly from its old width instead of jumping.
+// The width on screen of the chip being replaced (also mid-animation), taken just before the
+// chips are rebuilt (keepMenuChipWidths), so a redraw during the animation carries on from there.
+let menuChipFrom = new Map();   // kind → width shown just before the rebuild
+function keepMenuChipWidths() {
+  menuChipFrom = new Map([...document.querySelectorAll("#folders .chip-menu")].map((b) => [b.dataset.kind, b.getBoundingClientRect().width]));
+}
+function animateMenuChips(f) {
+  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
   for (const b of f.querySelectorAll(".chip-menu")) {
-    b.style.width = "";
-    const name = b.querySelector(".chip-name");
-    if (!name || f.classList.contains("compact")) continue;   // narrow window: room counts more
-    measureCtx.font = getComputedStyle(name).font;
-    const w = (t) => measureCtx.measureText(t).width;
-    const longest = Math.max(...JSON.parse(b.dataset.names).map(w));
-    const extra = b.offsetWidth - name.scrollWidth;   // icon, count, arrow and padding
-    b.style.width = `${Math.ceil(Math.min(260, extra + longest + 2))}px`;
+    const kind = b.dataset.kind, from = menuChipFrom.get(kind);
+    menuChipFrom.delete(kind);   // used once: a later fitChips (resize) on the same chip does nothing
+    const to = b.offsetWidth;
+    if (still || !from || Math.abs(from - to) < 2) continue;
+    b.animate([{ width: `${from}px` }, { width: `${to}px` }], { duration: 220, easing: "cubic-bezier(.2,.8,.2,1)" });
   }
 }
 {
@@ -733,6 +767,8 @@ function clipCard(c) {
     thumb.dataset.path = c.path; thumb.dataset.key = key;
     if (memo?.key === key) showThumb(thumb, memo);   // made before: no wait, no new request
     else lazy.observe(thumb);
+    thumb.addEventListener("mouseenter", () => startHover(thumb));
+    thumb.addEventListener("mouseleave", stopHover);
   }
   const nameEl = el.querySelector(".name");
   const shown = shortName(c.name);
@@ -781,6 +817,7 @@ function clipCard(c) {
   el.dataset.path = c.path;
   const thumb = el.querySelector(".thumb");
   thumb.onclick = () => {
+    stopHover();
     if (selecting) {
       const i = selected.indexOf(c.path);
       if (i >= 0) selected.splice(i, 1); else selected.push(c.path);
@@ -1002,6 +1039,8 @@ function openGamesMenu(btn, games, kind = "games", countOf = null) {
     if (countOf) { const n = document.createElement("span"); n.className = "count"; n.textContent = countOf(f); item.append(n); item.classList.toggle("empty", !countOf(f)); }
     item.onclick = () => { closeGamesMenu(); folderFilter = f; refilter(); };
     menu.append(item);
+    // A line between "All games" (or "All apps") and the list of games.
+    if (f === group && games.length) { const hr = document.createElement("div"); hr.className = "menu-div"; hr.setAttribute("aria-hidden", "true"); menu.append(hr); }
   }
   document.body.append(menu);
   const r = btn.getBoundingClientRect(), m = menu.getBoundingClientRect();
@@ -1086,8 +1125,8 @@ async function loadClipsNow(cached = false) {
     const nameSpan = document.createElement("span"); nameSpan.className = "chip-name" + (one ? "" : " lbl");
     nameSpan.textContent = one || label;
     nameNode.replaceWith(nameSpan);
-    b.dataset.names = JSON.stringify([label, ...list]);
-    if (one) { b.dataset.one = "1"; b.prepend(iconImg(folderIcon(one), "chip-icon")); }
+    b.dataset.kind = kind;
+    if (one) b.prepend(iconImg(folderIcon(one), "chip-icon"));
     b.title = kind === "apps" ? "Show apps (the arrow picks one app)" : "Show games (the arrow picks one game)";
     b.setAttribute("aria-haspopup", "listbox");
     b.insertAdjacentHTML("beforeend", `<span class="chip-caret" title="${kind === "apps" ? "Pick one app" : "Pick one game"}">${CARET_SVG}</span>`);
@@ -1104,6 +1143,7 @@ async function loadClipsNow(cached = false) {
     ...kinds, ...(sources.length ? [divider(), ...sources] : []), ...(stars.length ? [divider(), ...stars] : [])];
   // Counts keep one width (as wide as the library's total), so a chip doesn't resize when its number changes.
   $("folders").style.setProperty("--count-digits", String(all.length).length);
+  keepMenuChipWidths();
   $("folders").replaceChildren(...els);
   $("folders").classList.toggle("hidden", !all.length);
   fitChips();
@@ -1126,6 +1166,7 @@ async function loadClipsNow(cached = false) {
   const box = $("clips");
   cards.forEach((c, i) => { if (box.children[i] !== c) box.insertBefore(c, box.children[i] || null); });
   while (box.children.length > cards.length) box.lastElementChild.remove();
+  if (hoverThumb && !hoverThumb.isConnected) stopHover();   // its card was filtered away
   for (const v of box.querySelectorAll("video")) if (v.parked) { v.parked = false; videoQueue.push(v); }
   nextVideo();
   selected = selected.filter((p) => all.some((c) => c.path === p));

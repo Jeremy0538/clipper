@@ -247,6 +247,9 @@ input.switch:disabled { opacity:.4; cursor:default; }
 .clip.selected { outline:2px solid var(--accent); outline-offset:-1px; }
 .thumb { position:relative; aspect-ratio:16/9; background:#000; cursor:pointer; }
 .thumb video, .thumb img { width:100%; height:100%; object-fit:cover; display:block; pointer-events:none; }
+/* Hover preview: lies over the picture, fades in once it really plays. */
+.thumb video.hover-preview { position:absolute; inset:0; opacity:0; transition:opacity .2s; }
+.thumb video.hover-preview.on { opacity:1; }
 .thumb .dur { position:absolute; right:8px; bottom:8px; background:rgba(0,0,0,.72); color:#fff; padding:2px 7px; border-radius:var(--r-sm); font-size:12.5px; font-weight:600; }
 .thumb:hover::after { content:"▶"; position:absolute; inset:0; display:grid; place-items:center; font-size:28px; color:#fff; background:rgba(0,0,0,.28); }
 .thumb.img:hover::after { content:"⤢"; font-size:28px; }
@@ -265,7 +268,7 @@ body.selecting .thumb:hover::after { content:"+"; }
 .viewer-arrow { position:absolute; top:50%; translate:0 -50%; width:44px !important; height:44px; border-radius:50%;
   background:var(--surface); border:1px solid var(--ctl-border); }
 .viewer-arrow:hover:not(:disabled) { background:var(--ctl-hover); }
-.viewer-arrow:disabled { opacity:0; pointer-events:none; }
+.viewer-arrow:disabled { opacity:.3; cursor:default; }   /* at the first/last item: greyed, not gone */
 .viewer-arrow svg.ico { width:22px; height:22px; }
 #viewer-prev { left:16px; }
 #viewer-next { right:16px; }
@@ -554,8 +557,8 @@ button.wide { width:100%; height:var(--h-lg); }
 svg.ico.caret, .chips button svg.ico.caret, #date-filter svg.ico.caret { width:14px; height:14px; stroke-width:2.4; opacity:.75; margin-right:-2px; transition:rotate .15s; }
 /* The arrow is its own click area (opens the menu); the rest of the chip toggles like any chip. */
 .chips button.chip-menu { padding-right:4px; }
-/* Fixed width (set in fitChips: room for the longest game name, at most 260 px), so picking a
-   game doesn't push the chips after it. Long names end in "…". */
+/* Its width follows the picked game's name, animated (animateMenuChips); very long names end in "…". */
+.chips button.chip-menu { max-width:300px; overflow:hidden; }
 .chips button.chip-menu .chip-name { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:left; }
 .chip-caret { display:inline-flex; align-items:center; align-self:stretch; margin-left:2px; padding:0 6px 0 7px;
   border-left:1px solid color-mix(in srgb, currentColor 22%, transparent); }
@@ -572,6 +575,7 @@ svg.ico.caret, .chips button svg.ico.caret, #date-filter svg.ico.caret { width:1
   border:0; border-radius:calc(var(--r-lg) - 6px); background:transparent; font-size:13px; text-align:left; white-space:nowrap;
   overflow:hidden; text-overflow:ellipsis; }
 .games-menu button:hover { background:var(--ctl-hover); }
+.games-menu .menu-div { height:1px; margin:5px 4px; background:var(--line); }
 /* Date filter: same list; counts on the right, months under their year indented. */
 #date-filter { display:inline-flex; align-items:center; gap:6px; flex:none; }
 #date-filter svg.ico { width:15px; height:15px; stroke-width:2.1; }
