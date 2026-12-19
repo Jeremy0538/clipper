@@ -1154,6 +1154,13 @@ async function loadClipsNow(cached = false) {
   }
 }
 
+// Switching to the next/previous clip or screenshot: the picture slides in a little from that side.
+function slideIn(el, dir) {
+  if (!dir || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  el.animate([{ opacity: 0.2, transform: `translateX(${dir * 28}px)` }, { opacity: 1, transform: "none" }],
+    { duration: 220, easing: "cubic-bezier(.2,.8,.2,1)" });
+}
+
 // ---------- screenshot viewer ----------
 // A screenshot opens big over the app; ← → go through the screenshots shown.
 let viewing = null;
@@ -1176,7 +1183,7 @@ function closeViewer() {
 function stepViewer(d) {
   const list = viewList(), i = list.findIndex((x) => x.path === viewing?.path);
   const next = list[i + d];
-  if (next) openViewer(next);
+  if (next) { openViewer(next); slideIn($("viewer-img"), d); }
 }
 $("viewer-prev").onclick = (e) => { e.stopPropagation(); stepViewer(-1); };
 $("viewer-next").onclick = (e) => { e.stopPropagation(); stepViewer(1); };
@@ -1207,7 +1214,7 @@ function periodStart(f) {
 const PERIODS = [["today", "Today"], ["week", "This week"], ["month", "This month"], ["year", "This year"]];
 // "r:2026-12-01:2026-12-19" = picked dates, both days included.
 const dayStart = (s) => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d); };
-const fmtDay = (s) => dayStart(s).toLocaleDateString(undefined, { day: "numeric", month: "short", year: dayStart(s).getFullYear() === new Date().getFullYear() ? undefined : "numeric" });
+const fmtDay = (s) => dayStart(s).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: dayStart(s).getFullYear() === new Date().getFullYear() ? undefined : "numeric" });
 function dateMatch(c, f) {
   if (!f) return true;
   const d = clipDate(c);

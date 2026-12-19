@@ -109,7 +109,8 @@ async function openEditor(c) {
   $("ed-title").title = c.name;
   syncNav();
   edv.pause();   // switching clips: stop the old one while the new one loads
-  $("ed-status").textContent = "Opening…";
+  $("ed-status").textContent = "";   // no "Opening…" flash while switching
+  slideIn(edv, ed.slideDir || 0); ed.slideDir = 0;
   $("ed-tracks").replaceChildren();
   closeMixer();
   $("ed-audio").disabled = true;
@@ -670,6 +671,7 @@ function switchClip(dir) {
     return;
   }
   navArmed = 0;
+  ed.slideDir = dir;
   openEditor(c);
 }
 $("ed-prev").onclick = () => switchClip(-1);
@@ -697,7 +699,7 @@ $("ed-delete").onclick = async (e) => {
   }
   await loadClips();
   const still = next && shownClips.find((c) => c.path === next.path);
-  if (still) openEditor(still);
+  if (still) { ed.slideDir = next === list[i - 1] ? -1 : 1; openEditor(still); }
   else showView("clips");
 };
 
