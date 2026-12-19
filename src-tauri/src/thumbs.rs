@@ -23,21 +23,32 @@ pub fn key(path: &Path) -> Option<String> {
     Some(Sha256::digest(k.as_bytes()).iter().take(10).map(|b| format!("{b:02x}")).collect())
 }
 
-/// Reads a finished picture and the clip's length from the cache.
-fn cached(dir: &Path, key: &str) -> Option<(String, f64)> {
+/// A finished picture from the cache, with the clip's length. A picture whose
+/// length wasn't known (failed probe) only asks ffprobe again, never ffmpeg.
+async fn cached(tools: &Tools, dir: &Path, key: &str, path: &Path) -> Option<(String, f64)> {
     let jpg = dir.join(format!("{key}.jpg"));
-    let dur = std::fs::read_to_string(dir.join(format!("{key}.dur"))).ok()?.trim().parse().ok()?;
-    jpg.exists().then(|| (jpg.to_string_lossy().into_owned(), dur))
+    if !jpg.exists() {
+        return None;
+    }
+    let dur_file = dir.join(format!("{key}.dur"));
+    let dur = match std::fs::read_to_string(&dur_file).ok().and_then(|t| t.trim().parse().ok()) {
+        Some(d) => d,
+        None => match duration(tools, path).await {
+            Some(d) => { let _ = std::fs::write(&dur_file, format!("{d}")); d }
+            None => 0.0,
+        },
+    };
+    Some((jpg.to_string_lossy().into_owned(), dur))
 }
 
 /// The picture (path of a JPEG) and the length in seconds of a clip.
 pub async fn thumb(tools: &Tools, dir: &Path, path: &Path) -> Result<(String, f64)> {
     let Some(key) = key(path) else { bail!("the clip is gone") };
-    if let Some(hit) = cached(dir, &key) {
+    if let Some(hit) = cached(tools, dir, &key, path).await {
         return Ok(hit);
     }
     let _slot = SLOTS.acquire().await?;
-    if let Some(hit) = cached(dir, &key) {
+    if let Some(hit) = cached(tools, dir, &key, path).await {
         return Ok(hit); // made while waiting
     }
     std::fs::create_dir_all(dir)?;
