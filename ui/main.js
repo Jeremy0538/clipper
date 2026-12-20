@@ -701,12 +701,14 @@ const lazy = new IntersectionObserver((entries) => {
   }
 }, { rootMargin: "200px" });
 
-// Opens the filtered game's folder (All and Starred: the clips folder).
 $("open-folder").onclick = () => invoke("open_clips_folder", { folder: openFolderTarget() }).catch(say);
 
 // ---- icons: games/apps (Steam's or the program's own), the desktop, screenshots ----
 let icons = {}, lastIconGame;
 const FOLDER_ICONS = { "Desktop": "icons/desktop.svg", "Recordings": "icons/recording.svg", "Screenshots": "icons/screenshot.svg" };
+// Folders of the apps the user added (their names as Clipper writes folder names).
+let appFolders = new Set();
+const folderName = (n) => n.replace(/[™®©]/g, "").replace(/[<>:"/\\|?*\u0000-\u001f]/g, " ").split(/\s+/).filter(Boolean).join(" ");
 const folderIcon = (f) => icons[f] || FOLDER_ICONS[f] || (appFolders.has(f) ? "icons/app.svg" : "icons/game.svg");
 function iconImg(src, cls) {
   const i = document.createElement("img");
@@ -727,14 +729,14 @@ async function loadIcons() {
 // Point every game/app icon that is already on screen (cards, chips) at its current picture.
 function refreshIcons() {
   for (const img of document.querySelectorAll("#clips .clip-icon")) {
-    const want = folderIcon(img.title);
+    const want = folderIcon(img.dataset.src);
     if (img.getAttribute("src") !== want) img.src = want;
   }
-  if (document.querySelector("#folders .chip-icon")) refilter();   // a chip with a game's icon: redraw the chips (cards are kept)
+  srcKey = "";   // the Filter menu's sources and the labels get the new pictures at the next draw
+  for (const c of document.querySelectorAll("#act .fchip")) c.dataset.t = "";
+  lbDraw();
 }
 
-// ---- select clips: combine (in the order clicked) or delete ----
-let selecting = false, selected = [];
 const clipTime = new Map(); // path -> recorded (s): edits keep the original's time
 const byAge = (a, b) => (clipTime.get(a) ?? 0) - (clipTime.get(b) ?? 0) || a.localeCompare(b);
 const isImage = (path) => /\.(png|jpe?g)$/i.test(path);
@@ -755,105 +757,6 @@ function disarmTrash(btn) {
   btn.classList.remove("armed");
   btn.querySelector(".sure")?.remove();
 }
-function disarmDelete() {
-  const d = $("sel-delete");
-  disarmTrash(d);
-  d.title = selected.length ? TP(selected.length, "Move the selected clip to the recycle bin (Shift+click: no question)", "Move the {n} selected clips to the recycle bin (Shift+click: no question)")
-    : T("Move the selected clips to the recycle bin (Shift+click: no question)");
-}
-// The filter chips show their names when they fit on one line next to the tools (Select
-// mode makes those wider); only when they don't, chips with an icon show just it and the count.
-function fitChips() {
-  const f = $("folders");
-  const wraps = () => {
-    // By their middles: the divider is shorter than a chip and centred on the row.
-    const mid = (k) => k.offsetTop + k.offsetHeight / 2;
-    const kids = [...f.children].filter((k) => k.offsetParent);
-    return kids.some((k) => mid(k) > mid(kids[0]) + 10);
-  };
-  // Step 1: chips as icons. Step 2: the selection bar drops its words and dividers too.
-  f.classList.remove("compact");
-  document.body.classList.remove("sel-tight");
-  if (wraps()) f.classList.add("compact");
-  if (wraps()) document.body.classList.add("sel-tight");
-  animateMenuChips(f);
-}
-// The Games/Apps chip shows the picked game's name: when its width changes (a long title), it
-// grows or shrinks smoothly from its old width instead of jumping.
-// The width on screen of the chip being replaced (also mid-animation), taken just before the
-// chips are rebuilt (keepMenuChipWidths), so a redraw during the animation carries on from there.
-let menuChipFrom = new Map();   // kind → width shown just before the rebuild
-function keepMenuChipWidths() {
-  menuChipFrom = new Map([...document.querySelectorAll("#folders .chip-menu")].map((b) => [b.dataset.kind, b.getBoundingClientRect().width]));
-}
-function animateMenuChips(f) {
-  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  for (const b of f.querySelectorAll(".chip-menu")) {
-    const kind = b.dataset.kind, from = menuChipFrom.get(kind);
-    menuChipFrom.delete(kind);   // used once: a later fitChips (resize) on the same chip does nothing
-    const to = b.offsetWidth;
-    if (still || !from || Math.abs(from - to) < 2) continue;
-    b.animate([{ width: `${from}px` }, { width: `${to}px` }], { duration: 220, easing: "cubic-bezier(.2,.8,.2,1)" });
-  }
-}
-{
-  let w = 0;
-  new ResizeObserver(([e]) => { if (Math.round(e.contentRect.width) !== w) { w = Math.round(e.contentRect.width); fitChips(); } })
-    .observe(document.querySelector(".chip-row"));
-}
-
-// Selected clips stay in the order they were clicked: that is the order Combine joins them
-// in (the number on each card). Before 0.6.7 they were sorted by age, so the numbers jumped.
-// Shows or hides a toolbar item; one that appears grows in instead of popping up.
-function reveal(el, on) {
-  const was = !el.classList.contains("hidden");
-  el.classList.toggle("hidden", !on);
-  if (on && !was && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
-    el.animate([{ opacity: 0, transform: "scale(.85)" }, { opacity: 1, transform: "none" }], { duration: 160, easing: "cubic-bezier(.2,.8,.2,1)" });
-  }
-}
-function syncSelection() {
-  document.body.classList.toggle("selecting", selecting);
-  $("sel-mode").textContent = selecting ? T("Done") : T("Select");
-  for (const id of ["sel-info", "sel-clear", "sel-all"]) reveal($(id), selecting);
-  for (const d of document.querySelectorAll(".sel-div")) reveal(d, selecting);
-  disarmCombine();
-  // Combine is always shown while selecting, so it can be found; it works from two videos.
-  const canCombine = selected.length >= 2 && !selected.some(isImage);
-  reveal($("sel-combine"), selecting);
-  $("sel-combine").disabled = !canCombine;
-  $("sel-combine").title = canCombine ? T("Join the selected videos into one, in the order of their numbers")
-    : selected.some(isImage) ? T("Screenshots can't be combined: select only videos") : T("Select two or more videos to join them into one");
-  reveal($("sel-delete"), selecting && selected.length > 0);
-  disarmDelete();
-  // Info, not a button: a count badge and plain text.
-  if (selected.length) {
-    const n = document.createElement("b"); n.className = "sel-count"; n.textContent = selected.length;
-    const t = document.createElement("span"); t.className = "sel-word"; t.textContent = T("selected");
-    $("sel-info").replaceChildren(n, t);
-  } else $("sel-info").textContent = T("Click clips to select them");
-  $("sel-info").classList.toggle("empty", !selected.length);
-  fitChips();
-  for (const el of document.querySelectorAll(".clip")) {
-    const i = selected.indexOf(el.dataset.path);
-    const was = el.classList.contains("selected");
-    el.classList.toggle("selected", i >= 0);
-    el.querySelector(".order")?.remove();
-    if (i >= 0) {
-      const b = document.createElement("span"); b.className = was ? "order" : "order pop"; b.textContent = i + 1;
-      el.querySelector(".thumb").append(b);
-    }
-  }
-}
-$("sel-mode").onclick = () => { selecting = !selecting; if (!selecting) selected = []; syncSelection(); };
-$("sel-clear").onclick = () => { selected = []; syncSelection(); };
-// All clips shown right now (respects the folder / Starred filter); the ones not picked
-// yet are added oldest first, after the picked ones.
-$("sel-all").onclick = () => {
-  const more = [...document.querySelectorAll("#clips .clip")].map((el) => el.dataset.path).filter((p) => !selected.includes(p));
-  selected.push(...more.sort(byAge));
-  syncSelection();
-};
 // Windows can't move a file to the recycle bin while a <video> still has it
 // open: let go of it everywhere (editor, thumbnails) first.
 function releaseMedia(path) {
@@ -867,188 +770,6 @@ function releaseMedia(path) {
     }
   }
 }
-// Deleting always asks first ("Sure?", click again), unless Shift is held.
-$("sel-delete").onclick = async (e) => {
-  const d = $("sel-delete");
-  if (!e.shiftKey && !armTrash(d, TF("Delete {n}?", { n: selected.length }))) return;   // first click arms, second deletes
-  disarmTrash(d);
-  d.disabled = true;
-  let ok = 0;
-  const failed = [];
-  for (const path of [...selected]) {
-    releaseMedia(path);
-    try { await invoke("delete_clip", { path }); ok++; }
-    catch (err) { failed.push(err); }
-  }
-  d.disabled = false;
-  for (const card of document.querySelectorAll(".clip.selected")) card.classList.add("removing");
-  if (ok) await afterAnim(240);
-  selected = []; selecting = false; syncSelection();
-  say(failed.length ? TF("Moved {n} to the recycle bin; {failed} failed: {error}", { n: ok, failed: failed.length, error: failed[0] })
-    : TF("Moved {n} to the recycle bin.", { n: ok }));
-  loadClips();
-};
-// Combine asks first, in a small menu under the button: keep the original clips or delete them
-// (to the recycle bin). Shift-click combines right away and keeps them.
-function disarmCombine() { if (document.querySelector(".combine-menu:not(.closing)")) closeShare(); }
-$("sel-combine").onclick = (e) => {
-  e.stopPropagation();
-  if (e.shiftKey) return combineSelected(false);
-  if (document.querySelector(".combine-menu:not(.closing)")) return closeShare();   // a second click closes it
-  closeShare();
-  const n = selected.length;
-  const menu = document.createElement("div");
-  menu.className = "share-menu combine-menu";
-  const head = document.createElement("div");
-  head.className = "share-head";
-  head.textContent = TF("Combine {n} videos", { n });
-  const opt = (label, sub, del) => {
-    const b = document.createElement("button");
-    b.className = "share-opt" + (del ? " danger-opt" : "");
-    b.innerHTML = "<span><b></b><small></small></span>";
-    b.querySelector("b").textContent = label;
-    b.querySelector("small").textContent = sub;
-    b.onclick = (ev) => { ev.stopPropagation(); closeShare(); combineSelected(del); };
-    return b;
-  };
-  menu.append(head,
-    opt(T("Keep the clips"), T("Adds the combined video; the clips stay"), false),
-    opt(T("Delete the clips"), TF("Adds the combined video; the {n} clips go to the recycle bin", { n }), true));
-  document.body.append(menu);
-  const r = $("sel-combine").getBoundingClientRect(), m = menu.getBoundingClientRect();
-  menu.style.top = `${Math.max(4, r.bottom + 4 + m.height > innerHeight ? r.top - 4 - m.height : r.bottom + 4)}px`;
-  menu.style.left = `${Math.max(4, Math.min(r.left, innerWidth - m.width - 4))}px`;
-};
-async function combineSelected(deleteOld) {
-  const paths = [...selected];
-  $("sel-combine").disabled = true;
-  say(T("Combining… (first time: downloading ffmpeg)"));
-  try {
-    await invoke("combine_clips", { paths });
-  } catch (err) { say(TF("Combine failed: {error}", { error: err })); syncSelection(); return; }
-  let failed = 0;
-  if (deleteOld) {
-    // The combined video is made: now the originals can go (the cards fade out first).
-    for (const card of document.querySelectorAll(".clip.selected")) card.classList.add("removing");
-    for (const path of paths) {
-      releaseMedia(path);
-      try { await invoke("delete_clip", { path }); } catch { failed++; }
-    }
-    await afterAnim(240);
-  }
-  selected = []; selecting = false; syncSelection();
-  say(!deleteOld ? T("Combined into a new clip.") : failed ? TP(failed, "Combined; {n} clip could not be moved to the recycle bin.", "Combined; {n} clips could not be moved to the recycle bin.")
-    : TF("Combined into a new clip; the {n} clips are in the recycle bin.", { n: paths.length }));
-  loadClips();
-}
-listen("combine-progress", (e) => say(TF("Combining… {pct}%", { pct: e.payload })));
-
-function clipCard(c) {
-  const el = document.createElement("div");
-  el.className = "clip";
-  const isImg = c.kind === "image";
-  el.innerHTML = `<div class="thumb${isImg ? " img" : ""}" title="${isImg ? TH("View") : TH("Play and edit")}">${isImg ? "<img alt=''>" : "<img alt=''><span class='dur'></span>"}</div>
-    <div class="meta"><div><div class="name-row"><div class="name" title="${TH("Double-click to rename")}"></div></div><div class="sub"></div></div>
-      <button class="star iconbtn" aria-label="${TH("Star")}"><svg class="ico" viewBox="0 0 24 24"><path d="m12 3.2 2.7 5.6 6.1.8-4.5 4.2 1.1 6.1L12 17l-5.4 2.9 1.1-6.1-4.5-4.2 6.1-.8Z"/></svg></button></div>
-    <div class="actions"><span class="split"><button data-a="share" class="primary" title="${TH("Copy it to paste in Discord (Ctrl+V)")}"><svg class="ico" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2.5"/><path d="M16 8V5.5A2.5 2.5 0 0 0 13.5 3h-7A2.5 2.5 0 0 0 4 5.5v9A2.5 2.5 0 0 0 6.5 17H8"/></svg>${TH("Copy")}</button>${isImg ? "" : `<button data-a="share-more" class="primary" title="${TH("Copy in another size (for Discord)")}" aria-label="${TH("Other sizes")}"><svg class="ico" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>`}</span>
-      <button data-a="reveal" class="iconbtn" title="${TH("Show in folder")}" aria-label="${TH("Show in folder")}"><svg class="ico" viewBox="0 0 24 24"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5h3.6l2.2 2.2h7.2A2.5 2.5 0 0 1 21 9.7v7.8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5Z"/></svg></button><span class="spacer"></span>
-      <button data-a="delete" class="danger iconbtn trash" aria-label="${TH("Delete")}">${TRASH}</button></div>`;
-  if (isImg) {
-    el.querySelector("img").src = convertFileSrc(c.path);
-  } else {
-    const thumb = el.querySelector(".thumb"), key = cardKey(c), memo = thumbMemo.get(c.path);
-    thumb.dataset.src = convertFileSrc(c.path);
-    thumb.dataset.path = c.path; thumb.dataset.key = key;
-    if (memo?.key === key) showThumb(thumb, memo);   // made before: no wait, no new request
-    else lazy.observe(thumb);
-    thumb.addEventListener("mouseenter", () => startHover(thumb));
-    thumb.addEventListener("mouseleave", stopHover);
-  }
-  const nameEl = el.querySelector(".name");
-  const shown = shortName(c.name);
-  nameEl.textContent = shown;
-  nameEl.title = `${c.name}\n${T("Double-click to rename")}`;
-  if (c.folder) { const ic = iconImg(folderIcon(c.folder), "clip-icon"); ic.title = c.folder; nameEl.before(ic); }
-  nameEl.ondblclick = () => {
-    const inp = document.createElement("input");
-    inp.className = "rename"; inp.value = shown;
-    nameEl.replaceWith(inp); inp.focus(); inp.select();
-    let done = false;
-    const finish = async (save) => {
-      if (done) return; done = true;
-      if (save && inp.value.trim() && inp.value.trim() !== shown) {
-        try { await invoke("rename_clip", { path: c.path, name: inp.value.trim() }); say(T("Renamed.")); }
-        catch (err) { say(err); }
-      }
-      inp.replaceWith(nameEl); // the card may be reused when nothing changed
-      loadClips();
-    };
-    inp.onkeydown = (e) => { if (e.key === "Enter") finish(true); if (e.key === "Escape") finish(false); e.stopPropagation(); };
-    inp.onblur = () => finish(true);
-  };
-  const star = el.querySelector(".star");
-  const showStar = (on) => {
-    star.classList.toggle("on", on);
-    star.setAttribute("aria-pressed", String(on));
-    star.title = on ? T("Starred: never deleted by the storage limit. Click to remove the star.")
-      : T("Star it: the storage limit never deletes it");
-  };
-  showStar(!!c.favorite);
-  star.onclick = () => {
-    const on = !c.favorite;
-    showStar(on);
-    if (on) { star.classList.remove("pop"); void star.offsetWidth; star.classList.add("pop"); }
-    invoke("set_favorite", { path: c.path, on })
-      // The card is redrawn by loadClips: let the pop finish first.
-      .then(async () => { c.favorite = on; say(on ? T("Starred: the storage limit never deletes it.") : T("Star removed.")); await afterAnim(400); loadClips(); },
-        (err) => { showStar(!on); say(err); }); // not stored: don't show it as starred
-  };
-  const when = (t) => fmtWhen(t);
-  const sub = el.querySelector(".sub");
-  sub.textContent = (c.edited ? TF("Edited {when}", { when: when(c.modified) }) : when(c.modified))
-    + ` · ${fmtSize(c.size)}`;
-  sub.title = c.edited ? TF("Recorded {when}", { when: when(c.recorded) }) + "\n" + TF("Edited {when}", { when: when(c.modified) })
-    : TF("Recorded {when}", { when: when(c.modified) });
-  el.dataset.path = c.path;
-  const thumb = el.querySelector(".thumb");
-  thumb.onclick = () => {
-    stopHover();
-    if (selecting) {
-      const i = selected.indexOf(c.path);
-      if (i >= 0) selected.splice(i, 1); else selected.push(c.path);
-      return syncSelection();
-    }
-    isImg ? openViewer(c) : openEditor(c);
-  };
-  // Reachable with Tab, opened with Enter or Space, like a button.
-  thumb.tabIndex = 0;
-  thumb.setAttribute("role", "button");
-  thumb.setAttribute("aria-label", `${isImg ? T("View") : T("Play and edit")}: ${c.name}`);
-  thumb.onkeydown = (e) => {
-    if (e.target === thumb && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); thumb.click(); }
-  };
-  const copyBtn = el.querySelector('[data-a="share"]');
-  copyBtn.onclick = (e) => { e.stopPropagation(); closeShare(); shareClip(copyBtn, c, isImg ? null : shareDefault()); };
-  const more = el.querySelector('[data-a="share-more"]');
-  if (more) more.onclick = (e) => { e.stopPropagation(); openShare(more, copyBtn, c); };
-  el.querySelector('[data-a="reveal"]').onclick = () => invoke("reveal_clip", { path: c.path }).catch(say);
-  const del = el.querySelector('[data-a="delete"]');
-  del.title = T("Move to the recycle bin (Shift+click: no question)");
-  del.onclick = async (e) => {
-    if (!e.shiftKey && !armTrash(del)) return;   // first click arms, second deletes
-    disarmTrash(del);
-    releaseMedia(c.path);
-    try {
-      await invoke("delete_clip", { path: c.path });
-      say(T("Moved to the recycle bin."));
-      el.classList.add("removing");
-      await afterAnim(240);
-      loadClips();
-    } catch (err) { say(err); }
-  };
-  return el;
-}
-
 // ---------- share ----------
 // Share = copy to the clipboard, ready to paste in Discord (no upload). Video
 // clips can first be made to fit Discord's upload limit for your account.
@@ -1064,6 +785,7 @@ function closeShare() {
   const m = document.querySelector(".share-menu:not(.closing)");
   if (!m) return;
   m.classList.add("closing");
+  m.owner?.setAttribute("aria-expanded", "false");
   if (matchMedia("(prefers-reduced-motion: reduce)").matches) return m.remove();
   m.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: "scale(.97)" }], { duration: 120, easing: "ease-in" })
     .onfinish = () => m.remove();
@@ -1084,19 +806,16 @@ function openShare(anchor, btn, c) {
   if (open?.dataset.path === c.path) return;   // second click closes it
   const def = shareDefault();
   const menu = document.createElement("div");
-  menu.className = "share-menu";
+  menu.className = "share-menu size-menu";
   menu.dataset.path = c.path;
-  const head = document.createElement("div");
-  head.className = "share-head";
-  head.textContent = T("Copy for…");
-  menu.append(head, ...SHARE.map((o) => {
+  // Four lines: "Discord (20 MB)" … "Original file"; the default (Settings → General) in the accent colour.
+  menu.append(...SHARE.map((o) => {
     const b = document.createElement("button");
     const fits = o.mb === null || c.size <= o.mb * 1e6 * 0.97;
     b.className = "share-opt" + (o.mb === def ? " on" : "");
-    b.innerHTML = `<span><b></b><small></small></span>`;
-    b.querySelector("b").textContent = T(o.label);
-    if (o.mb === def) b.title = T("Default (Settings → General)");
-    b.querySelector("small").textContent = T(o.sub) + (o.mb && !fits ? " · " + T("made smaller") : "");
+    b.innerHTML = "<span></span>";
+    b.firstChild.textContent = o.mb === null ? T(o.label) : `${T(o.label)} (${o.mb >= 1000 ? "1 GB" : `${o.mb} MB`})`;
+    b.title = [o.mb === def ? T("Default (Settings → General)") : "", o.mb && !fits ? T("made smaller") : ""].filter(Boolean).join(" · ");
     b.onclick = (e) => { e.stopPropagation(); closeShare(); shareClip(btn, c, o.mb); };
     b.dataset.mb = String(o.mb);
     return b;
@@ -1104,14 +823,15 @@ function openShare(anchor, btn, c) {
   // Sizes made before: copied again right away, no waiting.
   invoke("shared_sizes", { path: c.path }).then((ready) => {
     for (const mb of ready) {
-      const small = menu.querySelector(`[data-mb="${mb}"] small`);
-      if (!small || small.querySelector(".ready")) continue;
+      const line = menu.querySelector(`[data-mb="${mb}"]`);
+      if (!line || line.querySelector(".ready")) continue;
       const tag = document.createElement("em");
       tag.className = "ready"; tag.textContent = T("Ready"); tag.title = T("Made before: copied right away");
-      small.append(tag);
-      small.firstChild.textContent = small.firstChild.textContent.replace(" · " + T("made smaller"), "");
+      line.append(tag);
     }
   }).catch(() => {});
+  anchor.setAttribute("aria-expanded", "true");
+  menu.owner = anchor;
   document.body.append(menu);
   const r = anchor.parentElement.getBoundingClientRect(), m = menu.getBoundingClientRect();
   const top = r.bottom + 4 + m.height > innerHeight ? r.top - 4 - m.height : r.bottom + 4;
@@ -1140,258 +860,6 @@ async function shareClip(btn, c, mb) {
   un();
   btn.disabled = false;
   shareBusy = false;
-}
-
-let folderFilter = "";   // source: "", GROUP_GAMES, GROUP_APPS, "Desktop" or one game/app
-let kindFilter = "";     // "", "recording", "clip", "screenshot"
-let starOnly = false;
-// Line icons for the library chips and the summary (currentColor, so they
-// follow the chip's text colour).
-const SVG_ICONS = {
-  rec: '<rect x="3" y="6.5" width="12" height="11" rx="2.5"/><path d="M15 10.5 21 7.5v9l-6-3"/>',
-  clip: '<circle cx="6.5" cy="6.5" r="2.5"/><circle cx="6.5" cy="17.5" r="2.5"/><path d="M8.6 8 20 18.5M8.6 16 20 5.5"/>',
-  shot: '<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="9" cy="10" r="1.6"/><path d="m20.5 15.5-5-4.5-8 8.5"/>',
-  game: '<path d="M7.5 7.5h9a4.5 4.5 0 0 1 4.4 5.4l-.8 3.9a2.3 2.3 0 0 1-3.9 1.1l-2-2.4h-4.4l-2 2.4a2.3 2.3 0 0 1-3.9-1.1l-.8-3.9a4.5 4.5 0 0 1 4.4-5.4Z"/><path d="M8 10.5v3M6.5 12h3"/><path d="M15.5 11.5h.01M17 13h.01"/>',
-  app: '<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M3.5 9h17"/><path d="M6.5 6.8h.01M8.8 6.8h.01"/>',
-  desk: '<rect x="3" y="4.5" width="18" height="12" rx="2"/><path d="M9 20h6M12 16.5V20"/>',
-  star: '<path d="m12 4 2.4 5 5.4.6-4 3.7 1.1 5.4L12 16l-4.9 2.7 1.1-5.4-4-3.7 5.4-.6Z"/>',
-};
-function svgIcon(name) {
-  const t = document.createElement("template");
-  t.innerHTML = `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${SVG_ICONS[name]}</svg>`;
-  return t.content.firstChild;
-}
-// Where a clip came from. Recordings sit together in "Recordings" and are
-// named "<game|app|Desktop> recording <date>"; screenshots of the desktop sit
-// in "Screenshots"; everything else is in its game's or app's folder.
-function sourceOf(c, gameFolders, apps) {
-  if (c.folder === "Desktop" || c.folder === "Screenshots") return { group: "desktop", name: "Desktop" };
-  if (c.folder === "Recordings") {
-    const m = c.name.match(/^(.*?) recording\b/i);
-    const who = folderName(m ? m[1] : shortName(c.name));
-    if (who === "Desktop" || who === "Screen") return { group: "desktop", name: "Desktop" };
-    return { group: apps.includes(who) || appFolders.has(who) ? "apps" : "games", name: who };
-  }
-  if (apps.includes(c.folder)) return { group: "apps", name: c.folder };
-  if (gameFolders.includes(c.folder)) return { group: "games", name: c.folder };
-  return { group: "", name: c.folder };
-}
-// The folder "Open folder" opens for the current filters.
-function openFolderTarget() {
-  if (folderFilter && folderFilter[0] !== "\u0000" && folderFilter !== "Desktop" && kindFilter !== "recording") return folderFilter;
-  if (kindFilter === "recording") return "Recordings";
-  if (folderFilter === "Desktop") return kindFilter === "screenshot" ? "Screenshots" : "Desktop";
-  return null;
-}
-const GROUP_GAMES = "\u0000games", GROUP_APPS = "\u0000apps";   // filter values for "all games" / "all apps"
-// Folders of the apps the user added (their names as Clipper writes folder names).
-let appFolders = new Set();
-const folderName = (n) => n.replace(/[™®©]/g, "").replace(/[<>:"/\\|?*\u0000-\u001f]/g, " ").split(/\s+/).filter(Boolean).join(" ");
-// Cards are reused while their clip is unchanged: rebuilding every card (and
-// its <video> thumbnail) on each star, rename or saved clip was slow with many clips.
-const cardCache = new Map();
-// Shown name of a clip: the file name without the date and time Clipper puts in
-// it ("Cyberpunk 2077 2026-12-14 19-15-15" → "Cyberpunk 2077"); the date is on
-// the line below. The file keeps its full name.
-function shortName(name) {
-  const s = name.replace(/ ?\d{4}-\d{2}-\d{2} \d{2}-\d{2}-\d{2}/, "").replace(/\s+/g, " ").trim();
-  return s || name;
-}
-const cardKey = (c) => [c.path, c.name, c.modified, c.recorded, c.edited, c.size, !!c.favorite, c.folder].join("\u0001");
-// One load at a time; calls during a load ask for one more run afterwards, so
-// an older answer can never be drawn over a newer one.
-// A filter change only redraws from the last list (refilter): it doesn't scan the disk again,
-// and clicking filters quickly coalesces into one redraw per frame.
-let clipsLoading = null, clipsAgain = false, lastAll = null, refilterFrame = 0;
-function loadClips(cached = false) {
-  if (clipsLoading) { clipsAgain = clipsAgain === "fresh" || !cached ? "fresh" : "cached"; return clipsLoading; }
-  clipsLoading = loadClipsNow(cached && lastAll).catch((e) => say(e)).finally(() => {
-    clipsLoading = null;
-    const again = clipsAgain; clipsAgain = false;
-    if (again) loadClips(again === "cached");
-  });
-  return clipsLoading;
-}
-function refilter() {
-  if (refilterFrame) return;
-  refilterFrame = requestAnimationFrame(() => { refilterFrame = 0; loadClips(true); });
-}
-function closeGamesMenu() {
-  const m = document.querySelector(".games-menu");
-  if (!m) return false;
-  m.owner.classList.remove("open");
-  m.owner.setAttribute("aria-expanded", "false");
-  m.remove();
-  return true;
-}
-// The games list opens under the chip as its own card (like Copy's menu). The
-// chip itself stays exactly where and how it is: nothing next to it moves or is covered.
-function openGamesMenu(btn, games, kind = "games", countOf = null) {
-  const group = kind === "apps" ? GROUP_APPS : GROUP_GAMES;
-  if (closeGamesMenu()) return;   // a second click closes it
-  const menu = document.createElement("div");
-  menu.className = "games-menu";
-  menu.setAttribute("role", "listbox");
-  menu.owner = btn;
-  for (const f of [group, ...games]) {
-    const item = document.createElement("button");
-    item.setAttribute("role", "option");
-    item.classList.toggle("on", f === folderFilter);
-    item.append(iconImg(f !== group ? folderIcon(f) : kind === "apps" ? "icons/app.svg" : "icons/game.svg", "chip-icon"),
-      f !== group ? f : kind === "apps" ? T("All apps") : T("All games"));
-    if (countOf) { const n = document.createElement("span"); n.className = "count"; n.textContent = countOf(f); item.append(n); item.classList.toggle("empty", !countOf(f)); }
-    item.onclick = () => { closeGamesMenu(); folderFilter = f; refilter(); };
-    menu.append(item);
-    // A line between "All games" (or "All apps") and the list of games.
-    if (f === group && games.length) { const hr = document.createElement("div"); hr.className = "menu-div"; hr.setAttribute("aria-hidden", "true"); menu.append(hr); }
-  }
-  document.body.append(menu);
-  const r = btn.getBoundingClientRect(), m = menu.getBoundingClientRect();
-  menu.style.left = `${Math.max(4, Math.min(r.left, innerWidth - m.width - 4))}px`;
-  menu.style.top = `${r.bottom + 4}px`;
-  menu.style.maxHeight = `${Math.max(120, innerHeight - r.bottom - 16)}px`;
-  btn.classList.add("open");
-  btn.setAttribute("aria-expanded", "true");
-  menu.querySelector(".on")?.scrollIntoView({ block: "nearest" });
-}
-document.addEventListener("click", (e) => { if (!e.target.closest?.(".games-menu")) closeGamesMenu(); });
-document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeGamesMenu(); });
-window.addEventListener("resize", closeGamesMenu);
-$("clips")?.addEventListener("scroll", closeGamesMenu);
-let shownClips = [];   // the clips under the current filter (the editor's ◀ ▶ walks these)
-async function loadClipsNow(cached = false) {
-  const all = cached ? lastAll : await invoke("list_clips");
-  lastAll = all;
-  clipTime.clear();
-  for (const c of all) clipTime.set(c.path, c.recorded ?? c.modified);
-  const folders = [...new Set(all.map((c) => c.folder).filter(Boolean))].sort((a, b) => a.localeCompare(b));
-  const anyStar = all.some((c) => c.favorite);
-  // Games and the apps the user added (Settings → Games & apps) apart.
-  const isApp = (f) => appFolders.has(f);
-  const gameFolders = folders.filter((f) => !FOLDER_ICONS[f] && !isApp(f));
-  const apps = folders.filter(isApp);
-  // Three filters, combined: what it is (kind), where it came from (source)
-  // and starred. Each chip counts what it would show with the other filters.
-  const KIND = { recording: (c) => c.kind !== "image" && c.folder === "Recordings", screenshot: (c) => c.kind === "image",
-    clip: (c) => c.kind !== "image" && c.folder !== "Recordings" };
-  const src = new Map(all.map((c) => [c.path, sourceOf(c, gameFolders, apps)]));
-  const games = [...new Set(all.map((c) => src.get(c.path)).filter((x) => x.group === "games").map((x) => x.name))].sort((a, b) => a.localeCompare(b));
-  const appNames = [...new Set(all.map((c) => src.get(c.path)).filter((x) => x.group === "apps").map((x) => x.name))].sort((a, b) => a.localeCompare(b));
-  if (!(folderFilter === "" || folderFilter === GROUP_GAMES || folderFilter === GROUP_APPS
-    || folderFilter === "Desktop" || games.includes(folderFilter) || appNames.includes(folderFilter))) folderFilter = "";
-  if (starOnly && !anyStar) starOnly = false;
-  const kindOk = (c, k = kindFilter) => !k || KIND[k](c);
-  const srcOk = (c, f = folderFilter) => {
-    const x = src.get(c.path);
-    return !f || (f === GROUP_GAMES ? x.group === "games" : f === GROUP_APPS ? x.group === "apps"
-      : f === "Desktop" ? x.group === "desktop" : x.name === f && x.group !== "desktop");
-  };
-  const starOk = (c, on = starOnly) => !on || c.favorite;
-  const count = (k, f, st) => all.filter((c) => kindOk(c, k) && srcOk(c, f) && starOk(c, st)).length;
-  const chip = (label, icon, n, active, onclick, cls = "") => {
-    const b = document.createElement("button");
-    if (cls) b.className = cls;
-    if (icon) {
-      // While selecting, chips with an icon show only it (and the count): the selection tools need the room.
-      const l = document.createElement("span"); l.className = "lbl"; l.textContent = label;
-      b.append(svgIcon(icon), l);
-      b.setAttribute("aria-label", label); b.title = label;
-    } else b.append(label);
-    const i = document.createElement("span"); i.className = "count"; i.textContent = n; b.append(i);
-    b.classList.toggle("zero", !n && !active);
-    b.classList.toggle("active", active);
-    b.onclick = onclick;
-    return b;
-  };
-  // A chip stays as long as the library has such items (its count may drop to 0 under the other
-  // filters): chips that came and went with every click made the whole row jump around.
-  const kindChip = (k, label, icon) => {
-    if (!count(k, "", false) && kindFilter !== k) return [];
-    return [chip(label, icon, count(k, folderFilter, starOnly), kindFilter === k, () => { kindFilter = kindFilter === k ? "" : k; refilter(); })];
-  };
-  // Games (and apps, when more than one) toggle like every chip; their arrow opens a menu to pick
-  // one game or app. One game or app is a plain chip.
-  const srcChip = (kind, list, all_, label, icon) => {
-    const n = count(kindFilter, all_, starOnly);
-    const on = folderFilter === all_ || list.includes(folderFilter);
-    if (!list.length && !on) return [];
-    const one = list.includes(folderFilter) ? folderFilter : null;
-    const toggle = () => { closeGamesMenu(); folderFilter = on ? "" : all_; refilter(); };
-    if (list.length < 2) return [chip(label, icon, n, on, toggle)];
-    const b = chip(one || label, one ? null : icon, one ? count(kindFilter, one, starOnly) : n, on, (e) => {
-      if (!e.target.closest(".chip-caret")) return toggle();
-      e.stopPropagation();
-      openGamesMenu(b, list, kind, (f) => count(kindFilter, f, starOnly));
-    }, "chip-menu");
-    // The name in its own span (shortened with "…" when long); fitChips gives the chip one width.
-    const nameNode = one ? b.firstChild : b.querySelector(".lbl");
-    const nameSpan = document.createElement("span"); nameSpan.className = "chip-name" + (one ? "" : " lbl");
-    nameSpan.textContent = one || label;
-    nameNode.replaceWith(nameSpan);
-    b.dataset.kind = kind;
-    if (one) b.prepend(iconImg(folderIcon(one), "chip-icon"));
-    b.title = kind === "apps" ? T("Show apps (the arrow picks one app)") : T("Show games (the arrow picks one game)");
-    b.setAttribute("aria-haspopup", "listbox");
-    b.insertAdjacentHTML("beforeend", `<span class="chip-caret" title="${kind === "apps" ? TH("Pick one app") : TH("Pick one game")}">${CARET_SVG}</span>`);
-    return [b];
-  };
-  const divider = () => { const d = document.createElement("i"); d.className = "chip-div"; return d; };
-  const kinds = [...kindChip("recording", T("Recordings"), "rec"), ...kindChip("clip", T("Clips"), "clip"), ...kindChip("screenshot", T("Screenshots"), "shot")];
-  const sources = [...srcChip("games", games, GROUP_GAMES, T("Games"), "game"), ...srcChip("apps", appNames, GROUP_APPS, T("Apps"), "app")];
-  const dn = count(kindFilter, "Desktop", starOnly);
-  if (count("", "Desktop", false) || folderFilter === "Desktop") sources.push(chip(T("Desktop"), "desk", dn, folderFilter === "Desktop", () => { folderFilter = folderFilter === "Desktop" ? "" : "Desktop"; refilter(); }));
-  const sn = count(kindFilter, folderFilter, true);
-  const stars = anyStar || starOnly ? [chip(T("Starred"), "star", sn, starOnly, () => { starOnly = !starOnly; refilter(); })] : [];
-  const els = [chip(T("All"), null, all.length, !kindFilter && !folderFilter && !starOnly, () => { kindFilter = ""; folderFilter = ""; starOnly = false; refilter(); }),
-    ...kinds, ...(sources.length ? [divider(), ...sources] : []), ...(stars.length ? [divider(), ...stars] : [])];
-  // Counts keep one width (as wide as the library's total), so a chip doesn't resize when its number changes.
-  $("folders").style.setProperty("--count-digits", String(all.length).length);
-  keepMenuChipWidths();
-  $("folders").replaceChildren(...els);
-  $("folders").classList.toggle("hidden", !all.length);
-  fitChips();
-  const inFolder = all.filter((c) => kindOk(c) && srcOk(c) && starOk(c));
-  const clips = renderDateFilter(all, inFolder);
-  shownClips = clips;
-  const fresh = new Map();
-  const cards = clips.map((c) => {
-    const k = cardKey(c);
-    const el = cardCache.get(k) || clipCard(c);
-    fresh.set(k, el);
-    return el;
-  });
-  // Cards of clips hidden by the filter are kept too: switching back reuses them (picture loaded).
-  const inLibrary = new Set(all.map(cardKey));
-  for (const k of [...cardCache.keys()]) if (!inLibrary.has(k)) cardCache.delete(k);
-  for (const [k, el] of fresh) cardCache.set(k, el);
-  // Only insert, move or drop what changed: a card that is taken out and put back loses its
-  // preview frame (it reloads), so cards that stay where they are are left alone.
-  const box = $("clips");
-  cards.forEach((c, i) => { if (box.children[i] !== c) box.insertBefore(c, box.children[i] || null); });
-  while (box.children.length > cards.length) box.lastElementChild.remove();
-  if (hoverThumb && !hoverThumb.isConnected) stopHover();   // its card was filtered away
-  for (const v of box.querySelectorAll("video")) if (v.parked) { v.parked = false; videoQueue.push(v); }
-  nextVideo();
-  selected = selected.filter((p) => all.some((c) => c.path === p));
-  syncSelection();
-  const bytes = clips.reduce((n, c) => n + c.size, 0);
-  // "12 items · 878 MB", below it each kind on its own with its icon.
-  const nRec = clips.filter(KIND.recording).length, nClip = clips.filter(KIND.clip).length, nShot = clips.filter(KIND.screenshot).length;
-  const kinds2 = [["rec", TP(nRec, "{n} recording", "{n} recordings"), nRec], ["clip", TP(nClip, "{n} clip", "{n} clips"), nClip],
-    ["shot", TP(nShot, "{n} screenshot", "{n} screenshots"), nShot]].filter(([, , n]) => n);
-  // Folder names on disk stay English.
-  $("open-folder").title = openFolderTarget() ? TF("Open the {folder} folder", { folder: openFolderTarget() }) : T("Open the clips folder");
-  const total = $("clip-count");
-  if (!clips.length) {
-    total.replaceChildren(all.length ? T("Nothing here with these filters")
-      : TF("No clips yet: start a game and press {key}", { key: keyName(settings?.hotkey_label) || T("Save clip") }));
-    $("clip-kinds").replaceChildren();
-  } else {
-    total.textContent = `${TP(clips.length, "{n} item", "{n} items")} · ${fmtSize(bytes)}`;
-    $("clip-kinds").replaceChildren(...kinds2.map(([icon, w]) => {
-      const sp = document.createElement("span"); sp.append(svgIcon(icon), w); return sp;
-    }));
-  }
 }
 
 // Switching to the next/previous clip or screenshot: the picture slides in a little from that side.
@@ -1435,183 +903,6 @@ window.addEventListener("keydown", (e) => {
   else if (e.key === "ArrowLeft") stepViewer(-1);
   else if (e.key === "ArrowRight") stepViewer(1);
 }, true);
-
-// ---------- date filter ----------
-// Only there when it helps: clips from more than one month, or a lot of them.
-// Picks today, the last 7 days, a month or a year (local time, recording date).
-let dateFilter = "";   // "", "today", "week", "m:2026-12", "y:2026"
-const clipDate = (c) => new Date((c.recorded ?? c.modified) * 1000);
-const monthKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-const monthName = (key) => { const [y, m] = key.split("-"); return new Date(+y, +m - 1, 1).toLocaleString(LOC(), { month: "long", year: "numeric" }); };
-// Start of today / this week (Monday) / this month / this year, local time.
-function periodStart(f) {
-  const n = new Date(), d = new Date(n.getFullYear(), n.getMonth(), n.getDate());
-  if (f === "week") d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
-  if (f === "month") d.setDate(1);
-  if (f === "year") d.setMonth(0, 1);
-  return d;
-}
-const PERIODS = [["today", K("Today")], ["week", K("This week")], ["month", K("This month")], ["year", K("This year")]];
-// "r:2026-12-01:2026-12-19" = picked dates, both days included.
-const dayStart = (s) => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d); };
-const fmtDay = (s) => dayStart(s).toLocaleDateString(LOC(), { day: "numeric", month: "short", year: dayStart(s).getFullYear() === new Date().getFullYear() ? undefined : "numeric" });
-function dateMatch(c, f) {
-  if (!f) return true;
-  const d = clipDate(c);
-  if (PERIODS.some(([k]) => k === f)) return d >= periodStart(f);
-  if (f.startsWith("r:")) {
-    const [, a, b] = f.split(":"), end = dayStart(b); end.setDate(end.getDate() + 1);
-    return d >= dayStart(a) && d < end;
-  }
-  if (f.startsWith("m:")) return monthKey(d) === f.slice(2);
-  if (f.startsWith("y:")) return String(d.getFullYear()) === f.slice(2);
-  return true;
-}
-function dateLabel(f) {
-  if (!f) return T("All dates");
-  const p = PERIODS.find(([k]) => k === f);
-  if (p) return T(p[1]);
-  if (f.startsWith("r:")) { const [, a, b] = f.split(":"); return a === b ? fmtDay(a) : `${fmtDay(a)} – ${fmtDay(b)}`; }
-  return f.startsWith("m:") ? monthName(f.slice(2)) : f.slice(2);
-}
-function renderDateFilter(all, list) {
-  const btn = $("date-filter");
-  // Always there once the library has clips; a period that has nothing just shows 0
-  // (like the other filters) instead of switching itself off.
-  btn.classList.toggle("hidden", !all.length);
-  if (!all.length) dateFilter = "";
-  const shown = list.filter((c) => dateMatch(c, dateFilter));
-  btn.classList.toggle("active", !!dateFilter);
-  btn.replaceChildren();
-  btn.insertAdjacentHTML("afterbegin", '<svg class="ico" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>');
-  btn.append(dateLabel(dateFilter));
-  btn.insertAdjacentHTML("beforeend", CARET_SVG);
-  btn.onclick = (e) => { e.stopPropagation(); openDateMenu(btn, list); };
-  return shown;
-}
-function openDateMenu(btn, list) {
-  if (closeGamesMenu()) return;   // same kind of list; a second click closes it
-  const count = (f) => list.filter((c) => dateMatch(c, f)).length;
-  const rows = [["", T("All dates"), list.length]];
-  for (const [f, label] of PERIODS) rows.push([f, T(label), count(f), count(f) ? "" : "empty"]);
-  rows.push(["pick", T("Pick dates…"), null, "pick"]);
-  rows.push(["-"]);
-  const byYear = new Map();
-  for (const c of list) {
-    const d = clipDate(c), y = String(d.getFullYear());
-    if (!byYear.has(y)) byYear.set(y, new Map());
-    const m = byYear.get(y), k = monthKey(d);
-    m.set(k, (m.get(k) || 0) + 1);
-  }
-  const years = [...byYear.keys()].sort().reverse();
-  for (const y of years) {
-    if (years.length > 1) rows.push(["y:" + y, y, count("y:" + y), "year"]);
-    for (const [k, n] of [...byYear.get(y)].sort().reverse()) rows.push(["m:" + k, monthName(k), n, years.length > 1 ? "sub" : ""]);
-  }
-  const menu = document.createElement("div");
-  menu.className = "games-menu date-menu";
-  menu.setAttribute("role", "listbox");
-  menu.owner = btn;
-  for (const [f, label, n, kind] of rows) {
-    if (f === "-") { const hr = document.createElement("div"); hr.className = "menu-div"; hr.setAttribute("aria-hidden", "true"); menu.append(hr); continue; }
-    const item = document.createElement("button");
-    item.setAttribute("role", "option");
-    if (kind) item.classList.add(kind);
-    item.classList.toggle("on", f === dateFilter || (f === "pick" && dateFilter.startsWith("r:")));
-    const name = document.createElement("span"); name.textContent = label;
-    item.append(name);
-    if (n !== null) { const num = document.createElement("small"); num.textContent = n; item.append(num); }
-    item.onclick = f === "pick" ? (e) => { e.stopPropagation(); showDatePicker(menu, item, list); }
-      : () => { closeGamesMenu(); dateFilter = f; refilter(); };
-    menu.append(item);
-  }
-  document.body.append(menu);
-  const r = btn.getBoundingClientRect(), m = menu.getBoundingClientRect();
-  menu.style.left = `${Math.max(4, Math.min(r.right - m.width, innerWidth - m.width - 4))}px`;   // right-aligned under it
-  menu.style.top = `${r.bottom + 4}px`;
-  menu.style.maxHeight = `${Math.max(120, innerHeight - r.bottom - 16)}px`;
-  btn.classList.add("open");
-  btn.setAttribute("aria-expanded", "true");
-  menu.querySelector(".on")?.scrollIntoView({ block: "nearest" });
-}
-
-// "Pick dates…": a month calendar right under the item, in the same menu. Click the first
-// day, then the last (the days in between light up while you point); the second click shows
-// them. Days with clips have a dot; future days can't be picked. Six rows always, so the
-// menu keeps its size from month to month.
-function showDatePicker(menu, item, list) {
-  const open = menu.querySelector(".date-pick");
-  if (open) return open.remove();   // a second click on "Pick dates…" folds it away
-  const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-  const today = iso(new Date());
-  const perDay = new Map();
-  for (const c of list) { const k = iso(clipDate(c)); perDay.set(k, (perDay.get(k) || 0) + 1); }
-  let [, start, end] = dateFilter.startsWith("r:") ? dateFilter.split(":") : [];
-  let picking = false, hover = null;
-  const first = start ? new Date(start + "T00:00") : new Date();
-  let view = new Date(first.getFullYear(), first.getMonth(), 1);
-  const box = document.createElement("div");
-  box.className = "date-pick";
-  box.innerHTML = `<div class="dp-head"><button class="dp-nav" aria-label="${TH("Previous month")}">‹</button><b></b><button class="dp-nav" aria-label="${TH("Next month")}">›</button></div>
-    <div class="dp-week">${[T("Mo"), T("Tu"), T("We"), T("Th"), T("Fr"), T("Sa"), T("Su")].map((d) => `<span>${d}</span>`).join("")}</div>
-    <div class="dp-grid"></div><div class="dp-hint"></div>`;
-  const [prev, next] = box.querySelectorAll(".dp-nav");
-  const grid = box.querySelector(".dp-grid");
-  const paint = () => {
-    // The range shown: while picking, from the first day to the day pointed at.
-    let a = start, b = picking ? (hover || start) : end;
-    if (a && b && a > b) [a, b] = [b, a];
-    for (const d of grid.querySelectorAll("button[data-day]")) {
-      const k = d.dataset.day;
-      d.classList.toggle("in", !!a && k >= a && k <= b);
-      d.classList.toggle("from", k === a);
-      d.classList.toggle("to", k === b);
-    }
-    box.querySelector(".dp-hint").textContent = picking ? TF("From {day}: now click the last day", { day: fmtDay(start) })
-      : start ? (start === end ? fmtDay(start) : `${fmtDay(start)} – ${fmtDay(end)}`) + " · " + T("click a day to pick again")
-      : T("Click the first day, then the last");
-  };
-  const render = () => {
-    box.querySelector(".dp-head b").textContent = view.toLocaleDateString(LOC(), { month: "long", year: "numeric" });
-    next.disabled = iso(new Date(view.getFullYear(), view.getMonth() + 1, 1)) > today;
-    const cells = [];
-    const lead = (view.getDay() + 6) % 7, days = new Date(view.getFullYear(), view.getMonth() + 1, 0).getDate();
-    for (let i = 0; i < 42; i++) {
-      const n = i - lead + 1;
-      if (n < 1 || n > days) { const s = document.createElement("span"); cells.push(s); continue; }
-      const k = iso(new Date(view.getFullYear(), view.getMonth(), n));
-      const d = document.createElement("button");
-      d.dataset.day = k;
-      d.textContent = n;
-      d.disabled = k > today;
-      if (k === today) d.classList.add("today");
-      const c = perDay.get(k);
-      if (c) { d.classList.add("has"); d.title = TP(c, "{n} item", "{n} items"); }
-      d.onmouseenter = () => { if (picking) { hover = k; paint(); } };
-      d.onclick = (e) => {
-        e.stopPropagation();
-        if (!picking) { start = end = k; picking = true; hover = k; return paint(); }
-        let [a, b] = start <= k ? [start, k] : [k, start];
-        closeGamesMenu(); dateFilter = `r:${a}:${b}`; refilter();
-      };
-      cells.push(d);
-    }
-    grid.replaceChildren(...cells);
-    paint();
-  };
-  const step = (by) => (e) => { e.stopPropagation(); view = new Date(view.getFullYear(), view.getMonth() + by, 1); render(); };
-  prev.onclick = step(-1);
-  next.onclick = step(1);
-  grid.onmouseleave = () => { if (picking) { hover = null; paint(); } };
-  item.after(box);
-  render();
-  // The menu keeps its place; it may need more room now.
-  menu.style.maxHeight = `${Math.max(menu.offsetHeight, parseFloat(menu.style.maxHeight) || 0)}px`;
-  box.scrollIntoView({ block: "nearest" });
-  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
-    box.animate([{ opacity: 0, transform: "translateY(-4px)" }, { opacity: 1, transform: "none" }], { duration: 160, easing: "ease-out" });
-  }
-}
 
 // ---------- settings: recording ----------
 const MODIFIERS = ["ShiftLeft", "ShiftRight", "ControlLeft", "ControlRight", "AltLeft", "AltRight", "MetaLeft", "MetaRight"];
@@ -1883,8 +1174,6 @@ async function setLanguage(lang) {
 // Everything the code wrote is written again in the new language (index.html's own
 // texts are done by I18N itself).
 I18N.onLang(() => {
-  cardCache.clear();
-  syncSelection();
   if (settings) {
     syncKeyLabels(); reportSync(); syncHdr(); syncStartup(); renderAudioApps(settings.audio); loadMonitors();
     syncClipping();   // also the dock (render) and the quick buttons
@@ -2371,6 +1660,3 @@ for (const el of document.querySelectorAll(".view:not(#view-settings), .set-body
   new ResizeObserver(() => scrollEdges(el)).observe(el);
   new MutationObserver(() => scrollEdges(el)).observe(el, { childList: true, subtree: true });
 }
-loadClips();
-loadIcons();
-loadGames();

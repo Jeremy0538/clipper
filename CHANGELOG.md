@@ -4,6 +4,14 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.9.0-test.3
+- A new library bar: tabs for All, Clips, Recordings and Screenshots (with their counts), a search field (Ctrl+F), one Filter menu and a Sort menu. Everything stays on one row: in a narrow window labels fold away into icons.
+- Filter by game or app, by date (a month or year, dates you pick in a calendar, or today, this week, this month, this year), edited or not, and favorites. Active filters show as labels under the bar; click one to remove it, or Clear all.
+- Sort by newest, oldest, name, longest or largest. Clipper remembers your choice.
+- Deleting is one click now, with Undo for six seconds (also Ctrl+Z). Select lets you delete or combine several clips at once.
+- The copy arrow on a card lists the four sizes on one line each.
+- Clipper only makes everything smaller when the window is narrower than 640 px (was 960 px), and the window can be made that narrow. Settings and the editor fit narrow windows.
+
 ## 0.9.0-test.2
 - A new, slimmer bottom bar. Save clip sits in the middle, and its edge fills up as the buffer fills; when it is full it pulses once. Next to it: Record and a new Screenshot button.
 - Right after saving, the bar shows the clip for a few seconds with a Copy button, so you can paste it in Discord straight away.

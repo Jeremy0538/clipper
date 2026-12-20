@@ -69,7 +69,7 @@ cd .. && node --check ui/main.js ui/setup.js ui/editor.js ui/toast.js
   renders `ui/` in headless Chromium with a fake backend
   (`scripts/ui-preview/mock.js`; change state with `MOCK='MOCK.get_status.buffer=true'`).
   Also check at the smallest size the page gets with Windows display scaling:
-  `SIZE=960,626 scripts/ui-preview/shot.sh …` (nothing may be cut off there; long
+  `SIZE=640,626 scripts/ui-preview/shot.sh …` (nothing may be cut off there; long
   lists may scroll).
   Open a menu or a view with the JS argument (`'openSettings()'`,
   `'setupOpen(); su.step=1; suShow()'`). Crop/zoom with `magick` and read the image.
