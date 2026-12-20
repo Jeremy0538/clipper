@@ -458,6 +458,7 @@
       <div class="group">
         <div class="set"><label class="set-text" for="a-mic-enabled"><b>Record my microphone</b></label><input type="checkbox" class="switch" id="a-mic-enabled"></div>
         <div class="set"><label class="set-text" for="a-mic-device"><b>Device</b></label><select id="a-mic-device"></select></div>
+        <div class="set mic-gone hidden" id="a-mic-gone"><div class="set-text"><b>Microphone not found</b><small>The microphone you chose is not connected. Your voice is not in your clips.</small></div><button id="a-mic-default">Use the Windows default</button></div>
         <div class="set"><div class="set-text"><b>Volume</b></div><div class="slider"><input type="range" class="vol" id="a-mic-volume" data-max="300"><output></output></div></div>
         <div class="set"><div class="set-text"><b>Boost</b><small>Too quiet? Raise this. A limiter keeps it from clipping.</small></div><div class="slider"><input type="range" id="a-mic-boost" min="0" max="30" step="1"><output></output></div></div>
         <div class="set"><div class="set-text"><b>Level</b><small>Talk normally: it should reach the yellow part.</small></div><div class="meter" data-inputs="Mic"><i></i></div></div>
@@ -506,25 +507,39 @@
    </div>
   </main>
 
-  <footer class="dock">
-    <div class="dock-now" id="game" title="What Clipper is following">
-      <img id="game-icon" src="icons/idle.png" alt="">
-      <div><b id="game-name">Clipping is off</b><small id="game-kind">Turns on when a game starts</small></div>
-    </div>
-    <div class="dock-mid">
-      <span id="msg"></span>
-      <div class="dock-btns">
-        <button id="toggle" class="small" title="Keep the last minutes ready so you can save a clip">Start clipping</button>
-        <button id="record" class="round" title="Record" aria-label="Record"><svg viewBox="0 0 24 24"><circle class="rec-dot" cx="12" cy="12" r="5"/><rect class="rec-stop" x="8" y="8" width="8" height="8" rx="1.5"/></svg></button>
-        <button id="save" class="primary"><svg class="ico" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4h4"/><path d="M12 8v4l2.5 2"/></svg>Save clip<kbd id="save-key"></kbd></button>
+  <footer class="dock" id="dock">
+    <div class="swap">
+      <div class="who shown" id="dk-who">
+        <span class="ic"><img id="dk-icon" src="icons/idle.png" alt=""></span>
+        <div class="tx"><b id="dk-name" data-no-t></b><small class="st"><span id="dk-state" data-no-t></span></small></div>
       </div>
-      <div class="dock-bar"><span id="buf-have">0:00</span><div class="bar" id="buf-bar"><i></i></div><span id="buf-len">2:00</span></div>
+      <div class="note" id="dk-note" aria-live="polite">
+        <span class="pic"><img id="dk-pic" alt=""></span>
+        <div class="tx"><b><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg><span>Saved</span></b><small id="dk-what" data-no-t></small></div>
+        <button class="cp" id="dk-copy" title="Copy it to paste in Discord (Ctrl+V)"><svg class="ci" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2.5"/><path d="M16 8V5.5A2.5 2.5 0 0 0 13.5 3h-7A2.5 2.5 0 0 0 4 5.5v9A2.5 2.5 0 0 0 6.5 17H8"/></svg><svg class="ck" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg><span class="lb"><span id="dk-copy-text" data-no-t></span></span></button>
+      </div>
+      <div class="msg" aria-live="polite"><span id="msg" data-no-t></span></div>
     </div>
-    <div class="dock-quick">
-      <button id="q-mic" class="qbtn" title="Record my microphone"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/><path class="off" d="M4 4l16 16"/></svg></button>
-      <button id="q-discord" class="qbtn" title="Record Discord audio"><svg viewBox="0 0 24 24"><path d="M8.5 6.5a14 14 0 0 0-3.5 1.2C3.3 10.4 2.7 13.6 3 16.8c1.4 1.1 3 1.8 4.5 2.2l1-1.8M15.5 6.5c1.2.3 2.4.7 3.5 1.2 1.7 2.7 2.3 5.9 2 9.1-1.4 1.1-3 1.8-4.5 2.2l-1-1.8M7 16.5c3.2 1.5 6.8 1.5 10 0M8.5 6.5 9 7.6c2-.4 4-.4 6 0l.5-1.1"/><circle cx="9.3" cy="12.7" r="1.2"/><circle cx="14.7" cy="12.7" r="1.2"/><path class="off" d="M4 4l16 16"/></svg></button>
-      <button id="q-mode" class="qbtn" title="Clipping: on/off and when to clip"><svg viewBox="0 0 24 24"><path d="M7.5 6.6a7.5 7.5 0 1 0 9 0"/><path d="M12 3v8"/></svg></button>
-      <button id="q-toast" class="qbtn" title="Pop-up notifications"><svg viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15Z"/><path d="M10 20.5a2 2 0 0 0 4 0"/><path class="off" d="M4 4l16 16"/></svg></button>
+    <div class="mid">
+      <button id="record" class="round" aria-label="Record"><svg viewBox="0 0 24 24" aria-hidden="true"><circle class="rec-dot" cx="12" cy="12" r="5"/><rect class="rec-stop" x="8" y="8" width="8" height="8" rx="1.5"/></svg></button>
+      <div class="main idle" id="dk-main" data-face="save">
+        <svg class="save-edge" aria-hidden="true"><rect class="bg"/><rect class="pr" pathLength="100"/></svg>
+        <button class="act" id="save"><span class="faces">
+          <span data-f="save" class="see"><span class="save-caption"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4h4"/><path d="M12 8v4l2.5 2"/></svg><span class="lb"><span>Save clip</span></span></span><span class="kb" id="save-kb"><span><kbd id="save-key" data-no-t>F8</kbd></span></span></span>
+          <span data-f="done"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg><span class="lb"><span>Saved</span></span></span>
+          <span data-f="on"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.5 6.6a7.5 7.5 0 1 0 9 0"/><path d="M12 3v8"/></svg><span class="lb"><span><span class="w">Turn on clipping</span><span class="s">Turn on</span></span></span></span>
+          <span data-f="start"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4h4"/><path d="M12 8v4l2.5 2"/></svg><span class="lb"><span><span class="w">Start clipping</span><span class="s">Start</span></span></span></span>
+          <span data-f="fix"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.4-5.7"/><path d="M20 4v4h-4"/></svg><span class="lb"><span><span class="w">Restart recorder</span><span class="s">Restart</span></span></span></span>
+        </span></button>
+      </div>
+      <button id="shot" class="round" aria-label="Screenshot"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 8h3l1.5-2.5h6L16.5 8h3A1.5 1.5 0 0 1 21 9.5v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5v-8A1.5 1.5 0 0 1 4.5 8z"/><circle cx="12" cy="13" r="3.2"/></svg></button>
+    </div>
+    <div class="quick">
+      <button id="q-mic" class="q"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/><path class="off" d="M4 4l16 16"/></svg><span class="lv"><i></i></span><span class="bang"><svg viewBox="0 0 13 13" aria-hidden="true"><path d="M6.5 3.2v3.6M6.5 9.6h.01"/></svg></span></button>
+      <button id="q-discord" class="q"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 6.5a14 14 0 0 0-3.5 1.2C3.3 10.4 2.7 13.6 3 16.8c1.4 1.1 3 1.8 4.5 2.2l1-1.8M15.5 6.5c1.2.3 2.4.7 3.5 1.2 1.7 2.7 2.3 5.9 2 9.1-1.4 1.1-3 1.8-4.5 2.2l-1-1.8M7 16.5c3.2 1.5 6.8 1.5 10 0M8.5 6.5 9 7.6c2-.4 4-.4 6 0l.5-1.1"/><circle cx="9.3" cy="12.7" r="1.2"/><circle cx="14.7" cy="12.7" r="1.2"/><path class="off" d="M4 4l16 16"/></svg><span class="lv"><i></i></span></button>
+      <span class="div"></span>
+      <button id="q-mode" class="q"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.5 6.6a7.5 7.5 0 1 0 9 0"/><path d="M12 3v8"/><path class="off" d="M4 4l16 16"/></svg></button>
+      <button id="q-toast" class="q"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15Z"/><path d="M10 20.5a2 2 0 0 0 4 0"/><path class="off" d="M4 4l16 16"/></svg></button>
     </div>
   </footer>
   <script src="i18n.js"></script>

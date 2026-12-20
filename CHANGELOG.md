@@ -4,6 +4,14 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.9.0-test.2
+- A new, slimmer bottom bar. Save clip sits in the middle, and its edge fills up as the buffer fills; when it is full it pulses once. Next to it: Record and a new Screenshot button.
+- Right after saving, the bar shows the clip for a few seconds with a Copy button, so you can paste it in Discord straight away.
+- Small level lines under the microphone and Discord buttons show that sound comes in.
+- When your chosen microphone is unplugged, Clipper says so (in the bar, in Settings → Audio and as a pop-up) and offers to use the Windows default or turn the microphone off.
+- When the recorder has stopped, the bar says why and has a Restart recorder button.
+- In Manual mode, Save clip says Start clipping until you start; stopping is in the power button's menu.
+
 ## 0.9.0-test.1
 - Clipper speaks Dutch: pick English or Nederlands in Settings → General or in the first step of the setup guide. New installs follow the Windows language. Pop-ups, the tray menu and error messages change along with it.
 

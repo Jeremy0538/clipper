@@ -135,6 +135,65 @@ pub fn check(_pid: u32, _fix: bool) -> (Mixer, bool) {
     (Mixer { sessions: 0, muted: false, volume: 1.0 }, false)
 }
 
+/// Whether the microphone the user picked is there (OBS's device id is the Windows
+/// endpoint id). "default" always is. Only a device Windows reports as not active
+/// (unplugged, disabled) or unknown counts as gone: another failure is no reason to warn.
+#[cfg(windows)]
+pub fn input_present(id: &str) -> bool {
+    use windows::Win32::Media::Audio::{IMMDeviceEnumerator, MMDeviceEnumerator, DEVICE_STATE_ACTIVE};
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED};
+    const NOT_FOUND: windows::core::HRESULT = windows::core::HRESULT(0x8007_0490_u32 as i32);
+    if id.is_empty() || id == "default" {
+        return true;
+    }
+    unsafe {
+        let com = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let r = (|| -> windows::core::Result<bool> {
+            let en: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+            let dev = en.GetDevice(&windows::core::HSTRING::from(id))?;
+            Ok(dev.GetState()? == DEVICE_STATE_ACTIVE)
+        })();
+        if com.is_ok() {
+            CoUninitialize();
+        }
+        match r {
+            Ok(there) => there,
+            Err(e) => e.code() != NOT_FOUND,
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn input_present(_id: &str) -> bool {
+    // Development: CLIPPER_DEV_MIC_MISSING=1 plays a missing microphone.
+    std::env::var_os("CLIPPER_DEV_MIC_MISSING").is_none()
+}
+
+/// Every 3 s: is the chosen microphone plugged in? The page and the bottom bar show
+/// it (`Status::mic_missing`), and a pop-up says so once each time it goes missing.
+pub async fn watch_mic(app: AppHandle) {
+    let mut missing = false;
+    loop {
+        tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+        let (on, id) = {
+            let st = app.state::<crate::AppState>();
+            let u = st.user.lock().await;
+            (u.audio.mic_enabled, u.audio.mic_device.clone())
+        };
+        let dev = id.clone();
+        let gone = on && !tokio::task::spawn_blocking(move || input_present(&dev)).await.unwrap_or(true);
+        if gone == missing {
+            continue;
+        }
+        missing = gone;
+        clog!("microphone {}: {id}", if gone { "not found" } else { "back (or not used)" });
+        crate::set_status(&app, |s| s.mic_missing = gone).await;
+        if gone {
+            crate::notify::info(&app, crate::i18n::k("Microphone not found"), crate::i18n::t("Choose another one in Clipper."));
+        }
+    }
+}
+
 /// Checks every 20 s while OBS runs (the first check 20 s after Clipper starts).
 pub async fn run(app: AppHandle) {
     let mut last_line = String::new();

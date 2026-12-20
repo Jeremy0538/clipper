@@ -11,13 +11,13 @@ function setupOpen() {
   $("setup-steps").replaceChildren(...su.steps.map((s) => {
     const li = document.createElement("li"); li.textContent = T(s.dataset.title); return li;
   }));
-  meters(true);
+  meters(true, "setup");
   suFill();
   suShow();
 }
 
 async function setupClose() {
-  meters(false);
+  meters(false, "setup");
   document.body.classList.remove("in-setup");
   await invoke("finish_setup").catch(say);
   await loadSettings();

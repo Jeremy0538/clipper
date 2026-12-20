@@ -274,7 +274,7 @@ mod tests {
     /// `T(a ? "x" : "y")` works, but this test can't see "x" and "y": write `a ? T("x") : T("y")`.
     #[test]
     fn page_texts_are_written_out() {
-        let call = Regex::new(r#"\b(?:T|TF|TH|TP)\([^)"'`]*\?\s*["'`]"#).unwrap();
+        let call = Regex::new(r#"\b(?:T|TF|TH|TP)\((?:[^)"'`]|"[^"]*"|'[^']*')*\?\s*["'`]"#).unwrap();
         for f in ["main.js", "editor.js", "setup.js"] {
             let path = format!("{}/../ui/{f}", env!("CARGO_MANIFEST_DIR"));
             let text = std::fs::read_to_string(&path).unwrap();

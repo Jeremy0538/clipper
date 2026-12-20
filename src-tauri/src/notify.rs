@@ -145,7 +145,7 @@ pub fn kind_of(title: &str) -> &'static str {
         "Game detected" => "game",
         "Clipper on" | "Clipper off" | "Recording" => "clipping",
         t if t.starts_with("Clipping") => "clipping",
-        "Clipper problem" | "Recorder problem" | "Using CPU encoding" => "problems",
+        "Clipper problem" | "Recorder problem" | "Using CPU encoding" | "Microphone not found" => "problems",
         _ => "other",
     }
 }
