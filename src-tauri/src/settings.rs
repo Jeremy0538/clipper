@@ -151,6 +151,14 @@ impl Default for AudioSettings {
     }
 }
 
+impl UserSettings {
+    /// Defaults for someone who already had Clipper (a settings file that can't be
+    /// read): everything new, but the language stays English until they pick one.
+    fn from_before_0_9() -> Self {
+        Self { language: english(), ..Self::default() }
+    }
+}
+
 fn english() -> String {
     "en".into()
 }
@@ -189,7 +197,7 @@ impl UserSettings {
                 // virus scanner, no access). Keep a copy before a save replaces it.
                 let _ = std::fs::copy(file, file.with_extension("broken.json"));
                 crate::clog!("ERROR settings.json could not be read ({e}); using defaults, copy kept as settings.broken.json if possible");
-                Self::default()
+                Self::from_before_0_9()
             }
             Ok(t) => match serde_json::from_str(&t) {
                 Ok(s) => s,
@@ -203,7 +211,7 @@ impl UserSettings {
                         }
                         None => {
                             crate::clog!("ERROR settings.json unreadable ({e}); using defaults, copy kept as settings.broken.json");
-                            Self::default()
+                            Self::from_before_0_9()
                         }
                     }
                 }
@@ -345,6 +353,9 @@ mod tests {
         assert_eq!(UserSettings::load(&f).language, "en");
         // Also when the file is read field by field.
         std::fs::write(&f, r#"{"buffer_secs": 60, "theme": 7}"#).unwrap();
+        assert_eq!(UserSettings::load(&f).language, "en");
+        // And when nothing of it can be read.
+        std::fs::write(&f, "not json").unwrap();
         assert_eq!(UserSettings::load(&f).language, "en");
         std::fs::write(&f, r#"{"language": "nl"}"#).unwrap();
         assert_eq!(UserSettings::load(&f).language, "nl");

@@ -56,7 +56,10 @@ const I18N = (() => {
     rec.shown = current(rec);
   }
   function current(rec) {
-    return rec.attr ? rec.node.getAttribute(rec.attr) : rec.kids ? rec.node.textContent : rec.node.data;
+    // A sentence with elements: only its own text counts. The code may change an
+    // element inside (a <kbd> showing the user's key), and it is kept as it is.
+    if (rec.kids) return [...rec.node.childNodes].filter((n) => n.nodeType === 3).map((n) => n.data).join("");
+    return rec.attr ? rec.node.getAttribute(rec.attr) : rec.node.data;
   }
   // Translate the page's own texts (once at start, again on a language switch).
   // Only what was in the page from the start: texts the code puts in are translated

@@ -189,7 +189,10 @@ fn update_tray(app: &AppHandle, s: &Status) {
         (Some(g), true, _) => i18n::tf("Clipper: clipping {game}", &[("game", g)]),
         (None, true, _) => i18n::t("Clipper: clipping your screen"),
         _ if !s.clipping_enabled => i18n::t("Clipper: clipping is turned off"),
-        _ if s.obs != "ready" => format!("Clipper: OBS {}", s.obs),
+        _ if s.obs.starts_with("error") => i18n::t("Clipper: the recorder has a problem"),
+        _ if s.obs.starts_with("downloading") => i18n::t("Clipper: downloading the recorder"),
+        _ if s.obs.starts_with("installing") => i18n::t("Clipper: installing the Visual C++ runtime"),
+        _ if s.obs != "ready" => i18n::t("Clipper: starting the recorder"),
         _ => i18n::t("Clipper: clipping is on, waiting"),
     };
     let state = if s.buffer || s.recording { 1 } else if !s.clipping_enabled { 2 } else { 0 };
@@ -1121,6 +1124,8 @@ async fn set_language(app: AppHandle, state: tauri::State<'_, AppState>, lang: S
     clog!("language = {} ({})", u.language, i18n::current());
     drop(u);
     tray_texts(&app);
+    let status = state.status.lock().await.clone();
+    update_tray(&app, &status);
     Ok(i18n::current())
 }
 
