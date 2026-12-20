@@ -63,6 +63,8 @@ pub struct Status {
     pub screen: bool,
     /// The main switch (settings.clipping_enabled), here for the tray and page.
     pub clipping_enabled: bool,
+    /// The microphone picked in Settings is on but not plugged in (mixer::watch_mic).
+    pub mic_missing: bool,
 }
 
 pub struct AppState {
@@ -442,6 +444,7 @@ pub(crate) async fn take_screenshot(app: &AppHandle) -> Result<(), String> {
     clog!("screenshot saved: {}", file.display());
     notify::toast(app, true, i18n::k("Screenshot saved"), folder);
     let _ = app.emit("clip-saved", file.to_string_lossy());
+    captured(app, &file, "screenshot");
     Ok(())
 }
 
@@ -466,6 +469,13 @@ async fn after_new_file_keeping(app: &AppHandle, keep: &[PathBuf]) {
     if n > 0 {
         notify::info(app, i18n::k("Old clips deleted"), i18n::tf("{n} · storage limit reached", &[("n", &n)]));
     }
+}
+
+/// The bottom bar's "Restart recorder" after OBS stopped with an error.
+#[tauri::command]
+fn restart_recorder(state: tauri::State<'_, AppState>) {
+    clog!("restart recorder pressed");
+    state.obs.restart_now();
 }
 
 #[tauri::command]
@@ -2139,6 +2149,7 @@ async fn watch_events(app: AppHandle) {
                                     clog!("recording saved: {}", p.display());
                                     notify::toast(&app, true, i18n::k("Recording saved"), p.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
                                     let _ = app.emit("clip-saved", p.to_string_lossy());
+                                    captured(&app, &p, "recording");
                                     after_new_file(&app).await;
                                 }
                                 Err(e) => report_error_t(&app, "Could not store recording: {error}", &[("error", &format!("{e:#}"))]),
@@ -2308,6 +2319,12 @@ async fn join_lead(app: &AppHandle, lead: PathBuf, rec: PathBuf, dir: &std::path
     }
 }
 
+/// A new clip, recording or screenshot from a key press (not an edit or a copy):
+/// the bottom bar shows it for a few seconds with a Copy button.
+fn captured(app: &AppHandle, path: &std::path::Path, kind: &str) {
+    let _ = app.emit("captured", json!({ "path": path.to_string_lossy(), "kind": kind }));
+}
+
 /// File a replay OBS wrote as a clip. The desktop in view (also "Always the
 /// screen" while a game runs): Desktop. Moving the file can take a while
 /// (another drive): never holds up the event follower.
@@ -2336,6 +2353,7 @@ async fn store_clip(app: &AppHandle, src: String) {
                 let name = p.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 notify::toast(&app, true, i18n::k("Clip saved"), name);
                 let _ = app.emit("clip-saved", p.to_string_lossy());
+                captured(&app, &p, "clip");
                 after_new_file(&app).await;
             }
             Err(e) => report_error_t(&app, "Could not store clip: {error}", &[("error", &format!("{e:#}"))]),
@@ -2386,7 +2404,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .invoke_handler(tauri::generate_handler![
-            get_status, start_buffer, stop_buffer, save_clip, list_clips, clip_thumb, get_settings, set_hotkey,
+            get_status, start_buffer, stop_buffer, save_clip, restart_recorder, list_clips, clip_thumb, get_settings, set_hotkey,
             set_buffer, set_option, open_log_folder, set_audio,
             list_audio_devices, list_games, set_game_enabled, list_running_apps, add_custom_game, toggle_recording, list_monitors,
             set_screen_monitor, set_quality,
@@ -2663,6 +2681,7 @@ pub fn run() {
             modes::spawn_follow(handle.clone());
             tauri::async_runtime::spawn(soundapps::run(handle.clone()));
             tauri::async_runtime::spawn(mixer::run(handle.clone()));
+            tauri::async_runtime::spawn(mixer::watch_mic(handle.clone()));
             notify::setup(&handle, webview_dir.as_deref())?;
             if just_installed {
                 clog!("installed to {}", std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default());

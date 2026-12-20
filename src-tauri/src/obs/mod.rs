@@ -38,6 +38,8 @@ pub struct ObsManager {
     cpu_mark_pending: AtomicBool,
     /// The Visual C++ runtime install was tried this session (one admin prompt at most).
     vc_install_tried: AtomicBool,
+    /// Wakes the supervisor from its wait after a failure ("Restart recorder").
+    retry: tokio::sync::Notify,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -139,6 +141,7 @@ impl ObsManager {
             restarting: AtomicBool::new(false),
             cpu_mark_pending: AtomicBool::new(false),
             vc_install_tried: AtomicBool::new(false),
+            retry: tokio::sync::Notify::new(),
         }))
     }
 
@@ -161,7 +164,11 @@ impl ObsManager {
             }
             // Back off if OBS keeps dying right away.
             failures = if started.elapsed() > Duration::from_secs(60) { 0 } else { failures + 1 };
-            tokio::time::sleep(Duration::from_secs((3 * failures as u64).clamp(3, 60))).await;
+            // "Restart recorder" in the page cuts the wait short.
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_secs((3 * failures as u64).clamp(3, 60))) => {}
+                _ = self.retry.notified() => failures = 0,
+            }
         }
     }
 
@@ -582,6 +589,16 @@ impl ObsManager {
             #[cfg(not(windows))]
             let _ = std::process::Command::new("kill").args(["-TERM", &pid]).status();
         });
+    }
+
+    /// The user asked for a restart: OBS running (hung or not) is closed and started
+    /// again; OBS waiting after a failure starts at once.
+    pub fn restart_now(&self) {
+        if self.pid.lock().unwrap().is_some() {
+            self.restart();
+        } else {
+            self.retry.notify_one();
+        }
     }
 
     /// Stop OBS for good (app is quitting). Gentle first, forced after a few seconds.

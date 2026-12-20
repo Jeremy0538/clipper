@@ -16,15 +16,31 @@ const $ = (id) => document.getElementById(id);
 let status = { obs: "", buffer: false, game: null };
 let settings = null;
 
-// Short messages in the status line fade out after a while; they aren't a log.
-let sayTimer;
+// The bottom bar's left side shows one of three panels: what Clipper follows (who),
+// what was just saved (note, with Copy) or a short message (msg). Messages go away
+// after a while; they aren't a log.
+const dk = { panel: "who", note: null, noteTimer: 0, msgTimer: 0, hover: false, savedAt: 0, full: 1, sig: "" };
+const put = (el, t) => { if (el.textContent !== t) el.textContent = t; };
+function dockPanel(which) {
+  if (dk.panel === which) return;
+  const old = dk.panel;
+  dk.panel = which;
+  for (const [k, el] of [["who", $("dk-who")], ["note", $("dk-note")], ["msg", $("msg").parentNode]]) {
+    el.classList.toggle("shown", k === which);
+    el.classList.toggle("gone", k === old);   // leaves upwards; the next one comes up from below
+  }
+  setTimeout(() => { for (const el of document.querySelectorAll(".dock .swap > .gone")) el.classList.remove("gone"); }, 240);
+}
 function say(t) {
-  const m = $("msg");
-  m.textContent = t;
-  m.classList.remove("fade");
-  clearTimeout(sayTimer);
+  t = t == null ? "" : String(t);
+  clearTimeout(dk.msgTimer);
+  const back = () => { if (dk.panel === "msg") dockPanel(dk.note ? "note" : "who"); };
+  if (!t) return back();
+  put($("msg"), t);
+  $("msg").parentNode.title = t;
+  dockPanel("msg");
   // Long enough to read: about 2 s plus a little per word, at most 6 s.
-  if (t) sayTimer = setTimeout(() => m.classList.add("fade"), Math.min(6000, 1800 + 45 * String(t).length));
+  dk.msgTimer = setTimeout(back, Math.min(6000, 1800 + 45 * t.length));
 }
 const uiLog = (m) => invoke("ui_log", { msg: String(m) }).catch(() => {});
 window.addEventListener("error", (e) => uiLog(`error: ${e.message} @ ${e.filename}:${e.lineno}`));
@@ -249,73 +265,228 @@ const fmtWhen = (t) => new Date(t * 1000).toLocaleString(LOC(), { dateStyle: "me
 
 function render() {
   const ready = status.obs === "ready";
-  const err = (status.obs || "").startsWith("error");
-  if (err) say(TF("OBS problem: {error}", { error: status.obs.replace(/^error:\s*/, "") }));
-  // Left of the dock: what Clipper follows (game/app with its own icon, or the desktop) and its state.
-  const desk = status.screen && !status.game;
-  const busy = status.buffer || status.recording;
-  const on = status.clipping_enabled !== false;
-  // Turned off: a cross. On but waiting: Clipper's own symbol, not a game controller.
-  $("game-icon").src = desk ? "icons/desktop.svg" : status.game ? status.game_icon || "icons/game.svg"
-    : busy ? "icons/desktop.svg" : on ? "icons/idle.png" : "icons/off.svg";
-  const mode = settings?.clip_mode || "games";
-  // Clipper also clips apps and the desktop: no "No game running" while it is simply off.
-  $("game-name").textContent = desk ? T("Desktop") : status.game || (busy ? T("Your screen") : on ? T("Not clipping") : T("Clipping is off"));
-  $("game-kind").textContent = !ready ? (err ? T("Recorder problem") : status.obs.startsWith("downloading") ? T("Downloading the recorder…")
-      : status.obs.startsWith("installing") ? T("Installing the Visual C++ runtime…") : T("Starting the recorder…"))
-    : status.recording ? T("Recording", "status") : status.buffer ? T("Active") : !on ? T("Turned off: nothing is clipped")
-    : mode === "games" && !status.game ? T("Turns on when a game starts") : T("Press Start clipping");
   if (status.game !== lastIconGame) { lastIconGame = status.game; if (status.game) loadIcons(); }
-  $("game").classList.toggle("live", !!(ready && busy));
-  $("game").classList.toggle("bad", err);
-  $("toggle").textContent = status.buffer ? T("Stop clipping") : T("Start clipping");
-  $("toggle").disabled = !ready || (!on && !status.buffer);
-  // The main switch and the mode cover the other modes; only Manual needs the button.
-  $("toggle").classList.toggle("hidden", mode !== "manual");
-  $("toggle").title = !on ? T("Clipping is turned off (bottom bar or Settings)") : T("Keep the last minutes ready so you can save a clip");
-  const recKey = keyName(settings?.record_hotkey_label);
-  $("record").title = (status.recording ? T("Stop recording") : T("Record")) + (recKey ? ` (${recKey})` : "");
-  $("record").setAttribute("aria-label", status.recording ? T("Stop recording") : T("Record"));
-  $("record").classList.toggle("rec", !!status.recording);
-  $("save-key").textContent = keyName(settings?.hotkey_label);
-  $("save-key").classList.toggle("hidden", !keyName(settings?.hotkey_label));
-  $("save").title = TF("Save the last {length}", { length: fmtLen(settings?.buffer_secs || 120) });
-  $("record").disabled = !ready;
-  $("save").disabled = !status.buffer;
-  tickDock();
+  syncDock();
   // Once per OBS start (each call creates probe inputs in OBS); "Refresh" retries by hand.
   if (ready && settings && !devicesLoaded && !devicesTried) { devicesTried = true; loadDevices(); }
   if (!ready) devicesTried = false;
 }
 
-// Middle of the dock: how much of the clip length is already in the buffer
-// (a clip saved now is that long), or how long the recording runs.
-function tickDock() {
-  const len = settings?.buffer_secs || 120;
-  const now = Date.now();
-  const rec = status.recording && status.recording_since;
-  const have = rec ? (now - status.recording_since) / 1000
-    : status.buffer && status.buffer_since ? Math.min(len, (now - status.buffer_since) / 1000) : 0;
-  $("buf-have").textContent = fmtClock(have);
-  $("buf-len").textContent = rec ? "" : fmtClock(len);
-  $("buf-bar").classList.toggle("rec", !!rec);
-  $("buf-bar").querySelector("i").style.width = rec ? "100%" : (have / len * 100) + "%";
-  document.querySelector(".dock-bar").classList.toggle("idle", !status.buffer && !rec);
+// ---------- bottom bar ----------
+// Middle: Record, Save clip and Screenshot. Save clip has one face per state
+// (save, done = just saved, on = clipping turned off, start = Manual, fix = recorder
+// stopped); all faces share one cell, so the button never changes width. Its edge
+// fills with the buffer, clockwise from the top left.
+const isErr = () => (status.obs || "").startsWith("error");
+function dockFace() {
+  if (isErr()) return "fix";
+  if (status.clipping_enabled === false) return "on";
+  if (Date.now() - dk.savedAt < 1600) return "done";
+  if (status.obs === "ready" && !status.buffer && settings?.clip_mode === "manual") return "start";
+  return "save";
 }
-setInterval(() => { if (status.buffer || status.recording) tickDock(); }, 500);
+const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+function tip(el, t) { if (el.title !== t) { el.title = t; el.setAttribute("aria-label", t); } }
+// quiet: don't play the "buffer is full" pulse (the window was just shown).
+function syncDock(quiet) {
+  const ready = status.obs === "ready", err = isErr(), on = status.clipping_enabled !== false;
+  const busy = status.buffer || status.recording, desk = status.screen && !status.game;
+  const mode = settings?.clip_mode || "games";
+  const reason = err ? status.obs.replace(/^error:\s*/, "") : "";
+  // Left: what Clipper follows and its state.
+  const icon = err || !on ? "icons/off.svg" : desk ? "icons/desktop.svg" : status.game ? status.game_icon || "icons/game.svg"
+    : busy ? "icons/desktop.svg" : "icons/idle.png";
+  if ($("dk-icon").getAttribute("src") !== icon) $("dk-icon").src = icon;
+  put($("dk-name"), err ? T("Recorder stopped") : desk ? T("Desktop") : status.game || (busy ? T("Your screen") : on ? T("Not clipping") : T("Clipping is off")));
+  put($("dk-state"), err ? reason
+    : !ready ? (status.obs.startsWith("downloading") ? T("Downloading the recorder…")
+      : status.obs.startsWith("installing") ? T("Installing the Visual C++ runtime…") : T("Starting the recorder…"))
+    : status.recording ? (status.recording_since ? TF("Recording · {time}", { time: fmtClock((Date.now() - status.recording_since) / 1000) }) : T("Recording", "status"))
+    : status.buffer ? T("Clipping")
+    : !on ? T("Nothing is clipped now")
+    : mode === "manual" ? T("Press Start clipping") : T("Waiting for a game"));
+  const who = $("dk-who");
+  who.title = err ? reason : T("What Clipper is following");
+  who.classList.toggle("live", ready && !!status.buffer && !status.recording);
+  who.classList.toggle("recd", ready && !!status.recording);
+  who.classList.toggle("bad", err);
+  // Middle
+  const face = dockFace(), box = $("dk-main"), act = $("save");
+  if (box.dataset.face !== face) {
+    box.dataset.face = face;
+    for (const f of act.querySelectorAll("[data-f]")) { f.classList.toggle("see", f.dataset.f === face); f.setAttribute("aria-hidden", String(f.dataset.f !== face)); }
+  }
+  const len = settings?.buffer_secs || 120;
+  const have = status.buffer && status.buffer_since ? Math.max(0, Math.min(len, (Date.now() - status.buffer_since) / 1000)) : 0;
+  const frac = have / len;
+  box.style.setProperty("--n", (frac * 100).toFixed(1));
+  box.classList.toggle("idle", face === "save" && !status.buffer);
+  if (!quiet && face === "save" && status.buffer && dk.full < 1 && frac >= 1 && !calm()) {
+    box.classList.remove("full"); void box.offsetWidth; box.classList.add("full");
+    setTimeout(() => box.classList.remove("full"), 650);
+  }
+  dk.full = status.buffer ? frac : 1;
+  const key = keyName(settings?.hotkey_label);
+  put($("save-key"), key);
+  $("save-kb").classList.toggle("none", !key);
+  const length = fmtLen(len);
+  tip(act, face === "on" ? T("Turn on clipping") : face === "fix" ? T("Restart recorder") : face === "done" ? T("Saved")
+    : face === "start" ? T("Start clipping") : !status.buffer ? T("Saves the last minutes while clipping is on.")
+    : have < len ? TF("{have} of {length} ready to save", { have: fmtClock(have), length: fmtClock(len) })
+    : key ? TF("Save the last {length} ({key})", { length, key }) : TF("Save the last {length}", { length }));
+  const recKey = keyName(settings?.record_hotkey_label), shotKey = keyName(settings?.screenshot_hotkey_label);
+  const rec = $("record");
+  rec.classList.toggle("rec", !!status.recording);
+  rec.disabled = !ready;
+  tip(rec, (status.recording ? T("Stop recording") : T("Record")) + (recKey ? ` (${recKey})` : ""));
+  $("shot").disabled = !ready;
+  tip($("shot"), T("Screenshot") + (shotKey ? ` (${shotKey})` : ""));
+  if (!dk.note || !$("dk-copy").disabled) put($("dk-copy-text"), $("dk-copy").classList.contains("ok") ? T("Copied") : T("Copy"));
+  // Right: quick settings, the same values as in Settings.
+  if (settings) {
+    const a = settings.audio, micBad = a.mic_enabled && !!status.mic_missing;
+    const q = (id, yes, text, hear) => { const b = $(id); b.classList.toggle("yes", !!yes); b.classList.toggle("hear", !!hear); tip(b, text); };
+    q("q-mic", a.mic_enabled, micBad ? T("Microphone not found (click to fix)")
+      : a.mic_enabled ? T("Microphone: recorded (click to stop)") : T("Microphone: not recorded (click to record)"), ready && !micBad);
+    $("q-mic").classList.toggle("warn", micBad);
+    q("q-discord", a.discord_enabled, a.discord_enabled ? T("Discord audio: recorded (click to stop)") : T("Discord audio: not recorded (click to record)"), ready);
+    q("q-mode", settings.clipping_enabled, settings.clipping_enabled ? TF("Clipping on: {mode} (click to change)", { mode: T(MODE_NAMES[settings.clip_mode]) })
+      : T("Clipping is turned off (click to change)"));
+    q("q-toast", settings.toast, settings.toast ? T("Pop-up notifications: on (click to turn off)") : T("Pop-up notifications: off (click to turn on)"));
+    $("a-mic-gone").classList.toggle("hidden", !micBad);
+  }
+  // Text that changes length (language, keys): see again how much fits.
+  const sig = [I18N.lang(), key].join();
+  if (sig !== dk.sig) { dk.sig = sig; fitDock(); }
+}
+// The bar stays one row: it measures itself and takes the first step that fits
+// (n1 no pictures, n2 short texts without the key, n3 icons only, n4 less room).
+// Going back to a wider step needs 8 px to spare, so it doesn't flip back and forth.
+function fitDock() {
+  const d = $("dock"), W = d.clientWidth;
+  if (!W) return;
+  const mid = d.querySelector(".mid"), quick = d.querySelector(".quick"), old = +d.dataset.n || 0;
+  const step = (n) => { for (const i of [1, 2, 3, 4]) d.classList.toggle("n" + i, n >= i); d.dataset.n = n; };
+  const room = (n) => {
+    step(n);
+    const c = getComputedStyle(d);
+    return (W - parseFloat(c.paddingLeft) * 2 - parseFloat(c.columnGap) * 2 - mid.offsetWidth) / 2 - Math.max(quick.offsetWidth, [215, 150, 0, 0, 0][n]);
+  };
+  d.classList.add("nofx");
+  let n = 0;
+  while (n < 4 && room(n) < (n < old ? 8 : 0)) n++;
+  step(old); void d.offsetWidth; d.classList.remove("nofx");
+  step(n);
+  d.classList.toggle("nc", W < 900);
+}
+new ResizeObserver(() => fitDock()).observe($("dock"));
+setInterval(() => { if (!document.hidden && (status.buffer || status.recording)) syncDock(); }, 250);
+document.addEventListener("visibilitychange", () => {
+  meters(!document.hidden, "dock");
+  if (!document.hidden) syncDock(true);
+});
 
-// Right of the dock: quick settings, the same values as in Settings.
+// Just saved: for 6 s the left shows a picture, what it was and a Copy button (kept while the mouse is on it).
+listen("captured", async (e) => {
+  const { path, kind } = e.payload;
+  if (kind === "clip") { dk.savedAt = Date.now(); syncDock(); setTimeout(() => syncDock(), 1650); }
+  let pic = "", dur = 0;
+  try {
+    if (kind === "screenshot") pic = convertFileSrc(path);
+    else { const [file, d] = await invoke("clip_thumb", { path }); pic = convertFileSrc(file); dur = d; }
+  } catch { /* no ffmpeg yet: no picture */ }
+  dk.note = { path, kind };
+  const img = $("dk-pic");
+  img.classList.toggle("hidden", !pic);
+  if (pic) img.src = pic;
+  put($("dk-what"), kind === "screenshot" ? T("Screenshot")
+    : kind === "recording" ? TF("Recording · {time}", { time: fmtClock(dur) }) : TF("Clip · {time}", { time: fmtClock(dur) }));
+  $("dk-copy").classList.remove("ok");
+  put($("dk-copy-text"), T("Copy"));
+  clearTimeout(dk.msgTimer);
+  dockPanel("note");
+  noteFor(6000);
+});
+function noteFor(ms) {
+  clearTimeout(dk.noteTimer);
+  dk.noteTimer = setTimeout(() => {
+    if (dk.hover) return;   // mouseleave starts it again
+    dk.note = null;
+    if (dk.panel === "note") dockPanel("who");
+  }, ms);
+}
+$("dk-note").onmouseenter = () => { dk.hover = true; };
+$("dk-note").onmouseleave = () => { dk.hover = false; if (dk.note) noteFor(1500); };
+$("dk-copy").onclick = async () => {
+  if (!dk.note) return;
+  if (shareBusy) return say(T("Still preparing the previous clip…"));
+  const b = $("dk-copy"), text = $("dk-copy-text"), path = dk.note.path;
+  shareBusy = true;
+  b.disabled = true;
+  put(text, T("Copying…"));
+  const un = await listen("share-progress", (ev) => put(text, TF("Preparing {pct}%", { pct: ev.payload })));
+  try {
+    await invoke("share_clip", { path, maxMb: shareDefault() });
+    b.classList.add("ok");
+    put(text, T("Copied"));
+    noteFor(4000);
+    setTimeout(() => { b.classList.remove("ok"); put(text, T("Copy")); }, 1600);
+  } catch (err) {
+    put(text, T("Copy"));
+    say(err);
+  }
+  un();
+  b.disabled = false;
+  shareBusy = false;
+};
+$("save").onclick = () => {
+  const f = dockFace();
+  if (f === "on") return setClipping(true);
+  if (f === "fix") return invoke("restart_recorder").catch(say);
+  if (f === "start") return invoke("start_buffer").catch(say);
+  if (f === "save" && status.buffer) invoke("save_clip").catch(say);
+};
+$("record").onclick = () => invoke("toggle_recording").catch(say);
+$("shot").onclick = () => invoke("screenshot").catch(say);
+
+// The microphone picked in Settings is gone: the bar's mic button opens a small
+// menu with the fixes, and Settings → Audio shows the same problem.
+function useDefaultMic() {
+  selectDevice("a-mic-device", "default");
+  saveAudio();
+  status.mic_missing = false;
+  syncDock();
+}
+$("a-mic-default").onclick = useDefaultMic;
+function openMicMenu(e) {
+  e.stopPropagation();
+  const open = document.querySelector(".share-menu:not(.closing)");
+  closeShare();
+  if (open?.dataset.for === "mic") return;
+  const menu = document.createElement("div");
+  menu.className = "share-menu mic-menu";
+  menu.dataset.for = "mic";
+  const p = document.createElement("p");
+  p.innerHTML = `<b>${TH("Microphone not found")}</b>${TH("The microphone you chose is not connected. Your voice is not in your clips.")}`;
+  const item = (label, f) => {
+    const b = document.createElement("button");
+    b.innerHTML = "<b></b>";
+    b.querySelector("b").textContent = label;
+    b.onclick = () => { closeShare(); f(); };
+    return b;
+  };
+  menu.append(p, document.createElement("hr"), item(T("Use the Windows default"), useDefaultMic),
+    item(T("Turn microphone off"), () => { $("a-mic-enabled").checked = false; saveAudio(); }));
+  document.body.append(menu);
+  const r = e.currentTarget.getBoundingClientRect();
+  menu.style.right = `${Math.max(8, innerWidth - r.right)}px`;
+  menu.style.bottom = `${innerHeight - r.top + 8}px`;
+}
+
 function syncQuick() {
   if (!settings) return;
-  $("q-mic").classList.toggle("on", settings.audio.mic_enabled);
-  $("q-discord").classList.toggle("on", settings.audio.discord_enabled);
-  $("q-mic").title = settings.audio.mic_enabled ? T("Microphone: recorded (click to stop)") : T("Microphone: not recorded (click to record)");
-  $("q-discord").title = settings.audio.discord_enabled ? T("Discord audio: recorded (click to stop)") : T("Discord audio: not recorded (click to record)");
-  $("q-mode").classList.toggle("on", settings.clipping_enabled);
-  $("q-mode").title = settings.clipping_enabled ? TF("Clipping on: {mode} (click to change)", { mode: T(MODE_NAMES[settings.clip_mode]) }) : T("Clipping is turned off (click to change)");
-  $("q-toast").classList.toggle("on", settings.toast);
+  syncDock();
   syncToastKinds();
-  $("q-toast").title = settings.toast ? T("Pop-up notifications: on (click to turn off)") : T("Pop-up notifications: off (click to turn on)");
   syncLen();
 }
 // ---- clipping: the main switch and when to clip (same values as in Settings) ----
@@ -379,7 +550,17 @@ $("q-mode").onclick = (e) => {
   box.onchange = async () => { await setClipping(box.checked); sync(); };
   bar.onclick = (ev) => ev.stopPropagation();
   sync();
-  menu.append(...modes, document.createElement("hr"), bar);
+  menu.append(...modes);
+  // Manual: clipping stays on until it is stopped, here or with its key.
+  if (settings.clip_mode === "manual" && status.buffer) {
+    const stop = document.createElement("button");
+    stop.className = "mode-opt";
+    stop.innerHTML = "<b></b>";
+    stop.querySelector("b").textContent = T("Stop clipping");
+    stop.onclick = () => { closeShare(); invoke("stop_buffer").catch(say); };
+    menu.append(document.createElement("hr"), stop);
+  }
+  menu.append(document.createElement("hr"), bar);
   document.body.append(menu);
   const r = e.currentTarget.getBoundingClientRect();
   menu.style.right = `${Math.max(8, innerWidth - r.right)}px`;
@@ -400,7 +581,11 @@ for (const c of document.querySelectorAll("#toast-kinds [data-kind]")) {
     } catch (err) { say(err); syncToastKinds(); }
   };
 }
-$("q-mic").onclick = () => { $("a-mic-enabled").checked = !settings.audio.mic_enabled; saveAudio(); };
+$("q-mic").onclick = (e) => {
+  if (settings.audio.mic_enabled && status.mic_missing) return openMicMenu(e);
+  $("a-mic-enabled").checked = !settings.audio.mic_enabled;
+  saveAudio();
+};
 $("q-discord").onclick = () => { $("a-discord-enabled").checked = !settings.audio.discord_enabled; saveAudio(); };
 
 // ---- clip length: a slider in Settings (10 s to the maximum, 5 s steps) with quick picks ----
@@ -420,16 +605,13 @@ async function setLen(secs) {
     say(status.buffer ? T("Clip length changed (clipping restarted).") : T("Clip length saved."));
   } catch (err) { say(err); }
   syncLen();
-  tickDock();
+  syncDock();
 }
 // Dragging shows the length; letting go saves it (saving restarts the buffer, so not on every step).
 $("buffer-len").oninput = (e) => syncLen(+e.target.value);
 $("buffer-len").onchange = (e) => setLen(+e.target.value);
 for (const b of $("len-picks").children) b.onclick = (e) => { e.preventDefault(); setLen(+b.dataset.s); };
 
-$("toggle").onclick = () => invoke(status.buffer ? "stop_buffer" : "start_buffer").catch(say);
-$("record").onclick = () => invoke("toggle_recording").catch(say);
-$("save").onclick = () => invoke("save_clip").catch(say);
 
 // ---------- clips ----------
 
@@ -1910,6 +2092,11 @@ $("add-game").onclick = async () => {
 
 // ---------- level meters ----------
 listen("meters", (e) => {
+  // The bar's mic and Discord buttons: a thin level line under the icon.
+  for (const [id, name] of [["q-mic", "Mic"], ["q-discord", "Discord"]]) {
+    const pct = Math.max(0, Math.min(1, ((e.payload[name] ?? -100) + 60) / 60));
+    $(id).querySelector(".lv i").style.transform = `translateX(${Math.round(pct * 100) - 100}%)`;
+  }
   for (const m of document.querySelectorAll(".meter")) {
     // A name ending in * stands for every input starting with it ("Sound: *" = the
     // per-program sources of "Everything except my music").
@@ -1924,7 +2111,13 @@ listen("meters", (e) => {
     bar.style.setProperty("--w", pct > 0 ? (100 / pct * 100) + "%" : "100%");
   }
 });
-const meters = (on) => invoke("set_meters", { on }).catch(() => {});
+// Settings, the setup guide and the bottom bar each want them; they run while one does.
+const meterUsers = new Set();
+const meters = (on, who = "settings") => {
+  if (on) meterUsers.add(who); else meterUsers.delete(who);
+  invoke("set_meters", { on: meterUsers.size > 0 }).catch(() => {});
+};
+meters(!document.hidden, "dock");
 
 function renderAudioApps(a) {
   $("audio-apps").replaceChildren(...a.apps.map((app, i) => {
