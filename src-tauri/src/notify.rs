@@ -102,8 +102,8 @@ pub fn game_detected(app: &AppHandle, game: &str) {
         // Says that clipping starts: the buffer's own toast is not needed after it.
         mark_lead();
         let _ = app.emit_to(TOAST, "toast", json!({
-            "kind": "info", "title": format!("Clipping {game}"), "detail": key, "theme": theme,
-            "context": game, "actions": [["not_now", "Not now"], ["never", "Never for this game"]],
+            "kind": "info", "title": crate::i18n::tf("Clipping {game}", &[("game", &game)]), "detail": key, "theme": theme,
+            "context": game, "actions": [["not_now", crate::i18n::t("Not now")], ["never", crate::i18n::t("Never for this game")]],
         }));
         present(&app, ASK_H, ASK_MS, true).await;
     });
@@ -126,6 +126,14 @@ fn set_clickable(w: &tauri::WebviewWindow, on: bool) {
         if let Ok(hwnd) = w.hwnd() {
             win::set_click_through(windows::Win32::Foundation::HWND(hwnd.0), !on);
         }
+    }
+}
+
+/// A pop-up title (English, see kind_of) in the current language.
+fn display_title(title: &str) -> String {
+    match title.strip_prefix("Clipping ") {
+        Some(game) if !matches!(title, "Clipping desktop" | "Clipping stopped") => crate::i18n::tf("Clipping {game}", &[("game", &game)]),
+        _ => crate::i18n::t(title),
     }
 }
 
@@ -163,7 +171,7 @@ async fn show(app: &AppHandle, ok: bool, title: &str, detail: &str, with_sound: 
     }
     // saved = green edge (with chime), info = accent, error = red; same theme as the app.
     let kind = if !ok { "error" } else if with_sound { "saved" } else { "info" };
-    let _ = app.emit_to(TOAST, "toast", json!({ "kind": kind, "title": title, "detail": detail, "theme": theme }));
+    let _ = app.emit_to(TOAST, "toast", json!({ "kind": kind, "title": display_title(title), "detail": detail, "theme": theme }));
     present(app, TOAST_H, SHOW_MS, false).await;
 }
 

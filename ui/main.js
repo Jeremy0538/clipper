@@ -68,7 +68,7 @@ function volPaint(r) {
   r.style.setProperty("--fill", r.value / 10 + "%");
   r.classList.toggle("boosted", v > 100);
   const out = r.parentElement?.querySelector("output") || r.closest(".track")?.querySelector("output");
-  if (out) { out.textContent = v + "%"; out.classList.toggle("boosted", v > 100); out.title = v > 100 ? "Boosted above the recorded volume" : ""; }
+  if (out) { out.textContent = v + "%"; out.classList.toggle("boosted", v > 100); out.title = v > 100 ? T("Boosted above the recorded volume") : ""; }
 }
 function volSet(r, v) {
   const max = volMax(r);
@@ -106,7 +106,7 @@ let settingsSnap = null;
 // What Cancel puts back (see cancelSettings); Save/Cancel only show when one differs.
 const UNDOABLE = ["sound", "toast", "autostart", "autostart_tray", "close_to_tray", "test_builds", "clipping_enabled", "clip_mode",
   "ui_scale", "share_mb", "toast_off", "buffer_secs", "quality", "hdr", "screen_monitor", "storage_limit_gb", "theme", "audio",
-  "hotkey", "record_hotkey", "screenshot_hotkey", "master_hotkey", "buffer_hotkey"];
+  "hotkey", "record_hotkey", "screenshot_hotkey", "master_hotkey", "buffer_hotkey", "language"];
 function settingsDiffer(a, b, ga, gb) {
   const norm = (k, v) => k === "ui_scale" ? (v === 1 ? 0 : v || 0) : k === "share_mb" ? (v || 0) : k === "toast_off" ? [...(v || [])].sort() : v;
   if (UNDOABLE.some((k) => JSON.stringify(norm(k, a[k])) !== JSON.stringify(norm(k, b[k])))) return true;
@@ -184,6 +184,7 @@ async function cancelSettings() {
     if (now.screen_monitor !== o.screen_monitor) await run("set_screen_monitor", { monitor: o.screen_monitor });
     if (now.storage_limit_gb !== o.storage_limit_gb) await run("set_storage_limit", { gb: o.storage_limit_gb });
     if (now.theme !== o.theme) { await run("set_theme", { theme: o.theme }); applyTheme(o.theme); }
+    if (now.language !== o.language) { undone++; await setLanguage(o.language).catch((e) => uiLog(`undo set_language: ${e}`)); }
     if (JSON.stringify(now.audio) !== JSON.stringify(o.audio)) await run("set_audio", { audio: o.audio });
     // Keys that were swapped can only go back one after the other: a key is
     // refused while another slot still has it. Retry until nothing changes.
@@ -209,7 +210,7 @@ async function cancelSettings() {
   closeSettings();
   await loadSettings();
   loadGames();
-  if (undone) say("Changes undone.");
+  if (undone) say(T("Changes undone."));
 }
 window.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !$("whatsnew").classList.contains("hidden")) return $("whatsnew-close").click();
@@ -228,8 +229,8 @@ for (const b of document.querySelectorAll(".set-nav button")) b.onclick = () => 
 
 // "What to record without a game": the same choices in Settings and the setup guide.
 function screenOptions(mons) {
-  return [new Option("Main screen", "primary"), new Option("Screen I'm using (follows the active window)", "focused"),
-    new Option("Active window only", "window"), new Option("All screens together", "all"),
+  return [new Option(T("Main screen"), "primary"), new Option(T("Screen I'm using (follows the active window)"), "focused"),
+    new Option(T("Active window only"), "window"), new Option(T("All screens together"), "all"),
     ...mons.map((m) => new Option(`${m.name.split(":")[0]} (${m.w}×${m.h})`, m.id))];
 }
 
@@ -240,13 +241,16 @@ function fmtSize(b) {
   const u = ["B", "KB", "MB", "GB", "TB"];
   let i = 0;
   while (b >= 1000 && i < u.length - 1) { b /= 1000; i++; }
-  return `${i < 2 ? Math.round(b) : b < 10 ? b.toFixed(1) : Math.round(b)} ${u[i]}`;
+  const one = i >= 2 && b < 10;
+  return `${NUM(one ? Math.round(b * 10) / 10 : Math.round(b), one ? { minimumFractionDigits: 1, maximumFractionDigits: 1 } : undefined)} ${u[i]}`;
 }
+// A clip's date and time, in the language's style: "19 Dec 2026, 14:03" / "19 dec 2026, 14:03".
+const fmtWhen = (t) => new Date(t * 1000).toLocaleString(LOC(), { dateStyle: "medium", timeStyle: "short" });
 
 function render() {
   const ready = status.obs === "ready";
   const err = (status.obs || "").startsWith("error");
-  if (err) say("OBS problem: " + status.obs.replace(/^error:\s*/, ""));
+  if (err) say(TF("OBS problem: {error}", { error: status.obs.replace(/^error:\s*/, "") }));
   // Left of the dock: what Clipper follows (game/app with its own icon, or the desktop) and its state.
   const desk = status.screen && !status.game;
   const busy = status.buffer || status.recording;
@@ -256,26 +260,26 @@ function render() {
     : busy ? "icons/desktop.svg" : on ? "icons/idle.png" : "icons/off.svg";
   const mode = settings?.clip_mode || "games";
   // Clipper also clips apps and the desktop: no "No game running" while it is simply off.
-  $("game-name").textContent = desk ? "Desktop" : status.game || (busy ? "Your screen" : on ? "Not clipping" : "Clipping is off");
-  $("game-kind").textContent = !ready ? (err ? "Recorder problem" : status.obs.startsWith("downloading") ? "Downloading the recorder…"
-      : status.obs.startsWith("installing") ? "Installing the Visual C++ runtime…" : "Starting the recorder…")
-    : status.recording ? "Recording" : status.buffer ? "Active" : !on ? "Turned off: nothing is clipped"
-    : mode === "games" && !status.game ? "Turns on when a game starts" : "Press Start clipping";
+  $("game-name").textContent = desk ? T("Desktop") : status.game || (busy ? T("Your screen") : on ? T("Not clipping") : T("Clipping is off"));
+  $("game-kind").textContent = !ready ? (err ? T("Recorder problem") : status.obs.startsWith("downloading") ? T("Downloading the recorder…")
+      : status.obs.startsWith("installing") ? T("Installing the Visual C++ runtime…") : T("Starting the recorder…"))
+    : status.recording ? T("Recording", "status") : status.buffer ? T("Active") : !on ? T("Turned off: nothing is clipped")
+    : mode === "games" && !status.game ? T("Turns on when a game starts") : T("Press Start clipping");
   if (status.game !== lastIconGame) { lastIconGame = status.game; if (status.game) loadIcons(); }
   $("game").classList.toggle("live", !!(ready && busy));
   $("game").classList.toggle("bad", err);
-  $("toggle").textContent = status.buffer ? "Stop clipping" : "Start clipping";
+  $("toggle").textContent = status.buffer ? T("Stop clipping") : T("Start clipping");
   $("toggle").disabled = !ready || (!on && !status.buffer);
   // The main switch and the mode cover the other modes; only Manual needs the button.
   $("toggle").classList.toggle("hidden", mode !== "manual");
-  $("toggle").title = !on ? "Clipping is turned off (bottom bar or Settings)" : "Keep the last minutes ready so you can save a clip";
+  $("toggle").title = !on ? T("Clipping is turned off (bottom bar or Settings)") : T("Keep the last minutes ready so you can save a clip");
   const recKey = keyName(settings?.record_hotkey_label);
-  $("record").title = (status.recording ? "Stop recording" : "Record") + (recKey ? ` (${recKey})` : "");
-  $("record").setAttribute("aria-label", status.recording ? "Stop recording" : "Record");
+  $("record").title = (status.recording ? T("Stop recording") : T("Record")) + (recKey ? ` (${recKey})` : "");
+  $("record").setAttribute("aria-label", status.recording ? T("Stop recording") : T("Record"));
   $("record").classList.toggle("rec", !!status.recording);
   $("save-key").textContent = keyName(settings?.hotkey_label);
   $("save-key").classList.toggle("hidden", !keyName(settings?.hotkey_label));
-  $("save").title = `Save the last ${fmtLen(settings?.buffer_secs || 120)}`;
+  $("save").title = TF("Save the last {length}", { length: fmtLen(settings?.buffer_secs || 120) });
   $("record").disabled = !ready;
   $("save").disabled = !status.buffer;
   tickDock();
@@ -305,22 +309,23 @@ function syncQuick() {
   if (!settings) return;
   $("q-mic").classList.toggle("on", settings.audio.mic_enabled);
   $("q-discord").classList.toggle("on", settings.audio.discord_enabled);
-  $("q-mic").title = settings.audio.mic_enabled ? "Microphone: recorded (click to stop)" : "Microphone: not recorded (click to record)";
-  $("q-discord").title = settings.audio.discord_enabled ? "Discord audio: recorded (click to stop)" : "Discord audio: not recorded (click to record)";
+  $("q-mic").title = settings.audio.mic_enabled ? T("Microphone: recorded (click to stop)") : T("Microphone: not recorded (click to record)");
+  $("q-discord").title = settings.audio.discord_enabled ? T("Discord audio: recorded (click to stop)") : T("Discord audio: not recorded (click to record)");
   $("q-mode").classList.toggle("on", settings.clipping_enabled);
-  $("q-mode").title = (settings.clipping_enabled ? "Clipping on: " + MODE_NAMES[settings.clip_mode] : "Clipping is turned off") + " (click to change)";
+  $("q-mode").title = settings.clipping_enabled ? TF("Clipping on: {mode} (click to change)", { mode: T(MODE_NAMES[settings.clip_mode]) }) : T("Clipping is turned off (click to change)");
   $("q-toast").classList.toggle("on", settings.toast);
   syncToastKinds();
-  $("q-toast").title = settings.toast ? "Pop-up notifications: on (click to turn off)" : "Pop-up notifications: off (click to turn on)";
+  $("q-toast").title = settings.toast ? T("Pop-up notifications: on (click to turn off)") : T("Pop-up notifications: off (click to turn on)");
   syncLen();
 }
 // ---- clipping: the main switch and when to clip (same values as in Settings) ----
-const MODE_NAMES = { games: "Only games", games_screen: "Games + screen", screen: "Always the screen", manual: "Manual" };
+// English; shown through T().
+const MODE_NAMES = { games: K("Only games"), games_screen: K("Games + screen"), screen: K("Always the screen"), manual: K("Manual") };
 const MODE_HINTS = {
-  games: "Clipping starts when a game opens and stops when it closes.",
-  games_screen: "Always clipping: the game while one runs, otherwise your screen.",
-  screen: "Always clipping your screen, also during games.",
-  manual: "Only when you press Start clipping (or its key). It stays on until you stop it.",
+  games: K("Clipping starts when a game opens and stops when it closes."),
+  games_screen: K("Always clipping: the game while one runs, otherwise your screen."),
+  screen: K("Always clipping your screen, also during games."),
+  manual: K("Only when you press Start clipping (or its key). It stays on until you stop it."),
 };
 async function setClipping(on) {
   try { await invoke("set_clipping_enabled", { on }); settings.clipping_enabled = on; } catch (err) { say(err); }
@@ -333,9 +338,9 @@ async function setMode(mode) {
 function syncClipping() {
   if (!settings) return;
   $("opt-clipping").checked = settings.clipping_enabled;
-  $("opt-clipping-text").textContent = settings.clipping_enabled ? "Clipping on" : "Clipping off";
+  $("opt-clipping-text").textContent = settings.clipping_enabled ? T("Clipping on") : T("Clipping off");
   $("clip-mode").value = settings.clip_mode;
-  $("clip-mode-hint").textContent = MODE_HINTS[settings.clip_mode] || "";
+  $("clip-mode-hint").textContent = T(MODE_HINTS[settings.clip_mode] || "");
   syncQuick();
   render();
 }
@@ -355,8 +360,8 @@ $("q-mode").onclick = (e) => {
     b.className = "mode-opt" + (m === settings.clip_mode ? " on" : "");
     b.disabled = !settings.clipping_enabled;
     b.innerHTML = `<b></b><small></small>`;
-    b.querySelector("b").textContent = name;
-    b.querySelector("small").textContent = MODE_HINTS[m];
+    b.querySelector("b").textContent = T(name);
+    b.querySelector("small").textContent = T(MODE_HINTS[m]);
     b.onclick = () => { closeShare(); setMode(m); };
     return b;
   });
@@ -364,11 +369,11 @@ $("q-mode").onclick = (e) => {
   // quick off is one short move. The menu stays open to show the result.
   const bar = document.createElement("label");
   bar.className = "mode-switch";
-  bar.innerHTML = `<span><b>Clipping</b><small></small></span><input type="checkbox" class="switch">`;
+  bar.innerHTML = `<span><b>${TH("Clipping")}</b><small></small></span><input type="checkbox" class="switch">`;
   const box = bar.querySelector("input");
   const sync = () => {
     box.checked = settings.clipping_enabled;
-    bar.querySelector("small").textContent = settings.clipping_enabled ? "On" : "Off: nothing is clipped";
+    bar.querySelector("small").textContent = settings.clipping_enabled ? T("On") : T("Off: nothing is clipped");
     for (const b of modes) b.disabled = !settings.clipping_enabled;
   };
   box.onchange = async () => { await setClipping(box.checked); sync(); };
@@ -412,7 +417,7 @@ function syncLen(v = settings.buffer_secs) {
 async function setLen(secs) {
   try {
     settings.buffer_secs = await invoke("set_buffer", { secs });
-    say(status.buffer ? "Clip length changed (clipping restarted)." : "Clip length saved.");
+    say(status.buffer ? T("Clip length changed (clipping restarted).") : T("Clip length saved."));
   } catch (err) { say(err); }
   syncLen();
   tickDock();
@@ -551,7 +556,7 @@ const isImage = (path) => /\.(png|jpe?g)$/i.test(path);
 // Delete buttons are trash cans. The first click arms one: it turns red and
 // says "Sure?"; a second click within 3 s deletes. Returns whether it was armed.
 const TRASH = '<svg class="ico" viewBox="0 0 24 24"><path d="M3.5 6.5h17"/><path d="M8.5 6.5V5a1.5 1.5 0 0 1 1.5-1.5h4A1.5 1.5 0 0 1 15.5 5v1.5"/><path d="M5.5 6.5l.9 12.6a2 2 0 0 0 2 1.9h7.2a2 2 0 0 0 2-1.9l.9-12.6"/><path d="M10 11v5.5M14 11v5.5"/></svg>';
-function armTrash(btn, text = "Sure?") {
+function armTrash(btn, text = T("Sure?")) {
   if (btn.classList.contains("armed")) return true;
   btn.classList.add("armed");
   const s = document.createElement("span");
@@ -568,7 +573,8 @@ function disarmTrash(btn) {
 function disarmDelete() {
   const d = $("sel-delete");
   disarmTrash(d);
-  d.title = `Move the ${selected.length || ""} selected clips to the recycle bin (Shift+click: no question)`.replace("  ", " ");
+  d.title = selected.length ? TP(selected.length, "Move the selected clip to the recycle bin (Shift+click: no question)", "Move the {n} selected clips to the recycle bin (Shift+click: no question)")
+    : T("Move the selected clips to the recycle bin (Shift+click: no question)");
 }
 // The filter chips show their names when they fit on one line next to the tools (Select
 // mode makes those wider); only when they don't, chips with an icon show just it and the count.
@@ -623,7 +629,7 @@ function reveal(el, on) {
 }
 function syncSelection() {
   document.body.classList.toggle("selecting", selecting);
-  $("sel-mode").textContent = selecting ? "Done" : "Select";
+  $("sel-mode").textContent = selecting ? T("Done") : T("Select");
   for (const id of ["sel-info", "sel-clear", "sel-all"]) reveal($(id), selecting);
   for (const d of document.querySelectorAll(".sel-div")) reveal(d, selecting);
   disarmCombine();
@@ -631,16 +637,16 @@ function syncSelection() {
   const canCombine = selected.length >= 2 && !selected.some(isImage);
   reveal($("sel-combine"), selecting);
   $("sel-combine").disabled = !canCombine;
-  $("sel-combine").title = canCombine ? "Join the selected videos into one, in the order of their numbers"
-    : selected.some(isImage) ? "Screenshots can't be combined: select only videos" : "Select two or more videos to join them into one";
+  $("sel-combine").title = canCombine ? T("Join the selected videos into one, in the order of their numbers")
+    : selected.some(isImage) ? T("Screenshots can't be combined: select only videos") : T("Select two or more videos to join them into one");
   reveal($("sel-delete"), selecting && selected.length > 0);
   disarmDelete();
   // Info, not a button: a count badge and plain text.
   if (selected.length) {
     const n = document.createElement("b"); n.className = "sel-count"; n.textContent = selected.length;
-    const t = document.createElement("span"); t.className = "sel-word"; t.textContent = "selected";
+    const t = document.createElement("span"); t.className = "sel-word"; t.textContent = T("selected");
     $("sel-info").replaceChildren(n, t);
-  } else $("sel-info").textContent = "Click clips to select them";
+  } else $("sel-info").textContent = T("Click clips to select them");
   $("sel-info").classList.toggle("empty", !selected.length);
   fitChips();
   for (const el of document.querySelectorAll(".clip")) {
@@ -679,7 +685,7 @@ function releaseMedia(path) {
 // Deleting always asks first ("Sure?", click again), unless Shift is held.
 $("sel-delete").onclick = async (e) => {
   const d = $("sel-delete");
-  if (!e.shiftKey && !armTrash(d, `Delete ${selected.length}?`)) return;   // first click arms, second deletes
+  if (!e.shiftKey && !armTrash(d, TF("Delete {n}?", { n: selected.length }))) return;   // first click arms, second deletes
   disarmTrash(d);
   d.disabled = true;
   let ok = 0;
@@ -693,7 +699,8 @@ $("sel-delete").onclick = async (e) => {
   for (const card of document.querySelectorAll(".clip.selected")) card.classList.add("removing");
   if (ok) await afterAnim(240);
   selected = []; selecting = false; syncSelection();
-  say(failed.length ? `Moved ${ok} to the recycle bin; ${failed.length} failed: ${failed[0]}` : `Moved ${ok} to the recycle bin.`);
+  say(failed.length ? TF("Moved {n} to the recycle bin; {failed} failed: {error}", { n: ok, failed: failed.length, error: failed[0] })
+    : TF("Moved {n} to the recycle bin.", { n: ok }));
   loadClips();
 };
 // Combine asks first, in a small menu under the button: keep the original clips or delete them
@@ -709,7 +716,7 @@ $("sel-combine").onclick = (e) => {
   menu.className = "share-menu combine-menu";
   const head = document.createElement("div");
   head.className = "share-head";
-  head.textContent = `Combine ${n} videos`;
+  head.textContent = TF("Combine {n} videos", { n });
   const opt = (label, sub, del) => {
     const b = document.createElement("button");
     b.className = "share-opt" + (del ? " danger-opt" : "");
@@ -720,8 +727,8 @@ $("sel-combine").onclick = (e) => {
     return b;
   };
   menu.append(head,
-    opt("Keep the clips", "Adds the combined video; the clips stay", false),
-    opt("Delete the clips", `Adds the combined video; the ${n} clips go to the recycle bin`, true));
+    opt(T("Keep the clips"), T("Adds the combined video; the clips stay"), false),
+    opt(T("Delete the clips"), TF("Adds the combined video; the {n} clips go to the recycle bin", { n }), true));
   document.body.append(menu);
   const r = $("sel-combine").getBoundingClientRect(), m = menu.getBoundingClientRect();
   menu.style.top = `${Math.max(4, r.bottom + 4 + m.height > innerHeight ? r.top - 4 - m.height : r.bottom + 4)}px`;
@@ -730,10 +737,10 @@ $("sel-combine").onclick = (e) => {
 async function combineSelected(deleteOld) {
   const paths = [...selected];
   $("sel-combine").disabled = true;
-  say("Combining… (first time: downloading ffmpeg)");
+  say(T("Combining… (first time: downloading ffmpeg)"));
   try {
     await invoke("combine_clips", { paths });
-  } catch (err) { say("Combine failed: " + err); syncSelection(); return; }
+  } catch (err) { say(TF("Combine failed: {error}", { error: err })); syncSelection(); return; }
   let failed = 0;
   if (deleteOld) {
     // The combined video is made: now the originals can go (the cards fade out first).
@@ -745,22 +752,22 @@ async function combineSelected(deleteOld) {
     await afterAnim(240);
   }
   selected = []; selecting = false; syncSelection();
-  say(!deleteOld ? "Combined into a new clip." : failed ? `Combined; ${failed} clip(s) could not be moved to the recycle bin.`
-    : `Combined into a new clip; the ${paths.length} clips are in the recycle bin.`);
+  say(!deleteOld ? T("Combined into a new clip.") : failed ? TP(failed, "Combined; {n} clip could not be moved to the recycle bin.", "Combined; {n} clips could not be moved to the recycle bin.")
+    : TF("Combined into a new clip; the {n} clips are in the recycle bin.", { n: paths.length }));
   loadClips();
 }
-listen("combine-progress", (e) => say(`Combining… ${e.payload}%`));
+listen("combine-progress", (e) => say(TF("Combining… {pct}%", { pct: e.payload })));
 
 function clipCard(c) {
   const el = document.createElement("div");
   el.className = "clip";
   const isImg = c.kind === "image";
-  el.innerHTML = `<div class="thumb${isImg ? " img" : ""}" title="${isImg ? "View" : "Play and edit"}">${isImg ? "<img alt=''>" : "<img alt=''><span class='dur'></span>"}</div>
-    <div class="meta"><div><div class="name-row"><div class="name" title="Double-click to rename"></div></div><div class="sub"></div></div>
-      <button class="star iconbtn" aria-label="Star"><svg class="ico" viewBox="0 0 24 24"><path d="m12 3.2 2.7 5.6 6.1.8-4.5 4.2 1.1 6.1L12 17l-5.4 2.9 1.1-6.1-4.5-4.2 6.1-.8Z"/></svg></button></div>
-    <div class="actions"><span class="split"><button data-a="share" class="primary" title="Copy it to paste in Discord (Ctrl+V)"><svg class="ico" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2.5"/><path d="M16 8V5.5A2.5 2.5 0 0 0 13.5 3h-7A2.5 2.5 0 0 0 4 5.5v9A2.5 2.5 0 0 0 6.5 17H8"/></svg>Copy</button>${isImg ? "" : `<button data-a="share-more" class="primary" title="Copy in another size (for Discord)" aria-label="Other sizes"><svg class="ico" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>`}</span>
-      <button data-a="reveal" class="iconbtn" title="Show in folder" aria-label="Show in folder"><svg class="ico" viewBox="0 0 24 24"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5h3.6l2.2 2.2h7.2A2.5 2.5 0 0 1 21 9.7v7.8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5Z"/></svg></button><span class="spacer"></span>
-      <button data-a="delete" class="danger iconbtn trash" aria-label="Delete">${TRASH}</button></div>`;
+  el.innerHTML = `<div class="thumb${isImg ? " img" : ""}" title="${isImg ? TH("View") : TH("Play and edit")}">${isImg ? "<img alt=''>" : "<img alt=''><span class='dur'></span>"}</div>
+    <div class="meta"><div><div class="name-row"><div class="name" title="${TH("Double-click to rename")}"></div></div><div class="sub"></div></div>
+      <button class="star iconbtn" aria-label="${TH("Star")}"><svg class="ico" viewBox="0 0 24 24"><path d="m12 3.2 2.7 5.6 6.1.8-4.5 4.2 1.1 6.1L12 17l-5.4 2.9 1.1-6.1-4.5-4.2 6.1-.8Z"/></svg></button></div>
+    <div class="actions"><span class="split"><button data-a="share" class="primary" title="${TH("Copy it to paste in Discord (Ctrl+V)")}"><svg class="ico" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2.5"/><path d="M16 8V5.5A2.5 2.5 0 0 0 13.5 3h-7A2.5 2.5 0 0 0 4 5.5v9A2.5 2.5 0 0 0 6.5 17H8"/></svg>${TH("Copy")}</button>${isImg ? "" : `<button data-a="share-more" class="primary" title="${TH("Copy in another size (for Discord)")}" aria-label="${TH("Other sizes")}"><svg class="ico" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>`}</span>
+      <button data-a="reveal" class="iconbtn" title="${TH("Show in folder")}" aria-label="${TH("Show in folder")}"><svg class="ico" viewBox="0 0 24 24"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5h3.6l2.2 2.2h7.2A2.5 2.5 0 0 1 21 9.7v7.8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5Z"/></svg></button><span class="spacer"></span>
+      <button data-a="delete" class="danger iconbtn trash" aria-label="${TH("Delete")}">${TRASH}</button></div>`;
   if (isImg) {
     el.querySelector("img").src = convertFileSrc(c.path);
   } else {
@@ -775,7 +782,7 @@ function clipCard(c) {
   const nameEl = el.querySelector(".name");
   const shown = shortName(c.name);
   nameEl.textContent = shown;
-  nameEl.title = `${c.name}\nDouble-click to rename`;
+  nameEl.title = `${c.name}\n${T("Double-click to rename")}`;
   if (c.folder) { const ic = iconImg(folderIcon(c.folder), "clip-icon"); ic.title = c.folder; nameEl.before(ic); }
   nameEl.ondblclick = () => {
     const inp = document.createElement("input");
@@ -785,7 +792,7 @@ function clipCard(c) {
     const finish = async (save) => {
       if (done) return; done = true;
       if (save && inp.value.trim() && inp.value.trim() !== shown) {
-        try { await invoke("rename_clip", { path: c.path, name: inp.value.trim() }); say("Renamed."); }
+        try { await invoke("rename_clip", { path: c.path, name: inp.value.trim() }); say(T("Renamed.")); }
         catch (err) { say(err); }
       }
       inp.replaceWith(nameEl); // the card may be reused when nothing changed
@@ -798,8 +805,8 @@ function clipCard(c) {
   const showStar = (on) => {
     star.classList.toggle("on", on);
     star.setAttribute("aria-pressed", String(on));
-    star.title = on ? "Starred: never deleted by the storage limit. Click to remove the star."
-      : "Star it: the storage limit never deletes it";
+    star.title = on ? T("Starred: never deleted by the storage limit. Click to remove the star.")
+      : T("Star it: the storage limit never deletes it");
   };
   showStar(!!c.favorite);
   star.onclick = () => {
@@ -808,14 +815,15 @@ function clipCard(c) {
     if (on) { star.classList.remove("pop"); void star.offsetWidth; star.classList.add("pop"); }
     invoke("set_favorite", { path: c.path, on })
       // The card is redrawn by loadClips: let the pop finish first.
-      .then(async () => { c.favorite = on; say(on ? "Starred: the storage limit never deletes it." : "Star removed."); await afterAnim(400); loadClips(); },
+      .then(async () => { c.favorite = on; say(on ? T("Starred: the storage limit never deletes it.") : T("Star removed.")); await afterAnim(400); loadClips(); },
         (err) => { showStar(!on); say(err); }); // not stored: don't show it as starred
   };
-  const when = (t) => new Date(t * 1000).toLocaleString();
+  const when = (t) => fmtWhen(t);
   const sub = el.querySelector(".sub");
-  sub.textContent = (c.edited ? `Edited ${when(c.modified)}` : when(c.modified))
+  sub.textContent = (c.edited ? TF("Edited {when}", { when: when(c.modified) }) : when(c.modified))
     + ` · ${fmtSize(c.size)}`;
-  sub.title = c.edited ? `Recorded ${when(c.recorded)}\nEdited ${when(c.modified)}` : `Recorded ${when(c.modified)}`;
+  sub.title = c.edited ? TF("Recorded {when}", { when: when(c.recorded) }) + "\n" + TF("Edited {when}", { when: when(c.modified) })
+    : TF("Recorded {when}", { when: when(c.modified) });
   el.dataset.path = c.path;
   const thumb = el.querySelector(".thumb");
   thumb.onclick = () => {
@@ -830,7 +838,7 @@ function clipCard(c) {
   // Reachable with Tab, opened with Enter or Space, like a button.
   thumb.tabIndex = 0;
   thumb.setAttribute("role", "button");
-  thumb.setAttribute("aria-label", `${isImg ? "View" : "Play and edit"}: ${c.name}`);
+  thumb.setAttribute("aria-label", `${isImg ? T("View") : T("Play and edit")}: ${c.name}`);
   thumb.onkeydown = (e) => {
     if (e.target === thumb && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); thumb.click(); }
   };
@@ -840,14 +848,14 @@ function clipCard(c) {
   if (more) more.onclick = (e) => { e.stopPropagation(); openShare(more, copyBtn, c); };
   el.querySelector('[data-a="reveal"]').onclick = () => invoke("reveal_clip", { path: c.path }).catch(say);
   const del = el.querySelector('[data-a="delete"]');
-  del.title = "Move to the recycle bin (Shift+click: no question)";
+  del.title = T("Move to the recycle bin (Shift+click: no question)");
   del.onclick = async (e) => {
     if (!e.shiftKey && !armTrash(del)) return;   // first click arms, second deletes
     disarmTrash(del);
     releaseMedia(c.path);
     try {
       await invoke("delete_clip", { path: c.path });
-      say("Moved to the recycle bin.");
+      say(T("Moved to the recycle bin."));
       el.classList.add("removing");
       await afterAnim(240);
       loadClips();
@@ -860,10 +868,10 @@ function clipCard(c) {
 // Share = copy to the clipboard, ready to paste in Discord (no upload). Video
 // clips can first be made to fit Discord's upload limit for your account.
 const SHARE = [
-  { mb: 20, label: "Discord", sub: "free account · 20 MB" },
+  { mb: 20, label: "Discord", sub: K("free account · 20 MB") },
   { mb: 50, label: "Discord Nitro Basic", sub: "50 MB" },
   { mb: 1000, label: "Discord Nitro", sub: "1 GB" },
-  { mb: null, label: "Original file", sub: "full quality" },
+  { mb: null, label: K("Original file"), sub: K("full quality") },
 ];
 let shareBusy = false;
 // Menus fade out quickly instead of vanishing.
@@ -895,15 +903,15 @@ function openShare(anchor, btn, c) {
   menu.dataset.path = c.path;
   const head = document.createElement("div");
   head.className = "share-head";
-  head.textContent = "Copy for…";
+  head.textContent = T("Copy for…");
   menu.append(head, ...SHARE.map((o) => {
     const b = document.createElement("button");
     const fits = o.mb === null || c.size <= o.mb * 1e6 * 0.97;
     b.className = "share-opt" + (o.mb === def ? " on" : "");
     b.innerHTML = `<span><b></b><small></small></span>`;
-    b.querySelector("b").textContent = o.label;
-    if (o.mb === def) b.title = "Default (Settings → General)";
-    b.querySelector("small").textContent = o.sub + (o.mb && !fits ? " · made smaller" : "");
+    b.querySelector("b").textContent = T(o.label);
+    if (o.mb === def) b.title = T("Default (Settings → General)");
+    b.querySelector("small").textContent = T(o.sub) + (o.mb && !fits ? " · " + T("made smaller") : "");
     b.onclick = (e) => { e.stopPropagation(); closeShare(); shareClip(btn, c, o.mb); };
     b.dataset.mb = String(o.mb);
     return b;
@@ -914,9 +922,9 @@ function openShare(anchor, btn, c) {
       const small = menu.querySelector(`[data-mb="${mb}"] small`);
       if (!small || small.querySelector(".ready")) continue;
       const tag = document.createElement("em");
-      tag.className = "ready"; tag.textContent = "Ready"; tag.title = "Made before: copied right away";
+      tag.className = "ready"; tag.textContent = T("Ready"); tag.title = T("Made before: copied right away");
       small.append(tag);
-      small.firstChild.textContent = small.firstChild.textContent.replace(" · made smaller", "");
+      small.firstChild.textContent = small.firstChild.textContent.replace(" · " + T("made smaller"), "");
     }
   }).catch(() => {});
   document.body.append(menu);
@@ -927,18 +935,18 @@ function openShare(anchor, btn, c) {
 }
 
 async function shareClip(btn, c, mb) {
-  if (shareBusy) return say("Still preparing the previous clip…");
+  if (shareBusy) return say(T("Still preparing the previous clip…"));
   shareBusy = true;
   const html = btn.innerHTML;   // icon + "Copy", put back afterwards
   btn.disabled = true;
   const needsFit = mb !== null && c.size > mb * 1e6 * 0.97;
-  btn.textContent = needsFit ? "Preparing…" : "Copying…";
-  if (needsFit) say("Getting it ready for Discord… you can keep using Clipper.");
-  const un = await listen("share-progress", (e) => { btn.textContent = `Preparing ${e.payload}%`; });
+  btn.textContent = needsFit ? T("Preparing…") : T("Copying…");
+  if (needsFit) say(T("Getting it ready for Discord… you can keep using Clipper."));
+  const un = await listen("share-progress", (e) => { btn.textContent = TF("Preparing {pct}%", { pct: e.payload }); });
   try {
     const how = await invoke("share_clip", { path: c.path, maxMb: mb });
-    say(how === "reused" ? "Copied (already prepared earlier)! Paste it in Discord with Ctrl+V." : "Copied! Paste it in Discord with Ctrl+V.");
-    btn.innerHTML = `${CHECK_SVG}Copied`;
+    say(how === "reused" ? T("Copied (already prepared earlier)! Paste it in Discord with Ctrl+V.") : T("Copied! Paste it in Discord with Ctrl+V."));
+    btn.innerHTML = `${CHECK_SVG}${TH("Copied")}`;
     setTimeout(() => { btn.innerHTML = html; }, 2500);
   } catch (err) {
     say(err);
@@ -1045,7 +1053,7 @@ function openGamesMenu(btn, games, kind = "games", countOf = null) {
     item.setAttribute("role", "option");
     item.classList.toggle("on", f === folderFilter);
     item.append(iconImg(f !== group ? folderIcon(f) : kind === "apps" ? "icons/app.svg" : "icons/game.svg", "chip-icon"),
-      f !== group ? f : kind === "apps" ? "All apps" : "All games");
+      f !== group ? f : kind === "apps" ? T("All apps") : T("All games"));
     if (countOf) { const n = document.createElement("span"); n.className = "count"; n.textContent = countOf(f); item.append(n); item.classList.toggle("empty", !countOf(f)); }
     item.onclick = () => { closeGamesMenu(); folderFilter = f; refilter(); };
     menu.append(item);
@@ -1137,19 +1145,19 @@ async function loadClipsNow(cached = false) {
     nameNode.replaceWith(nameSpan);
     b.dataset.kind = kind;
     if (one) b.prepend(iconImg(folderIcon(one), "chip-icon"));
-    b.title = kind === "apps" ? "Show apps (the arrow picks one app)" : "Show games (the arrow picks one game)";
+    b.title = kind === "apps" ? T("Show apps (the arrow picks one app)") : T("Show games (the arrow picks one game)");
     b.setAttribute("aria-haspopup", "listbox");
-    b.insertAdjacentHTML("beforeend", `<span class="chip-caret" title="${kind === "apps" ? "Pick one app" : "Pick one game"}">${CARET_SVG}</span>`);
+    b.insertAdjacentHTML("beforeend", `<span class="chip-caret" title="${kind === "apps" ? TH("Pick one app") : TH("Pick one game")}">${CARET_SVG}</span>`);
     return [b];
   };
   const divider = () => { const d = document.createElement("i"); d.className = "chip-div"; return d; };
-  const kinds = [...kindChip("recording", "Recordings", "rec"), ...kindChip("clip", "Clips", "clip"), ...kindChip("screenshot", "Screenshots", "shot")];
-  const sources = [...srcChip("games", games, GROUP_GAMES, "Games", "game"), ...srcChip("apps", appNames, GROUP_APPS, "Apps", "app")];
+  const kinds = [...kindChip("recording", T("Recordings"), "rec"), ...kindChip("clip", T("Clips"), "clip"), ...kindChip("screenshot", T("Screenshots"), "shot")];
+  const sources = [...srcChip("games", games, GROUP_GAMES, T("Games"), "game"), ...srcChip("apps", appNames, GROUP_APPS, T("Apps"), "app")];
   const dn = count(kindFilter, "Desktop", starOnly);
-  if (count("", "Desktop", false) || folderFilter === "Desktop") sources.push(chip("Desktop", "desk", dn, folderFilter === "Desktop", () => { folderFilter = folderFilter === "Desktop" ? "" : "Desktop"; refilter(); }));
+  if (count("", "Desktop", false) || folderFilter === "Desktop") sources.push(chip(T("Desktop"), "desk", dn, folderFilter === "Desktop", () => { folderFilter = folderFilter === "Desktop" ? "" : "Desktop"; refilter(); }));
   const sn = count(kindFilter, folderFilter, true);
-  const stars = anyStar || starOnly ? [chip("Starred", "star", sn, starOnly, () => { starOnly = !starOnly; refilter(); })] : [];
-  const els = [chip("All", null, all.length, !kindFilter && !folderFilter && !starOnly, () => { kindFilter = ""; folderFilter = ""; starOnly = false; refilter(); }),
+  const stars = anyStar || starOnly ? [chip(T("Starred"), "star", sn, starOnly, () => { starOnly = !starOnly; refilter(); })] : [];
+  const els = [chip(T("All"), null, all.length, !kindFilter && !folderFilter && !starOnly, () => { kindFilter = ""; folderFilter = ""; starOnly = false; refilter(); }),
     ...kinds, ...(sources.length ? [divider(), ...sources] : []), ...(stars.length ? [divider(), ...stars] : [])];
   // Counts keep one width (as wide as the library's total), so a chip doesn't resize when its number changes.
   $("folders").style.setProperty("--count-digits", String(all.length).length);
@@ -1183,19 +1191,20 @@ async function loadClipsNow(cached = false) {
   syncSelection();
   const bytes = clips.reduce((n, c) => n + c.size, 0);
   // "12 items · 878 MB", below it each kind on its own with its icon.
-  const noun = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
-  const kinds2 = [["rec", "recording", clips.filter(KIND.recording).length], ["clip", "clip", clips.filter(KIND.clip).length],
-    ["shot", "screenshot", clips.filter(KIND.screenshot).length]].filter(([, , n]) => n);
-  $("open-folder").title = openFolderTarget() ? `Open the ${openFolderTarget()} folder` : "Open the clips folder";
+  const nRec = clips.filter(KIND.recording).length, nClip = clips.filter(KIND.clip).length, nShot = clips.filter(KIND.screenshot).length;
+  const kinds2 = [["rec", TP(nRec, "{n} recording", "{n} recordings"), nRec], ["clip", TP(nClip, "{n} clip", "{n} clips"), nClip],
+    ["shot", TP(nShot, "{n} screenshot", "{n} screenshots"), nShot]].filter(([, , n]) => n);
+  // Folder names on disk stay English.
+  $("open-folder").title = openFolderTarget() ? TF("Open the {folder} folder", { folder: openFolderTarget() }) : T("Open the clips folder");
   const total = $("clip-count");
   if (!clips.length) {
-    total.replaceChildren(all.length ? "Nothing here with these filters"
-      : "No clips yet: start a game and press " + (keyName(settings?.hotkey_label) || "Save clip"));
+    total.replaceChildren(all.length ? T("Nothing here with these filters")
+      : TF("No clips yet: start a game and press {key}", { key: keyName(settings?.hotkey_label) || T("Save clip") }));
     $("clip-kinds").replaceChildren();
   } else {
-    total.textContent = `${noun(clips.length, "item")} · ${fmtSize(bytes)}`;
-    $("clip-kinds").replaceChildren(...kinds2.map(([icon, w, n]) => {
-      const sp = document.createElement("span"); sp.append(svgIcon(icon), noun(n, w)); return sp;
+    total.textContent = `${TP(clips.length, "{n} item", "{n} items")} · ${fmtSize(bytes)}`;
+    $("clip-kinds").replaceChildren(...kinds2.map(([icon, w]) => {
+      const sp = document.createElement("span"); sp.append(svgIcon(icon), w); return sp;
     }));
   }
 }
@@ -1248,7 +1257,7 @@ window.addEventListener("keydown", (e) => {
 let dateFilter = "";   // "", "today", "week", "m:2026-12", "y:2026"
 const clipDate = (c) => new Date((c.recorded ?? c.modified) * 1000);
 const monthKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-const monthName = (key) => { const [y, m] = key.split("-"); return new Date(+y, +m - 1, 1).toLocaleString("en-GB", { month: "long", year: "numeric" }); };
+const monthName = (key) => { const [y, m] = key.split("-"); return new Date(+y, +m - 1, 1).toLocaleString(LOC(), { month: "long", year: "numeric" }); };
 // Start of today / this week (Monday) / this month / this year, local time.
 function periodStart(f) {
   const n = new Date(), d = new Date(n.getFullYear(), n.getMonth(), n.getDate());
@@ -1257,10 +1266,10 @@ function periodStart(f) {
   if (f === "year") d.setMonth(0, 1);
   return d;
 }
-const PERIODS = [["today", "Today"], ["week", "This week"], ["month", "This month"], ["year", "This year"]];
+const PERIODS = [["today", K("Today")], ["week", K("This week")], ["month", K("This month")], ["year", K("This year")]];
 // "r:2026-12-01:2026-12-19" = picked dates, both days included.
 const dayStart = (s) => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d); };
-const fmtDay = (s) => dayStart(s).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: dayStart(s).getFullYear() === new Date().getFullYear() ? undefined : "numeric" });
+const fmtDay = (s) => dayStart(s).toLocaleDateString(LOC(), { day: "numeric", month: "short", year: dayStart(s).getFullYear() === new Date().getFullYear() ? undefined : "numeric" });
 function dateMatch(c, f) {
   if (!f) return true;
   const d = clipDate(c);
@@ -1274,9 +1283,9 @@ function dateMatch(c, f) {
   return true;
 }
 function dateLabel(f) {
-  if (!f) return "All dates";
+  if (!f) return T("All dates");
   const p = PERIODS.find(([k]) => k === f);
-  if (p) return p[1];
+  if (p) return T(p[1]);
   if (f.startsWith("r:")) { const [, a, b] = f.split(":"); return a === b ? fmtDay(a) : `${fmtDay(a)} – ${fmtDay(b)}`; }
   return f.startsWith("m:") ? monthName(f.slice(2)) : f.slice(2);
 }
@@ -1298,9 +1307,9 @@ function renderDateFilter(all, list) {
 function openDateMenu(btn, list) {
   if (closeGamesMenu()) return;   // same kind of list; a second click closes it
   const count = (f) => list.filter((c) => dateMatch(c, f)).length;
-  const rows = [["", "All dates", list.length]];
-  for (const [f, label] of PERIODS) rows.push([f, label, count(f), count(f) ? "" : "empty"]);
-  rows.push(["pick", "Pick dates…", null, "pick"]);
+  const rows = [["", T("All dates"), list.length]];
+  for (const [f, label] of PERIODS) rows.push([f, T(label), count(f), count(f) ? "" : "empty"]);
+  rows.push(["pick", T("Pick dates…"), null, "pick"]);
   rows.push(["-"]);
   const byYear = new Map();
   for (const c of list) {
@@ -1358,8 +1367,8 @@ function showDatePicker(menu, item, list) {
   let view = new Date(first.getFullYear(), first.getMonth(), 1);
   const box = document.createElement("div");
   box.className = "date-pick";
-  box.innerHTML = `<div class="dp-head"><button class="dp-nav" aria-label="Previous month">‹</button><b></b><button class="dp-nav" aria-label="Next month">›</button></div>
-    <div class="dp-week">${["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"].map((d) => `<span>${d}</span>`).join("")}</div>
+  box.innerHTML = `<div class="dp-head"><button class="dp-nav" aria-label="${TH("Previous month")}">‹</button><b></b><button class="dp-nav" aria-label="${TH("Next month")}">›</button></div>
+    <div class="dp-week">${[T("Mo"), T("Tu"), T("We"), T("Th"), T("Fr"), T("Sa"), T("Su")].map((d) => `<span>${d}</span>`).join("")}</div>
     <div class="dp-grid"></div><div class="dp-hint"></div>`;
   const [prev, next] = box.querySelectorAll(".dp-nav");
   const grid = box.querySelector(".dp-grid");
@@ -1373,12 +1382,12 @@ function showDatePicker(menu, item, list) {
       d.classList.toggle("from", k === a);
       d.classList.toggle("to", k === b);
     }
-    box.querySelector(".dp-hint").textContent = picking ? `From ${fmtDay(start)}: now click the last day`
-      : start ? (start === end ? fmtDay(start) : `${fmtDay(start)} – ${fmtDay(end)}`) + " · click a day to pick again"
-      : "Click the first day, then the last";
+    box.querySelector(".dp-hint").textContent = picking ? TF("From {day}: now click the last day", { day: fmtDay(start) })
+      : start ? (start === end ? fmtDay(start) : `${fmtDay(start)} – ${fmtDay(end)}`) + " · " + T("click a day to pick again")
+      : T("Click the first day, then the last");
   };
   const render = () => {
-    box.querySelector(".dp-head b").textContent = view.toLocaleDateString("en-GB", { month: "long", year: "numeric" });
+    box.querySelector(".dp-head b").textContent = view.toLocaleDateString(LOC(), { month: "long", year: "numeric" });
     next.disabled = iso(new Date(view.getFullYear(), view.getMonth() + 1, 1)) > today;
     const cells = [];
     const lead = (view.getDay() + 6) % 7, days = new Date(view.getFullYear(), view.getMonth() + 1, 0).getDate();
@@ -1392,7 +1401,7 @@ function showDatePicker(menu, item, list) {
       d.disabled = k > today;
       if (k === today) d.classList.add("today");
       const c = perDay.get(k);
-      if (c) { d.classList.add("has"); d.title = `${c} ${c === 1 ? "item" : "items"}`; }
+      if (c) { d.classList.add("has"); d.title = TP(c, "{n} item", "{n} items"); }
       d.onmouseenter = () => { if (picking) { hover = k; paint(); } };
       d.onclick = (e) => {
         e.stopPropagation();
@@ -1446,6 +1455,8 @@ async function loadSettings() {
   $("opt-test_builds").checked = settings.test_builds;
   $("version").textContent = settings.version;
   applyTheme(settings.theme);
+  I18N.setLang(settings.language_now);
+  syncLang();
   syncQuick();
   showAudio(settings.audio);
   syncClipsDir();
@@ -1469,10 +1480,10 @@ async function changeClipsFolder(reset, move) {
     const path = reset ? "" : await invoke("pick_folder", { start: settings.clips_dir });
     if (path === null) return;
     CLIP_DIR_BUTTONS.forEach((id) => ($(id).disabled = true));
-    say("Changing the clips folder…");
+    say(T("Changing the clips folder…"));
     const r = await invoke("set_clips_dir", { path, moveClips: move });
-    say(r.left ? `New clips now go to ${r.dir}. ${r.left} clip(s) stay in ${r.old} and still show in Clipper.`
-      : "Clips folder: " + r.dir);
+    say(r.left ? TP(r.left, "New clips now go to {dir}. {n} clip stays in {old} and still shows in Clipper.", "New clips now go to {dir}. {n} clips stay in {old} and still show in Clipper.", { dir: r.dir, old: r.old })
+      : TF("Clips folder: {dir}", { dir: r.dir }));
   } catch (err) {
     say(String(err));
   } finally {
@@ -1485,7 +1496,7 @@ async function changeClipsFolder(reset, move) {
 // hide it behind a message instead of showing half-moved clips.
 listen("clips-moving", (e) => {
   document.body.classList.toggle("moving-clips", !!e.payload);
-  if (e.payload) say("Moving your clips… this can take a while. New clips already go to the new folder.");
+  if (e.payload) say(T("Moving your clips… this can take a while. New clips already go to the new folder."));
   else loadClips();
 });
 for (const p of ["", "su-"]) {
@@ -1495,11 +1506,13 @@ for (const p of ["", "su-"]) {
 
 /// A key label for text, "" when the action has no key ("Not set").
 function keyName(label) { return label && label !== "Not set" ? label : ""; }
+/// A key label to show: the app says "Not set" in English.
+function keyText(label) { return label === "Not set" ? T("Not set") : label; }
 
 function syncKeyLabels() {
   const labels = { clip: settings.hotkey_label, record: settings.record_hotkey_label, screenshot: settings.screenshot_hotkey_label,
     master: settings.master_hotkey_label, buffer: settings.buffer_hotkey_label };
-  for (const b of document.querySelectorAll(".keybtn")) b.textContent = labels[b.dataset.which];
+  for (const b of document.querySelectorAll(".keybtn")) b.textContent = keyText(labels[b.dataset.which]);
 }
 let listenTimer;
 function stopListening() {
@@ -1514,7 +1527,7 @@ for (const b of document.querySelectorAll(".keybtn")) {
     stopListening();
     listening = b;
     b.classList.add("listening");
-    b.textContent = "Press keys… (Esc cancels)";
+    b.textContent = T("Press keys… (Esc cancels)");
     // Never keep waiting: a key typed much later (or elsewhere) must not become the hotkey.
     listenTimer = setTimeout(stopListening, 10000);
   };
@@ -1552,14 +1565,14 @@ async function saveKey(btn, key) {
       master: "master_hotkey_label", buffer: "buffer_hotkey_label" }[btn.dataset.which]] = label;
     syncKeyLabels();
     document.dispatchEvent(new Event("keys-changed"));
-    say(clear ? "Key removed." : "Key saved.");
+    say(clear ? T("Key removed.") : T("Key saved."));
   } catch (err) { say(err); loadSettings(); }
 }
 
 // Settings and the setup guide show the same options: keep both in step.
 function syncStartup() {
   for (const p of ["opt-", "su-"]) $(p + "autostart_tray").disabled = !settings.autostart;
-  $("win-close").title = settings.close_to_tray ? "Close to tray" : "Quit Clipper";
+  $("win-close").title = settings.close_to_tray ? T("Close to tray") : T("Quit Clipper");
 }
 async function setOption(name, value) {
   try {
@@ -1580,8 +1593,8 @@ $("logs").onclick = () => invoke("open_log_folder").catch(say);
 
 // ---------- report a problem ----------
 function reportSync() {
-  $("report-token").placeholder = settings?.report_ready ? "Token saved (empty + Save removes it)" : "Paste your API token";
-  $("report-send").textContent = settings?.report_ready ? "Send to Todoist" : "Report on GitHub";
+  $("report-token").placeholder = settings?.report_ready ? T("Token saved (empty + Save removes it)") : T("Paste your API token");
+  $("report-send").textContent = settings?.report_ready ? T("Send to Todoist") : T("Report on GitHub");
 }
 $("report-token-save").onclick = async () => {
   const btn = $("report-token-save");
@@ -1591,7 +1604,7 @@ $("report-token-save").onclick = async () => {
     settings.report_ready = !!$("report-token").value.trim();
     $("report-token").value = "";
     reportSync();
-    say(settings.report_ready ? "Todoist token saved." : "Todoist token removed.");
+    say(settings.report_ready ? T("Todoist token saved.") : T("Todoist token removed."));
   } catch (err) { say(err); }
   btn.disabled = false;
 };
@@ -1606,7 +1619,7 @@ function renderReportPics() {
     n.textContent = p.split(/[\\/]/).pop();
     n.title = p;
     const x = document.createElement("button");
-    x.className = "iconbtn"; x.title = "Remove"; x.setAttribute("aria-label", "Remove picture");
+    x.className = "iconbtn"; x.title = T("Remove"); x.setAttribute("aria-label", T("Remove picture"));
     x.innerHTML = '<svg class="ico" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>';
     x.onclick = () => { reportPics.splice(i, 1); renderReportPics(); };
     c.append(n, x);
@@ -1618,30 +1631,30 @@ $("report-add-pics").onclick = async () => {
   try {
     const picked = await invoke("pick_pictures");
     for (const p of picked) if (!reportPics.includes(p)) reportPics.push(p);
-    if (reportPics.length > 6) { reportPics = reportPics.slice(0, 6); say("At most 6 pictures."); }
+    if (reportPics.length > 6) { reportPics = reportPics.slice(0, 6); say(T("At most 6 pictures.")); }
     renderReportPics();
   } catch (err) { say(err); }
 };
 $("report-send").onclick = async () => {
   const text = $("report-text").value.trim();
-  if (!text) return say("Describe the problem first.");
+  if (!text) return say(T("Describe the problem first."));
   const btn = $("report-send");
   btn.disabled = true;
   try {
     if (settings.report_ready) {
-      $("report-status").textContent = "Sending…";
+      $("report-status").textContent = T("Sending…");
       await invoke("report_problem", { text, pictures: reportPics });
-      $("report-status").textContent = "Sent to your Todoist Inbox, with the logs" + (reportPics.length ? " and pictures." : ".");
+      $("report-status").textContent = reportPics.length ? T("Sent to your Todoist Inbox, with the logs and pictures.") : T("Sent to your Todoist Inbox, with the logs.");
     } else {
       await invoke("report_github", { text, pictures: reportPics });
       $("report-status").textContent = reportPics.length
-        ? "Opened in your browser. Select everything in the \"Clipper report\" folder that opened and drag it into the report, then press Create."
-        : "Opened in your browser. Drag the selected \"Clipper report\" file from the window that opened into the report, then press Create.";
+        ? T("Opened in your browser. Select everything in the \"Clipper report\" folder that opened and drag it into the report, then press Create.")
+        : T("Opened in your browser. Drag the selected \"Clipper report\" file from the window that opened into the report, then press Create.");
     }
     $("report-text").value = "";
     reportPics = [];
     renderReportPics();
-  } catch (err) { $("report-status").textContent = "Not sent: " + err; }
+  } catch (err) { $("report-status").textContent = TF("Not sent: {error}", { error: err }); }
   btn.disabled = false;
 };
 
@@ -1650,6 +1663,52 @@ const win = window.__TAURI__.window.getCurrentWindow();
 $("win-min").onclick = () => win.minimize();
 $("win-max").onclick = () => win.toggleMaximize();
 $("win-close").onclick = () => win.close();   // the app hides to the tray
+
+// ---------- language ----------
+// English or Dutch (Settings → General and the first step of the setup guide). The
+// names stay in their own language; the flags only decorate.
+const FLAGS = {
+  en: '<svg class="flag" viewBox="0 0 20 14" aria-hidden="true"><rect width="20" height="14" fill="#fff"/><path fill="#b22234" d="M0 0h20v1.08H0zm0 2.15h20v1.08H0zm0 2.16h20v1.07H0zm0 2.15h20v1.08H0zm0 2.15h20v1.08H0zm0 2.16h20v1.07H0zm0 2.15h20V14H0z"/><rect width="8.6" height="7.54" fill="#3c3b6e"/></svg>',
+  nl: '<svg class="flag" viewBox="0 0 20 14" aria-hidden="true"><rect width="20" height="4.67" fill="#ae1c28"/><rect y="4.67" width="20" height="4.66" fill="#fff"/><rect y="9.33" width="20" height="4.67" fill="#21468b"/></svg>',
+};
+for (const box of document.querySelectorAll(".lang-pick")) {
+  box.replaceChildren(...[["en", "English"], ["nl", "Nederlands"]].map(([l, name]) => {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "lang-opt"; b.dataset.lang = l;
+    b.setAttribute("role", "radio"); b.lang = l;
+    b.innerHTML = `${FLAGS[l]}<span></span>`;
+    b.querySelector("span").textContent = name;
+    b.onclick = () => setLanguage(l).catch(say);
+    return b;
+  }));
+}
+function syncLang() {
+  for (const b of document.querySelectorAll(".lang-opt")) {
+    const on = b.dataset.lang === I18N.lang();
+    b.classList.toggle("on", on);
+    b.setAttribute("aria-checked", String(on));
+  }
+}
+async function setLanguage(lang) {
+  const now = await invoke("set_language", { lang });
+  if (settings) { settings.language = lang; settings.language_now = now; }
+  I18N.setLang(now);
+  syncLang();
+}
+// Everything the code wrote is written again in the new language (index.html's own
+// texts are done by I18N itself).
+I18N.onLang(() => {
+  cardCache.clear();
+  syncSelection();
+  if (settings) {
+    syncKeyLabels(); reportSync(); syncHdr(); syncStartup(); renderAudioApps(settings.audio); loadMonitors();
+    syncClipping();   // also the dock (render) and the quick buttons
+  } else render();
+  renderGames();
+  if (checkedAt) showUpdate(pendingUpdate, true);
+  loadClips(true);
+  syncLang();
+});
 
 // ---------- appearance ----------
 function applyTheme(t) {
@@ -1684,11 +1743,12 @@ setTimeout(pageReady, 1500);
 $("theme").onchange = (e) => { applyTheme(e.target.value); invoke("set_theme", { theme: e.target.value }).catch(say); };
 
 // ---------- updates ----------
-let pendingUpdate = null;
-function showUpdate(u) {
+let pendingUpdate = null, checkedAt = null;
+function showUpdate(u, again = false) {
   pendingUpdate = u;
-  const at = new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
-  $("update-text").textContent = u ? `Version ${u.version} is available` : `You have the latest version (checked ${at})`;
+  if (!again || !checkedAt) checkedAt = new Date();
+  const at = checkedAt.toLocaleTimeString(LOC(), { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  $("update-text").textContent = u ? TF("Version {version} is available", { version: u.version }) : TF("You have the latest version (checked {time})", { time: at });
   $("install-update").classList.toggle("hidden", !u);
   $("tab-settings").classList.toggle("has-update", !!u);
   document.querySelector('.set-nav [data-sec="updates"]').classList.toggle("has-update", !!u);
@@ -1697,7 +1757,7 @@ $("check-update").onclick = async () => {
   // Every click really checks (github.com pages, no hourly limit); "Checking…" stays
   // at least half a second so a fast answer still shows the click did something.
   $("check-update").disabled = true;
-  $("update-text").textContent = "Checking…";
+  $("update-text").textContent = T("Checking…");
   const [r] = await Promise.allSettled([invoke("check_update"), new Promise((ok) => setTimeout(ok, 500))]);
   $("check-update").disabled = false;
   if (r.status === "fulfilled") showUpdate(r.value);
@@ -1706,19 +1766,19 @@ $("check-update").onclick = async () => {
 $("install-update").onclick = async () => {
   if (!pendingUpdate) return;
   $("install-update").disabled = $("check-update").disabled = true;
-  $("update-text").textContent = "Downloading…";
+  $("update-text").textContent = T("Downloading…");
   try { await invoke("install_update", { version: pendingUpdate.version }); }
   catch (err) {
-    $("update-text").textContent = "Update failed: " + err;
+    $("update-text").textContent = TF("Update failed: {error}", { error: err });
     $("install-update").disabled = $("check-update").disabled = false;
   }
 };
 listen("update-available", (e) => {
   showUpdate(e.payload);
-  say(`Clipper ${e.payload.version} is available: Settings → Updates.`);
+  say(TF("Clipper {version} is available: Settings → Updates.", { version: e.payload.version }));
 });
 listen("update-checked", () => { if (!pendingUpdate) showUpdate(null); });
-listen("update-progress", (e) => { $("update-text").textContent = `Downloading… ${e.payload}%`; });
+listen("update-progress", (e) => { $("update-text").textContent = TF("Downloading… {pct}%", { pct: e.payload }); });
 
 // ---------- settings: games ----------
 let games = [];
@@ -1754,7 +1814,7 @@ function renderGames() {
     l.append(text);
     if (g.store) { const tag = document.createElement("small"); tag.textContent = g.store; text.append(tag); }
     if (g.custom) {
-      const rm = document.createElement("button"); rm.className = "small"; rm.textContent = "Remove";
+      const rm = document.createElement("button"); rm.className = "small"; rm.textContent = T("Remove");
       rm.onclick = (ev) => { ev.preventDefault(); invoke("remove_custom_game", { name: g.name }).then(loadGames, say); };
       l.append(rm);
     }
@@ -1780,24 +1840,24 @@ function syncHdr() {
   $("opt-hdr").checked = !!settings.hdr && sup === "yes";
   $("opt-hdr").disabled = sup !== "yes";
   $("hdr-hint").textContent = sup === "yes"
-    ? "Keeps the bright colours of HDR games on an HDR screen. Recorded in AV1: plays in Clipper, Chrome and Discord, but older phones may play it badly. Copies for Discord get normal colours."
+    ? T("Keeps the bright colours of HDR games on an HDR screen. Recorded in AV1: plays in Clipper, Chrome and Discord, but older phones may play it badly. Copies for Discord get normal colours.")
     : sup === "no"
-      ? "Needs a graphics card that records AV1 (NVIDIA RTX 40, AMD RX 7000, Intel Arc or newer). Clips stay in normal colours."
-      : "Clipper checks whether your graphics card records AV1 once the recorder has started.";
+      ? T("Needs a graphics card that records AV1 (NVIDIA RTX 40, AMD RX 7000, Intel Arc or newer). Clips stay in normal colours.")
+      : T("Clipper checks whether your graphics card records AV1 once the recorder has started.");
 }
 $("opt-hdr").onchange = async (e) => {
   try {
     const restarted = await invoke("set_hdr", { on: e.target.checked });
     settings.hdr = e.target.checked;
     say(e.target.checked
-      ? (restarted ? "HDR clips are on." : "HDR clips are on once the game closes or the recording stops.")
-      : (restarted ? "HDR clips are off." : "HDR clips are off once the game closes or the recording stops."));
+      ? (restarted ? T("HDR clips are on.") : T("HDR clips are on once the game closes or the recording stops."))
+      : (restarted ? T("HDR clips are off.") : T("HDR clips are off once the game closes or the recording stops.")));
   } catch (err) { e.target.checked = !e.target.checked; say(err); }
 };
 $("quality").onchange = async (e) => {
   try {
     const restarted = await invoke("set_quality", { quality: e.target.value });
-    say(restarted ? "Quality saved and in use." : "Quality saved. It's used once the game closes or the recording stops.");
+    say(restarted ? T("Quality saved and in use.") : T("Quality saved. It's used once the game closes or the recording stops."));
   } catch (err) { say(err); }
 };
 async function loadMonitors() {
@@ -1811,16 +1871,16 @@ async function loadMonitors() {
   sel.value = want;
 }
 $("storage-limit").onchange = (e) => invoke("set_storage_limit", { gb: +e.target.value })
-  .then(() => say(+e.target.value ? "Storage limit saved." : "No storage limit."), say);
+  .then(() => say(+e.target.value ? T("Storage limit saved.") : T("No storage limit.")), say);
 $("screen-monitor").onchange = (e) => invoke("set_screen_monitor", { monitor: e.target.value })
-  .then(() => { settings.screen_monitor = e.target.value; say("Saved."); }, say);
+  .then(() => { settings.screen_monitor = e.target.value; say(T("Saved.")); }, say);
 
 // ---------- app picker ----------
 // `skip`: exe names that are in the list already (not offered again).
 function pickApp(title, skip = []) {
   return new Promise(async (resolve) => {
     $("picker-title").textContent = title;
-    $("picker-list").textContent = "Loading…";
+    $("picker-list").textContent = T("Loading…");
     $("picker").classList.remove("hidden");
     const done = (v) => { $("picker").classList.add("hidden"); resolve(v); };
     $("picker-close").onclick = () => done(null);
@@ -1836,14 +1896,14 @@ function pickApp(title, skip = []) {
         b.onclick = () => done(a);
         return b;
       }));
-      if (!apps.length) $("picker-list").textContent = "No apps with a window found.";
+      if (!apps.length) $("picker-list").textContent = T("No apps with a window found.");
     } catch (err) { $("picker-list").textContent = String(err); }
   });
 }
 $("add-game").onclick = async () => {
-  const a = await pickApp("Add a clip application", games.filter((g) => g.custom).map((g) => g.exe || ""));
+  const a = await pickApp(T("Add a clip application"), games.filter((g) => g.custom).map((g) => g.exe || ""));
   if (!a) return;
-  try { await invoke("add_custom_game", { app: a }); say(`${a.name} will now start clipping like a game.`); loadGames(); loadIcons(); }
+  try { await invoke("add_custom_game", { app: a }); say(TF("{app} will now start clipping like a game.", { app: a.name })); loadGames(); loadIcons(); }
   catch (err) { say(err); }
 };
 
@@ -1878,7 +1938,7 @@ function renderAudioApps(a) {
     volInit(r, (v) => { settings.audio.app_volumes[i] = v / 100; saveAudio(); });
     const meter = document.createElement("div"); meter.className = "meter"; meter.dataset.inputs = `App ${i + 1}`;
     meter.append(document.createElement("i"));
-    const rm = document.createElement("button"); rm.textContent = "Remove"; rm.className = "small";
+    const rm = document.createElement("button"); rm.textContent = T("Remove"); rm.className = "small";
     rm.onclick = () => { settings.audio.apps.splice(i, 1); settings.audio.app_volumes.splice(i, 1); saveAudio(); renderAudioApps(settings.audio); };
     const slider = document.createElement("div"); slider.className = "slider"; slider.append(r, out);
     volSet(r, Math.round((a.app_volumes[i] ?? 1) * 100));
@@ -1889,7 +1949,7 @@ function renderAudioApps(a) {
 }
 $("add-audio-app").onclick = async () => {
   // Discord has its own source; apps already added aren't offered twice.
-  const app = await pickApp("Record the sound of…", ["Discord.exe", ...settings.audio.apps.map((x) => x.exe)]);
+  const app = await pickApp(T("Record the sound of…"), ["Discord.exe", ...settings.audio.apps.map((x) => x.exe)]);
   if (!app) return;
   settings.audio.apps.push(app);
   settings.audio.app_volumes.push(1);
@@ -1924,7 +1984,7 @@ function syncAudioRows() {
 function selectDevice(id, value) {
   const sel = $(id);
   if (![...sel.options].some((o) => o.value === value)) {
-    sel.add(new Option(value === "default" ? "Windows default" : value, value));
+    sel.add(new Option(value === "default" ? T("Windows default") : value, value));
   }
   sel.value = value;
 }
@@ -1944,7 +2004,7 @@ async function loadDevices() {
     fillDevices("a-mic-device", inputs, settings.audio.mic_device);
     fillDevices("a-desktop-device", outputs, settings.audio.desktop_device);
     devicesLoaded = true;
-  } catch (err) { say("Could not list audio devices: " + err); }
+  } catch (err) { say(TF("Could not list audio devices: {error}", { error: err })); }
   finally { devicesLoading = false; }
 }
 $("refresh-devices").onclick = loadDevices;
@@ -1972,7 +2032,7 @@ function saveAudio() {
   syncAudioRows();
   clearTimeout(audioTimer);
   // Sliders fire continuously: apply once they settle.
-  audioPending = () => { audioPending = null; return invoke("set_audio", { audio: a }).then(() => say("Audio settings saved."), say); };
+  audioPending = () => { audioPending = null; return invoke("set_audio", { audio: a }).then(() => say(T("Audio settings saved.")), say); };
   audioTimer = setTimeout(() => audioPending?.(), 250);
 }
 // Save stores a change still waiting for its 250 ms; Cancel drops it.
@@ -2017,7 +2077,7 @@ async function foldExternal() {
     }
   } catch (err) { uiLog("settings fold: " + err); }
 }
-listen("clip-saved", (e) => { say("Saved: " + e.payload); loadClips(); });
+listen("clip-saved", (e) => { say(TF("Saved: {name}", { name: e.payload })); loadClips(); });
 listen("clips-changed", () => loadClips());
 listen("error", (e) => say(e.payload));
 
@@ -2058,7 +2118,7 @@ function whatsNewSlides(entries) {
   dots.replaceChildren(...items.map((s, k) => {
     const b = document.createElement("button");
     b.type = "button";
-    b.setAttribute("aria-label", `Picture ${k + 1}: ${s.caption}`);
+    b.setAttribute("aria-label", TF("Picture {n}: {caption}", { n: k + 1, caption: s.caption }));
     b.classList.toggle("on", k === 0);
     b.onclick = () => go(k);
     return b;
@@ -2075,11 +2135,12 @@ async function showWhatsNew(all = false) {
   const entries = await invoke(all ? "changelog_all" : "whats_new").catch(() => []);
   if (!entries.length) return;
   whatsNewSlides(all ? [] : entries);
-  $("whatsnew-title").textContent = all ? "Changes in Clipper" : "What's new in Clipper";
-  $("whatsnew-close").textContent = all ? "Close" : "Got it";
+  // The entries themselves stay English (CHANGELOG.md).
+  $("whatsnew-title").textContent = all ? T("Changes in Clipper") : T("What's new in Clipper");
+  $("whatsnew-close").textContent = all ? T("Close") : T("Got it");
   $("whatsnew-list").replaceChildren(...entries.flatMap((e) => {
     const h = document.createElement("h3");
-    h.textContent = "Version " + e.version;
+    h.textContent = TF("Version {version}", { version: e.version });
     const ul = document.createElement("ul");
     ul.append(...e.items.map((t) => { const li = document.createElement("li"); li.append(inline(t)); return li; }));
     return [h, ul];

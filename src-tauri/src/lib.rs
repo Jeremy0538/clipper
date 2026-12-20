@@ -8,6 +8,7 @@ mod mixer;
 mod games;
 mod gpu;
 mod hotkey;
+mod i18n;
 mod installer;
 mod log;
 mod modes;
@@ -156,6 +157,21 @@ pub(crate) async fn set_status(app: &AppHandle, f: impl FnOnce(&mut Status)) {
 
 /// The tray menu's "Clipping on" item, kept in step with the main switch.
 static TRAY_CLIPPING: std::sync::OnceLock<tauri::menu::CheckMenuItem<tauri::Wry>> = std::sync::OnceLock::new();
+/// The tray menu's other items (open, save, record, quit): their texts change with the language.
+static TRAY_ITEMS: std::sync::OnceLock<[MenuItem<tauri::Wry>; 4]> = std::sync::OnceLock::new();
+
+/// The tray menu in the current language.
+fn tray_texts(_app: &AppHandle) {
+    if let Some(items) = TRAY_ITEMS.get() {
+        let texts = [i18n::t("Open Clipper"), i18n::t("Save clip"), i18n::t("Start/stop recording"), i18n::t("Quit Clipper")];
+        for (item, text) in items.iter().zip(texts) {
+            let _ = item.set_text(text);
+        }
+    }
+    if let Some(c) = TRAY_CLIPPING.get() {
+        let _ = c.set_text(i18n::t("Clipping on"));
+    }
+}
 
 /// Tray icon by state: grey = clipping turned off, normal = on but waiting,
 /// with the red dot = buffer or recording running. Tooltip says the same.
@@ -169,12 +185,15 @@ fn update_tray(app: &AppHandle, s: &Status) {
     static LAST: std::sync::Mutex<Option<(String, u8)>> = std::sync::Mutex::new(None);
     let Some(tray) = app.tray_by_id("tray") else { return };
     let tip = match (&s.game, s.buffer, s.recording) {
-        (_, _, true) => "Clipper: recording".to_string(),
-        (Some(g), true, _) => format!("Clipper: clipping {g}"),
-        (None, true, _) => "Clipper: clipping your screen".to_string(),
-        _ if !s.clipping_enabled => "Clipper: clipping is turned off".to_string(),
-        _ if s.obs != "ready" => format!("Clipper: OBS {}", s.obs),
-        _ => "Clipper: clipping is on, waiting".to_string(),
+        (_, _, true) => i18n::t("Clipper: recording"),
+        (Some(g), true, _) => i18n::tf("Clipper: clipping {game}", &[("game", g)]),
+        (None, true, _) => i18n::t("Clipper: clipping your screen"),
+        _ if !s.clipping_enabled => i18n::t("Clipper: clipping is turned off"),
+        _ if s.obs.starts_with("error") => i18n::t("Clipper: the recorder has a problem"),
+        _ if s.obs.starts_with("downloading") => i18n::t("Clipper: downloading the recorder"),
+        _ if s.obs.starts_with("installing") => i18n::t("Clipper: installing the Visual C++ runtime"),
+        _ if s.obs != "ready" => i18n::t("Clipper: starting the recorder"),
+        _ => i18n::t("Clipper: clipping is on, waiting"),
     };
     let state = if s.buffer || s.recording { 1 } else if !s.clipping_enabled { 2 } else { 0 };
     if let Some(item) = TRAY_CLIPPING.get() {
@@ -340,11 +359,13 @@ fn now_ms() -> u64 {
 }
 
 /// Log it, show it in the window and as a toast.
-pub(crate) fn report_error(app: &AppHandle, msg: impl Into<String>) {
-    let msg = msg.into();
-    clog!("ERROR {msg}");
+/// A problem the user should know about: in the log (English), the status line and
+/// a pop-up (in the user's language).
+pub(crate) fn report_error_t(app: &AppHandle, en: &str, args: &[(&str, &dyn std::fmt::Display)]) {
+    clog!("ERROR {}", i18n::fill(en, args));
+    let msg = i18n::tf(en, args);
     let _ = app.emit("error", msg.clone());
-    notify::toast(app, false, "Clipper problem", msg);
+    notify::toast(app, false, i18n::k("Clipper problem"), msg);
 }
 
 pub(crate) async fn save_clip_inner(app: &AppHandle) -> Result<(), String> {
@@ -362,7 +383,7 @@ pub(crate) async fn save_clip_inner(app: &AppHandle) -> Result<(), String> {
     let st = app.state::<AppState>();
     let r = async {
         if !st.status.lock().await.buffer {
-            return Err("Clipping is off: start a game or press Start clipping".to_string());
+            return Err(i18n::t("Clipping is off: start a game or press Start clipping"));
         }
         st.obs.client.call("SaveReplayBuffer", json!({})).await.map_err(|e| e.to_string())?;
         Ok(())
@@ -371,7 +392,7 @@ pub(crate) async fn save_clip_inner(app: &AppHandle) -> Result<(), String> {
     if let Err(e) = &r {
         // A failed save must not block the next press for 2 s.
         *LAST.lock().unwrap() = None;
-        report_error(app, format!("Could not save clip: {e}"));
+        report_error_t(app, "Could not save clip: {error}", &[("error", &e)]);
     }
     r
 }
@@ -419,7 +440,7 @@ pub(crate) async fn take_screenshot(app: &AppHandle) -> Result<(), String> {
     }
     r.map_err(|e| e.to_string())?;
     clog!("screenshot saved: {}", file.display());
-    notify::toast(app, true, "Screenshot saved", folder);
+    notify::toast(app, true, i18n::k("Screenshot saved"), folder);
     let _ = app.emit("clip-saved", file.to_string_lossy());
     Ok(())
 }
@@ -443,7 +464,7 @@ async fn after_new_file_keeping(app: &AppHandle, keep: &[PathBuf]) {
     let (dirs, favs) = (st.clip_dirs(), clips::Favorites::new(&st.obs.data_dir));
     let n = tauri::async_runtime::spawn_blocking(move || clips::enforce_limit(&dirs, limit, &favs, &keep)).await.unwrap_or(0);
     if n > 0 {
-        notify::info(app, "Old clips deleted", format!("{n} · storage limit reached"));
+        notify::info(app, i18n::k("Old clips deleted"), i18n::tf("{n} · storage limit reached", &[("n", &n)]));
     }
 }
 
@@ -458,7 +479,7 @@ async fn screenshot(app: AppHandle) -> Result<(), String> {
 fn rename_clip(state: tauri::State<'_, AppState>, path: String, name: String) -> Result<String, String> {
     let p = clips::checked_in(&state.clip_dirs(), &path)?;
     if name.trim().is_empty() {
-        return Err("Give the clip a name".into());
+        return Err(i18n::t("Give the clip a name"));
     }
     let old_key = clips::fav_key(&p.to_string_lossy());
     let new = clips::rename(&p, &name)?;
@@ -586,7 +607,7 @@ fn hdr_support(obs: &ObsManager) -> &'static str {
 #[tauri::command]
 async fn set_hdr(app: AppHandle, state: tauri::State<'_, AppState>, on: bool) -> Result<bool, String> {
     if on && hdr_support(&state.obs) != "yes" {
-        return Err("Your graphics card can't record AV1, which HDR clips need.".into());
+        return Err(i18n::t("Your graphics card can't record AV1, which HDR clips need."));
     }
     {
         let mut u = state.user.lock().await;
@@ -616,7 +637,7 @@ async fn restart_for_settings(state: &AppState, app: &AppHandle) -> bool {
         return false;
     }
     if s.buffer {
-        notify::info(app, "Recorder restarted", "New settings in use · the buffer starts fresh");
+        notify::info(app, i18n::k("Recorder restarted"), i18n::t("New settings in use · the buffer starts fresh"));
     }
     state.obs.restart();
     true
@@ -629,6 +650,9 @@ async fn save_clip(app: AppHandle) -> Result<(), String> {
 
 #[derive(Serialize)]
 struct SettingsView {
+    /// The setting ("en", "nl" or "system") and the language it means now.
+    language: String,
+    language_now: &'static str,
     hotkey: hotkey::Hotkey,
     record_hotkey: hotkey::Hotkey,
     screenshot_hotkey: hotkey::Hotkey,
@@ -726,6 +750,8 @@ async fn get_settings(state: tauri::State<'_, AppState>) -> Result<SettingsView,
     let hdr_support = hdr_support(&state.obs);
     let u = state.user.lock().await;
     Ok(SettingsView {
+        language: u.language.clone(),
+        language_now: i18n::resolve(&u.language),
         hotkey: u.hotkey.clone(),
         record_hotkey: u.record_hotkey.clone(),
         screenshot_hotkey: u.screenshot_hotkey.clone(),
@@ -786,7 +812,7 @@ async fn set_hotkey(state: tauri::State<'_, AppState>, hotkey: hotkey::Hotkey, w
     let others = [(hotkey::Slot::Clip, &u.hotkey), (hotkey::Slot::Record, &u.record_hotkey), (hotkey::Slot::Screenshot, &u.screenshot_hotkey),
                   (hotkey::Slot::Master, &u.master_hotkey), (hotkey::Slot::Buffer, &u.buffer_hotkey)];
     if !hotkey.is_none() && others.iter().any(|(s, k)| *s != slot && same(k)) {
-        return Err("That key is already used for another action".into());
+        return Err(i18n::t("That key is already used for another action"));
     }
     hotkey::apply(slot, &hotkey)?;
     clog!("{slot:?} key set to {}", hotkey.label());
@@ -1085,6 +1111,24 @@ async fn set_game_enabled(state: tauri::State<'_, AppState>, name: String, enabl
     u.save(&state.settings_file).map_err(|e| e.to_string())
 }
 
+/// "en", "nl" or "system". Returns the language that means ("en" or "nl").
+#[tauri::command]
+async fn set_language(app: AppHandle, state: tauri::State<'_, AppState>, lang: String) -> Result<&'static str, String> {
+    if !["en", "nl", "system"].contains(&lang.as_str()) {
+        return Err(format!("unknown language {lang}"));
+    }
+    let mut u = state.user.lock().await;
+    u.language = lang;
+    u.save(&state.settings_file).map_err(|e| e.to_string())?;
+    i18n::set(&u.language);
+    clog!("language = {} ({})", u.language, i18n::current());
+    drop(u);
+    tray_texts(&app);
+    let status = state.status.lock().await.clone();
+    update_tray(&app, &status);
+    Ok(i18n::current())
+}
+
 #[tauri::command]
 async fn set_theme(state: tauri::State<'_, AppState>, theme: String) -> Result<(), String> {
     if !["system", "light", "dark", "oled"].contains(&theme.as_str()) {
@@ -1111,10 +1155,10 @@ async fn check_update(state: tauri::State<'_, AppState>) -> Result<Option<update
 /// Downloads, swaps the exe and quits; the new version starts by itself.
 #[tauri::command]
 async fn install_update(app: AppHandle, version: String) -> Result<(), String> {
-    let update = updater::found(&version).ok_or("Check for updates again first")?;
+    let update = updater::found(&version).ok_or_else(|| i18n::t("Check for updates again first"))?;
     // Updating restarts Clipper (and OBS): a running recording would be cut off.
     if app.state::<AppState>().status.lock().await.recording {
-        return Err("Stop the recording first: updating restarts Clipper".into());
+        return Err(i18n::t("Stop the recording first: updating restarts Clipper"));
     }
     clog!("installing update {}", update.version);
     let h = app.clone();
@@ -1205,7 +1249,7 @@ async fn report_github(app: AppHandle, text: String, pictures: Option<Vec<String
     }).await.map_err(|e| e.to_string())?;
     let (folder, zip) = match made {
         Ok((d, z)) => (d, Some(z)),
-        Err(e) if n > 0 => return Err(format!("Could not put the pictures together: {e:#}")),
+        Err(e) if n > 0 => return Err(i18n::tf("Could not put the pictures together: {error}", &[("error", &format!("{e:#}"))])),
         Err(e) => {
             clog!("ERROR report zip: {e:#}");
             (None, None)
@@ -1213,7 +1257,7 @@ async fn report_github(app: AppHandle, text: String, pictures: Option<Vec<String
     };
     let zip_name = zip.as_ref().and_then(|z| z.file_name()).map(|n| n.to_string_lossy().into_owned());
     let (url, log) = report::github_issue(&text, &summary, zip_name.as_deref(), n);
-    app.clipboard().write_text(log).map_err(|e| format!("Could not copy the log: {e}"))?;
+    app.clipboard().write_text(log).map_err(|e| i18n::tf("Could not copy the log: {error}", &[("error", &e)]))?;
     // Explorer shows the zip (or the folder with the pictures) to drag into the issue: without
     // it the log was never attached (0.6.9-0.6.11 tried without; owner wants it back).
     match (&folder, &zip) {
@@ -1227,7 +1271,7 @@ async fn report_github(app: AppHandle, text: String, pictures: Option<Vec<String
     tauri::async_runtime::spawn_blocking(move || report::open_in_browser(&url))
         .await
         .map_err(|e| e.to_string())?
-        .map_err(|e| format!("Could not open the browser: {e}"))
+        .map_err(|e| i18n::tf("Could not open the browser: {error}", &[("error", &e)]))
 }
 
 /// Loudest level per input (dB) in the last ~10 s, from every meter event OBS sends: the
@@ -1347,7 +1391,7 @@ fn delete_clip(state: tauri::State<'_, AppState>, path: String) -> Result<(), St
     }
     if let Err(e) = r {
         clog!("ERROR could not move {} to the recycle bin: {e}", p.display());
-        return Err(format!("Could not move it to the recycle bin: {e}"));
+        return Err(i18n::tf("Could not move it to the recycle bin: {error}", &[("error", &e)]));
     }
     clog!("clip moved to the recycle bin: {}", p.display());
     // Only folders that are Clipper's own: never remove a user's own (empty) folder.
@@ -1385,7 +1429,7 @@ async fn share_clip(app: AppHandle, path: String, max_mb: Option<f64>) -> Result
             clog!("share: fitting {} ({size_mb:.1} MB) into {mb} MB", p.display());
             let info = editor::probe(&tools, &p)
                 .await
-                .map_err(|e| format!("Could not read the clip: {e:#}"))?;
+                .map_err(|e| i18n::tf("Could not read the clip: {error}", &[("error", &format!("{e:#}"))]))?;
             std::fs::create_dir_all(&out_dir).map_err(|e| e.to_string())?;
             let req = editor::ExportRequest {
                 path: info.path.clone(), start: 0.0, end: info.duration, volumes: vec![], target_mb: Some(mb), keep: vec![], fade: 0.0,
@@ -1558,10 +1602,10 @@ struct ClipsDirChange {
 async fn set_clips_dir(app: AppHandle, path: String, move_clips: bool) -> Result<ClipsDirChange, String> {
     let st = app.state::<AppState>();
     if st.status.lock().await.recording {
-        return Err("Stop the recording first".into());
+        return Err(i18n::t("Stop the recording first"));
     }
     if st.moving.swap(true, Ordering::SeqCst) {
-        return Err("Clips are still being moved; wait until that is done".into());
+        return Err(i18n::t("Clips are still being moved; wait until that is done"));
     }
     let r = change_clips_dir(&app, path.trim(), move_clips).await;
     st.moving.store(false, Ordering::SeqCst);
@@ -1583,12 +1627,12 @@ async fn change_clips_dir(app: &AppHandle, path: &str, move_clips: bool) -> Resu
     let new = if path.is_empty() { st.default_clips_dir.clone() } else { clips::target_for(std::path::Path::new(path)) };
     // All checks before anything is created on disk.
     if !new.is_absolute() {
-        return Err("Choose a complete folder, like D:\\Clips".into());
+        return Err(i18n::t("Choose a complete folder, like D:\\Clips"));
     }
     let (canon_old, canon_new) = (canon(&old), canon(&new));
     let same = canon_new == canon_old;
     if !same && (canon_new.starts_with(&canon_old) || canon_old.starts_with(&canon_new)) {
-        return Err("Pick a folder that is not inside the current clips folder (or the other way around)".into());
+        return Err(i18n::t("Pick a folder that is not inside the current clips folder (or the other way around)"));
     }
     // Nor inside (or around) an earlier clips folder the library still shows:
     // those clips would drop out of the library.
@@ -1598,15 +1642,15 @@ async fn change_clips_dir(app: &AppHandle, path: &str, move_clips: bool) -> Resu
         for d in others.into_iter().filter(|d| d.is_dir() && clips::is_ours(d)) {
             let c = canon(&d);
             if c != canon_new && c != canon_old && (canon_new.starts_with(&c) || c.starts_with(&canon_new)) {
-                return Err(format!("Pick a folder that is not inside {} (or the other way around): Clipper still shows the clips there", d.display()));
+                return Err(i18n::tf("Pick a folder that is not inside {folder} (or the other way around): Clipper still shows the clips there", &[("folder", &d.display())]));
             }
         }
     }
     if canon_new.starts_with(canon(&st.obs.data_dir)) {
-        return Err("That is Clipper's own data folder; pick another one".into());
+        return Err(i18n::t("That is Clipper's own data folder; pick another one"));
     }
     if installer::install_folder().is_some_and(|d| canon_new.starts_with(canon(&d))) {
-        return Err("That is where Clipper is installed; pick another folder".into());
+        return Err(i18n::t("That is where Clipper is installed; pick another folder"));
     }
     // target_for picked "<folder>\Clipper" without looking inside it: never claim
     // (and later size-limit) a folder of someone else's files.
@@ -1620,8 +1664,8 @@ async fn change_clips_dir(app: &AppHandle, path: &str, move_clips: bool) -> Resu
             old.display()
         ));
     }
-    std::fs::create_dir_all(&new).map_err(|e| format!("Can't use {}: {e}", new.display()))?;
-    clips::mark(&new).map_err(|e| format!("Clipper can't write in {}: {e}", new.display()))?;
+    std::fs::create_dir_all(&new).map_err(|e| i18n::tf("Can't use {folder}: {error}", &[("folder", &new.display()), ("error", &e)]))?;
+    clips::mark(&new).map_err(|e| i18n::tf("Clipper can't write in {folder}: {error}", &[("folder", &new.display()), ("error", &e)]))?;
     app.asset_protocol_scope().allow_directory(&new, true).map_err(|e| e.to_string())?;
 
     // Switch first, so a clip saved while the old ones move lands in the new folder.
@@ -1747,7 +1791,7 @@ async fn tools_for(app: &AppHandle) -> Result<tools::Tools, String> {
     let h = app.clone();
     tools::ensure(&st.obs.data_dir, move |p| { let _ = h.emit("tools-progress", p); })
         .await
-        .map_err(|e| format!("Could not get ffmpeg: {e:#}"))
+        .map_err(|e| i18n::tf("Could not get ffmpeg: {error}", &[("error", &format!("{e:#}"))]))
 }
 
 #[tauri::command]
@@ -1766,14 +1810,14 @@ async fn editor_open(app: AppHandle, path: String) -> Result<editor::ClipInfo, S
     let info = {
         let (t, c, p) = (tools.clone(), cache.clone(), p.clone());
         editor_job(&st, async move { editor::open(&t, &c, &p).await }).await
-            .ok_or("The editor was closed")?
-            .map_err(|e| format!("Could not open the clip: {e:#}"))?
+            .ok_or_else(|| i18n::t("The editor was closed"))?
+            .map_err(|e| i18n::tf("Could not open the clip: {error}", &[("error", &format!("{e:#}"))]))?
     };
     // A slower open of an earlier clip must not replace a newer one.
     let mut ed = st.editor.lock().await;
     if st.editor_seq.load(Ordering::SeqCst) != seq {
         let _ = std::fs::remove_dir_all(&cache); // only its own folder
-        return Err("Another clip was opened meanwhile".into());
+        return Err(i18n::t("Another clip was opened meanwhile"));
     }
     // Folders of earlier opens; a newer open's folder stays.
     for e in std::fs::read_dir(&root).into_iter().flatten().flatten() {
@@ -1789,9 +1833,9 @@ async fn editor_open(app: AppHandle, path: String) -> Result<editor::ClipInfo, S
 #[tauri::command]
 async fn editor_export(app: AppHandle, request: editor::ExportRequest) -> Result<String, String> {
     let st = app.state::<AppState>();
-    let info = st.editor.lock().await.clone().ok_or("No clip is open in the editor")?;
+    let info = st.editor.lock().await.clone().ok_or_else(|| i18n::t("No clip is open in the editor"))?;
     if info.path != request.path {
-        return Err("The editor has a different clip open".into());
+        return Err(i18n::t("The editor has a different clip open"));
     }
     let tools = tools_for(&app).await?;
     clog!("editor: export {:.2}-{:.2} parts {:?} fade {} volumes {:?}", request.start, request.end, request.keep, request.fade, request.volumes);
@@ -1813,7 +1857,7 @@ async fn editor_export(app: AppHandle, request: editor::ExportRequest) -> Result
 #[tauri::command]
 async fn editor_frame(app: AppHandle, time: f64) -> Result<String, String> {
     let st = app.state::<AppState>();
-    let info = st.editor.lock().await.clone().ok_or("No clip is open in the editor")?;
+    let info = st.editor.lock().await.clone().ok_or_else(|| i18n::t("No clip is open in the editor"))?;
     let tools = tools_for(&app).await?;
     let out = editor::save_frame(&tools, &info, time)
         .await
@@ -1829,7 +1873,7 @@ async fn editor_frame(app: AppHandle, time: f64) -> Result<String, String> {
 #[tauri::command]
 async fn editor_thumbs(app: AppHandle) -> Result<Vec<(f64, String)>, String> {
     let st = app.state::<AppState>();
-    let info = st.editor.lock().await.clone().ok_or("No clip is open in the editor")?;
+    let info = st.editor.lock().await.clone().ok_or_else(|| i18n::t("No clip is open in the editor"))?;
     let tools = tools_for(&app).await?;
     let cache = std::path::PathBuf::from(&info.cache);
     let t0 = std::time::Instant::now();
@@ -1845,7 +1889,7 @@ async fn editor_thumbs(app: AppHandle) -> Result<Vec<(f64, String)>, String> {
 #[tauri::command]
 async fn editor_thumbs_dense(app: AppHandle) -> Result<Vec<(f64, String)>, String> {
     let st = app.state::<AppState>();
-    let info = st.editor.lock().await.clone().ok_or("No clip is open in the editor")?;
+    let info = st.editor.lock().await.clone().ok_or_else(|| i18n::t("No clip is open in the editor"))?;
     let tools = tools_for(&app).await?;
     let cache = std::path::PathBuf::from(&info.cache);
     let t0 = std::time::Instant::now();
@@ -1863,10 +1907,10 @@ async fn editor_thumbs_dense(app: AppHandle) -> Result<Vec<(f64, String)>, Strin
 async fn editor_track(state: tauri::State<'_, AppState>, path: String, index: usize) -> Result<tauri::ipc::Response, String> {
     let file = {
         let ed = state.editor.lock().await;
-        let info = ed.as_ref().ok_or("No clip is open in the editor")?;
+        let info = ed.as_ref().ok_or_else(|| i18n::t("No clip is open in the editor"))?;
         // Another clip was opened meanwhile: its track must not end up in this one.
         if info.path != path {
-            return Err("The editor has a different clip open".into());
+            return Err(i18n::t("The editor has a different clip open"));
         }
         info.sources.iter().find(|t| t.index == index).ok_or("No such track")?.file.clone()
     };
@@ -1880,7 +1924,7 @@ async fn combine_clips(app: AppHandle, paths: Vec<String>) -> Result<String, Str
     let st = app.state::<AppState>();
     let ps = paths.iter().map(|p| clips::checked_in(&st.clip_dirs(), p)).collect::<Result<Vec<_>, _>>()?;
     if ps.len() < 2 {
-        return Err("Pick at least two clips".into());
+        return Err(i18n::t("Pick at least two clips"));
     }
     let tools = tools_for(&app).await?;
     let dir = ps[0].parent().map(|p| p.to_path_buf()).unwrap_or(st.clips_dir());
@@ -1893,7 +1937,7 @@ async fn combine_clips(app: AppHandle, paths: Vec<String>) -> Result<String, Str
     // Footage starts with the oldest clip.
     if let Some(t) = ps.iter().map(|p| rec.of(p)).min() { rec.set(&out, t); }
     clog!("combined: {}", out.display());
-    notify::toast(&app, true, "Clips combined", out.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+    notify::toast(&app, true, i18n::k("Clips combined"), out.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
     let _ = app.emit("clip-saved", out.to_string_lossy());
     after_new_file_keeping(&app, &ps).await;
     Ok(out.to_string_lossy().into_owned())
@@ -2008,15 +2052,15 @@ async fn watch_events(app: AppHandle) {
                     let game = st.status.lock().await.game.clone();
                     let title = match game {
                         Some(g) if !st.screen.load(Ordering::SeqCst) => format!("Clipping {g}"),
-                        _ => "Clipping desktop".into(),
+                        _ => i18n::k("Clipping desktop").into(),
                     };
                     notify::info(&app, title, key.saves_hint());
                 }
                 if state == "OBS_WEBSOCKET_OUTPUT_STOPPED" && !notify::covered_by_lead() && !buffer_quiet() {
                     let st = app.state::<AppState>();
                     let (on, mode) = { let u = st.user.lock().await; (u.clipping_enabled, u.mode()) };
-                    let detail = if on && mode == settings::ClipMode::Games { "Waiting for the next game" } else { "" };
-                    notify::info(&app, "Clipping stopped", detail);
+                    let detail = if on && mode == settings::ClipMode::Games { i18n::t("Waiting for the next game") } else { String::new() };
+                    notify::info(&app, i18n::k("Clipping stopped"), detail);
                 }
                 set_status(&app, |s| {
                     if active != s.buffer {
@@ -2069,8 +2113,8 @@ async fn watch_events(app: AppHandle) {
                     };
                     *st.rec_folder.lock().unwrap() = Some(name);
                     let key = st.user.lock().await.record_hotkey.clone();
-                    let detail = if key.is_none() { "Stop it in Clipper or the tray".to_string() } else { format!("{} stops it", key.label()) };
-                    notify::info(&app, "Recording", detail);
+                    let detail = if key.is_none() { i18n::t("Stop it in Clipper or the tray") } else { i18n::tf("{key} stops it", &[("key", &key.label())]) };
+                    notify::info(&app, i18n::k("Recording"), detail);
                 }
                 if state == "OBS_WEBSOCKET_OUTPUT_STOPPED" {
                     let st = app.state::<AppState>();
@@ -2093,11 +2137,11 @@ async fn watch_events(app: AppHandle) {
                             match adopted.map_err(anyhow::Error::from).and_then(|r| r) {
                                 Ok(p) => {
                                     clog!("recording saved: {}", p.display());
-                                    notify::toast(&app, true, "Recording saved", p.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+                                    notify::toast(&app, true, i18n::k("Recording saved"), p.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
                                     let _ = app.emit("clip-saved", p.to_string_lossy());
                                     after_new_file(&app).await;
                                 }
-                                Err(e) => report_error(&app, format!("Could not store recording: {e:#}")),
+                                Err(e) => report_error_t(&app, "Could not store recording: {error}", &[("error", &format!("{e:#}"))]),
                             }
                         });
                     }
@@ -2290,11 +2334,11 @@ async fn store_clip(app: &AppHandle, src: String) {
             Ok(p) => {
                 clog!("clip saved: {}", p.display());
                 let name = p.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                notify::toast(&app, true, "Clip saved", name);
+                notify::toast(&app, true, i18n::k("Clip saved"), name);
                 let _ = app.emit("clip-saved", p.to_string_lossy());
                 after_new_file(&app).await;
             }
-            Err(e) => report_error(&app, format!("Could not store clip: {e:#}")),
+            Err(e) => report_error_t(&app, "Could not store clip: {error}", &[("error", &format!("{e:#}"))]),
         }
     });
 }
@@ -2352,7 +2396,7 @@ pub fn run() {
             pick_pictures, editor_open, editor_export, editor_close, editor_track, editor_thumbs, editor_thumbs_dense, editor_frame, ui_log, set_frame_color,
             screenshot, rename_clip, set_favorite, set_storage_limit, combine_clips, finish_setup,
             set_report_token, report_problem, report_github, share_clip, pick_folder, set_clips_dir, whats_new, changelog_all,
-            set_clipping_enabled, set_clip_mode, set_hdr, toast_action, set_toast_kind, page_ready, set_ui_scale, set_share_mb, shared_sizes
+            set_clipping_enabled, set_clip_mode, set_hdr, toast_action, set_toast_kind, page_ready, set_ui_scale, set_share_mb, shared_sizes, set_language
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -2377,15 +2421,17 @@ pub fn run() {
             } else {
                 None
             };
+            let settings_file = data_dir.join("settings.json");
+            let user = UserSettings::load(&settings_file);
+            i18n::set(&user.language);
             let main_cfg = app.config().app.windows.iter().find(|w| w.label == "main").cloned().ok_or("no main window in the config")?;
-            let mut main = tauri::WebviewWindowBuilder::from_config(app.handle(), &main_cfg)?;
+            // The page's Dutch texts and language, there before its own scripts run.
+            let mut main = tauri::WebviewWindowBuilder::from_config(app.handle(), &main_cfg)?.initialization_script(i18n::init_script(&user.language));
             if let Some(d) = &webview_dir {
                 main = main.data_directory(d.clone());
             }
             main.build()?;
             installer::refresh_shortcuts(&data_dir);
-            let settings_file = data_dir.join("settings.json");
-            let user = UserSettings::load(&settings_file);
             let user_clipping = user.clipping_enabled;
             *UI_SCALE.lock().unwrap() = user.ui_scale;
             let default_clips_dir = match dir_from_env("CLIPPER_CLIPS_DIR") {
@@ -2511,14 +2557,14 @@ pub fn run() {
             });
 
             // Tray
-            let open = MenuItem::with_id(app, "open", "Open Clipper", true, None::<&str>)?;
-            let save = MenuItem::with_id(app, "save", "Save clip", true, None::<&str>)?;
-            let record = MenuItem::with_id(app, "record", "Start/stop recording", true, None::<&str>)?;
-            let clipping = tauri::menu::CheckMenuItem::with_id(app, "clipping", "Clipping on", true, user_clipping, None::<&str>)?;
-            let quit = MenuItem::with_id(app, "quit", "Quit Clipper", true, None::<&str>)?;
+            let item = |id: &str| MenuItem::with_id(app, id, "", true, None::<&str>);
+            let (open, save, record, quit) = (item("open")?, item("save")?, item("record")?, item("quit")?);
+            let clipping = tauri::menu::CheckMenuItem::with_id(app, "clipping", "", true, user_clipping, None::<&str>)?;
             let sep = tauri::menu::PredefinedMenuItem::separator(app)?;
             let menu = Menu::with_items(app, &[&open, &clipping, &sep, &save, &record, &sep, &quit])?;
+            let _ = TRAY_ITEMS.set([open, save, record, quit]);
             let _ = TRAY_CLIPPING.set(clipping);
+            tray_texts(app.handle());
             TrayIconBuilder::with_id("tray")
                 .icon(app.default_window_icon().unwrap().clone())
                 .tooltip("Clipper")
@@ -2537,7 +2583,7 @@ pub fn run() {
                         let app = app.clone();
                         tauri::async_runtime::spawn(async move {
                             if let Err(e) = modes::toggle_recording(&app).await {
-                                report_error(&app, format!("Recording: {e}"));
+                                report_error_t(&app, "Recording: {error}", &[("error", &e)]);
                             }
                         });
                     }
@@ -2546,7 +2592,7 @@ pub fn run() {
                         tauri::async_runtime::spawn(async move {
                             let on = !app.state::<AppState>().user.lock().await.clipping_enabled;
                             if let Err(e) = modes::set_clipping_enabled(&app, on).await {
-                                report_error(&app, format!("Clipping: {e}"));
+                                report_error_t(&app, "Clipping: {error}", &[("error", &e)]);
                             }
                             let _ = app.emit("settings-changed", ());
                         });
@@ -2555,7 +2601,7 @@ pub fn run() {
                         // Same as the close button: never cut a recording off.
                         let recording = app.state::<AppState>().status.try_lock().map(|s| s.recording).unwrap_or(true);
                         if recording {
-                            notify::notice(app, "Still recording", "Stop the recording first, then quit");
+                            notify::notice(app, i18n::k("Still recording"), i18n::t("Stop the recording first, then quit"));
                         } else {
                             app.exit(0);
                         }
@@ -2589,7 +2635,7 @@ pub fn run() {
                     clog!("OBS: {state}");
                 }
                 if state.starts_with("error") {
-                    notify::toast(&h, false, "Recorder problem", state.trim_start_matches("error:").trim().to_string());
+                    notify::toast(&h, false, i18n::k("Recorder problem"), state.trim_start_matches("error:").trim().to_string());
                 }
                 if state == "reconnected" {
                     // Same OBS, new socket: read what it is doing, stay "ready".
@@ -2623,7 +2669,7 @@ pub fn run() {
                 let h = handle.clone();
                 tauri::async_runtime::spawn(async move {
                     tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-                    notify::info(&h, "Clipper installed", "The downloaded file can go");
+                    notify::info(&h, i18n::k("Clipper installed"), i18n::t("The downloaded file can go"));
                     let _ = h.emit("error", "Clipper is installed: start it from the Start menu or desktop from now on. The downloaded file can be deleted.");
                 });
             }
@@ -2642,7 +2688,7 @@ pub fn run() {
                             // Once per version, also with pop-ups off: easy to miss otherwise.
                             if told != u.version {
                                 told = u.version.clone();
-                                notify::notice(&h, "Update available", format!("Clipper {}", u.version));
+                                notify::notice(&h, i18n::k("Update available"), format!("Clipper {}", u.version));
                                 let _ = h.emit("update-available", u);
                             }
                         }
@@ -2711,13 +2757,13 @@ pub fn run() {
                         return;
                     }
                     let _ = window.hide();
-                    notify::notice(window.app_handle(), "Still recording", "Stop it from the tray");
+                    notify::notice(window.app_handle(), i18n::k("Still recording"), i18n::t("Stop it from the tray"));
                     return;
                 }
                 let _ = window.hide();
                 static TOLD: AtomicBool = AtomicBool::new(false);
                 if window.label() == "main" && !TOLD.swap(true, Ordering::SeqCst) {
-                    notify::info(window.app_handle(), "Clipper runs in the tray", "");
+                    notify::info(window.app_handle(), i18n::k("Clipper runs in the tray"), "");
                 }
             }
         })

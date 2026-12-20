@@ -52,6 +52,11 @@ pub struct UserSettings {
     pub test_builds: bool,
     /// "system" | "light" | "dark" | "oled"
     pub theme: String,
+    /// "en" | "nl" | "system" (Windows' display language; see i18n::resolve). New
+    /// installs start on "system"; a settings.json from before 0.9.0 has no language
+    /// and stays English (owner, 2026-12-20).
+    #[serde(default = "english")]
+    pub language: String,
     /// Size of the whole interface: 0 = 100 % (the default; before 0.6.2 it
     /// meant "automatic"), otherwise a fixed zoom (0.8 to 1.5).
     #[serde(default)]
@@ -146,9 +151,21 @@ impl Default for AudioSettings {
     }
 }
 
+impl UserSettings {
+    /// Defaults for someone who already had Clipper (a settings file that can't be
+    /// read): everything new, but the language stays English until they pick one.
+    fn from_before_0_9() -> Self {
+        Self { language: english(), ..Self::default() }
+    }
+}
+
+fn english() -> String {
+    "en".into()
+}
+
 impl Default for UserSettings {
     fn default() -> Self {
-        Self { hotkey: Hotkey::default(), record_hotkey: Hotkey::default_record(), screenshot_hotkey: Hotkey::default_screenshot(), storage_limit_gb: 0.0, buffer_secs: 120, sound: true, toast: true, toast_off: vec![], auto_clip: true, clipping_enabled: true, clip_mode: None, master_hotkey: Hotkey::none(), buffer_hotkey: Hotkey::none(), audio: AudioSettings::default(), disabled_games: vec![], custom_games: vec![], autostart: true, autostart_tray: true, close_to_tray: true, test_builds: false, theme: "system".into(), ui_scale: 0.0, share_mb: 0, screen_monitor: "primary".into(), quality: "balanced".into(), hdr: false, setup_done: false, clips_dir: String::new(), last_version: String::new(), old_clips_dirs: vec![], minecraft_split: true }
+        Self { hotkey: Hotkey::default(), record_hotkey: Hotkey::default_record(), screenshot_hotkey: Hotkey::default_screenshot(), storage_limit_gb: 0.0, buffer_secs: 120, sound: true, toast: true, toast_off: vec![], auto_clip: true, clipping_enabled: true, clip_mode: None, master_hotkey: Hotkey::none(), buffer_hotkey: Hotkey::none(), audio: AudioSettings::default(), disabled_games: vec![], custom_games: vec![], autostart: true, autostart_tray: true, close_to_tray: true, test_builds: false, theme: "system".into(), language: "system".into(), ui_scale: 0.0, share_mb: 0, screen_monitor: "primary".into(), quality: "balanced".into(), hdr: false, setup_done: false, clips_dir: String::new(), last_version: String::new(), old_clips_dirs: vec![], minecraft_split: true }
     }
 }
 
@@ -180,7 +197,7 @@ impl UserSettings {
                 // virus scanner, no access). Keep a copy before a save replaces it.
                 let _ = std::fs::copy(file, file.with_extension("broken.json"));
                 crate::clog!("ERROR settings.json could not be read ({e}); using defaults, copy kept as settings.broken.json if possible");
-                Self::default()
+                Self::from_before_0_9()
             }
             Ok(t) => match serde_json::from_str(&t) {
                 Ok(s) => s,
@@ -194,7 +211,7 @@ impl UserSettings {
                         }
                         None => {
                             crate::clog!("ERROR settings.json unreadable ({e}); using defaults, copy kept as settings.broken.json");
-                            Self::default()
+                            Self::from_before_0_9()
                         }
                     }
                 }
@@ -264,6 +281,7 @@ fn lenient(text: &str) -> Option<(UserSettings, Vec<String>)> {
     use serde_json::Value;
     let Value::Object(file) = serde_json::from_str::<Value>(text).ok()? else { return None };
     let mut cur = serde_json::to_value(UserSettings::default()).ok()?;
+    cur["language"] = english().into();   // like a file read whole: no language = from before 0.9.0
     let fits = |v: &Value| serde_json::from_value::<UserSettings>(v.clone()).is_ok();
     let mut dropped = vec![];
     for (k, v) in file {
@@ -323,6 +341,24 @@ mod tests {
         assert!(s.sound && s.toast && !s.test_builds && !s.setup_done);
         assert!(s.autostart && s.autostart_tray && s.close_to_tray);
         assert_eq!(s.audio, AudioSettings::default());
+    }
+
+    #[test]
+    fn language_follows_windows_only_for_new_installs() {
+        let d = dir("lang");
+        let f = d.join("settings.json");
+        assert_eq!(UserSettings::load(&f).language, "system");
+        // A file from before 0.9.0 stays English until the user picks a language.
+        std::fs::write(&f, r#"{"buffer_secs": 60}"#).unwrap();
+        assert_eq!(UserSettings::load(&f).language, "en");
+        // Also when the file is read field by field.
+        std::fs::write(&f, r#"{"buffer_secs": 60, "theme": 7}"#).unwrap();
+        assert_eq!(UserSettings::load(&f).language, "en");
+        // And when nothing of it can be read.
+        std::fs::write(&f, "not json").unwrap();
+        assert_eq!(UserSettings::load(&f).language, "en");
+        std::fs::write(&f, r#"{"language": "nl"}"#).unwrap();
+        assert_eq!(UserSettings::load(&f).language, "nl");
     }
 
     #[test]

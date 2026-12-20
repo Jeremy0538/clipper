@@ -49,7 +49,7 @@ async fn post(token: &str, path: &str, body: Value) -> Result<Value> {
     let code = r.status();
     let text = r.text().await.unwrap_or_default();
     if code == reqwest::StatusCode::UNAUTHORIZED || code == reqwest::StatusCode::FORBIDDEN {
-        bail!("Todoist did not accept the token. Paste it again in Settings → Help.");
+        bail!("{}", crate::i18n::t("Todoist did not accept the token. Paste it again in Settings → Help."));
     }
     if !code.is_success() {
         bail!("Todoist answered {code}: {}", text.chars().take(200).collect::<String>());
@@ -71,7 +71,7 @@ pub async fn set_token(data_dir: &Path, token: &str) -> Result<()> {
         .await
         .context("could not reach Todoist")?;
     if !r.status().is_success() {
-        bail!("Todoist did not accept this token ({}). Copy it again from Todoist → Settings → Integrations → Developer.", r.status());
+        bail!("{}", crate::i18n::tf("Todoist did not accept this token ({status}). Copy it again from Todoist → Settings → Integrations → Developer.", &[("status", &r.status())]));
     }
     std::fs::write(token_file(data_dir), token)?;
     Ok(())
@@ -165,7 +165,7 @@ fn block(title: &str, body: &str) -> String {
 /// Create the task and attach the logs as comments. Returns the task URL.
 pub async fn send(data_dir: &Path, text: &str, summary: &str, pictures: &[PathBuf]) -> Result<String> {
     let Some(token) = token(data_dir) else {
-        bail!("Add your Todoist token first (Settings → Help).");
+        bail!("{}", crate::i18n::t("Add your Todoist token first (Settings → Help)."));
     };
     let text = text.trim();
     let first_line = text.lines().next().unwrap_or("").chars().take(120).collect::<String>();
@@ -369,7 +369,7 @@ pub const PICTURE_BYTES_MAX: u64 = 10 * 1024 * 1024;
 /// Checks the picked pictures: existing image files, not too many or too big.
 pub fn check_pictures(paths: &[String]) -> Result<Vec<PathBuf>> {
     if paths.len() > PICTURES_MAX {
-        bail!("At most {PICTURES_MAX} pictures");
+        bail!("{}", crate::i18n::tf("At most {n} pictures", &[("n", &PICTURES_MAX)]));
     }
     paths.iter().map(|p| {
         let p = PathBuf::from(p);

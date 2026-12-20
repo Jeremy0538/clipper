@@ -67,7 +67,7 @@ async fn find(include_test_builds: bool) -> Result<Option<Update>> {
     versions.extend(latest.ok().flatten());
     if versions.is_empty() {
         // Neither page answered: offline, or GitHub is down.
-        bail!("Could not reach GitHub: {}", feed.err().map(|e| e.to_string()).unwrap_or_else(|| "no releases".into()));
+        bail!("{}", crate::i18n::tf("Could not reach GitHub: {error}", &[("error", &feed.err().map(|e| e.to_string()).unwrap_or_else(|| "no releases".into()))]));
     }
     for v in candidates(versions, &current(), include_test_builds) {
         let url = format!("https://github.com/{REPO}/releases/download/v{v}/{ASSET}");
@@ -135,9 +135,9 @@ async fn api_check(include_test_builds: bool) -> Result<Option<Update>> {
     let status = resp.status();
     if status == reqwest::StatusCode::FORBIDDEN || status == reqwest::StatusCode::TOO_MANY_REQUESTS {
         let reset = resp.headers().get("x-ratelimit-reset").and_then(|v| v.to_str().ok()?.parse::<i64>().ok());
-        bail!("GitHub is busy; try again {}", match reset.and_then(|t| chrono::DateTime::from_timestamp(t, 0)) {
-            Some(d) => format!("after {}", d.with_timezone(&chrono::Local).format("%H:%M")),
-            None => "later".into(),
+        bail!("{}", match reset.and_then(|t| chrono::DateTime::from_timestamp(t, 0)) {
+            Some(d) => crate::i18n::tf("GitHub is busy; try again after {time}", &[("time", &d.with_timezone(&chrono::Local).format("%H:%M"))]),
+            None => crate::i18n::t("GitHub is busy; try again later"),
         });
     }
     if status == reqwest::StatusCode::NOT_FOUND && !include_test_builds {

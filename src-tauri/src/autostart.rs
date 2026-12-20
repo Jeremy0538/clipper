@@ -29,7 +29,7 @@ pub fn apply(on: bool, tray: bool) -> Result<(), String> {
         }
         Err(e) => {
             crate::clog!("ERROR autostart: {e}");
-            Err(format!("Windows did not accept the startup setting: {e}"))
+            Err(crate::i18n::tf("Windows did not accept the startup setting: {error}", &[("error", &e)]))
         }
     }
 }

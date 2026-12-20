@@ -92,7 +92,7 @@ pub async fn start_clipping(app: &AppHandle) -> Result<(), String> {
     let st = app.state::<AppState>();
     let (enabled, mode) = { let u = st.user.lock().await; (u.clipping_enabled, u.mode()) };
     if !enabled {
-        return Err("Clipping is turned off. Turn it on first.".into());
+        return Err(crate::i18n::t("Clipping is turned off. Turn it on first."));
     }
     st.user_stopped.store(false, Ordering::SeqCst);
     st.game_skipped.store(false, Ordering::SeqCst);
@@ -131,17 +131,17 @@ pub async fn start_replay_buffer(app: &AppHandle) -> Result<(), String> {
             }
         }
         crate::obs::Incoming::Unavailable => {
-            return Err("Clipper can't reach the clips folder (an unplugged drive?). Check it in Settings → Storage.".into());
+            return Err(crate::i18n::t("Clipper can't reach the clips folder (an unplugged drive?). Check it in Settings → Storage."));
         }
         crate::obs::Incoming::There => {}
     }
     // HDR first: an AV1 encoder that won't start falls back to normal clips, not to the CPU.
     if st.obs.fall_back_to_sdr() {
-        crate::notify::info(app, "HDR clips are off", "Your graphics card couldn't record AV1, so clips are recorded normally");
+        crate::notify::info(app, crate::i18n::k("HDR clips are off"), crate::i18n::t("Your graphics card couldn't record AV1, so clips are recorded normally"));
         return Err(HDR_FALLBACK.into());
     }
     if st.obs.fall_back_to_cpu() {
-        crate::notify::info(app, "Using CPU encoding", "GPU encoder didn't start");
+        crate::notify::info(app, crate::i18n::k("Using CPU encoding"), crate::i18n::t("GPU encoder didn't start"));
         return Err(CPU_FALLBACK.into());
     }
     Err(msg)
@@ -197,16 +197,16 @@ pub async fn set_clipping_enabled(app: &AppHandle, on: bool) -> Result<(), Strin
     clog!("clipping {}", if on { "turned on" } else { "turned off" });
     // One message that says what happens now; the buffer's own toast is skipped after it.
     let (mode, key) = { let u = st.user.lock().await; (u.mode(), u.hotkey.clone()) };
-    let saves = if key.is_none() { String::new() } else { format!(" · {} saves", key.label()) };
+    let saves = if key.is_none() { String::new() } else { format!(" · {}", crate::i18n::tf("{key} saves", &[("key", &key.label())])) };
     let (game, buffer) = { let s = st.status.lock().await; (s.game.clone(), s.buffer) };
     // Only when the buffer is about to start or stop: its own toast is then skipped.
     let follows = if on { mode != ClipMode::Manual && (mode != ClipMode::Games || game.is_some()) } else { buffer };
     let detail = if on {
         match (mode, game) {
-            (ClipMode::Manual, _) => "Press Start clipping".to_string(),
-            (ClipMode::Screen, _) | (ClipMode::GamesScreen, None) => format!("Clipping desktop{saves}"),
-            (_, Some(g)) => format!("Clipping {g}{saves}"),
-            (ClipMode::Games, None) => "Waiting for a game".to_string(),
+            (ClipMode::Manual, _) => crate::i18n::t("Press Start clipping"),
+            (ClipMode::Screen, _) | (ClipMode::GamesScreen, None) => crate::i18n::t("Clipping desktop") + &saves,
+            (_, Some(g)) => crate::i18n::tf("Clipping {game}", &[("game", &g)]) + &saves,
+            (ClipMode::Games, None) => crate::i18n::t("Waiting for a game"),
         }
     } else {
         String::new()
@@ -214,7 +214,7 @@ pub async fn set_clipping_enabled(app: &AppHandle, on: bool) -> Result<(), Strin
     if follows {
         crate::notify::mark_lead();
     }
-    crate::notify::info(app, if on { "Clipper on" } else { "Clipper off" }, detail);
+    crate::notify::info(app, if on { crate::i18n::k("Clipper on") } else { crate::i18n::k("Clipper off") }, detail);
     if !on && st.status.lock().await.buffer {
         stop_buffer(app).await?;
     }
@@ -254,7 +254,7 @@ pub async fn toggle_recording(app: &AppHandle) -> Result<(), String> {
     // turned into a clip). Wait for it instead.
     if st.rec_busy.load(Ordering::SeqCst) {
         clog!("Record pressed while the recording is starting/stopping: ignored");
-        crate::notify::info(app, "One moment", "The recording is still starting or stopping");
+        crate::notify::info(app, crate::i18n::k("One moment"), crate::i18n::t("The recording is still starting or stopping"));
         return Ok(());
     }
     if st.status.lock().await.recording {

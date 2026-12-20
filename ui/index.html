@@ -7,7 +7,7 @@
 </head>
 <body>
   <header class="titlebar" data-tauri-drag-region>
-    <span class="brand" data-tauri-drag-region><img src="logo.png" alt="" data-tauri-drag-region>Clipper</span>
+    <span class="brand" data-tauri-drag-region data-no-t><img src="logo.png" alt="" data-tauri-drag-region>Clipper</span>
     <span class="spacer" data-tauri-drag-region></span>
     <div class="winctl">
       <button id="win-min" title="Minimize"><svg viewBox="0 0 10 10"><path d="M1 5h8"/></svg></button>
@@ -151,6 +151,7 @@
 
       <section class="step" data-title="Welcome">
         <h2>Welcome to Clipper</h2>
+        <div class="lang-pick" id="su-lang" role="radiogroup" aria-label="Language"></div>
         <p>Clipper keeps the last minutes of your game ready. Press one key and that moment is saved as a clip. This guide sets up when to clip, keys, sound and quality in about a minute. You can change everything later in Settings.</p>
         <div class="callout"><span id="su-obs">Getting the recorder ready…</span></div>
         <p class="hint">The first start downloads the recording engine (about 150 MB). You can already go on.</p>
@@ -283,8 +284,8 @@
         <h2>You're ready</h2>
         <ol class="howto">
           <li id="su-done-mode">Start a game. Clipper starts clipping by itself (the status bar turns green).</li>
-          <li>Something cool happened? Press <kbd id="su-k-clip">F8</kbd>. You hear a short sound.</li>
-          <li><kbd id="su-k-rec">F9</kbd> starts or stops a full recording, <kbd id="su-k-shot">F10</kbd> takes a screenshot.</li>
+          <li data-t>Something cool happened? Press <kbd id="su-k-clip">F8</kbd>. You hear a short sound.</li>
+          <li data-t><kbd id="su-k-rec">F9</kbd> starts or stops a full recording, <kbd id="su-k-shot">F10</kbd> takes a screenshot.</li>
           <li>Your clips appear under Clips: trim them, change the volumes, copy them to Discord.</li>
         </ol>
         <p class="hint">Settings (the gear at the top) → General can run this guide again.</p>
@@ -318,6 +319,10 @@
 
     <section class="sec" data-sec="general">
       <h2>General</h2>
+      <h3>Language</h3>
+      <div class="group">
+        <div class="set"><div class="set-text"><b>Language</b><small>Clipper's own texts. Messages from Windows stay as they are.</small></div><div class="lang-pick" id="opt-lang" role="radiogroup" aria-label="Language"></div></div>
+      </div>
       <h3>Startup and window</h3>
       <div class="group">
         <div class="set"><label class="set-text" for="opt-autostart"><b>Start with Windows</b><small>Clipper opens when you sign in to Windows.</small></label><input type="checkbox" class="switch" id="opt-autostart"></div>
@@ -522,6 +527,7 @@
       <button id="q-toast" class="qbtn" title="Pop-up notifications"><svg viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15Z"/><path d="M10 20.5a2 2 0 0 0 4 0"/><path class="off" d="M4 4l16 16"/></svg></button>
     </div>
   </footer>
+  <script src="i18n.js"></script>
   <script src="select.js"></script>
   <script src="main.js"></script>
   <script src="editor.js"></script>
