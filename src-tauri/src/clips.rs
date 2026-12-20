@@ -27,6 +27,9 @@ pub struct ClipInfo {
     pub recorded: u64,
     /// Made in Clipper's editor (or by combining): `modified` is the edit date.
     pub edited: bool,
+    /// Length in seconds (0 = unknown, or a picture). Read from the MP4 header
+    /// (`mp4_duration`), so the library can sort by length without ffmpeg.
+    pub duration: f64,
 }
 
 /// Characters Windows forbids in file names.
@@ -407,19 +410,87 @@ fn videos_in(dir: &Path, folder: &str) -> Vec<ClipInfo> {
                 _ => return None,
             };
             let md = e.metadata().ok()?;
+            let modified = md.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_secs();
+            let duration = if kind == "video" { cached_duration(&p, md.len(), modified) } else { 0.0 };
             Some(ClipInfo {
                 name: p.file_stem()?.to_string_lossy().into_owned(),
                 path: p.to_string_lossy().into_owned(),
                 size: md.len(),
-                modified: md.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_secs(),
+                modified,
                 folder: folder.to_string(),
                 kind: kind.to_string(),
                 favorite: false,
                 recorded: 0,
                 edited: false,
+                duration,
             })
         })
         .collect()
+}
+
+/// Durations read before, by path, size and modification time: the library is
+/// listed often (every saved clip, rename, star), the files rarely change.
+static DURATIONS: std::sync::Mutex<Option<std::collections::HashMap<(PathBuf, u64, u64), f64>>> = std::sync::Mutex::new(None);
+
+fn cached_duration(p: &Path, size: u64, modified: u64) -> f64 {
+    let key = (p.to_path_buf(), size, modified);
+    if let Some(d) = DURATIONS.lock().unwrap().as_ref().and_then(|m| m.get(&key)) {
+        return *d;
+    }
+    let d = mp4_duration(p).unwrap_or(0.0);
+    // Not cached when unreadable: a file OBS is still finishing gets its length later.
+    if d > 0.0 {
+        DURATIONS.lock().unwrap().get_or_insert_with(Default::default).insert(key, d);
+    }
+    d
+}
+
+/// The length of an MP4/MOV file from its `moov/mvhd` box, without reading
+/// the video: a few seeks over the top-level boxes (OBS writes `moov` at the
+/// end, after the large `mdat`; ffmpeg's faststart puts it first).
+pub fn mp4_duration(p: &Path) -> Option<f64> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = fs::File::open(p).ok()?;
+    let len = f.metadata().ok()?.len();
+    // Walks the boxes from `start` to `end`; returns (offset of the payload, payload size) of `want`.
+    fn find(f: &mut fs::File, start: u64, end: u64, want: &[u8; 4]) -> Option<(u64, u64)> {
+        let mut at = start;
+        while at + 8 <= end {
+            f.seek(SeekFrom::Start(at)).ok()?;
+            let mut h = [0u8; 8];
+            f.read_exact(&mut h).ok()?;
+            let mut size = u32::from_be_bytes(h[..4].try_into().ok()?) as u64;
+            let mut head = 8;
+            if size == 1 {
+                let mut big = [0u8; 8];
+                f.read_exact(&mut big).ok()?;
+                size = u64::from_be_bytes(big);
+                head = 16;
+            } else if size == 0 {
+                size = end - at; // to the end of the file
+            }
+            if size < head || at + size > end {
+                return None;
+            }
+            if &h[4..8] == want {
+                return Some((at + head, size - head));
+            }
+            at += size;
+        }
+        None
+    }
+    let (moov, moov_len) = find(&mut f, 0, len, b"moov")?;
+    let (mvhd, _) = find(&mut f, moov, moov + moov_len, b"mvhd")?;
+    f.seek(SeekFrom::Start(mvhd)).ok()?;
+    let mut b = [0u8; 32];
+    f.read_exact(&mut b).ok()?;
+    // version 0: 4 flags, 4 created, 4 modified, 4 timescale, 4 duration; version 1: 8-byte times and duration.
+    let (scale, dur) = if b[0] == 1 {
+        (u32::from_be_bytes(b[20..24].try_into().ok()?) as f64, u64::from_be_bytes(b[24..32].try_into().ok()?) as f64)
+    } else {
+        (u32::from_be_bytes(b[12..16].try_into().ok()?) as f64, u32::from_be_bytes(b[16..20].try_into().ok()?) as f64)
+    };
+    (scale > 0.0 && dur > 0.0).then(|| dur / scale)
 }
 
 /// All clips: directly in the clips folder and one level of game folders.
@@ -1018,5 +1089,34 @@ mod desktop_folder_tests {
         assert!(r.join("My best run.mp4").is_file());
         assert!(name_recordings(&root).is_empty());
         let _ = fs::remove_dir_all(&root);
+    }
+}
+
+#[cfg(test)]
+mod duration_tests {
+    fn mp4_box(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
+        let mut v = ((body.len() + 8) as u32).to_be_bytes().to_vec();
+        v.extend_from_slice(kind);
+        v.extend_from_slice(body);
+        v
+    }
+
+    #[test]
+    fn reads_the_length_from_mvhd_behind_the_video() {
+        let d = crate::testutil::TempDir::new("mp4dur");
+        // version 0: flags, created, modified, timescale 1000, duration 45 500
+        let mut mvhd = vec![0u8; 12];
+        mvhd.extend_from_slice(&1000u32.to_be_bytes());
+        mvhd.extend_from_slice(&45_500u32.to_be_bytes());
+        mvhd.extend_from_slice(&[0u8; 80]);
+        let mut file = mp4_box(b"ftyp", b"isom\0\0\0\0");
+        file.extend(mp4_box(b"mdat", &vec![7u8; 5000]));
+        file.extend(mp4_box(b"moov", &[mp4_box(b"udta", b"x"), mp4_box(b"mvhd", &mvhd)].concat()));
+        let p = d.join("clip.mp4");
+        std::fs::write(&p, &file).unwrap();
+        assert_eq!(super::mp4_duration(&p), Some(45.5));
+        // Still being written (no moov yet): unknown, not a guess.
+        std::fs::write(&p, &file[..3000]).unwrap();
+        assert_eq!(super::mp4_duration(&p), None);
     }
 }

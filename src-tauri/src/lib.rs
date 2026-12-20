@@ -91,6 +91,9 @@ pub struct AppState {
     pub editor: Mutex<Option<editor::ClipInfo>>,
     /// The settings page is open: forward audio levels to it.
     pub meters: AtomicBool,
+    /// Clips deleted in the library whose Undo is still on screen (6 s): the page
+    /// moves them to the recycle bin afterwards; whatever is left goes at exit.
+    pub pending_delete: std::sync::Mutex<std::collections::HashSet<String>>,
     pub screen: AtomicBool,
     /// The last game seen and when it closed (None while it runs): clips saved
     /// just after it closed still go to its folder.
@@ -227,13 +230,14 @@ fn fit_zoom(app: &AppHandle) {
 static UI_SCALE: std::sync::Mutex<f64> = std::sync::Mutex::new(0.0);
 
 /// The zoom for a window of `lw`×`lh` logical px: the chosen size, but smaller
-/// when the window can't hold the layout at that size (~960x626 CSS px, the
-/// size every view is checked at), e.g. a small window or Windows display
+/// when the window can't hold the layout at that size (640x626 CSS px, the
+/// size every view is checked at; 960 wide before 0.9.0: below it the bars now
+/// fold their labels away instead of everything getting smaller), e.g. a small window or Windows display
 /// scaling at 200 % on a 1080p screen. It never grows with the window (the
 /// old "Automatic" did; testers found that odd, 0.6.2).
 fn zoom_for(chosen: f64, lw: f64, lh: f64) -> f64 {
     let chosen = if chosen > 0.0 { chosen } else { 1.0 };
-    let fits = (lw / 960.0).min(lh / 626.0);
+    let fits = (lw / 640.0).min(lh / 626.0);
     let z = if fits < chosen { (fits * 20.0).floor() / 20.0 } else { chosen };
     z.clamp(0.5, chosen.max(0.5))
 }
@@ -329,7 +333,7 @@ fn fit_window(app: &AppHandle) {
     let area = mon.work_area();
     let (aw, ah) = (area.size.width as f64 / scale, area.size.height as f64 / scale);
     // The minimum size never more than the screen allows.
-    let (mw, mh) = (760f64.min(aw * 0.9).max(320.0), 480f64.min(ah * 0.9).max(240.0));
+    let (mw, mh) = (640f64.min(aw * 0.9).max(320.0), 480f64.min(ah * 0.9).max(240.0));
     let _ = w.set_min_size(Some(tauri::LogicalSize::new(mw, mh)));
     let Ok(outer) = w.outer_size() else { return };
     let (ow, oh) = (outer.width as f64 / scale, outer.height as f64 / scale);
@@ -1390,8 +1394,23 @@ fn open_log_folder() -> Result<(), String> {
 // many clips on a slow drive) must not freeze the window.
 #[tauri::command(async)]
 fn delete_clip(state: tauri::State<'_, AppState>, path: String) -> Result<(), String> {
+    state.pending_delete.lock().unwrap().remove(&path);
+    trash_clip(&state, &path)
+}
+
+/// Deleted in the library, Undo still possible (`on`), or undone (`!on`). Kept so
+/// that quitting within the 6 s still deletes them; a crash leaves them in place.
+#[tauri::command]
+fn hold_delete(state: tauri::State<'_, AppState>, paths: Vec<String>, on: bool) {
+    let mut held = state.pending_delete.lock().unwrap();
+    for p in paths {
+        if on { held.insert(p); } else { held.remove(&p); }
+    }
+}
+
+fn trash_clip(state: &AppState, path: &str) -> Result<(), String> {
     let dirs = state.clip_dirs();
-    let p = clips::checked_in(&dirs, &path)?;
+    let p = clips::checked_in(&dirs, path)?;
     // An ffmpeg just stopped (editor closed) may hold the file a moment longer.
     let mut r = clips::trash(&p);
     for _ in 0..6 {
@@ -2409,7 +2428,7 @@ pub fn run() {
             list_audio_devices, list_games, set_game_enabled, list_running_apps, add_custom_game, toggle_recording, list_monitors,
             set_screen_monitor, set_quality,
             remove_custom_game, set_meters,
-            delete_clip, reveal_clip, open_clips_folder, game_icons,
+            delete_clip, hold_delete, reveal_clip, open_clips_folder, game_icons,
             check_update, install_update, set_theme,
             pick_pictures, editor_open, editor_export, editor_close, editor_track, editor_thumbs, editor_thumbs_dense, editor_frame, ui_log, set_frame_color,
             screenshot, rename_clip, set_favorite, set_storage_limit, combine_clips, finish_setup,
@@ -2562,6 +2581,7 @@ pub fn run() {
                 settings_file,
                 editor: Mutex::new(None),
                 meters: AtomicBool::new(false),
+                pending_delete: Default::default(),
                 screen: AtomicBool::new(false),
                 last_game: std::sync::Mutex::new(None),
                 rec_folder: std::sync::Mutex::new(None),
@@ -2791,7 +2811,13 @@ pub fn run() {
 
     app.run(|app, ev| {
         if let RunEvent::Exit = ev {
-            app.state::<AppState>().obs.shutdown();
+            let state = app.state::<AppState>();
+            // Deleted in the library just before quitting: Undo is gone with the window.
+            let held: Vec<String> = state.pending_delete.lock().unwrap().drain().collect();
+            for p in held {
+                let _ = trash_clip(&state, &p);
+            }
+            state.obs.shutdown();
         }
     });
 }
@@ -2856,7 +2882,9 @@ mod tests {
         assert_eq!(zoom_for(0.0, 1100.0, 720.0), 1.0);
         assert_eq!(zoom_for(0.0, 2560.0, 1400.0), 1.0); // never grows with the window
         assert_eq!(zoom_for(0.0, 960.0, 515.0), 0.8); // 200 % display scaling on 1080p
-        assert_eq!(zoom_for(1.5, 1100.0, 720.0), 1.1);
+        assert_eq!(zoom_for(1.5, 1100.0, 720.0), 1.15);
+        assert_eq!(zoom_for(0.0, 700.0, 700.0), 1.0); // narrow: the bars fold, nothing shrinks
+        assert_eq!(zoom_for(0.0, 600.0, 700.0), 0.9);
         assert_eq!(zoom_for(0.8, 900.0, 600.0), 0.8);
         assert_eq!(zoom_for(1.0, 300.0, 250.0), 0.5);
     }
