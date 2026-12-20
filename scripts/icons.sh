@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
 # Render every Clipper icon from the logo source.
 #   src-tauri/icons/source/clipper.svg   the logo (blue tile, white replay arrow + play)
-#   src-tauri/icons/logo-16.svg          simplified logo for 16/24 px (the arrow turns to mush there)
 # Needs rsvg-convert and ImageMagick 7 (magick). Run from anywhere: scripts/icons.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
 src=src-tauri/icons/source/clipper.svg
-small=src-tauri/icons/logo-16.svg
 out=src-tauri/icons
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 
 big() { rsvg-convert -w "$1" -h "$1" "$src" -o "$2"; }
-little() { rsvg-convert -w "$1" -h "$1" "$small" -o "$2"; }
+# Small sizes: the same logo, drawn big and scaled down (sharper than drawing it at 16 px).
+# No simplified small logo (owner, 2026-12-20): Windows picks 16/24 px on a 100 % screen and
+# 32+ on a scaled one, so a different small design made the logo change between screens.
+little() { rsvg-convert -w 256 -h 256 "$src" -o "$2.big.png"; magick "$2.big.png" -filter Lanczos -resize "$1x$1" "$2"; }
 # Grey copy (clipping off / waiting): no colour, a little darker so it reads as "off".
 grey() { magick "$1" -modulate 85,0,100 "$2"; }
 

@@ -118,8 +118,9 @@ Logo (2026-12-16, the owner's "mat blauw" design): a blue tile with a soft wave 
 and play. Source: `src-tauri/icons/source/clipper.svg` (2 MB: the symbol is an embedded picture, so the app never
 loads it directly). `scripts/icons.sh` renders everything from it: icon.ico/PNGs, tray icons (`32x32.png`,
 `tray-recording.png` with a red dot, grey `tray-off.png`), and the page's `ui/logo.png` (title bar, pop-ups) and grey
-`ui/icons/idle.png` (dock while waiting). 16/24 px use the simpler `src-tauri/icons/logo-16.svg` (same tile, only the
-play). Change the logo by replacing the source and running the script. Toasts use the app's theme colours.
+`ui/icons/idle.png` (dock while waiting). Every size, also 16/24 px, is the same logo
+(scaled down from 256 px): the simpler 16 px logo of 0.8.x made the window icon change when the window moved to a screen
+with another scale, since Windows picks 16/24 px at 100 % and 32+ when scaled (owner, 2026-12-20: never again). Change the logo by replacing the source and running the script. Toasts use the app's theme colours.
 
 Audio tracks: 1 Mix, 2 Game, 3 Discord, 4 Mic, 5/6 extra apps. OBS writes track names as the
 stream tag `name`.

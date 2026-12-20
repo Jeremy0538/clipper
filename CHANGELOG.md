@@ -10,6 +10,7 @@ them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 - Sort by newest, oldest, name, longest or largest. Clipper remembers your choice.
 - Deleting is one click now, with Undo for six seconds (also Ctrl+Z). Select lets you delete or combine several clips at once.
 - The copy arrow on a card lists the four sizes on one line each.
+- The Clipper icon looks the same on every screen (it used to change to a simpler logo on screens without scaling).
 - Clipper only makes everything smaller when the window is narrower than 640 px (was 960 px), and the window can be made that narrow. Settings and the editor fit narrow windows.
 
 ## 0.9.0-test.2
