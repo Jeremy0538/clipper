@@ -517,7 +517,7 @@ pub async fn export(
         // Below ~250 kb/s of video the clip can't be made to fit in a watchable way.
         let max_secs = (mb * 8000.0 * 0.93 / (250.0 + 128.0)).floor();
         if length > max_secs {
-            bail!("This clip is too long for {mb} MB. Trim it to {max_secs:.0} seconds or less in the editor first.");
+            bail!("{}", crate::i18n::tf("This clip is too long for {mb} MB. Trim it to {secs} seconds or less in the editor first.", &[("mb", &mb), ("secs", &format!("{max_secs:.0}"))]));
         }
     }
     let fit_kbps = req.target_mb.map(|mb| ((mb * 8000.0 * 0.93 / length) - 128.0).clamp(250.0, 40_000.0) as u32);

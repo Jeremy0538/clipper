@@ -587,7 +587,7 @@ pub fn copy_file(p: &Path) -> Result<(), String> {
             .status()
             .map_err(|e| e.to_string())?
             .success();
-        if ok { Ok(()) } else { Err("Copy failed".into()) }
+        if ok { Ok(()) } else { Err(crate::i18n::t("Copy failed")) }
     }
     #[cfg(not(windows))]
     {
@@ -597,7 +597,7 @@ pub fn copy_file(p: &Path) -> Result<(), String> {
             .status()
             .map_err(|e| e.to_string())?
             .success();
-        if ok { Ok(()) } else { Err("Copy failed".into()) }
+        if ok { Ok(()) } else { Err(crate::i18n::t("Copy failed")) }
     }
 }
 
@@ -634,7 +634,7 @@ pub fn rename(p: &Path, new_name: &str) -> Result<PathBuf, String> {
         name = t;
     }
     if name.is_empty() {
-        return Err("Type a name for the clip".into());
+        return Err(crate::i18n::t("Type a name for the clip"));
     }
     let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("mp4");
     let dst = p.with_file_name(format!("{name}.{ext}"));
@@ -645,7 +645,7 @@ pub fn rename(p: &Path, new_name: &str) -> Result<PathBuf, String> {
     // case-sensitive drive "Goal.mp4" can be another clip that rename would replace.
     let same_file = |a: &Path, b: &Path| matches!((fs::canonicalize(a), fs::canonicalize(b)), (Ok(x), Ok(y)) if x == y);
     if dst.exists() && !same_file(p, &dst) {
-        return Err("A clip with that name already exists".into());
+        return Err(crate::i18n::t("A clip with that name already exists"));
     }
     fs::rename(p, &dst).map_err(|e| e.to_string())?;
     Ok(dst)

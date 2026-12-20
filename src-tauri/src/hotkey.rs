@@ -106,7 +106,7 @@ impl Hotkey {
     }
     /// For pop-ups: how to save a clip with this as the clip key.
     pub fn saves_hint(&self) -> String {
-        if self.is_none() { "Save clip in Clipper or the tray".into() } else { format!("{} saves a clip", self.label()) }
+        if self.is_none() { crate::i18n::t("Save clip in Clipper or the tray") } else { crate::i18n::tf("{key} saves a clip", &[("key", &self.label())]) }
     }
     /// Default record key: F9 (Alt+F9/F10 are NVIDIA's overlay keys).
     pub fn default_record() -> Self {
@@ -424,14 +424,14 @@ pub fn start(app: tauri::AppHandle) {
                 Slot::Screenshot => {
                     tauri::async_runtime::spawn(async move {
                         if let Err(e) = crate::take_screenshot(&app).await {
-                            crate::report_error(&app, format!("Screenshot: {e}"));
+                            crate::report_error_t(&app, "Screenshot: {error}", &[("error", &e)]);
                         }
                     });
                 }
                 Slot::Record => {
                     tauri::async_runtime::spawn(async move {
                         if let Err(e) = crate::modes::toggle_recording(&app).await {
-                            crate::report_error(&app, format!("Recording: {e}"));
+                            crate::report_error_t(&app, "Recording: {error}", &[("error", &e)]);
                         }
                     });
                 }
@@ -439,7 +439,7 @@ pub fn start(app: tauri::AppHandle) {
                     tauri::async_runtime::spawn(async move {
                         let on = !tauri::Manager::state::<crate::AppState>(&app).user.lock().await.clipping_enabled;
                         if let Err(e) = crate::modes::set_clipping_enabled(&app, on).await {
-                            crate::report_error(&app, format!("Clipping: {e}"));
+                            crate::report_error_t(&app, "Clipping: {error}", &[("error", &e)]);
                         }
                         // The page's switches follow (as after the tray item).
                         let _ = tauri::Emitter::emit(&app, "settings-changed", ());
@@ -450,7 +450,7 @@ pub fn start(app: tauri::AppHandle) {
                         let running = tauri::Manager::state::<crate::AppState>(&app).status.lock().await.buffer;
                         let r = if running { crate::modes::stop_clipping(&app).await } else { crate::modes::start_clipping(&app).await };
                         if let Err(e) = r {
-                            crate::report_error(&app, format!("Clipping: {e}"));
+                            crate::report_error_t(&app, "Clipping: {error}", &[("error", &e)]);
                         }
                     });
                 }

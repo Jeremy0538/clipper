@@ -150,8 +150,8 @@ pub async fn run(app: AppHandle) {
             clog!("mixer: Clipper's OBS was {line} in the Windows volume mixer; turned its sound back on");
             if last_notice.is_none_or(|t| t.elapsed() > std::time::Duration::from_secs(600)) {
                 last_notice = Some(std::time::Instant::now());
-                crate::notify::info(&app, "Clipper was muted in Windows",
-                    "The volume mixer had muted Clipper's recorder, so clips had no game or Discord sound. It's back on.");
+                crate::notify::info(&app, crate::i18n::k("Clipper was muted in Windows"),
+                    crate::i18n::t("The volume mixer had muted Clipper's recorder, so clips had no game or Discord sound. It's back on."));
             }
         } else if line != last_line {
             clog!("mixer: Clipper's OBS in the Windows volume mixer: {line}");

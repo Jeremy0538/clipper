@@ -2,7 +2,7 @@
 //! games and the screen, always the screen, or never by itself), and (on
 //! Windows) points OBS's game capture + game audio at the game's window.
 
-use crate::{clog, games::Detector, notify, report_error, set_status, settings::ClipMode, AppState};
+use crate::{clog, games::Detector, i18n, notify, report_error_t, set_status, settings::ClipMode, AppState};
 use serde_json::json;
 use std::{sync::atomic::Ordering, time::Duration};
 use tauri::{AppHandle, Manager};
@@ -77,7 +77,7 @@ pub async fn run(app: AppHandle) {
                         // Clipping starts for it: offer to skip it right there.
                         notify::game_detected(&app, &g.name);
                     } else {
-                        notify::info(&app, "Game detected", g.name.clone());
+                        notify::info(&app, i18n::k("Game detected"), g.name.clone());
                     }
                     let name = g.name.clone();
                     *st.last_game.lock().unwrap() = Some((name.clone(), None));
@@ -136,7 +136,7 @@ pub async fn run(app: AppHandle) {
                         match st.obs.client.call("StopRecord", json!({})).await {
                             Ok(_) => {
                                 clog!("game closed: recording stopped");
-                                notify::info(&app, "Recording stopped", format!("{closed} closed"));
+                                notify::info(&app, i18n::k("Recording stopped"), i18n::tf("{game} closed", &[("game", &closed)]));
                                 // Wait for OBS to finish it before switching scenes below.
                                 for _ in 0..50 {
                                     if !st.status.lock().await.recording && !st.rec_busy.load(Ordering::SeqCst) { break; }
@@ -144,7 +144,7 @@ pub async fn run(app: AppHandle) {
                                 }
                                 recording = st.status.lock().await.recording;
                             }
-                            Err(e) => report_error(&app, format!("Could not stop the recording: {e:#}")),
+                            Err(e) => report_error_t(&app, "Could not stop the recording: {error}", &[("error", &format!("{e:#}"))]),
                         }
                     }
                     if mode != ClipMode::Games && buffer && !screen && !recording {
@@ -153,7 +153,7 @@ pub async fn run(app: AppHandle) {
                         let r = crate::modes::game_closed_keep_clipping(&app).await;
                         st.buffer_changing.store(false, Ordering::SeqCst);
                         if let Err(e) = r {
-                            report_error(&app, format!("Could not go on clipping the screen: {e}"));
+                            report_error_t(&app, "Could not go on clipping the screen: {error}", &[("error", &e)]);
                             // Never go on with the empty game capture: stop instead.
                             if let Err(e) = crate::modes::stop_buffer(&app).await {
                                 clog!("ERROR could not stop the buffer: {e}");
@@ -163,7 +163,7 @@ pub async fn run(app: AppHandle) {
                     } else if ((auto_started && mode != ClipMode::Screen) || !screen) && buffer {
                         // (A screen buffer that "Always the screen" runs is never the game's to stop.)
                         if let Err(e) = st.obs.client.call("StopReplayBuffer", json!({})).await {
-                            report_error(&app, format!("Could not stop the buffer: {e:#}"));
+                            report_error_t(&app, "Could not stop the buffer: {error}", &[("error", &format!("{e:#}"))]);
                             pending_stop = true;
                         }
                     }
@@ -211,7 +211,7 @@ pub async fn run(app: AppHandle) {
                         Err(e) if crate::modes::is_fallback(&e) => {}
                         Err(e) => {
                             st.resume_buffer.store(false, Ordering::SeqCst);
-                            report_error(&app, format!("Could not start clipping again: {e}"));
+                            report_error_t(&app, "Could not start clipping again: {error}", &[("error", &e)]);
                         }
                     }
                 } else {
@@ -235,7 +235,7 @@ pub async fn run(app: AppHandle) {
                     Err(e) if crate::modes::is_fallback(&e) => {}
                     Err(e) if e.contains("not connected") || e.contains("did not answer") || e.contains("connection closed") => {}
                     Err(e) => {
-                        report_error(&app, format!("Could not start clipping the screen: {e}"));
+                        report_error_t(&app, "Could not start clipping the screen: {error}", &[("error", &e)]);
                         // Not again every 2 s; Start clipping or a mode change tries again.
                         st.user_stopped.store(true, Ordering::SeqCst);
                     }
@@ -308,7 +308,7 @@ pub async fn run(app: AppHandle) {
                                 ok = false;
                             }
                             if failed_target.as_ref() != Some(&want) {
-                                report_error(&app, format!("Could not target {}: {e:#}", game.name));
+                                report_error_t(&app, "Could not target {game}: {error}", &[("game", &game.name), ("error", &format!("{e:#}"))]);
                             } else {
                                 crate::log::once("target again", &format!("ERROR could not target {} (again): {e:#}", game.name));
                             }
@@ -362,7 +362,7 @@ pub async fn run(app: AppHandle) {
                 // OBS went away: the supervisor restarts it, try again then.
                 Err(e) if e.contains("not connected") || e.contains("did not answer") || e.contains("connection closed") => {}
                 Err(e) => {
-                    report_error(&app, format!("Could not start clipping: {e}"));
+                    report_error_t(&app, "Could not start clipping: {error}", &[("error", &e)]);
                     // Don't retry (and report) every 2 s; the next game or Start clipping tries again.
                     st.user_stopped.store(true, Ordering::SeqCst);
                 }

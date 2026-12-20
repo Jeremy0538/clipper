@@ -3,8 +3,9 @@
 Clipper is a Medal-style clip recorder for **Windows**. It keeps the last minutes of a game in a
 replay buffer and saves a clip on a key press. A hidden, portable OBS does the recording and is
 controlled over obs-websocket. Clipper has its own library, editor, updater and installer.
-**All UI text is in English.** The owner talks to you in Dutch. Answer in Dutch, but keep code,
-UI text and commit messages in English.
+**UI text is written in English and translated to Dutch** (since 0.9.0, see "Product decisions": every new
+text needs its Dutch in `ui/lang/nl.json` in the same commit, or `cargo test` fails). The owner talks to you in
+Dutch. Answer in Dutch, but keep code, source UI text and commit messages in English.
 
 ## How we work (read first)
 
@@ -109,6 +110,7 @@ Tauri v2 (Rust) + plain HTML/JS in `ui/` (no bundler, `withGlobalTauri`).
 | `settings.rs` | `settings.json` (serde defaults, so new fields are safe) |
 | `mixer.rs` | Issue #14: every 20 s checks Clipper's own OBS (by PID) in the Windows volume mixer on every active output device; muted or under 5 % = loopback capture is silent too (clips only have the mic), so it unmutes / sets 100 % and shows a pop-up (at most every 10 min); the state is a line in the report's Audio check |
 | `report.rs` | "Report a problem" → Todoist API v1 with the user's own token (`<data>/todoist-token`, never in the repo); otherwise a short pre-filled GitHub issue URL (Windows cuts long URLs) with the redacted log on the clipboard and the zip in `<data>/logs/reports`, shown in Explorer to drag in (owner: without Explorer the log never got attached); the details include an "Audio check" per audio source (`audio_check` in lib.rs), since testers rarely attach the log |
+| `i18n.rs`, `ui/i18n.js`, `ui/lang/nl.json` | Language (0.9.0). The English text is the key; `nl.json` maps it to Dutch. Rust gives the page the file and the language before it loads (`init_script`, `CLIPPER_I18N`). Page: `T("text")`, `TF("{n} x", {n})`, `TP(n, one, other)`, `TH` (HTML-escaped), `K("…")` marks texts kept in lists and translated later with `T(x)`, context keys `T("Recording", "status")` → `"Recording\|status"`; static `index.html` text is translated by `I18N.scan` (`data-t` for sentences with `<kbd>`, `data-no-t` to skip). A language switch is live: every module re-renders in an `I18N.onLang` hook. Rust: `i18n::t/tf/k`, `report_error_t`; pop-up titles stay English until `notify` has picked their kind. The test `every_text_has_dutch` finds every literal text in those calls and in index.html: it fails on missing and on unused Dutch, and `page_texts_are_written_out` refuses `T(a ? "x" : "y")`. Not translated: folder names on disk, logs, the problem report, CHANGELOG entries. Preview in Dutch: `UI_LANG=nl scripts/ui-preview/shot.sh` |
 | `ui/main.js` | Clips, Settings, status. `ui/editor.js` editor. `ui/setup.js` first-start setup guide (shown while `setup_done` is false), ending with a 10 s test clip |
 
 Logo (2026-12-16, the owner's "mat blauw" design): a blue tile with a soft wave and a white 3D replay arrow
@@ -178,6 +180,12 @@ stream tag `name`.
   Chromium with a mocked `window.__TAURI__` (`--virtual-time-budget=3000`).
 
 ## Product decisions (don't undo without asking)
+
+- Language (owner, 2026-12-20, part 7 of the 0.9 redesign): English and Dutch, picked in the setup guide's first step
+  and in Settings → General. New installs follow Windows' display language (`language: "system"`); a settings.json from
+  before 0.9.0 stays English until the user picks. Everything Clipper itself writes is translated (page, editor, setup
+  guide, pop-ups, tray, error messages); the agent writes the Dutch for every new text in the same commit, and the test is
+  strict. Dutch style: "je", "opslaan" for save, "Startgids", "Geluidsniveau"; dates and numbers in nl-NL.
 
 - No upload feature: "Share" on a clip copies it to the clipboard to paste in Discord, optionally
   made to fit Discord's limit first (free 20 MB, Nitro Basic 50 MB, Nitro 1 GB; checked 2026-11-02).

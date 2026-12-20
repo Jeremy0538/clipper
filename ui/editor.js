@@ -167,7 +167,9 @@ async function openEditor(c) {
 }
 
 // Clips from 0.5.7–0.6.4 named the "Everything except my music" track like this; it didn't fit.
-const trackName = (n) => (n === "Sound (no music)" ? "Game & apps" : n);
+// Track names come from the clip (OBS writes them); the ones Clipper uses are shown translated.
+const TRACK_NAMES = [K("Mix"), K("Game"), K("Discord"), K("Mic"), K("Game & apps")];
+const trackName = (n) => { n = n === "Sound (no music)" ? "Game & apps" : n; return TRACK_NAMES.includes(n) ? T(n, "track") : n; };
 function renderTracks() {
   // One row per track in the mixer: name | slider | percent.
   $("ed-tracks").replaceChildren(...ed.tracks.map((t) => {
@@ -175,7 +177,7 @@ function renderTracks() {
     const name = document.createElement("b"); name.textContent = name.title = trackName(t.s.name);
     const r = document.createElement("input");
     r.dataset.max = 500;   // 100 % = as recorded; past the tick it boosts
-    r.setAttribute("aria-label", `${trackName(t.s.name)} volume`);
+    r.setAttribute("aria-label", TF("{track} volume", { track: trackName(t.s.name) }));
     const out = document.createElement("output");
     volInit(r, (v) => { t.gain.gain.value = v / 100; syncAudioDot(); });
     row.append(name, r, out);
@@ -236,10 +238,10 @@ function startAudio() {
 // The sound (Web Audio) starts when the picture really moves ("playing"), not at "play":
 // the first play of a big clip waits for the video to load, and the sound ran ahead of a
 // frozen picture. While it waits, the button shows that it is loading.
-edv.onplay = () => { $("ed-play").classList.add("playing"); $("ed-play").title = "Pause (Space)"; };
+edv.onplay = () => { $("ed-play").classList.add("playing"); $("ed-play").title = T("Pause (Space)"); };
 edv.addEventListener("playing", () => { $("ed-play").classList.remove("waiting"); if (!edv.paused) startAudio(); });
 edv.addEventListener("waiting", () => { if (!edv.paused) { $("ed-play").classList.add("waiting"); stopAudio(); } });
-edv.onpause = () => { $("ed-play").classList.remove("playing", "waiting"); $("ed-play").title = "Play (Space)"; stopAudio(); };
+edv.onpause = () => { $("ed-play").classList.remove("playing", "waiting"); $("ed-play").title = T("Play (Space)"); stopAudio(); };
 edv.addEventListener("play", () => $("ed-scrub").classList.remove("on"));
 edv.onseeked = () => { if (!edv.paused && edv.readyState >= 3) startAudio(); renderTimeline(); };
 setInterval(() => {   // drift correction
@@ -267,9 +269,9 @@ function fadeNote() {
   const i = ed.info, parts = keptParts().map(([a, b]) => [Math.max(a, ed.start), Math.min(b, ed.end)]).filter(([a, b]) => b > a);
   const first = parts.length ? parts[0][0] : ed.start, last = parts.length ? parts[parts.length - 1][1] : ed.end;
   const kin = !!i && i.fade_in > 0 && first < i.fade_in, kout = !!i && i.fade_out > 0 && last > i.duration - i.fade_out;
-  return kin && kout ? "Already fades in and out: it isn't faded twice."
-    : kin ? "Already fades in: only the end gets a fade."
-    : kout ? "Already fades out: only the start gets a fade." : "";
+  return kin && kout ? T("Already fades in and out: it isn't faded twice.")
+    : kin ? T("Already fades in: only the end gets a fade.")
+    : kout ? T("Already fades out: only the start gets a fade.") : "";
 }
 function syncFadeNote() {
   const n = fadeNote(), el = $("ed-fade-note");
@@ -309,7 +311,7 @@ function renderTimeline() {
   renderScroll();
   $("ed-zoom-in").disabled = span() <= minSpan() + 1e-6;
   $("ed-zoom-out").disabled = $("ed-zoom-fit").disabled = span() >= d - 1e-6;
-  $("ed-remove").textContent = cur && !cur.keep ? "Restore part" : "Remove part";
+  $("ed-remove").textContent = cur && !cur.keep ? T("Restore part") : T("Remove part");
   $("ed-remove").disabled = ed.segs.length < 2;
   $("ed-undo").disabled = !ed.undo.length;
   $("ed-redo").disabled = !ed.redo.length;
@@ -460,7 +462,7 @@ function stepFrame(n) {
 async function saveFrame() {
   if (!ed.info) return;
   try { await invoke("editor_frame", { time: edNow() }); }   // "clip-saved" shows the message
-  catch (err) { $("ed-status").textContent = "Could not save the frame: " + err; }
+  catch (err) { $("ed-status").textContent = TF("Could not save the frame: {error}", { error: err }); }
 }
 
 function timeAt(ev) {
@@ -653,11 +655,11 @@ function syncNav() {
   $("ed-next").disabled = i < 0 || i >= list.length - 1;
   // When it was recorded (an edit keeps the original's time), then where it is in the list.
   const c = ed.clip;
-  const when = c ? clipDate(c).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "";
+  const when = c ? fmtWhen(c.recorded ?? c.modified) : "";
   $("ed-pos").textContent = [when, i < 0 ? "" : `${i + 1} / ${list.length}`].filter(Boolean).join(" · ");
   $("ed-pos").title = !c ? "" : c.edited
-    ? `Recorded ${new Date(c.recorded * 1000).toLocaleString()}\nEdited ${new Date(c.modified * 1000).toLocaleString()}`
-    : `Recorded ${new Date(c.modified * 1000).toLocaleString()}`;
+    ? TF("Recorded {when}", { when: fmtWhen(c.recorded) }) + "\n" + TF("Edited {when}", { when: fmtWhen(c.modified) })
+    : TF("Recorded {when}", { when: fmtWhen(c.modified) });
 }
 // Unsaved changes (trim, cuts) are lost on a switch: the first press only warns.
 let navArmed = 0;
@@ -666,8 +668,9 @@ function switchClip(dir) {
   if (!c) return;
   if (ed.info && ed.undo.length && navArmed !== dir) {
     navArmed = dir;
-    $("ed-status").textContent = "Unsaved changes: press again to switch clip";
-    setTimeout(() => { if (navArmed === dir) { navArmed = 0; if ($("ed-status").textContent.startsWith("Unsaved")) $("ed-status").textContent = ""; } }, 3000);
+    const warn = T("Unsaved changes: press again to switch clip");
+    $("ed-status").textContent = warn;
+    setTimeout(() => { if (navArmed === dir) { navArmed = 0; if ($("ed-status").textContent === warn) $("ed-status").textContent = ""; } }, 3000);
     return;
   }
   navArmed = 0;
@@ -692,7 +695,7 @@ $("ed-delete").onclick = async (e) => {
   releaseMedia(gone.path);
   try {
     await invoke("delete_clip", { path: gone.path });
-    say("Moved to the recycle bin.");
+    say(T("Moved to the recycle bin."));
   } catch (err) {
     say(err);
     return openEditor(gone);   // still there: show it again
@@ -715,12 +718,12 @@ const sameFile = (a, b) => {
 };
 $("ed-export").onclick = async () => {
   if (!ed.info) return;
-  if (ed.busy) { $("ed-status").textContent = "Still saving the previous clip…"; return; }
-  if (keptLength() < 0.1) { $("ed-status").textContent = "Nothing left to save: every part is cut out"; return; }
+  if (ed.busy) { $("ed-status").textContent = T("Still saving the previous clip…"); return; }
+  if (keptLength() < 0.1) { $("ed-status").textContent = T("Nothing left to save: every part is cut out"); return; }
   ed.busy = true;
   $("ed-export").disabled = true;
   edv.pause();
-  $("ed-status").textContent = "Saving…";
+  $("ed-status").textContent = T("Saving…");
   // Fixed when the save starts: the user may tick the box, go back or open
   // another clip while it runs.
   const original = ed.info.path, shown = ed.clip?.path, starred = !!ed.clip?.favorite, replace = $("ed-replace").checked;
@@ -740,12 +743,12 @@ $("ed-export").onclick = async () => {
         releaseMedia(original); if (shown) releaseMedia(shown);
         await invoke("delete_clip", { path: original });
         uiLog("editor: original moved to the recycle bin");
-        say("Saved · the original is in the recycle bin.");
+        say(T("Saved · the original is in the recycle bin."));
         if (starred) {
           try { await invoke("set_favorite", { path: out, on: true }); }
-          catch (err) { say("Saved · the original is in the recycle bin, but the star could not be kept: " + err); }
+          catch (err) { say(TF("Saved · the original is in the recycle bin, but the star could not be kept: {error}", { error: err })); }
         }
-      } catch (err) { say("Saved: " + out + " · could not delete the original: " + err); }
+      } catch (err) { say(TF("Saved: {name} · could not delete the original: {error}", { name: out, error: err })); }
       await loadClips();
       // Show the saved copy: it keeps the original's time, so ◀ ▶ go on from the same place.
       if (here) {
@@ -753,17 +756,23 @@ $("ed-export").onclick = async () => {
         if (copy) await openEditor(copy); else showView("clips");
       }
     } else {
-      say("Saved as a new clip.");
+      say(T("Saved as a new clip."));
       await loadClips();
       if (here) { ed.undo = []; ed.redo = []; }   // saved: switching clips needs no warning
     }
-    if (here) $("ed-status").textContent = "Saved · Ctrl+← / → for another clip";
+    if (here) $("ed-status").textContent = T("Saved · Ctrl+← / → for another clip");
   } catch (err) {
-    if (ed.info?.path === original) $("ed-status").textContent = "Save failed: " + err;
-    else say("Could not save " + shortName(ed.clip && original === ed.clip.path ? ed.clip.name : original.split(/[\\/]/).pop()) + ": " + err);
+    if (ed.info?.path === original) $("ed-status").textContent = TF("Save failed: {error}", { error: err });
+    else say(TF("Could not save {name}: {error}", { name: shortName(ed.clip && original === ed.clip.path ? ed.clip.name : original.split(/[\\/]/).pop()), error: err }));
   }
   finally { ed.busy = false; ed.savingPath = null; $("ed-export").disabled = !ed.info; }
 };
 // Progress only under the clip that is being saved.
-listen("export-progress", (e) => { if (ed.busy && ed.info?.path === ed.savingPath) $("ed-status").textContent = `Saving… ${e.payload}%`; });
-listen("tools-progress", (e) => { $("ed-status").textContent = `Downloading ffmpeg (first time only)… ${e.payload}%`; });
+listen("export-progress", (e) => { if (ed.busy && ed.info?.path === ed.savingPath) $("ed-status").textContent = TF("Saving… {pct}%", { pct: e.payload }); });
+listen("tools-progress", (e) => { $("ed-status").textContent = TF("Downloading ffmpeg (first time only)… {pct}%", { pct: e.payload }); });
+// Another language: the texts the editor wrote itself.
+I18N.onLang(() => {
+  if (!ed.info) return;
+  renderTracks(); syncNav(); ed.marksKey = null; $("ed-fade-note").textContent = ""; renderTimeline();
+  $("ed-play").title = edv.paused ? T("Play (Space)") : T("Pause (Space)");
+});
