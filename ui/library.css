@@ -38,7 +38,7 @@
 .lib .find:focus-within { border-color:var(--accent); }
 .lib .find button { border:0; background:transparent; padding:0; width:30px; height:30px; flex:none; color:var(--dim); }
 .lib .find button:hover:not(:disabled) { background:transparent; color:var(--fg); }
-.lib .find input { flex:1; width:0; min-width:0; border:0; outline:0; background:transparent; color:var(--fg); font:13px/1 inherit; font-family:inherit; padding:0; }
+.lib .find input { flex:1; width:0; min-width:0; border:0; outline:0; background:transparent; color:var(--fg); font-family:inherit; font-size:13px; line-height:1; padding:0; }
 .lib .find input::placeholder { color:var(--faint); }
 .lib .find .x { width:0; visibility:hidden; }
 .lib .find.has .x, .lib.searching .find .x { width:30px; visibility:visible; }

@@ -780,6 +780,9 @@ const UNDO = (() => {
     const gone = held;
     held = [];
     bar.classList.remove("open"); bar.inert = true;
+    // Gone from the cached list too, or the next redraw (a filter, the search) would bring the card back.
+    const goneSet = new Set(gone.map((c) => c.path));
+    if (lastAll) lastAll = lastAll.filter((c) => !goneSet.has(c.path));
     for (const c of gone) {
       releaseMedia(c.path);
       invoke("delete_clip", { path: c.path }).catch((err) => { say(err); invoke("hold_delete", { paths: [c.path], on: false }).catch(() => {}); loadClips(); });
