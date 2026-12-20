@@ -387,14 +387,17 @@ document.addEventListener("visibilitychange", () => {
 });
 
 // Just saved: for 6 s the left shows a picture, what it was and a Copy button (kept while the mouse is on it).
+let capturedSeq = 0;
 listen("captured", async (e) => {
   const { path, kind } = e.payload;
+  const seq = ++capturedSeq;   // a newer capture wins, also when its picture is ready first
   if (kind === "clip") { dk.savedAt = Date.now(); syncDock(); setTimeout(() => syncDock(), 1650); }
   let pic = "", dur = 0;
   try {
     if (kind === "screenshot") pic = convertFileSrc(path);
     else { const [file, d] = await invoke("clip_thumb", { path }); pic = convertFileSrc(file); dur = d; }
   } catch { /* no ffmpeg yet: no picture */ }
+  if (seq !== capturedSeq) return;
   dk.note = { path, kind };
   const img = $("dk-pic");
   img.classList.toggle("hidden", !pic);

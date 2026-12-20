@@ -40,6 +40,9 @@ pub struct ObsManager {
     vc_install_tried: AtomicBool,
     /// Wakes the supervisor from its wait after a failure ("Restart recorder").
     retry: tokio::sync::Notify,
+    /// The supervisor is in that wait (a wake-up at another moment would be kept and
+    /// cut a later, needed wait short).
+    backing_off: AtomicBool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -142,6 +145,7 @@ impl ObsManager {
             cpu_mark_pending: AtomicBool::new(false),
             vc_install_tried: AtomicBool::new(false),
             retry: tokio::sync::Notify::new(),
+            backing_off: AtomicBool::new(false),
         }))
     }
 
@@ -165,10 +169,15 @@ impl ObsManager {
             // Back off if OBS keeps dying right away.
             failures = if started.elapsed() > Duration::from_secs(60) { 0 } else { failures + 1 };
             // "Restart recorder" in the page cuts the wait short.
+            let woken = self.retry.notified();
+            tokio::pin!(woken);
+            woken.as_mut().enable();   // registered before the flag: a click right now isn't lost
+            self.backing_off.store(true, Ordering::SeqCst);
             tokio::select! {
                 _ = tokio::time::sleep(Duration::from_secs((3 * failures as u64).clamp(3, 60))) => {}
-                _ = self.retry.notified() => failures = 0,
+                _ = woken => failures = 0,
             }
+            self.backing_off.store(false, Ordering::SeqCst);
         }
     }
 
@@ -596,8 +605,9 @@ impl ObsManager {
     pub fn restart_now(&self) {
         if self.pid.lock().unwrap().is_some() {
             self.restart();
-        } else {
-            self.retry.notify_one();
+        } else if self.backing_off.load(Ordering::SeqCst) {
+            // notify_waiters keeps no permit: only the wait that is running now ends.
+            self.retry.notify_waiters();
         }
     }
 
