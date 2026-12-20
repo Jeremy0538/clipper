@@ -19,9 +19,9 @@
 const I18N = (() => {
   const boot = window.CLIPPER_I18N || {};
   const NL = boot.nl || {};
-  let lang = "en";
-  try { lang = localStorage.getItem("lang") || boot.lang || "en"; } catch { lang = boot.lang || "en"; }
-  if (lang !== "nl") lang = "en";
+  // Rust is the only source (settings.json, resolved by i18n::init_script); loadSettings
+  // syncs it again with language_now, also after a switch and a page reload.
+  let lang = boot.lang === "nl" ? "nl" : "en";
   const hooks = [];
   const records = [];   // what trDom changed: { node, attr?, en, kids?, shown }
   const SKIP = new Set(["SCRIPT", "STYLE", "CODE", "KBD", "TEXTAREA", "svg", "SVG"]);
@@ -96,7 +96,6 @@ const I18N = (() => {
     l = l === "nl" ? "nl" : "en";
     if (l === lang) return;
     lang = l;
-    try { localStorage.setItem("lang", l); } catch {}
     document.documentElement.lang = l;
     trDom();
     for (const f of hooks) { try { f(l); } catch (e) { console.error(e); } }
