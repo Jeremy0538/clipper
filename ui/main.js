@@ -1,7 +1,7 @@
 const { invoke: tauriInvoke, convertFileSrc } = window.__TAURI__.core;
 // Every call that changes a setting while Settings is open re-checks whether
 // Save/Cancel should show (see settingsDirtyCheck).
-const SETTING_CMD = /^(set_(?!meters$|frame_color$|favorite$|report_token$|clips_dir$)|add_custom_game$|remove_custom_game$)/;
+const SETTING_CMD = /^(set_(?!meters$|frame_color$|favorite$|clips_dir$)|add_custom_game$|remove_custom_game$)/;
 // Shared icons, so every menu arrow and every "done" tick looks the same.
 const CARET_SVG = '<svg class="ico caret" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
 const CHECK_SVG = '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>';
@@ -137,7 +137,7 @@ function settingsDirtyCheck() {
     if (!snap || cancelling || !settingsOpen()) return;
     try {
       const [s, g] = await Promise.all([tauriInvoke("get_settings"), tauriInvoke("list_games")]);
-      if (snap === settingsSnap) $("set-foot").classList.toggle("show", settingsDiffer(s, snap.s, g, snap.games));
+      if (snap === settingsSnap) { setDirty(settingsDiffer(s, snap.s, g, snap.games)); settingsSync(s); }
     } catch (err) { uiLog("settings check: " + err); }
   }, 120);
 }
@@ -146,7 +146,8 @@ let settingsCloseTimer;
 async function openSettings() {
   settingsSnap = null;
   touchedGames.clear();
-  $("set-foot").classList.remove("show");
+  setDirty(false);
+  settingsViewOnOpen();
   clearTimeout(settingsCloseTimer);
   $("view-settings").classList.remove("hidden", "closing");
   $("tab-settings").classList.add("active");
@@ -155,6 +156,7 @@ async function openSettings() {
   try {
     const [s, g] = await Promise.all([invoke("get_settings"), invoke("list_games")]);
     settingsSnap = { s, games: g };
+    settingsSync(s);
   } catch (err) { uiLog("settings snapshot: " + err); }
 }
 function closeSettings() {
@@ -240,8 +242,9 @@ function showSection(name) {
   for (const b of document.querySelectorAll(".set-nav button")) b.classList.toggle("active", b.dataset.sec === name);
   for (const s of document.querySelectorAll(".sec")) s.classList.toggle("hidden", s.dataset.sec !== name);
   document.querySelector(".set-body").scrollTop = 0;
+  if (name !== "simple") localStorage.setItem("clipper-set-sec", name);   // Advanced opens there next time
 }
-for (const b of document.querySelectorAll(".set-nav button")) b.onclick = () => showSection(b.dataset.sec);
+for (const b of document.querySelectorAll(".set-nav button")) b.onclick = () => { findClear(); showSection(b.dataset.sec); };
 
 // "What to record without a game": the same choices in Settings and the setup guide.
 function screenOptions(mons) {
@@ -573,7 +576,7 @@ $("q-toast").onclick = () => setOption("toast", !settings.toast).then(syncQuick,
 // Pop-ups per kind (Settings → Notifications); only shown while pop-ups are on.
 function syncToastKinds() {
   if (!settings) return;
-  $("toast-kinds").classList.toggle("hidden", !settings.toast);
+  if (typeof foldNeeds === "function") foldNeeds(); else $("toast-kinds").classList.toggle("hidden", !settings.toast);
   for (const c of document.querySelectorAll("#toast-kinds [data-kind]")) c.checked = !(settings.toast_off || []).includes(c.dataset.kind);
 }
 for (const c of document.querySelectorAll("#toast-kinds [data-kind]")) {
@@ -1069,21 +1072,8 @@ $("logs").onclick = () => invoke("open_log_folder").catch(say);
 
 // ---------- report a problem ----------
 function reportSync() {
-  $("report-token").placeholder = settings?.report_ready ? T("Token saved (empty + Save removes it)") : T("Paste your API token");
-  $("report-send").textContent = settings?.report_ready ? T("Send to Todoist") : T("Report on GitHub");
+  $("report-send").textContent = T("Report on GitHub");
 }
-$("report-token-save").onclick = async () => {
-  const btn = $("report-token-save");
-  btn.disabled = true;
-  try {
-    await invoke("set_report_token", { token: $("report-token").value });
-    settings.report_ready = !!$("report-token").value.trim();
-    $("report-token").value = "";
-    reportSync();
-    say(settings.report_ready ? T("Todoist token saved.") : T("Todoist token removed."));
-  } catch (err) { say(err); }
-  btn.disabled = false;
-};
 // Pictures for the report (paths; shown as name chips with a remove button).
 let reportPics = [];
 function renderReportPics() {
@@ -1117,16 +1107,10 @@ $("report-send").onclick = async () => {
   const btn = $("report-send");
   btn.disabled = true;
   try {
-    if (settings.report_ready) {
-      $("report-status").textContent = T("Sending…");
-      await invoke("report_problem", { text, pictures: reportPics });
-      $("report-status").textContent = reportPics.length ? T("Sent to your Todoist Inbox, with the logs and pictures.") : T("Sent to your Todoist Inbox, with the logs.");
-    } else {
-      await invoke("report_github", { text, pictures: reportPics });
-      $("report-status").textContent = reportPics.length
-        ? T("Opened in your browser. Select everything in the \"Clipper report\" folder that opened and drag it into the report, then press Create.")
-        : T("Opened in your browser. Drag the selected \"Clipper report\" file from the window that opened into the report, then press Create.");
-    }
+    await invoke("report_github", { text, pictures: reportPics });
+    $("report-status").textContent = reportPics.length
+      ? T("Opened in your browser. Select everything in the \"Clipper report\" folder that opened and drag it into the report, then press Create.")
+      : T("Opened in your browser. Drag the selected \"Clipper report\" file from the window that opened into the report, then press Create.");
     $("report-text").value = "";
     reportPics = [];
     renderReportPics();
@@ -1458,12 +1442,11 @@ function showAudio(a) {
   syncAudioRows();
 }
 
+// Rows that only matter with another setting fold away (foldNeeds, settings-view.js, loaded later).
 function syncAudioRows() {
+  if (typeof foldNeeds === "function") return foldNeeds();
   $("row-desktop").classList.toggle("hidden", $("a-game-mode").value !== "desktop");
   $("row-music").classList.toggle("hidden", $("a-game-mode").value !== "except_music");
-  $("a-game-volume").disabled = $("a-game-mode").value === "off";
-  $("a-discord-volume").disabled = !$("a-discord-enabled").checked;
-  for (const id of ["a-mic-device", "a-mic-volume", "a-mic-noise", "a-mic-mono", "a-mic-boost"]) $(id).disabled = !$("a-mic-enabled").checked;
 }
 
 function selectDevice(id, value) {

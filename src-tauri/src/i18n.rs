@@ -209,7 +209,8 @@ mod tests {
                 }
             }
             let skipped = SKIP.contains(&name.as_str()) || no_t;
-            if skip == 0 && !skipped {
+            // A textarea's placeholder is translated; only its content is not.
+            if skip == 0 && (!skipped || (name == "textarea" && !no_t)) {
                 out.extend(found);
             }
             // A child element of a data-t element is a {n} in its text.
@@ -243,7 +244,7 @@ mod tests {
     fn all_keys() -> BTreeSet<String> {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         let mut keys = BTreeSet::new();
-        for f in ["main.js", "library.js", "editor.js", "setup.js", "select.js", "toast.js"] {
+        for f in ["main.js", "library.js", "settings-view.js", "editor.js", "setup.js", "select.js", "toast.js"] {
             js_keys(&std::fs::read_to_string(root.join("ui").join(f)).unwrap(), &mut keys);
         }
         html_keys(&std::fs::read_to_string(root.join("ui/index.html")).unwrap(), &mut keys);
@@ -275,7 +276,7 @@ mod tests {
     #[test]
     fn page_texts_are_written_out() {
         let call = Regex::new(r#"\b(?:T|TF|TH|TP)\((?:[^)"'`]|"[^"]*"|'[^']*')*\?\s*["'`]"#).unwrap();
-        for f in ["main.js", "library.js", "editor.js", "setup.js"] {
+        for f in ["main.js", "library.js", "settings-view.js", "editor.js", "setup.js"] {
             let path = format!("{}/../ui/{f}", env!("CARGO_MANIFEST_DIR"));
             let text = std::fs::read_to_string(&path).unwrap();
             for (i, line) in text.lines().enumerate() {

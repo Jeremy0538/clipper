@@ -4,6 +4,14 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.9.0-test.5
+- Settings has two views: Simple (one short page with the clip length, your keys, sound and the Copy button) and Advanced (every page, with a search field). Switch at the bottom left; Clipper remembers it.
+- Advanced has new pages: Appearance, and Saving and sharing. It opens on the page you used last.
+- Settings you can put back show a small reset button next to them (clip length, quality, volumes, boost, interface size).
+- Settings that only matter with another one (like the microphone volume when the microphone is off) fold away.
+- Save and Cancel only show when something changed. The setup guide opened from Settings goes back to Settings.
+- Report a problem always opens a GitHub report now; the Todoist option for the developer is gone. Its text field is translated too.
+
 ## 0.9.0-test.4
 - Drag a clip straight from the library into Discord (or any folder). Ctrl+click picks more clips to drag them together.
 - Dragging uses the size of the Copy button. A clip that is too big is made smaller first: the card shows its progress and then "Ready to drag". The too-big original never goes along.

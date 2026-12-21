@@ -392,29 +392,72 @@ body.moving-clips #clips, body.moving-clips #lib { opacity:.35; pointer-events:n
 .set-head h2 { margin:0; font-size:15px; font-weight:600; }
 .set-head .iconbtn { width:var(--h-md); height:var(--h-md); background:transparent; border-color:transparent; }
 .set-main { flex:1; display:flex; min-height:0; }
-/* Save/Cancel only once something changed: the bar grows in from the bottom
-   (the content above moves up with it), the buttons slide in, Save pops once. */
-.set-foot { flex:none; display:flex; align-items:center; gap:8px; padding:0 16px; max-height:0; overflow:hidden; visibility:hidden;
-  border-top:1px solid transparent; background:var(--chrome);
-  transition:max-height .24s cubic-bezier(.2,.8,.2,1), padding .24s cubic-bezier(.2,.8,.2,1), border-color .24s, visibility 0s .24s; }
-.set-foot.show { max-height:72px; padding:12px 16px; visibility:visible; border-top-color:var(--line);
-  transition:max-height .24s cubic-bezier(.2,.8,.2,1), padding .24s cubic-bezier(.2,.8,.2,1), border-color .24s, visibility 0s; }
-.set-foot button { transform:translateY(14px); opacity:0; transition:transform .24s cubic-bezier(.2,.8,.2,1), opacity .18s; }
-.set-foot.show button { transform:none; opacity:1; }
-.set-foot.show #set-save { animation:save-pop .45s .18s ease-out; }
+/* The footer: Simple / Advanced on the left; Save and Cancel on the right once
+   something changed (they fade out in 150 ms when everything is back, and are disabled at once). */
+.set-foot { flex:none; display:flex; align-items:center; gap:8px; padding:10px 16px; border-top:1px solid var(--line); background:var(--chrome); }
+.set-foot #set-save, .set-foot #set-cancel { opacity:0; visibility:hidden; transform:translateY(4px);
+  transition:opacity .15s ease-out, transform .15s ease-out, visibility 0s .15s; }
+.set-foot.dirty #set-save, .set-foot.dirty #set-cancel { opacity:1; visibility:visible; transform:none;
+  transition:opacity .18s ease-out, transform .24s cubic-bezier(.2,.8,.2,1), visibility 0s; }
+.set-foot.dirty #set-save { animation:save-pop .45s .18s ease-out; }
 @keyframes save-pop { 40% { box-shadow:0 0 0 5px color-mix(in srgb, var(--accent) 22%, transparent); } }
-.set-foot button { min-width:96px; }
+.view-pick { position:relative; display:inline-flex; gap:2px; padding:2px; background:var(--surface); border:1px solid var(--line); border-radius:var(--r); }
+.view-pick button { position:relative; z-index:1; height:28px; min-width:0; padding:0 12px; background:transparent; border-color:transparent; color:var(--dim); font-weight:600; }
+.view-pick button.on { color:var(--fg); }
+.view-pick .pill { position:absolute; top:2px; bottom:2px; left:2px; width:0; border-radius:calc(var(--r) - 2px);
+  background:color-mix(in srgb, var(--accent) 16%, var(--surface)); transition:transform .22s cubic-bezier(.2,.8,.2,1), width .22s cubic-bezier(.2,.8,.2,1); }
+.set-foot > button { min-width:96px; }
 .set-nav { flex:none; width:200px; display:flex; flex-direction:column; gap:2px; padding:16px 10px; border-right:1px solid var(--line); background:var(--surface-2); }
 .set-nav button { position:relative; justify-content:flex-start; background:transparent; border-color:transparent; color:var(--dim); font-weight:500; }
 .set-nav button:hover:not(:disabled) { background:var(--ctl-hover); color:var(--fg); }
-.set-nav button.active { background:var(--ctl); border-color:var(--line); color:var(--fg); font-weight:600; }
-.set-nav button.active::before { content:""; position:absolute; left:-1px; top:9px; bottom:9px; width:3px; border-radius:999px; background:var(--accent); }
+/* The page you're on: a filled box and an accent icon (no stripe at the side). */
+.set-nav button.active { background:color-mix(in srgb, var(--accent) 12%, var(--surface)); border-color:transparent; color:var(--fg); font-weight:600; }
 .set-nav .dot { position:static; margin-left:auto; }
 .set-nav button { gap:10px; }
 .set-nav button svg.ico { width:17px; height:17px; opacity:.85; }
 .set-nav button.active svg.ico { opacity:1; color:var(--accent); }
 /* Updates and Help: at the bottom, apart from the settings you change. */
 .set-nav .nav-split { margin:auto 4px 6px; border:0; border-top:1px solid var(--line); }
+.set-find { position:relative; display:flex; align-items:center; margin-bottom:8px; }
+.set-find svg.ico { position:absolute; left:9px; width:15px; height:15px; color:var(--faint); pointer-events:none; }
+.set-find input { width:100%; height:32px; padding-left:30px; }
+.set-head .set-find { margin:0 4px 0 auto; width:min(220px, 40vw); }
+
+/* Simple: one page without the side bar. Keys and sound sources as three cards side by side. */
+.settings.simple .set-nav, .settings.simple .set-head .set-find { display:none; }
+.sec.simple h3:first-of-type { margin-top:0; }
+.cards { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:8px; }
+.group.cards { background:none; border:0; border-radius:0; overflow:visible; }
+.group.cards > .set, .cards > .card { background:var(--surface); border:1px solid var(--line); border-radius:var(--r-lg); }
+.cards .set { flex-direction:column; align-items:stretch; gap:8px; min-height:0; padding:12px 14px; }
+.group.cards > .set { border-top:1px solid var(--line); }
+.cards .set .set-text small { display:none; }
+.settings .cards .set { flex-wrap:nowrap; }
+.settings .cards .set > .set-text, .settings .cards .set > select, .settings .cards .set > .select-btn, .settings .cards .set > .meter { flex:none; }
+.settings .cards .set:has(> .switch) > .set-text { flex:1 1 auto; min-width:0; }
+.cards .set > .keybtn, .cards .set > select, .cards .set > .select-btn, .cards .set > .meter { flex:none; width:100%; }
+.cards .card > .set { border-top:0; padding-bottom:4px; }
+.cards .card > .set:last-child { padding-bottom:12px; }
+.cards .set:has(> .switch) { flex-direction:row; align-items:center; }
+.sec.simple .else { margin-top:22px; }
+.adv-changed { display:flex; align-items:center; gap:10px; margin-bottom:14px; padding:10px 14px; border-radius:var(--r-lg);
+  background:color-mix(in srgb, var(--accent) 10%, var(--surface)); border:1px solid color-mix(in srgb, var(--accent) 30%, var(--line)); }
+.adv-changed svg.ico { color:var(--accent); flex:none; }
+
+/* A value that differs from a new install's gets a button to put it back. Always there
+   (hidden), so the control beside it never moves. */
+.set .reset { flex:none; width:28px; height:28px; min-width:0; padding:0; background:transparent; border-color:transparent; color:var(--dim);
+  opacity:0; visibility:hidden; transition:opacity .15s ease-out, visibility 0s .15s; }
+.set .reset.on { opacity:1; visibility:visible; transition:opacity .15s ease-out, visibility 0s; }
+.set .reset svg.ico { width:16px; height:16px; }
+.cards .set .reset { display:none; }
+
+/* Search: only the matching rows of every page. */
+#view-settings.finding .miss, #view-settings.finding .sec .lead, #view-settings.finding .sec .set-tools { display:none; }
+.set-none { color:var(--dim); text-align:center; margin:40px 0; }
+details.diag { margin-top:22px; }
+details.diag summary { cursor:pointer; font-size:13px; font-weight:600; color:var(--dim); margin-bottom:8px; }
+.su-from-settings { margin:0 0 14px; padding:10px 14px; border-radius:var(--r-lg); background:color-mix(in srgb, var(--accent) 10%, var(--surface)); }
 /* Stable gutter: the page doesn't shift sideways when a section is long enough to scroll. */
 .set-body { flex:1; overflow:auto; scrollbar-gutter:stable; padding:20px 28px 28px; }
 .sec { max-width:760px; margin:0 auto; }
@@ -461,8 +504,6 @@ label.set { cursor:pointer; }
 .keybtn { flex:0 1 300px; min-width:120px; font-variant-numeric:tabular-nums; }
 .keybtn.listening, .keybtn.listening:hover:not(:disabled) { background:var(--accent); border-color:var(--accent); color:var(--on-accent); }
 #report-status { color:var(--dim); font-size:12.5px; }
-details.dev { margin-top:8px; color:var(--dim); }
-details.dev summary { cursor:pointer; font-size:13px; }
 
 /* ---------- setup guide ---------- */
 body.in-setup #tab-settings, body.in-setup .dock .mid, body.in-setup .dock .mid * { visibility:hidden !important; }
@@ -500,7 +541,7 @@ body.in-setup #tab-settings, body.in-setup .dock .mid, body.in-setup .dock .mid 
 #su-lang .lang-opt:hover { border-color:var(--ctl-border); }
 #su-lang .lang-opt.on { border-color:var(--accent); background:color-mix(in srgb, var(--accent) 9%, var(--surface)); }
 #su-lang .flag { width:24px; height:17px; }
-@media (prefers-reduced-motion: reduce) { .lang-opt, #su-lang .lang-opt { transition:none; } }
+@media (prefers-reduced-motion: reduce) { .lang-opt, #su-lang .lang-opt, .view-pick .pill { transition:none; } }
 .setup-nav { position:sticky; bottom:-20px; display:flex; align-items:center; gap:8px; padding:12px 0 20px; margin-bottom:-20px; background:var(--bg); border-top:1px solid var(--line); }
 .howto { line-height:1.8; padding-left:20px; margin:0; }
 #su-test-video { width:100%; max-height:40vh; background:#000; border-radius:var(--r-lg); display:block; }
@@ -767,7 +808,7 @@ button.trash.armed, button.danger.armed { animation:arm .18s ease-out; }
 @keyframes order-pop { from { transform:scale(.4); opacity:0; } }
 
 /* ---------- narrow windows (640–760 CSS px; 0.9.0: the page only zooms out below 640) ---------- */
-@media (max-width: 760px) {
+@media (max-width: 740px) {
   /* Settings: the side bar becomes a 53 px column of icons (their names in the tooltip). */
   .settings { width:calc(100vw - 24px); height:calc(100vh - 35px - 24px); }
   .set-nav { width:53px; padding:12px 6px; align-items:stretch; }
@@ -779,6 +820,8 @@ button.trash.armed, button.danger.armed { animation:arm .18s ease-out; }
   .settings .set { flex-wrap:wrap; row-gap:10px; }
   .settings .set > .set-text { flex:1 1 240px; }
   .settings .set > select, .settings .set > .select-btn, .settings .set > input[type=text], .settings .set > .meter, .settings .set > .slider { flex:1 1 240px; }
+}
+@media (max-width: 760px) {
   /* Editor: stacked like on a vertical screen (see above); the time stays on one line. */
   #ed-time { white-space:nowrap; }
   .ed-len { display:none; }   /* the length is on the timeline too */
