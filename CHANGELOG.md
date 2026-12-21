@@ -4,6 +4,12 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.9.0-test.6
+- A new theme, Clipper: dark blue in the colours of the logo, with soft waves behind your clips.
+- Pick an accent colour in Settings → Appearance: Blue, Neutral (grey and white, no colour) or your own colour. Clipper makes your colour lighter or darker where needed, so text on it stays readable in every theme.
+- The themes show as small previews in their real colours. Switching fades the whole window at once.
+- Pop-ups and the window edge follow the theme and accent colour too.
+
 ## 0.9.0-test.5
 - Settings has two views: Simple (one short page with the clip length, your keys, sound and the Copy button) and Advanced (every page, with a search field). Switch at the bottom left; Clipper remembers it.
 - Advanced has new pages: Appearance, and Saving and sharing. It opens on the page you used last.

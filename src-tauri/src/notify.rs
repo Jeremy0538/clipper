@@ -97,12 +97,12 @@ pub fn game_detected(app: &AppHandle, game: &str) {
             if !u.toast || u.toast_off.iter().any(|k| k == "game") {
                 return;
             }
-            (u.theme.clone(), u.hotkey.saves_hint())
+            ((u.theme.clone(), u.accent.clone(), u.accent_color.clone()), u.hotkey.saves_hint())
         };
         // Says that clipping starts: the buffer's own toast is not needed after it.
         mark_lead();
         let _ = app.emit_to(TOAST, "toast", json!({
-            "kind": "info", "title": crate::i18n::tf("Clipping {game}", &[("game", &game)]), "detail": key, "theme": theme,
+            "kind": "info", "title": crate::i18n::tf("Clipping {game}", &[("game", &game)]), "detail": key, "theme": theme.0, "accent": theme.1, "accent_color": theme.2,
             "context": game, "actions": [["not_now", crate::i18n::t("Not now")], ["never", crate::i18n::t("Never for this game")]],
         }));
         present(&app, ASK_H, ASK_MS, true).await;
@@ -161,7 +161,7 @@ async fn show(app: &AppHandle, ok: bool, title: &str, detail: &str, with_sound: 
     let (toast_on, sound_on, theme) = {
         let st = app.state::<crate::AppState>();
         let u = st.user.lock().await;
-        (u.toast, u.sound, u.theme.clone())
+        (u.toast, u.sound, (u.theme.clone(), u.accent.clone(), u.accent_color.clone()))
     };
     if sound_on && with_sound {
         chime();
@@ -171,7 +171,7 @@ async fn show(app: &AppHandle, ok: bool, title: &str, detail: &str, with_sound: 
     }
     // saved = green edge (with chime), info = accent, error = red; same theme as the app.
     let kind = if !ok { "error" } else if with_sound { "saved" } else { "info" };
-    let _ = app.emit_to(TOAST, "toast", json!({ "kind": kind, "title": display_title(title), "detail": detail, "theme": theme }));
+    let _ = app.emit_to(TOAST, "toast", json!({ "kind": kind, "title": display_title(title), "detail": detail, "theme": theme.0, "accent": theme.1, "accent_color": theme.2 }));
     present(app, TOAST_H, SHOW_MS, false).await;
 }
 

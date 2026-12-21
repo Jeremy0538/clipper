@@ -706,6 +706,8 @@ struct SettingsView {
     close_to_tray: bool,
     test_builds: bool,
     theme: String,
+    accent: String,
+    accent_color: String,
     ui_scale: f64,
     share_mb: u32,
     simple_settings: bool,
@@ -805,6 +807,8 @@ async fn get_settings(state: tauri::State<'_, AppState>) -> Result<SettingsView,
         close_to_tray: u.close_to_tray,
         test_builds: u.test_builds,
         theme: u.theme.clone(),
+        accent: u.accent.clone(),
+        accent_color: u.accent_color.clone(),
         ui_scale: u.ui_scale,
         share_mb: u.share_mb,
         simple_settings: u.simple_settings,
@@ -1161,11 +1165,29 @@ async fn set_language(app: AppHandle, state: tauri::State<'_, AppState>, lang: S
 
 #[tauri::command]
 async fn set_theme(state: tauri::State<'_, AppState>, theme: String) -> Result<(), String> {
-    if !["system", "light", "dark", "oled"].contains(&theme.as_str()) {
+    if !["system", "light", "dark", "oled", "clipper"].contains(&theme.as_str()) {
         return Err(format!("unknown theme {theme}"));
     }
     let mut u = state.user.lock().await;
     u.theme = theme;
+    u.save(&state.settings_file).map_err(|e| e.to_string())
+}
+
+/// "#rrggbb", lowercase, or None.
+fn hex_color(c: &str) -> Option<String> {
+    let h = c.trim().strip_prefix('#')?;
+    (h.len() == 6 && h.chars().all(|x| x.is_ascii_hexdigit())).then(|| format!("#{}", h.to_ascii_lowercase()))
+}
+
+#[tauri::command]
+async fn set_accent(state: tauri::State<'_, AppState>, accent: String, color: String) -> Result<(), String> {
+    if !["blue", "neutral", "custom"].contains(&accent.as_str()) {
+        return Err(format!("unknown accent {accent}"));
+    }
+    let color = hex_color(&color).ok_or_else(|| format!("not a colour: {color}"))?;
+    let mut u = state.user.lock().await;
+    u.accent = accent;
+    u.accent_color = color;
     u.save(&state.settings_file).map_err(|e| e.to_string())
 }
 
@@ -2521,7 +2543,7 @@ pub fn run() {
             set_screen_monitor, set_quality,
             remove_custom_game, set_meters,
             delete_clip, hold_delete, reveal_clip, open_clips_folder, game_icons,
-            check_update, install_update, set_theme,
+            check_update, install_update, set_theme, set_accent,
             pick_pictures, editor_open, editor_export, editor_close, editor_track, editor_thumbs, editor_thumbs_dense, editor_frame, ui_log, set_frame_color,
             screenshot, rename_clip, set_favorite, set_storage_limit, combine_clips, finish_setup,
             report_github, share_clip, pick_folder, set_clips_dir, whats_new, changelog_all,
@@ -2917,6 +2939,15 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn accent_colours_are_checked() {
+        assert_eq!(super::hex_color("#FF5fA2").as_deref(), Some("#ff5fa2"));
+        assert_eq!(super::hex_color(" #00aaff ").as_deref(), Some("#00aaff"));
+        for bad in ["ff5fa2", "#fff", "#ff5fa", "#ff5fa2x", "#gg0000", "red", ""] {
+            assert_eq!(super::hex_color(bad), None, "{bad}");
+        }
+    }
+
     #[test]
     fn data_folder_is_renamed_once() {
         let d = crate::testutil::TempDir::new("datafolder");

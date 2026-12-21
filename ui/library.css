@@ -232,3 +232,7 @@ body.selecting #clips .clip { cursor:pointer; }
 .thumb .prep-bar i { display:block; height:100%; width:0; background:var(--accent); transition:width .3s ease-out; }
 @keyframes prep-in { from { opacity:0; } }
 @media (prefers-reduced-motion: reduce) { .clip .sub .prep { animation:none; } .thumb .prep-bar i { transition:none; } }
+
+/* Accent "Neutral": Copy is a normal button too. */
+[data-accent="neutral"] .clip .split button.primary { background:var(--ctl); border-color:var(--ctl-border); color:var(--fg); }
+[data-accent="neutral"] .clip .split button.primary:hover:not(:disabled) { background:var(--ctl-hover); }
