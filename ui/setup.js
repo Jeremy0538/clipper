@@ -1,20 +1,31 @@
 // First-start setup guide: keys, game sound, microphone, quality, extras.
 // Every choice is saved right away through the same commands Settings uses,
 // so skipping halfway keeps what was already chosen.
-const su = { step: 0, steps: [...document.querySelectorAll("#view-setup .step")], busy: false };
+const su = { step: 0, steps: [...document.querySelectorAll("#view-setup .step")], busy: false, test: "untested" };
 
 function setupOpen() {
   // Opened from Settings: the choices count once Save is pressed there (Cancel undoes them),
-  // so the guide goes back to Settings at the end.
+  // so the guide goes back to Settings at the end. On the first start every click counts at once.
   su.fromSettings = settingsOpen();
-  $("su-from-settings").classList.toggle("hidden", !su.fromSettings);
   su.step = 0;
   su.shown = 0;
+  su.test = "untested";
+  su.micSilent = false;
   document.body.classList.add("in-setup");
   document.querySelectorAll(".view").forEach((v) => v.classList.toggle("hidden", v.id !== "view-setup"));
-  $("setup-steps").replaceChildren(...su.steps.map((s) => {
-    const li = document.createElement("li"); li.textContent = T(s.dataset.title); return li;
+  $("setup-steps").replaceChildren(...su.steps.map((s, i) => {
+    const li = document.createElement("li");
+    const b = document.createElement("button");
+    b.type = "button";
+    b.innerHTML = "<i></i><span></span>";
+    b.firstChild.textContent = String(i + 1);
+    b.lastChild.textContent = T(s.dataset.title);
+    b.title = T(s.dataset.title);
+    b.onclick = () => { su.step = i; suShow(); };
+    li.append(b);
+    return li;
   }));
+  testState("start");
   meters(true, "setup");
   suFill();
   suShow();
@@ -42,11 +53,13 @@ function suShow() {
   [...$("setup-steps").children].forEach((li, i) => {
     li.classList.toggle("done", i < su.step);
     li.classList.toggle("now", i === su.step);
+    li.firstChild.setAttribute("aria-current", i === su.step ? "step" : "false");
   });
   const last = su.step === su.steps.length - 1;
   $("su-back").classList.toggle("hidden", su.step === 0);
   $("su-next").textContent = last ? T("Start using Clipper") : T("Next");
   $("su-skip").classList.toggle("hidden", last);
+  if (last) suDone();
   suReady();
   $("view-setup").scrollTop = 0;
 }
@@ -64,10 +77,13 @@ function suFill() {
   const a = settings.audio;
   syncKeyLabels();
   suKeys();
-  const b = $("su-buffer");
-  if (![...b.options].some((o) => +o.value === settings.buffer_secs)) b.add(new Option(TF("{n} seconds", { n: settings.buffer_secs }), settings.buffer_secs));
-  b.value = String(settings.buffer_secs);
-  radio("su-gm", a.game_mode);
+  suLen();
+  $("su-gm").value = a.game_mode;
+  $("su-share").value = String(settings.share_mb || 0);
+  const when = su.fromSettings ? T("You opened this guide from Settings. Your choices count once you press Save there.")
+    : T("Every choice counts right away. You can change everything later in Settings.");
+  $("su-when").textContent = when;
+  $("su-done-when").textContent = su.fromSettings ? T("Press Save in Settings to keep your choices.") : T("Everything you chose is already in use.");
   $("su-discord").checked = a.discord_enabled;
   $("su-mic").checked = a.mic_enabled;
   $("su-noise").checked = a.mic_noise_suppression;
@@ -109,13 +125,36 @@ function suKeys() {
 }
 document.addEventListener("keys-changed", suKeys);
 
+// The clip length: the same slider and quick picks as Settings.
+function suLen(v = settings.buffer_secs) {
+  const r = $("su-len");
+  r.min = 10; r.max = settings.max_buffer_secs || 300;
+  r.value = v;
+  $("su-len-out").textContent = fmtClock(+v);
+  for (const b of $("su-len-picks").children) b.classList.toggle("on", +b.dataset.s === +v);
+}
+async function suSetLen(secs) {
+  try {
+    settings.buffer_secs = await invoke("set_buffer", { secs });
+    say(T("Saved."));
+  } catch (err) { say(err); }
+  suLen();
+  syncLen();
+  syncDock();
+}
+$("su-len").oninput = (e) => suLen(+e.target.value);
+$("su-len").onchange = (e) => suSetLen(+e.target.value);
+for (const b of $("su-len-picks").children) b.onclick = (e) => { e.preventDefault(); suSetLen(+b.dataset.s); };
+
 function suSync() {
-  const gm = document.querySelector('input[name="su-gm"]:checked')?.value;
+  const gm = $("su-gm").value;
   $("su-row-desktop").classList.toggle("hidden", gm !== "desktop");
   document.querySelector(".su-mic-on").classList.toggle("hidden", !$("su-mic").checked);
   // Only games never records the screen by itself; the choice still matters for Record.
   const mode = document.querySelector('input[name="su-mode"]:checked')?.value;
-  $("su-screen-row").classList.toggle("dim", mode === "games");
+  // The screen choice only matters when Clipper records the screen by itself.
+  if (typeof fold === "function") fold($("su-screen-row"), mode !== "games");
+  else $("su-screen-row").classList.toggle("hidden", mode === "games");
 }
 
 // Device lists need OBS; until it's ready, say so instead of showing empty lists.
@@ -123,7 +162,11 @@ let suLoaded = false;
 async function suReady() {
   const ready = status.obs === "ready";
   const o = status.obs || "";
-  $("su-obs").parentElement.classList.toggle("ok", ready);
+  const pct = ready ? 100 : o.startsWith("downloading") ? +o.replace(/\D+/g, "") || 0 : null;
+  $("su-rec").classList.toggle("ok", ready);
+  $("su-rec").classList.toggle("bad", o.startsWith("error"));
+  $("su-rec").classList.toggle("busy", pct === null);
+  $("su-rec-fill").style.width = pct === null ? "" : pct + "%";
   $("su-obs").textContent = ready ? T("The recorder is ready.")
     : o.startsWith("downloading") ? TF("Downloading the recorder… {pct}%", { pct: o.replace(/\D+/g, "") })
     : o.startsWith("installing") ? T("Installing the Microsoft Visual C++ runtime the recorder needs. Windows may ask for permission.")
@@ -165,10 +208,11 @@ async function suAudio(changes) {
 }
 const suSave = (p) => p.then(() => say(T("Saved.")), say);
 
-$("su-buffer").onchange = (e) => suSave(invoke("set_buffer", { secs: +e.target.value }).then((s) => { settings.buffer_secs = s; }));
-for (const r of document.querySelectorAll('input[name="su-gm"]')) {
-  r.onchange = () => { suSync(); suSave(suAudio({ game_mode: r.value })); };
-}
+$("su-gm").onchange = (e) => { suSync(); suSave(suAudio({ game_mode: e.target.value })); };
+$("su-share").onchange = (e) => suSave(invoke("set_share_mb", { mb: +e.target.value }).then(() => {
+  settings.share_mb = +e.target.value;
+  $("share-mb").value = e.target.value;
+}));
 $("su-desktop-device").onchange = (e) => suSave(suAudio({ desktop_device: e.target.value || "default" }));
 $("su-discord").onchange = (e) => suSave(suAudio({ discord_enabled: e.target.checked }));
 $("su-mic").onchange = (e) => { suSync(); suSave(suAudio({ mic_enabled: e.target.checked })); };
@@ -258,8 +302,10 @@ $("su-level-mic").onclick = async () => {
 };
 
 // ---------- test clip ----------
-// Clip ~10 s of whatever runs now (the game, else the screen) and play it back here.
-function testMsg(t) { $("su-test-msg").classList.remove("hidden"); $("su-test-msg").textContent = t; }
+// Clip ~10 s of whatever runs now (the game, else the screen), play it back here and
+// say per source whether Clipper heard it. Three states: start, running, done.
+function testMsg(t) { $("su-test-msg").classList.toggle("hidden", !t); $("su-test-msg").textContent = t || ""; }
+function testState(st) { $("su-test-box").dataset.state = st; if (st !== "done") $("su-test-video").pause(); }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // The path of the next saved video clip, or null after `ms`. Screenshots and
@@ -275,52 +321,116 @@ function nextClip(ms) {
   });
 }
 
-$("su-test").onclick = async () => {
+// Loudest level per source while the test runs (the same inputs as the meters).
+const HEARD_DB = -55;
+async function listenSources() {
+  const peak = { game: -100, discord: -100, mic: -100 };
+  const un = await listen("meters", (e) => {
+    for (const [name, db] of Object.entries(e.payload || {})) {
+      const k = name === "Mic" ? "mic" : name === "Discord" ? "discord"
+        : (name === "Game Audio" || name === "Game Capture" || name.startsWith("Sound: ")) ? "game" : null;
+      if (k) peak[k] = Math.max(peak[k], db);
+    }
+  });
+  return { peak, stop: un };
+}
+
+function showResults(peak) {
+  const a = settings.audio;
+  const rows = [
+    [T("Picture"), "ok", T("Recorded")],
+    [T("Game sound"), a.game_mode === "off" ? "off" : peak.game > HEARD_DB ? "ok" : "quiet",
+      a.game_mode === "off" ? T("Off") : peak.game > HEARD_DB ? T("Heard") : T("Nothing heard. Was the game making sound?")],
+    [T("Discord"), !a.discord_enabled ? "off" : peak.discord > HEARD_DB ? "ok" : "quiet",
+      !a.discord_enabled ? T("Off") : peak.discord > HEARD_DB ? T("Heard") : T("Nothing heard (fine if you weren't in a call)")],
+    [T("Microphone"), !a.mic_enabled ? "off" : peak.mic > HEARD_DB ? "ok" : "bad",
+      !a.mic_enabled ? T("Off") : peak.mic > HEARD_DB ? T("Heard") : T("Nothing heard")],
+  ];
+  $("su-results").replaceChildren(...rows.map(([what, cls, text]) => {
+    const li = document.createElement("li");
+    li.className = cls;
+    li.innerHTML = "<i></i><b></b><span></span>";
+    li.children[1].textContent = what;
+    li.children[2].textContent = text;
+    return li;
+  }));
+  su.micSilent = a.mic_enabled && peak.mic <= HEARD_DB;
+  $("su-mic-fix").classList.toggle("hidden", !su.micSilent);
+}
+
+async function runTest() {
+  testMsg("");
   if (status.obs !== "ready") return testMsg(T("The recorder isn't ready yet. Wait a moment and try again."));
   if (status.recording) return testMsg(T("A recording is running. Stop it first."));
-  const btn = $("su-test");
-  btn.disabled = true;
-  $("su-test-video").pause();
-  $("su-test-video").classList.add("hidden");
-  $("su-test-after").classList.add("hidden");
+  testState("run");
+  $("su-test-fill").style.width = "0%";
   const startedHere = !status.buffer;
   uiLog(`setup test clip: start (game: ${status.game || "none"}, buffer was ${status.buffer ? "on" : "off"})`);
+  let ears = null;
   try {
     if (startedHere) {
-      testMsg(T("Starting…"));
+      $("su-test-now").textContent = T("Starting…");
       await invoke("start_buffer");
     }
+    ears = await listenSources();
     for (let s = 10; s > 0; s--) {
-      testMsg(status.game ? TF("Recording {game}… talk and make some sound. {s}", { game: status.game, s }) : TF("Recording your screen… talk and make some sound. {s}", { s }));
+      $("su-test-now").textContent = status.game ? TF("Recording {game}… talk and make some sound. {s}", { game: status.game, s })
+        : TF("Recording your screen… talk and make some sound. {s}", { s });
+      $("su-test-fill").style.width = `${(11 - s) * 10}%`;
       await sleep(1000);
     }
-    testMsg(T("Saving…"));
+    ears.stop();
+    $("su-test-now").textContent = T("Saving…");
     const saved = nextClip(20000);
-    await invoke("save_clip");
+    await invoke("save_clip", { secs: 10 });
     const path = await saved;
     if (!path) throw T("the clip was not saved in time. Use \"Report a problem\" in Settings so the log can be checked.");
-    uiLog(`setup test clip: saved ${path}`);
+    uiLog(`setup test clip: saved ${path}, peaks ${JSON.stringify(ears.peak)}`);
+    showResults(ears.peak);
+    su.test = su.micSilent ? "silent" : "ok";
     const v = $("su-test-video");
     v.src = convertFileSrc(path);
-    v.classList.remove("hidden");
+    testState("done");
     v.play().catch(() => {});
-    $("su-test-after").classList.remove("hidden");
-    testMsg(T("Here it is. Do you see the picture and hear the game, Discord and your voice?"));
   } catch (err) {
+    ears?.stop();
     uiLog(`setup test clip failed: ${err}`);
+    su.test = "failed";
+    testState("start");
     testMsg(TF("The test clip failed: {error}", { error: err }));
   } finally {
     // With a game running, clipping stays on: stopping it by hand would also
     // switch off auto-clipping for that game for the rest of the session.
     if (startedHere && !status.game) await invoke("stop_buffer").catch(() => {});
-    btn.disabled = false;
   }
+}
+$("su-test").onclick = runTest;
+$("su-test-again").onclick = runTest;
+// A silent microphone: back to Sound, where "Find my microphone" runs at once.
+$("su-fix-mic").onclick = () => {
+  su.step = su.steps.findIndex((s) => s.dataset.title === "Sound");
+  suShow();
+  $("su-find-mic").click();
 };
+
+// The last step: what happened with the test clip.
+function suDone() {
+  const box = $("su-done-test");
+  const t = { ok: [T("The test clip worked: picture and sound are recorded."), "ok"],
+    silent: [T("The test clip was made, but your microphone was silent. Check it under Sound."), "warn"],
+    failed: [T("The test clip failed. You can try it again later from Settings → General → Setup guide."), "warn"],
+    untested: [T("Not tested yet. You can make a test clip later from Settings → General → Setup guide."), ""] }[su.test];
+  box.textContent = t[0];
+  box.className = "callout " + t[1];
+}
 
 // Another language (the first step has the choice): write the guide's own texts again.
 I18N.onLang(() => {
   if ($("view-setup").classList.contains("hidden")) return;
-  [...$("setup-steps").children].forEach((li, i) => { li.textContent = T(su.steps[i].dataset.title); });
+  [...$("setup-steps").children].forEach((li, i) => {
+    li.firstChild.lastChild.textContent = li.firstChild.title = T(su.steps[i].dataset.title);
+  });
+  if (su.step === su.steps.length - 1) suDone();
   const last = su.step === su.steps.length - 1;
   $("su-next").textContent = last ? T("Start using Clipper") : T("Next");
   suFill();
