@@ -4,6 +4,9 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.9.0-test.9
+- Settings per game: in Settings → Games & apps, click a game to give it its own clip length, quality or game sound. Everything else follows your general settings; "Custom" shows which games differ, and "Back to default" puts one back.
+
 ## 0.9.0-test.8
 - Extra clip keys with their own length: a short clip (for a kill) and a long clip (for a whole fight), in Settings → Shortcuts → Add clip key. Clipper keeps the buffer as long as the longest one and saves only the last part for a shorter key.
 - With an extra clip key, Save clip in the bottom bar gets a small arrow to pick the length.

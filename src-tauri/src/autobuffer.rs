@@ -18,6 +18,8 @@ pub async fn run(app: AppHandle) {
     let mut misses = 0u32;
     let mut targeted: Option<(u32, u64, String)> = None; // (pid, OBS session, window)
     let mut auto_started = false;
+    // The game (and settings generation) whose own settings OBS uses now.
+    let mut applied: Option<(Option<String>, u64)> = None;
     // A stop after the game closed that OBS refused: tried again on later scans.
     let mut pending_stop = false;
     // The target that last failed, so a failure that repeats every scan is reported once.
@@ -216,6 +218,20 @@ pub async fn run(app: AppHandle) {
                     }
                 } else {
                     st.resume_buffer.store(false, Ordering::SeqCst);
+                }
+            }
+        }
+
+        // Settings per game (0.9.0): the game in view gets its own clip length,
+        // quality and game sound before its buffer starts; without one, the general.
+        {
+            let want = if mode == ClipMode::Screen { None } else { current.as_ref().map(|g| g.name.clone()) };
+            let key = (want.clone(), crate::pergame::generation());
+            if applied.as_ref() != Some(&key) && st.status.lock().await.obs == "ready" {
+                match crate::pergame::apply(&app, want.as_deref()).await {
+                    crate::pergame::Applied::Done => applied = Some(key),
+                    crate::pergame::Applied::Restarting => continue,
+                    crate::pergame::Applied::Later => {}
                 }
             }
         }

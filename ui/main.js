@@ -123,7 +123,7 @@ let settingsSnap = null;
 const UNDOABLE = ["sound", "toast", "autostart", "autostart_tray", "close_to_tray", "test_builds", "clipping_enabled", "clip_mode",
   "ui_scale", "share_mb", "toast_off", "buffer_secs", "quality", "hdr", "screen_monitor", "storage_limit_gb", "theme", "accent", "accent_color", "audio",
   "hotkey", "record_hotkey", "screenshot_hotkey", "master_hotkey", "buffer_hotkey", "short_hotkey", "long_hotkey",
-  "short_secs", "long_secs", "language"];
+  "short_secs", "long_secs", "per_game", "language"];
 function settingsDiffer(a, b, ga, gb) {
   const norm = (k, v) => k === "ui_scale" ? (v === 1 ? 0 : v || 0) : k === "share_mb" ? (v || 0) : k === "toast_off" ? [...(v || [])].sort() : v;
   if (UNDOABLE.some((k) => JSON.stringify(norm(k, a[k])) !== JSON.stringify(norm(k, b[k])))) return true;
@@ -211,6 +211,9 @@ async function cancelSettings() {
     // Keys that were swapped can only go back one after the other: a key is
     // refused while another slot still has it. Retry until nothing changes.
     for (const w of ["short", "long"]) if (now[w + "_secs"] !== o[w + "_secs"]) await run("set_clip_len", { which: w, secs: o[w + "_secs"] });
+    for (const name of new Set([...Object.keys(now.per_game || {}), ...Object.keys(o.per_game || {})]))
+      if (JSON.stringify(now.per_game?.[name] || {}) !== JSON.stringify(o.per_game?.[name] || {}))
+        await run("set_game_override", { name, settings: o.per_game?.[name] || {} });
     let keys = [["clip", "hotkey"], ["record", "record_hotkey"], ["screenshot", "screenshot_hotkey"], ["short", "short_hotkey"], ["long", "long_hotkey"],
       ["master", "master_hotkey"], ["buffer", "buffer_hotkey"]].filter(([, k]) => JSON.stringify(now[k]) !== JSON.stringify(o[k]));
     for (let round = 0; keys.length && round < keys.length + 1; round++) {
@@ -1395,36 +1398,112 @@ async function loadGames() {
     if (changed) { refreshIcons(); loadClips(); }   // the library splits games and apps
   } catch (err) { say(err); }
 }
+// Settings → Games & apps (0.9.0, part 4): every game folds open to its own clip
+// length, quality and game sound; "Custom" shows when one differs. One open at a time.
+let openGame = null;
+const GAME_LENS = [15, 30, 45, 60, 120, 180, 300];
+function gameChoices() {
+  const q = { high: T("High"), balanced: T("Balanced"), small: T("Small files") };
+  const m = { game: T("Only the game"), desktop: T("Everything I hear (output device)"), except_music: T("Everything except my music"), off: T("Off") };
+  return [
+    ["buffer_secs", T("Clip length"), GAME_LENS.map((n) => [n, lenText(n)]), lenText(settings.buffer_secs)],
+    ["quality", T("Quality"), Object.entries(q), q[settings.quality] || settings.quality],
+    ["game_mode", T("Game sound"), Object.entries(m), m[settings.audio?.game_mode] || ""],
+  ];
+}
+function gameRow(g, i) {
+  const own = () => settings.per_game?.[g.name] || {};
+  const box = document.createElement("div");
+  box.className = "game-row";
+  const head = document.createElement("div");
+  head.className = "set game-head";
+  head.tabIndex = 0;
+  head.setAttribute("role", "button");
+  const cb = document.createElement("input");
+  cb.id = `game-sw-${i}`;
+  cb.type = "checkbox";
+  cb.className = "switch";
+  cb.checked = g.enabled;
+  cb.setAttribute("aria-label", g.name);
+  cb.onclick = (e) => e.stopPropagation();   // the switch only switches; it doesn't open the row
+  cb.onchange = () => {
+    g.enabled = cb.checked;
+    invoke("set_game_enabled", { name: g.name, enabled: cb.checked }).catch(say);
+  };
+  head.append(iconImg(icons[g.name] || (g.custom ? "icons/app.svg" : "icons/game.svg"), "game-icon"));
+  const text = document.createElement("span"); text.className = "set-text";
+  const name = document.createElement("b"); name.textContent = g.name;
+  const tag = document.createElement("i"); tag.className = "custom-tag"; tag.textContent = T("Custom", "game");
+  const line = document.createElement("span"); line.className = "game-name"; line.append(name, tag);
+  text.append(line);
+  if (g.store) { const st = document.createElement("small"); st.textContent = g.store; text.append(st); }
+  head.append(text);
+  const back = document.createElement("button");
+  back.className = "small ghost game-back"; back.textContent = T("Back to default");
+  head.append(back);
+  if (g.custom) {
+    const rm = document.createElement("button"); rm.className = "small"; rm.textContent = T("Remove");
+    rm.onclick = (ev) => { ev.stopPropagation(); invoke("remove_custom_game", { name: g.name }).then(loadGames, say); };
+    head.append(rm);
+  }
+  const caret = document.createElement("span"); caret.className = "game-caret"; caret.innerHTML = CARET_SVG;
+  head.append(caret, cb);
+  const panel = document.createElement("div");
+  panel.className = "game-panel hidden";
+  const sels = {};
+  for (const [key, label, opts, general] of gameChoices()) {
+    const row = document.createElement("div"); row.className = "set";
+    const l = document.createElement("span"); l.className = "set-text"; l.innerHTML = "<b></b>"; l.firstChild.textContent = label;
+    const sel = document.createElement("select");
+    sel.add(new Option(general ? TF("Default ({value})", { value: general }) : T("Default"), ""));
+    for (const [v, t] of opts) sel.add(new Option(t, String(v)));
+    sel.value = own()[key] != null ? String(own()[key]) : "";
+    sel.onchange = save;
+    sels[key] = sel;
+    row.append(l, sel);
+    panel.append(row);
+    window.enhanceSelect?.(sel);
+  }
+  const note = document.createElement("p"); note.className = "hint game-note";
+  note.textContent = T("A different quality or game sound restarts the recorder before the game's clipping starts.");
+  panel.append(note);
+  function sync() {
+    const on = Object.keys(own()).length > 0;
+    box.classList.toggle("custom", on);
+    for (const [k, sel] of Object.entries(sels)) sel.closest(".set").classList.toggle("differs", sel.value !== "");
+  }
+  async function save() {
+    const o = {};
+    if (sels.buffer_secs.value) o.buffer_secs = +sels.buffer_secs.value;
+    if (sels.quality.value) o.quality = sels.quality.value;
+    if (sels.game_mode.value) o.game_mode = sels.game_mode.value;
+    try {
+      await invoke("set_game_override", { name: g.name, settings: o });
+      settings.per_game = { ...(settings.per_game || {}) };
+      if (Object.keys(o).length) settings.per_game[g.name] = o; else delete settings.per_game[g.name];
+    } catch (e) { say(e); }
+    sync();
+  }
+  back.onclick = (e) => { e.stopPropagation(); for (const sel of Object.values(sels)) sel.value = ""; save(); };
+  const toggle = () => {
+    const open = panel.classList.contains("hidden");
+    if (open && openGame && openGame !== box) openGame.close();
+    box.classList.toggle("open", open);
+    if (typeof fold === "function") fold(panel, open); else panel.classList.toggle("hidden", !open);
+    openGame = open ? box : null;
+  };
+  box.close = () => { box.classList.remove("open"); if (typeof fold === "function") fold(panel, false); else panel.classList.add("hidden"); };
+  head.onclick = (e) => { if (!e.target.closest("button, input")) toggle(); };
+  head.onkeydown = (e) => { if ((e.key === "Enter" || e.key === " ") && e.target === head) { e.preventDefault(); toggle(); } };
+  box.append(head, panel);
+  box.custom = g.custom;
+  sync();
+  return box;
+}
 function renderGames() {
   const f = $("game-filter").value.trim().toLowerCase();
-  const rows = games.filter((g) => g.name.toLowerCase().includes(f)).map((g, i) => {
-    const l = document.createElement("label");
-    l.className = "set";
-    const cb = document.createElement("input");
-    // A label clicks its first control, which for an added app is Remove: point it at the switch.
-    cb.id = l.htmlFor = `game-sw-${i}`;
-    cb.type = "checkbox";
-    cb.className = "switch";
-    cb.checked = g.enabled;
-    cb.onchange = () => {
-      g.enabled = cb.checked;
-      invoke("set_game_enabled", { name: g.name, enabled: cb.checked }).catch(say);
-    };
-    l.append(iconImg(icons[g.name] || (g.custom ? "icons/app.svg" : "icons/game.svg"), "game-icon"));
-    const text = document.createElement("span"); text.className = "set-text";   // a label holds no div
-    const name = document.createElement("b"); name.textContent = g.name;
-    text.append(name);
-    l.append(text);
-    if (g.store) { const tag = document.createElement("small"); tag.textContent = g.store; text.append(tag); }
-    if (g.custom) {
-      const rm = document.createElement("button"); rm.className = "small"; rm.textContent = T("Remove");
-      rm.onclick = (ev) => { ev.preventDefault(); invoke("remove_custom_game", { name: g.name }).then(loadGames, say); };
-      l.append(rm);
-    }
-    l.append(cb);
-    l.custom = g.custom;
-    return l;
-  });
+  openGame = null;
+  const rows = games.filter((g) => g.name.toLowerCase().includes(f)).map(gameRow);
   const apps = rows.filter((l) => l.custom), found = rows.filter((l) => !l.custom);
   $("apps-list").replaceChildren(...apps);
   $("apps-list").classList.toggle("hidden", !apps.length);
