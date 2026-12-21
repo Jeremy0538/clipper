@@ -462,7 +462,7 @@ pub(crate) async fn take_screenshot(app: &AppHandle) -> Result<(), String> {
     }
     r.map_err(|e| e.to_string())?;
     clog!("screenshot saved: {}", file.display());
-    notify::toast(app, true, i18n::k("Screenshot saved"), folder);
+    notify::saved(app, "screenshot", file.clone(), folder);
     let _ = app.emit("clip-saved", file.to_string_lossy());
     captured(app, &file, "screenshot");
     Ok(())
@@ -1315,6 +1315,7 @@ fn record_levels(inputs: &serde_json::Value) {
         let Some(name) = i["inputName"].as_str() else { continue };
         let peak = i["inputLevelsMul"].as_array().into_iter().flatten().filter_map(|c| c[1].as_f64()).fold(0.0f64, f64::max);
         let db = if peak > 0.0 { 20.0 * peak.log10() } else { -100.0 };
+        notify::level(name, db);
         match l.iter_mut().find(|(n, _, _)| n == name) {
             // A new loudest level, or the old one is over 10 s old: take this one.
             Some(e) if db >= e.1 || e.2.elapsed() > std::time::Duration::from_secs(10) => { e.1 = db; e.2 = now; }
@@ -2080,7 +2081,7 @@ async fn combine_clips(app: AppHandle, paths: Vec<String>) -> Result<String, Str
     // Footage starts with the oldest clip.
     if let Some(t) = ps.iter().map(|p| rec.of(p)).min() { rec.set(&out, t); }
     clog!("combined: {}", out.display());
-    notify::toast(&app, true, i18n::k("Clips combined"), out.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+    notify::saved(&app, "combined", out.clone(), String::new());
     let _ = app.emit("clip-saved", out.to_string_lossy());
     after_new_file_keeping(&app, &ps).await;
     Ok(out.to_string_lossy().into_owned())
@@ -2189,6 +2190,9 @@ async fn watch_events(app: AppHandle) {
                 let state = ev["eventData"]["outputState"].as_str().unwrap_or("?");
                 clog!("buffer {}", state.trim_start_matches("OBS_WEBSOCKET_OUTPUT_").to_lowercase());
                 // Skipped right after "Clipper on/off" or "Game detected": they said it already.
+                if state == "OBS_WEBSOCKET_OUTPUT_STARTED" {
+                    notify::session_start();
+                }
                 if state == "OBS_WEBSOCKET_OUTPUT_STARTED" && !notify::covered_by_lead() && !buffer_quiet() {
                     let st = app.state::<AppState>();
                     let key = st.user.lock().await.hotkey.clone();
@@ -2276,11 +2280,12 @@ async fn watch_events(app: AppHandle) {
                                 Some(lead) => join_lead(&app, lead, src, &dir, &name).await,
                                 None => src,
                             };
+                            let what = name.clone();
                             let adopted = tauri::async_runtime::spawn_blocking(move || clips::adopt_into(&src, &dir, clips::RECORDINGS, &clips::recording_name(&name))).await;
                             match adopted.map_err(anyhow::Error::from).and_then(|r| r) {
                                 Ok(p) => {
                                     clog!("recording saved: {}", p.display());
-                                    notify::toast(&app, true, i18n::k("Recording saved"), p.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+                                    notify::saved(&app, "recording", p.clone(), what);
                                     let _ = app.emit("clip-saved", p.to_string_lossy());
                                     captured(&app, &p, "recording");
                                     after_new_file(&app).await;
@@ -2479,12 +2484,12 @@ async fn store_clip(app: &AppHandle, src: String) {
         }
     };
     let (app, dir) = (app.clone(), st.clips_dir());
+    let folder = game.clone().unwrap_or_else(|| clips::DESKTOP.to_string());
     tauri::async_runtime::spawn(async move {
         match adopt_blocking(&src, dir, game).await {
             Ok(p) => {
                 clog!("clip saved: {}", p.display());
-                let name = p.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                notify::toast(&app, true, i18n::k("Clip saved"), name);
+                notify::saved(&app, "clip", p.clone(), folder);
                 let _ = app.emit("clip-saved", p.to_string_lossy());
                 captured(&app, &p, "clip");
                 after_new_file(&app).await;
@@ -2842,7 +2847,7 @@ pub fn run() {
                             // Once per version, also with pop-ups off: easy to miss otherwise.
                             if told != u.version {
                                 told = u.version.clone();
-                                notify::notice(&h, i18n::k("Update available"), format!("Clipper {}", u.version));
+                                notify::notice(&h, i18n::k("Update available"), i18n::tf("Clipper {version} is ready to install", &[("version", &u.version)]));
                                 let _ = h.emit("update-available", u);
                             }
                         }
