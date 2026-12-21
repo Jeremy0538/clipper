@@ -1460,7 +1460,9 @@ async fn prepare_share(app: AppHandle, path: String, max_mb: f64) -> Result<Stri
 async fn fit_for_share(app: &AppHandle, path: &str, max_mb: Option<f64>, progress: impl Fn(u32) + Send + 'static)
     -> Result<(std::path::PathBuf, &'static str), String> {
     let st = app.state::<AppState>();
-    let p = clips::checked_in(&st.clip_dirs(), path)?;
+    // Off the runtime: checked_in canonicalizes every clips folder (slow on a sleeping drive).
+    let (dirs, path) = (st.clip_dirs(), path.to_string());
+    let p = tauri::async_runtime::spawn_blocking(move || clips::checked_in(&dirs, &path)).await.map_err(|e| e.to_string())??;
     let Some(mb) = max_mb.filter(|mb| needs_fit(&p, *mb)) else { return Ok((p, "original")) };
     // Same clip (path, size, time) + same limit = the copy made before.
     let data = st.obs.data_dir.clone();
@@ -1506,22 +1508,26 @@ async fn start_clip_drag(app: AppHandle, paths: Vec<String>, max_mb: Option<f64>
     let st = app.state::<AppState>();
     let dirs = st.clip_dirs();
     let data = st.obs.data_dir.join("share");
-    let mut files = Vec::with_capacity(paths.len());
-    for path in &paths {
-        let p = clips::checked_in(&dirs, path)?;
-        match max_mb.filter(|mb| needs_fit(&p, *mb)) {
-            None => files.push(p),
-            Some(mb) => {
-                let cached = data.join(share_name(&p, mb));
-                if !cached.is_file() {
-                    return Err(i18n::t("This clip is made smaller first. Drag again when it says “Ready to drag”."));
+    // Off the runtime: checked_in canonicalizes every clips folder (slow on a sleeping drive).
+    let files = tauri::async_runtime::spawn_blocking(move || -> Result<Vec<std::path::PathBuf>, String> {
+        let mut files = Vec::with_capacity(paths.len());
+        for path in &paths {
+            let p = clips::checked_in(&dirs, path)?;
+            match max_mb.filter(|mb| needs_fit(&p, *mb)) {
+                None => files.push(p),
+                Some(mb) => {
+                    let cached = data.join(share_name(&p, mb));
+                    if !cached.is_file() {
+                        return Err(i18n::t("This clip is made smaller first. Drag again when it says “Ready to drag”."));
+                    }
+                    let _ = std::fs::File::options().append(true).open(&cached)
+                        .and_then(|f| f.set_modified(std::time::SystemTime::now()));
+                    files.push(cached);
                 }
-                let _ = std::fs::File::options().append(true).open(&cached)
-                    .and_then(|f| f.set_modified(std::time::SystemTime::now()));
-                files.push(cached);
             }
         }
-    }
+        Ok(files)
+    }).await.map_err(|e| e.to_string())??;
     #[cfg(windows)]
     let hwnd = app.get_webview_window("main").and_then(|w| w.hwnd().ok()).map(|h| h.0 as isize).unwrap_or(0);
     #[cfg(not(windows))]
