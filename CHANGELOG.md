@@ -4,6 +4,10 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.9.0-test.4
+- Drag a clip straight from the library into Discord (or any folder). Ctrl+click picks more clips to drag them together.
+- Dragging uses the size of the Copy button. A clip that is too big is made smaller first: the card shows its progress and then "Ready to drag". The too-big original never goes along.
+
 ## 0.9.0-test.3
 - A new library bar: tabs for All, Clips, Recordings and Screenshots (with their counts), a search field (Ctrl+F), one Filter menu and a Sort menu. Everything stays on one row: in a narrow window labels fold away into icons.
 - Filter by game or app, by date (a month or year, dates you pick in a calendar, or today, this week, this month, this year), edited or not, and favorites. Active filters show as labels under the bar; click one to remove it, or Clear all.
