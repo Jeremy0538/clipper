@@ -121,7 +121,7 @@ for (const tab of document.querySelectorAll(".tab")) {
 let settingsSnap = null;
 // What Cancel puts back (see cancelSettings); Save/Cancel only show when one differs.
 const UNDOABLE = ["sound", "toast", "autostart", "autostart_tray", "close_to_tray", "test_builds", "clipping_enabled", "clip_mode",
-  "ui_scale", "share_mb", "toast_off", "buffer_secs", "quality", "hdr", "screen_monitor", "storage_limit_gb", "theme", "audio",
+  "ui_scale", "share_mb", "toast_off", "buffer_secs", "quality", "hdr", "screen_monitor", "storage_limit_gb", "theme", "accent", "accent_color", "audio",
   "hotkey", "record_hotkey", "screenshot_hotkey", "master_hotkey", "buffer_hotkey", "language"];
 function settingsDiffer(a, b, ga, gb) {
   const norm = (k, v) => k === "ui_scale" ? (v === 1 ? 0 : v || 0) : k === "share_mb" ? (v || 0) : k === "toast_off" ? [...(v || [])].sort() : v;
@@ -201,7 +201,10 @@ async function cancelSettings() {
     if (!!now.hdr !== !!o.hdr) await run("set_hdr", { on: !!o.hdr });
     if (now.screen_monitor !== o.screen_monitor) await run("set_screen_monitor", { monitor: o.screen_monitor });
     if (now.storage_limit_gb !== o.storage_limit_gb) await run("set_storage_limit", { gb: o.storage_limit_gb });
-    if (now.theme !== o.theme) { await run("set_theme", { theme: o.theme }); applyTheme(o.theme); }
+    if (now.theme !== o.theme) await run("set_theme", { theme: o.theme });
+    if (now.accent !== o.accent || now.accent_color !== o.accent_color) await run("set_accent", { accent: o.accent, color: o.accent_color });
+    if (now.theme !== o.theme || now.accent !== o.accent || now.accent_color !== o.accent_color)
+      applyTheme(o.theme, { accent: o.accent, own: o.accent_color });
     if (now.language !== o.language) { undone++; await setLanguage(o.language).catch((e) => uiLog(`undo set_language: ${e}`)); }
     if (JSON.stringify(now.audio) !== JSON.stringify(o.audio)) await run("set_audio", { audio: o.audio });
     // Keys that were swapped can only go back one after the other: a key is
@@ -1169,23 +1172,63 @@ I18N.onLang(() => {
 });
 
 // ---------- appearance ----------
-function applyTheme(t) {
+// Theme and accent (0.9.0). A change cross-fades the whole window in 220 ms (one
+// view transition, so no part changes colour on its own); live changes (the hue
+// slider, Windows switching light/dark) and reduced motion switch at once.
+function applyTheme(t, o = {}) {
   const root = document.documentElement;
-  root.classList.add("theme-switching");
-  root.dataset.theme = t;
-  requestAnimationFrame(() => requestAnimationFrame(() => root.classList.remove("theme-switching")));
-  $("theme").value = t;
-  try { localStorage.setItem("theme", t); } catch {}
-  syncFrame();
+  const accent = o.accent ?? settings?.accent ?? "blue", own = o.own ?? settings?.accent_color ?? "#ff5fa2";
+  const paint = () => {
+    root.classList.add("theme-switching");
+    root.dataset.theme = t;
+    ACCENT.apply(root, accent, own);
+    requestAnimationFrame(() => requestAnimationFrame(() => root.classList.remove("theme-switching")));
+    syncAppearance(t, accent, own);
+    syncFrame();
+  };
+  const changed = root.dataset.theme !== t || root.dataset.accent !== accent || (accent === "custom" && root.dataset.own !== own);
+  root.dataset.own = own;
+  if (changed && !o.instant && document.startViewTransition && !matchMedia("(prefers-reduced-motion: reduce)").matches
+      && document.visibilityState === "visible") document.startViewTransition(paint).ready.catch(() => {});
+  else paint();
+  try { localStorage.setItem("theme", t); localStorage.setItem("accent", JSON.stringify([accent, own])); } catch {}
+}
+// Settings → Appearance: which theme and accent are picked, the previews in their
+// own theme with the picked accent, the accent dots in their real colour.
+const accProbe = document.createElement("i");
+accProbe.hidden = true;
+document.body.append(accProbe);
+function syncAppearance(t, accent, own) {
+  const pick = (box, v) => { for (const b of $(box).children) { const on = b.dataset.v === v; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); } };
+  pick("theme", t);
+  pick("accent", accent);
+  for (const el of $("theme").querySelectorAll("[data-theme]")) ACCENT.apply(el, accent, own);
+  accProbe.dataset.theme = t;
+  for (const b of $("accent").children) {
+    ACCENT.apply(accProbe, b.dataset.v, own);
+    b.querySelector(".sw").style.background = getComputedStyle(accProbe).getPropertyValue("--accent");
+  }
+  if (typeof fold === "function") fold($("row-accent-own"), accent === "custom"); else $("row-accent-own").classList.toggle("hidden", accent !== "custom");
+  const grounds = ACCENT.grounds(document.documentElement), need = ACCENT.need(document.documentElement);
+  const stops = Array.from({ length: 25 }, (_, i) => ACCENT.fit(grounds, ACCENT.vivid(i * 15), need).accent);
+  const hue = $("acc-hue");
+  hue.style.setProperty("--hues", `linear-gradient(90deg, ${stops.join(", ")})`);
+  hue.style.setProperty("--pick", ACCENT.fit(grounds, own, need).accent);
+  if (document.activeElement !== hue) hue.value = Math.round(ACCENT.toLch(ACCENT.rgb(own) || [255, 95, 162])[2]) % 360;
+  if (document.activeElement !== $("acc-hex")) { $("acc-hex").value = own; $("acc-hex").classList.remove("bad"); }
 }
 // The window border: drawn by Windows 11 (rounded) when possible, else by the page.
 async function syncFrame() {
-  const accent = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim();
-  const native = await invoke("set_frame_color", { color: accent }).catch(() => false);
+  const frame = getComputedStyle(document.documentElement).getPropertyValue("--frame").trim();
+  const native = await invoke("set_frame_color", { color: ACCENT.hex(ACCENT.rgb(frame) || [96, 205, 255]) }).catch(() => false);
   document.documentElement.classList.toggle("native-frame", !!native);
 }
-matchMedia("(prefers-color-scheme: dark)").addEventListener("change", syncFrame);
-try { const t = localStorage.getItem("theme"); if (t) document.documentElement.dataset.theme = t; } catch {}
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => applyTheme(document.documentElement.dataset.theme || "system", { instant: true }));
+try {
+  const t = localStorage.getItem("theme"), [a, o] = JSON.parse(localStorage.getItem("accent") || "[]");
+  if (t) document.documentElement.dataset.theme = t;
+  if (a) ACCENT.apply(document.documentElement, a, o);
+} catch {}
 $("share-mb").onchange = (e) => invoke("set_share_mb", { mb: +e.target.value }).then(() => { settings.share_mb = +e.target.value; }, say);
 $("ui-scale").onchange = (e) => invoke("set_ui_scale", { scale: +e.target.value }).then(() => { settings.ui_scale = +e.target.value; }, say);
 // Ask for the zoom again once the page is there (WebView2 resets it on load),
@@ -1198,7 +1241,41 @@ const pageReady = () => {
 };
 pageReady();
 setTimeout(pageReady, 1500);
-$("theme").onchange = (e) => { applyTheme(e.target.value); invoke("set_theme", { theme: e.target.value }).catch(say); };
+$("theme").onclick = (e) => {
+  const b = e.target.closest("button[data-v]");
+  if (!b || !settings || b.dataset.v === settings.theme) return;
+  settings.theme = b.dataset.v;
+  applyTheme(settings.theme);
+  invoke("set_theme", { theme: settings.theme }).catch(say);
+};
+let accSave = 0;
+const saveAccent = (now) => {
+  clearTimeout(accSave);
+  const send = () => invoke("set_accent", { accent: settings.accent, color: settings.accent_color }).catch(say);
+  if (now) send(); else accSave = setTimeout(send, 250);
+};
+$("accent").onclick = (e) => {
+  const b = e.target.closest("button[data-v]");
+  if (!b || !settings || b.dataset.v === settings.accent) return;
+  settings.accent = b.dataset.v;
+  applyTheme(settings.theme);
+  saveAccent(true);
+};
+$("acc-hue").oninput = (e) => {
+  settings.accent_color = ACCENT.vivid(+e.target.value);
+  applyTheme(settings.theme, { instant: true });
+  saveAccent();
+};
+$("acc-hex").oninput = (e) => {
+  const v = e.target.value.trim().replace(/^#?/, "#"), ok = /^#([\da-f]{3}|[\da-f]{6})$/i.test(v);
+  e.target.classList.toggle("bad", !ok);
+  if (!ok) return;
+  settings.accent_color = ACCENT.hex(ACCENT.rgb(v));
+  applyTheme(settings.theme, { instant: true });
+  saveAccent();
+};
+$("acc-hex").onblur = () => syncAppearance(settings.theme, settings.accent, settings.accent_color);
+$("acc-hex").onkeydown = (e) => { if (e.key === "Enter") e.target.blur(); };
 
 // ---------- updates ----------
 let pendingUpdate = null, checkedAt = null;

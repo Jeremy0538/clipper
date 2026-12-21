@@ -359,10 +359,9 @@
     <section class="sec hidden" data-sec="appearance">
       <h2>Appearance</h2>
       <div class="group">
-        <div data-find="dark light color donker licht kleur zwart" class="set"><label class="set-text" for="theme"><b>Theme</b></label><select id="theme">
-          <option value="system">Same as Windows</option><option value="light">Light</option>
-          <option value="dark">Dark</option><option value="oled">OLED black</option>
-        </select></div>
+        <div data-find="dark light color colour donker licht kleur zwart thema oled clipper" class="set stack"><div class="set-text"><b>Theme</b></div><div class="th-pick" id="theme" role="group" aria-label="Theme"><button type="button" data-v="system" aria-pressed="false"><span class="th-pic split"><span class="half" data-theme="light"><span class="mini"><i class="mt"></i><i class="mc"></i><i class="mc"></i><i class="ma"></i></span></span><span class="half dk" data-theme="dark"><span class="mini"><i class="mt"></i><i class="mc"></i><i class="mc"></i><i class="ma"></i></span></span></span><span class="th-name"><span class="long">Same as Windows</span><span class="short">Windows</span></span></button><button type="button" data-v="light" aria-pressed="false"><span class="th-pic" data-theme="light"><span class="mini"><i class="mt"></i><i class="mc"></i><i class="mc"></i><i class="ma"></i></span></span><span class="th-name">Light</span></button><button type="button" data-v="dark" aria-pressed="false"><span class="th-pic" data-theme="dark"><span class="mini"><i class="mt"></i><i class="mc"></i><i class="mc"></i><i class="ma"></i></span></span><span class="th-name">Dark</span></button><button type="button" data-v="oled" aria-pressed="false"><span class="th-pic" data-theme="oled"><span class="mini"><i class="mt"></i><i class="mc"></i><i class="mc"></i><i class="ma"></i></span></span><span class="th-name"><span class="long">OLED black</span><span class="short">OLED</span></span></button><button type="button" data-v="clipper" aria-pressed="false"><span class="th-pic" data-theme="clipper"><span class="mini"><i class="mt"></i><i class="mc"></i><i class="mc"></i><i class="ma"></i></span></span><span class="th-name">Clipper</span></button></div></div>
+        <div data-find="accent colour color kleur blauw blue neutral neutraal eigen custom" class="set"><div class="set-text"><b>Accent color</b><small>Buttons, switches and bars.</small></div><div class="set-ctl acc-pick" id="accent" role="group" aria-label="Accent color"><button type="button" data-v="blue" aria-pressed="false"><i class="sw"></i>Blue</button><button type="button" data-v="neutral" aria-pressed="false"><i class="sw"></i>Neutral</button><button type="button" data-v="custom" aria-pressed="false"><i class="sw"></i>Custom</button></div></div>
+        <div data-find="accent colour color kleur eigen custom hex" class="set hidden" id="row-accent-own"><label class="set-text" for="acc-hue"><b>Your color</b><small>Clipper makes it lighter or darker where needed, so everything stays readable.</small></label><div class="set-ctl acc-own"><input type="range" id="acc-hue" min="0" max="359" step="1" aria-label="Hue"><input type="text" id="acc-hex" maxlength="7" spellcheck="false" autocomplete="off" aria-label="Color code"></div></div>
         <div data-find="zoom text bigger groter tekst letters" class="set"><label class="set-text" for="ui-scale"><b>Interface size</b><small>Makes everything in Clipper bigger or smaller.</small></label><select id="ui-scale">
           <option value="0.8">80%</option><option value="0.9">90%</option>
           <option value="0">100%</option><option value="1.1">110%</option><option value="1.25">125%</option><option value="1.5">150%</option>
@@ -582,6 +581,7 @@
   </footer>
   <script src="i18n.js"></script>
   <script src="select.js"></script>
+  <script src="accent.js"></script>
   <script src="main.js"></script>
   <script src="settings-view.js"></script>
   <script src="library.js"></script>

@@ -21,6 +21,15 @@
     --accent:#60cdff; --ok:#6ccb5f; --danger:#ff99a4;
   }
 }
+:root[data-theme="clipper"] {
+  color-scheme: dark;
+  --card:#191c25; --fg:#ffffff; --dim:#bcc1cd; --line:#2c303c;
+  --accent:#5cc8ff; --ok:#74dd8c; --danger:#ff9ba5;
+}
+/* Accent "Neutral" (custom colours are set by accent.js). */
+:root[data-accent="neutral"] { --accent:#2f333a; }
+:root[data-accent="neutral"][data-theme="dark"], :root[data-accent="neutral"][data-theme="oled"], :root[data-accent="neutral"][data-theme="clipper"] { --accent:#e4e6ea; }
+@media (prefers-color-scheme: dark) { :root[data-accent="neutral"][data-theme="system"] { --accent:#e4e6ea; } }
 html, body { margin:0; background:transparent; overflow:hidden;
   font:14px "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
 .card { --edge:var(--accent); box-sizing:border-box; margin:6px; height:72px; display:flex; align-items:center; gap:12px;

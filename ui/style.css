@@ -4,36 +4,63 @@
    scales with the window. */
 
 /* ---------- tokens ---------- */
-:root, :root[data-theme="light"] {
+/* Themes are attribute selectors (not :root only), so the theme previews in
+   Settings → Appearance can carry their own theme. --bg2/--chrome2 are the far
+   ends of a gradient, --wave the strength of the Clipper theme's waves. */
+:root, [data-theme="light"] {
   color-scheme: light;
-  --bg:#f3f4f6; --surface:#ffffff; --surface-2:#f7f8fa; --ctl:#ffffff; --ctl-hover:#eef1f5;
+  --bg:#f3f4f6; --bg2:#f3f4f6; --surface:#ffffff; --surface-2:#f7f8fa; --ctl:#ffffff; --ctl-hover:#eef1f5;
   --fg:#16181c; --dim:#5d636c; --faint:#8a9099; --line:#e2e5ea; --ctl-border:#c9ced6;
-  --accent:#005fb8; --on-accent:#ffffff; --ok:#0f7b0f; --on-ok:#ffffff; --danger:#c42b1c; --on-danger:#ffffff;
-  --warn:#b58100; --star:#c99700; --boost:#e8590c; --track:#d5d9df; --chrome:#ffffff; --shadow:0 1px 2px rgba(0,0,0,.06), 0 2px 8px rgba(0,0,0,.05);
+  --accent:#005fb8; --accent2:#005fb8; --on-accent:#ffffff; --ok:#0f7b0f; --on-ok:#ffffff; --danger:#c42b1c; --on-danger:#ffffff;
+  --warn:#b58100; --star:#c99700; --boost:#e8590c; --track:#d5d9df; --chrome:#ffffff; --chrome2:#ffffff; --wave:0;
+  --shadow:0 1px 2px rgba(0,0,0,.06), 0 2px 8px rgba(0,0,0,.05);
 }
-:root[data-theme="dark"] {
+[data-theme="dark"] {
   color-scheme: dark;
-  --bg:#191a1d; --surface:#222327; --surface-2:#1d1e21; --ctl:#2c2d32; --ctl-hover:#35373d;
+  --bg:#191a1d; --bg2:#191a1d; --surface:#222327; --surface-2:#1d1e21; --ctl:#2c2d32; --ctl-hover:#35373d;
   --fg:#f2f3f5; --dim:#a9adb5; --faint:#7c818a; --line:#33353a; --ctl-border:#44464d;
-  --accent:#60cdff; --on-accent:#00151f; --ok:#6ccb5f; --on-ok:#05200a; --danger:#ff99a4; --on-danger:#2a0006;
-  --warn:#e5c07b; --star:#e5b400; --boost:#ff9a4d; --track:#3a3c42; --chrome:#141517; --shadow:0 1px 2px rgba(0,0,0,.3), 0 4px 14px rgba(0,0,0,.25);
+  --accent:#60cdff; --accent2:#60cdff; --on-accent:#00151f; --ok:#6ccb5f; --on-ok:#05200a; --danger:#ff99a4; --on-danger:#2a0006;
+  --warn:#e5c07b; --star:#e5b400; --boost:#ff9a4d; --track:#3a3c42; --chrome:#141517; --chrome2:#141517; --wave:0;
+  --shadow:0 1px 2px rgba(0,0,0,.3), 0 4px 14px rgba(0,0,0,.25);
 }
-:root[data-theme="oled"] {
+[data-theme="oled"] {
   color-scheme: dark;
-  --bg:#000000; --surface:#0c0c0d; --surface-2:#060607; --ctl:#161618; --ctl-hover:#202024;
+  --bg:#000000; --bg2:#000000; --surface:#0c0c0d; --surface-2:#060607; --ctl:#161618; --ctl-hover:#202024;
   --fg:#ffffff; --dim:#a7a7ad; --faint:#76767c; --line:#232326; --ctl-border:#38383d;
-  --accent:#60cdff; --on-accent:#00151f; --ok:#6ccb5f; --on-ok:#05200a; --danger:#ff99a4; --on-danger:#2a0006;
-  --warn:#e5c07b; --star:#e5b400; --boost:#ff9a4d; --track:#2c2c30; --chrome:#000000; --shadow:none;
+  --accent:#60cdff; --accent2:#60cdff; --on-accent:#00151f; --ok:#6ccb5f; --on-ok:#05200a; --danger:#ff99a4; --on-danger:#2a0006;
+  --warn:#e5c07b; --star:#e5b400; --boost:#ff9a4d; --track:#2c2c30; --chrome:#000000; --chrome2:#000000; --wave:0; --shadow:none;
 }
 @media (prefers-color-scheme: dark) {
-  :root[data-theme="system"] {
+  [data-theme="system"] {
     color-scheme: dark;
-    --bg:#191a1d; --surface:#222327; --surface-2:#1d1e21; --ctl:#2c2d32; --ctl-hover:#35373d;
+    --bg:#191a1d; --bg2:#191a1d; --surface:#222327; --surface-2:#1d1e21; --ctl:#2c2d32; --ctl-hover:#35373d;
     --fg:#f2f3f5; --dim:#a9adb5; --faint:#7c818a; --line:#33353a; --ctl-border:#44464d;
-    --accent:#60cdff; --on-accent:#00151f; --ok:#6ccb5f; --on-ok:#05200a; --danger:#ff99a4; --on-danger:#2a0006;
-    --warn:#e5c07b; --star:#e5b400; --boost:#ff9a4d; --track:#3a3c42; --chrome:#141517; --shadow:0 1px 2px rgba(0,0,0,.3), 0 4px 14px rgba(0,0,0,.25);
+    --accent:#60cdff; --accent2:#60cdff; --on-accent:#00151f; --ok:#6ccb5f; --on-ok:#05200a; --danger:#ff99a4; --on-danger:#2a0006;
+    --warn:#e5c07b; --star:#e5b400; --boost:#ff9a4d; --track:#3a3c42; --chrome:#141517; --chrome2:#141517; --wave:0;
+    --shadow:0 1px 2px rgba(0,0,0,.3), 0 4px 14px rgba(0,0,0,.25);
   }
 }
+/* Clipper (0.9.0): dark blue in the logo's colours, clearly lighter cards and controls. */
+[data-theme="clipper"] {
+  color-scheme: dark;
+  --bg:#0d0f15; --bg2:#0a0c11; --surface:#191c25; --surface-2:#13161d; --ctl:#262a36; --ctl-hover:#323747;
+  --fg:#ffffff; --dim:#bcc1cd; --faint:#989eac; --line:#2c303c; --ctl-border:#474d5d;
+  --accent:#5cc8ff; --accent2:#3fa9f8; --on-accent:#001426; --ok:#74dd8c; --on-ok:#05200a; --danger:#ff9ba5; --on-danger:#2a0006;
+  --warn:#e5c07b; --star:#ffd043; --boost:#ff9a4d; --track:#2e3341; --chrome:#13161d; --chrome2:#13161d; --wave:.5;
+  --shadow:0 1px 2px rgba(0,0,0,.35), 0 4px 14px rgba(0,0,0,.3);
+}
+/* Accent "Neutral": grey or white controls, no colour. "Custom" sets --accent,
+   --accent2 and --on-accent on the element itself (ui/accent.js). */
+[data-accent="neutral"][data-theme="light"], :root[data-accent="neutral"]:not([data-theme]) { --accent:#2f333a; --accent2:#2f333a; --on-accent:#ffffff; }
+[data-accent="neutral"][data-theme="dark"], [data-accent="neutral"][data-theme="oled"] { --accent:#e4e6ea; --accent2:#e4e6ea; --on-accent:#17181b; }
+[data-accent="neutral"][data-theme="clipper"] { --accent:#ffffff; --accent2:#e3e6ee; --on-accent:#12141b; }
+[data-accent="neutral"][data-theme="system"] { --accent:#2f333a; --accent2:#2f333a; --on-accent:#ffffff; }
+@media (prefers-color-scheme: dark) {
+  [data-accent="neutral"][data-theme="system"] { --accent:#e4e6ea; --accent2:#e4e6ea; --on-accent:#17181b; }
+}
+/* The window edge: the accent, or a quiet line with Neutral. */
+:root, [data-theme] { --frame:var(--accent); }
+[data-accent="neutral"] { --frame:var(--ctl-border); }
 /* Sizes: one set for the whole app. Heights: small (in cards and bars), medium
    (toolbars, filters, the dock, editor tools), normal (forms, settings), large
    (the one main action of a screen). Radius: small (tags, icons), normal
@@ -45,7 +72,7 @@
 /* ---------- base ---------- */
 * { box-sizing:border-box; }
 html, body { height:100%; }
-html { border:1px solid var(--accent); overflow:hidden; }
+html { border:1px solid var(--frame); overflow:hidden; }
 html.native-frame { border:0; }
 body { display:flex; flex-direction:column; margin:0; background:var(--bg); color:var(--fg);
   font:14px/1.4 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; -webkit-font-smoothing:antialiased; }
@@ -70,7 +97,7 @@ button.tap { animation:tap .16s ease-out; }
 .tap-soft { animation:tap-soft .16s ease-out; }
 @keyframes tap-soft { 40% { scale:.985; } 100% { scale:1; } }
 button:disabled { opacity:.4; cursor:default; }
-button.primary { background:var(--accent); border-color:var(--accent); color:var(--on-accent); }
+button.primary { background:linear-gradient(180deg, var(--accent), var(--accent2)); background-origin:border-box; border-color:var(--accent); color:var(--on-accent); }
 button.primary:hover:not(:disabled) { background:color-mix(in srgb, var(--accent) 86%, var(--fg)); }
 button.danger { color:var(--danger); border-color:color-mix(in srgb, var(--danger) 50%, var(--ctl-border)); }
 button.danger:hover:not(:disabled) { background:color-mix(in srgb, var(--danger) 12%, var(--ctl)); }
@@ -725,6 +752,47 @@ details[open]::details-content { height:auto; }
 @keyframes shake { 16% { transform:translateX(-10px); } 33% { transform:translateX(10px); } 50% { transform:translateX(-6px); }
   66% { transform:translateX(6px); } 83% { transform:translateX(-3px); } }
 .shake { animation:shake 360ms; border-color:var(--danger) !important; }
+/* ---------- Appearance (0.9.0): theme previews, accent ---------- */
+.set.stack { flex-direction:column; align-items:stretch; gap:10px; }
+.settings .set.stack > .set-text, .set.stack > .set-text { flex:none; }
+.th-pick { display:grid; grid-template-columns:repeat(5, minmax(0, 1fr)); gap:10px; }
+.th-pick button { display:flex; flex-direction:column; align-items:stretch; gap:6px; min-width:0; height:auto; padding:0;
+  border:0; background:none; color:var(--dim); font-size:12.5px; font-weight:600; }
+.th-pick button:hover:not(:disabled) { background:none; color:var(--fg); }
+.th-pick button.on { color:var(--fg); --ring:var(--accent); }
+.th-pic { position:relative; display:block; height:62px; overflow:hidden; border:1px solid var(--ctl-border); border-radius:var(--r);
+  background:linear-gradient(160deg, var(--bg), var(--bg2)); box-shadow:0 0 0 2px var(--ring, transparent); transition:box-shadow .15s ease-out; }
+.th-pic[data-theme="clipper"] { background:url("waves.svg") 0 0 / 100% 100% no-repeat, linear-gradient(160deg, var(--bg), var(--bg2)); }
+.th-pic.split .half { position:absolute; inset:0; background:linear-gradient(160deg, var(--bg), var(--bg2)); }
+.th-pic.split .half.dk { clip-path:polygon(62% 0, 100% 0, 100% 100%, 38% 100%); }
+.mini { position:absolute; inset:0; display:grid; grid-template-columns:1fr 1fr; grid-template-rows:9px 1fr 5px; gap:6px 5px; padding-bottom:7px; }
+.mini .mt { grid-column:1 / -1; background:var(--chrome); border-bottom:1px solid var(--line); }
+.mini .mc { background:var(--surface); border:1px solid var(--line); border-radius:3px; margin-left:7px; }
+.mini .mc + .mc { margin:0 7px 0 0; }
+.mini .ma { grid-column:1 / -1; justify-self:center; width:44%; border-radius:999px; background:var(--accent); }
+.th-name { display:block; text-align:center; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.th-name .short { display:none; }
+.acc-pick button { gap:8px; }
+.acc-pick button.on { border-color:var(--accent); background:color-mix(in srgb, var(--accent) 14%, var(--ctl)); }
+.acc-pick .sw { width:12px; height:12px; flex:none; border-radius:50%; box-shadow:inset 0 0 0 1px rgb(128 128 128 / .45); }
+.acc-own { align-items:center; }
+#acc-hue { width:170px; height:14px; margin:0; appearance:none; -webkit-appearance:none; border-radius:999px; background:var(--hues); cursor:pointer; }
+#acc-hue::-webkit-slider-thumb { -webkit-appearance:none; width:18px; height:18px; border-radius:50%; background:var(--pick);
+  border:2px solid #fff; box-shadow:0 0 0 1px rgb(0 0 0 / .45), 0 1px 3px rgb(0 0 0 / .3); }
+#acc-hex { width:86px; font-variant-numeric:tabular-nums; text-transform:lowercase; }
+#acc-hex.bad { border-color:var(--danger); }
+@media (max-width: 740px) {
+  .th-pick { gap:6px; }
+  .th-pic { height:48px; }
+  .th-name .long { display:none; }
+  .th-name .short { display:inline; }
+}
+/* The Clipper theme: a soft gradient and two waves behind the library. */
+[data-theme="clipper"] body { background:linear-gradient(160deg, var(--bg), var(--bg2)); }
+[data-theme="clipper"] #view-clips { background:url("waves.svg") 0 0 / 100% 100% no-repeat fixed; }
+/* Switching theme or accent: one cross-fade of the whole window. */
+::view-transition-old(root), ::view-transition-new(root) { animation-duration:220ms; animation-timing-function:ease; }
+
 /* A theme change switches everything at once, not each colour at its own speed. */
 .theme-switching, .theme-switching * { transition:none !important; }
 @media (prefers-reduced-motion: reduce) {
