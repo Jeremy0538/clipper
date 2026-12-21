@@ -981,8 +981,15 @@ pub fn exe_icons(skip: &std::collections::HashSet<String>) -> Vec<(String, Vec<u
 
 /// Why a library folder has no game icon, for the log (issue #32: Epic games lost their
 /// logos): which store knows the game and which exe was tried, or that no store knows it.
-pub fn icon_missing_reason(folder: &str) -> String {
-    let all = index_all();
+pub fn icon_missing_reasons(folders: &[String]) -> Vec<String> {
+    if folders.is_empty() {
+        return vec![];
+    }
+    let all = index_all();   // once: it reads every store's manifests and scans drives
+    folders.iter().map(|f| format!("{f} ({})", icon_missing_reason(&all, f))).collect()
+}
+
+fn icon_missing_reason(all: &[SteamGame], folder: &str) -> String {
     let Some(g) = all.iter().find(|g| crate::clips::sanitize(&g.name) == folder) else {
         return "not installed (no store knows it)".into();
     };

@@ -94,7 +94,7 @@ function advChanged(s, d) {
     ["clipping", !!s.hdr !== !!d.hdr], ["clipping", s.screen_monitor !== d.screen_monitor],
     ["keys", J(s.master_hotkey) !== J(d.master_hotkey)], ["keys", J(s.buffer_hotkey) !== J(d.buffer_hotkey)],
     ["general", s.autostart !== d.autostart], ["general", s.autostart_tray !== d.autostart_tray], ["general", s.close_to_tray !== d.close_to_tray],
-    ["appearance", (s.ui_scale || 0) !== (d.ui_scale || 0)],
+    ["appearance", uiScale(s) !== uiScale(d)],
     ["notifications", s.sound !== d.sound], ["notifications", s.toast !== d.toast], ["notifications", (s.toast_off || []).length > 0],
     ["audio", a.game_volume !== da.game_volume], ["audio", a.discord_volume !== da.discord_volume], ["audio", a.mic_volume !== da.mic_volume],
     ["audio", a.mic_boost_db !== da.mic_boost_db], ["audio", a.mic_noise_suppression !== da.mic_noise_suppression],
@@ -105,11 +105,13 @@ function advChanged(s, d) {
 }
 
 // ---------- reset buttons ----------
+// 0 and the old 1 both mean 100 % (as in settingsDiffer).
+const uiScale = (s) => (s.ui_scale === 1 ? 0 : s.ui_scale || 0);
 const RESETS = [
   { ctl: "buffer-len", now: (s) => s.buffer_secs, def: (d) => d.buffer_secs, show: (v) => fmtClock(v), apply: (v) => setLen(v) },
   { ctl: "quality", now: (s) => s.quality, def: (d) => d.quality, show: (v) => [...$("quality").options].find((o) => o.value === v)?.text || v,
     apply: (v) => { $("quality").value = v; $("quality").dispatchEvent(new Event("change")); } },
-  { ctl: "ui-scale", now: (s) => s.ui_scale || 0, def: (d) => d.ui_scale || 0, show: () => "100%",
+  { ctl: "ui-scale", now: uiScale, def: uiScale, show: () => "100%",
     apply: (v) => { $("ui-scale").value = String(v); $("ui-scale").dispatchEvent(new Event("change")); } },
   ...Object.entries(VOLUMES).map(([ctl, key]) => ({ ctl, now: (s) => Math.round(s.audio[key] * 100), def: (d) => Math.round(d.audio[key] * 100),
     show: (v) => `${v}%`, apply: (v) => { volSet($(ctl), v); saveAudio(); } })),

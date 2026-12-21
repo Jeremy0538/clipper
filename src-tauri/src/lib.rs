@@ -1887,7 +1887,17 @@ fn log_missing_icons(icons: &std::collections::HashMap<String, String>, clip_dir
         .collect();
     folders.sort();
     folders.dedup();
-    let missing: Vec<String> = folders.iter().map(|f| format!("{f} ({})", games::icon_missing_reason(f))).collect();
+    // The reasons scan every store: only when the set of folders without an icon changed.
+    static LAST_FOLDERS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    let head = format!("icons: {} kept, {} from exe files, {} from Steam", counts[0], counts[1], counts[2]);
+    {
+        let mut lf = LAST_FOLDERS.lock().unwrap();
+        if *lf == folders && LAST.lock().unwrap().starts_with(&head) {
+            return;
+        }
+        *lf = folders.clone();
+    }
+    let missing = games::icon_missing_reasons(&folders);
     let line = format!("icons: {} kept, {} from exe files, {} from Steam; no icon for: {}",
         counts[0], counts[1], counts[2], if missing.is_empty() { "none".into() } else { missing.join("; ") });
     let mut last = LAST.lock().unwrap();
