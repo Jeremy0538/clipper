@@ -1831,12 +1831,15 @@ async fn game_icons(state: tauri::State<'_, AppState>) -> Result<std::collection
         keep_app_icon(state.obs.data_dir.clone(), app).await;
     }
     let kept = state.obs.data_dir.join("icons");
+    let clip_dirs = state.clip_dirs();
     tauri::async_runtime::spawn_blocking(move || {
         let mut out = std::collections::HashMap::new();
+        let mut counts = [0usize; 3];   // kept, from exe files, from Steam
         for e in std::fs::read_dir(&kept).into_iter().flatten().flatten() {
             let p = e.path();
             if let (Some(name), Ok(b)) = (p.file_stem().and_then(|s| s.to_str()), std::fs::read(&p)) {
                 out.insert(name.to_string(), games::data_url(&b, "image/png"));
+                counts[0] += 1;
             }
         }
         // Steam's PNG icons first. Steam's JPG icons can't be transparent (round
@@ -1849,6 +1852,7 @@ async fn game_icons(state: tauri::State<'_, AppState>) -> Result<std::collection
         let exe_icons = games::exe_icons(&have);
         // An engine's default icon is not the game's: Steam's JPG is better there.
         let untrusted = games::engine_default_icons(&exe_icons);
+        counts[1] = exe_icons.len();
         for (name, png) in exe_icons {
             out.insert(clips::sanitize(&name), games::data_url(&png, "image/png"));
             out.insert(name.clone(), games::data_url(&png, "image/png"));
@@ -1860,12 +1864,37 @@ async fn game_icons(state: tauri::State<'_, AppState>) -> Result<std::collection
                 // By the folder name too: that is how the library knows a game.
                 out.insert(clips::sanitize(&name), games::data_url(&b, mime));
                 out.insert(name, games::data_url(&b, mime));
+                counts[2] += 1;
             }
         }
+        log_missing_icons(&out, &clip_dirs, counts);
         out
     })
     .await
     .map_err(|e| e.to_string())
+}
+
+/// Which game folders in the library have no icon, and why (issue #32). Logged only when
+/// it changes, since the library asks for the icons at every start and game change.
+fn log_missing_icons(icons: &std::collections::HashMap<String, String>, clip_dirs: &[std::path::PathBuf], counts: [usize; 3]) {
+    static LAST: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+    const NOT_GAMES: [&str; 5] = ["Desktop", "Recordings", "Screenshots", "Recovered", "Clipper"];
+    let mut folders: Vec<String> = clip_dirs.iter()
+        .flat_map(|d| std::fs::read_dir(d).into_iter().flatten().flatten())
+        .filter(|e| e.path().is_dir())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| !n.starts_with('.') && !NOT_GAMES.contains(&n.as_str()) && !icons.contains_key(n))
+        .collect();
+    folders.sort();
+    folders.dedup();
+    let missing: Vec<String> = folders.iter().map(|f| format!("{f} ({})", games::icon_missing_reason(f))).collect();
+    let line = format!("icons: {} kept, {} from exe files, {} from Steam; no icon for: {}",
+        counts[0], counts[1], counts[2], if missing.is_empty() { "none".into() } else { missing.join("; ") });
+    let mut last = LAST.lock().unwrap();
+    if *last != line {
+        clog!("{line}");
+        *last = line;
+    }
 }
 
 async fn tools_for(app: &AppHandle) -> Result<tools::Tools, String> {
