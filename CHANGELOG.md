@@ -4,6 +4,10 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.9.0-test.10
+- New setup guide: seven short steps listed on the left (click one to jump there), with the recorder's download progress below them.
+- The test clip now says per source whether Clipper heard it (game, Discord, microphone), offers to fix a silent microphone, and can be made again. The last step says whether the test worked or was skipped.
+
 ## 0.9.0-test.9
 - Settings per game: in Settings → Games & apps, click a game to give it its own clip length, quality or game sound. Everything else follows your general settings; "Custom" shows which games differ, and "Back to default" puts one back.
 
