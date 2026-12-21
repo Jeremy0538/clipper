@@ -92,9 +92,12 @@ pub enum Slot {
     Master = 3,
     /// Start/stop the buffer.
     Buffer = 4,
+    /// Extra clip keys with their own length (0.9.0); armed like Clip.
+    Short = 5,
+    Long = 6,
 }
 
-pub const SLOTS: [Slot; 5] = [Slot::Clip, Slot::Record, Slot::Screenshot, Slot::Master, Slot::Buffer];
+pub const SLOTS: [Slot; 7] = [Slot::Clip, Slot::Record, Slot::Screenshot, Slot::Master, Slot::Buffer, Slot::Short, Slot::Long];
 
 impl Hotkey {
     /// No key assigned (the optional slots start like this).
@@ -121,9 +124,9 @@ impl Hotkey {
 // What the hook compares against (atomics: the hook callback can't lock).
 static ARMED: AtomicBool = AtomicBool::new(false);
 /// 0 = no key on that slot (no real key has virtual-key code 0).
-static VK: [AtomicU32; 5] = [AtomicU32::new(0x46), AtomicU32::new(0x78), AtomicU32::new(0x79), AtomicU32::new(0), AtomicU32::new(0)];
+static VK: [AtomicU32; 7] = [AtomicU32::new(0x46), AtomicU32::new(0x78), AtomicU32::new(0x79), AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0)];
 /// Required modifiers: bit 0 shift, 1 ctrl, 2 alt.
-static MODS: [AtomicU32; 5] = [AtomicU32::new(1), AtomicU32::new(4), AtomicU32::new(4), AtomicU32::new(0), AtomicU32::new(0)];
+static MODS: [AtomicU32; 7] = [AtomicU32::new(1), AtomicU32::new(4), AtomicU32::new(4), AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0)];
 
 pub fn set_armed(on: bool) {
     ARMED.store(on, Ordering::SeqCst);
@@ -182,16 +185,16 @@ fn now_ms() -> u64 {
 /// (or repeat) come. Returns true for a new press, false for auto-repeat.
 #[cfg_attr(not(windows), allow(dead_code))]
 struct Held {
-    down: [AtomicBool; 5],
-    last: [std::sync::atomic::AtomicU64; 5],
+    down: [AtomicBool; 7],
+    last: [std::sync::atomic::AtomicU64; 7],
 }
 #[cfg_attr(not(windows), allow(dead_code))]
 impl Held {
     const fn new() -> Self {
         use std::sync::atomic::AtomicU64;
         Self {
-            down: [const { AtomicBool::new(false) }; 5],
-            last: [const { AtomicU64::new(0) }; 5],
+            down: [const { AtomicBool::new(false) }; 7],
+            last: [const { AtomicU64::new(0) }; 7],
         }
     }
     fn key_down(&self, i: usize, now: u64) -> bool {
@@ -217,7 +220,7 @@ fn key_down(vk: u32, mods: u32, via: &'static str) -> Option<(Slot, &'static str
         let k = VK[*s as usize].load(Ordering::SeqCst);
         k != 0 && k == vk && MODS[*s as usize].load(Ordering::SeqCst) == mods
     })?;
-    if slot == Slot::Clip && !ARMED.load(Ordering::SeqCst) {
+    if matches!(slot, Slot::Clip | Slot::Short | Slot::Long) && !ARMED.load(Ordering::SeqCst) {
         return None;
     }
     Some((slot, via))
@@ -416,9 +419,9 @@ pub fn start(app: tauri::AppHandle) {
             crate::clog!("{slot:?} key pressed ({via})");
             let app = app.clone();
             match slot {
-                Slot::Clip => {
+                Slot::Clip | Slot::Short | Slot::Long => {
                     tauri::async_runtime::spawn(async move {
-                        let _ = crate::save_clip_inner(&app).await; // errors are reported inside
+                        let _ = crate::save_clip_key(&app, slot).await; // errors are reported inside
                     });
                 }
                 Slot::Screenshot => {

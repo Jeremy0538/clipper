@@ -122,7 +122,8 @@ let settingsSnap = null;
 // What Cancel puts back (see cancelSettings); Save/Cancel only show when one differs.
 const UNDOABLE = ["sound", "toast", "autostart", "autostart_tray", "close_to_tray", "test_builds", "clipping_enabled", "clip_mode",
   "ui_scale", "share_mb", "toast_off", "buffer_secs", "quality", "hdr", "screen_monitor", "storage_limit_gb", "theme", "accent", "accent_color", "audio",
-  "hotkey", "record_hotkey", "screenshot_hotkey", "master_hotkey", "buffer_hotkey", "language"];
+  "hotkey", "record_hotkey", "screenshot_hotkey", "master_hotkey", "buffer_hotkey", "short_hotkey", "long_hotkey",
+  "short_secs", "long_secs", "language"];
 function settingsDiffer(a, b, ga, gb) {
   const norm = (k, v) => k === "ui_scale" ? (v === 1 ? 0 : v || 0) : k === "share_mb" ? (v || 0) : k === "toast_off" ? [...(v || [])].sort() : v;
   if (UNDOABLE.some((k) => JSON.stringify(norm(k, a[k])) !== JSON.stringify(norm(k, b[k])))) return true;
@@ -209,7 +210,8 @@ async function cancelSettings() {
     if (JSON.stringify(now.audio) !== JSON.stringify(o.audio)) await run("set_audio", { audio: o.audio });
     // Keys that were swapped can only go back one after the other: a key is
     // refused while another slot still has it. Retry until nothing changes.
-    let keys = [["clip", "hotkey"], ["record", "record_hotkey"], ["screenshot", "screenshot_hotkey"],
+    for (const w of ["short", "long"]) if (now[w + "_secs"] !== o[w + "_secs"]) await run("set_clip_len", { which: w, secs: o[w + "_secs"] });
+    let keys = [["clip", "hotkey"], ["record", "record_hotkey"], ["screenshot", "screenshot_hotkey"], ["short", "short_hotkey"], ["long", "long_hotkey"],
       ["master", "master_hotkey"], ["buffer", "buffer_hotkey"]].filter(([, k]) => JSON.stringify(now[k]) !== JSON.stringify(o[k]));
     for (let round = 0; keys.length && round < keys.length + 1; round++) {
       const left = [];
@@ -993,9 +995,75 @@ function keyText(label) { return label === "Not set" ? T("Not set") : label; }
 
 function syncKeyLabels() {
   const labels = { clip: settings.hotkey_label, record: settings.record_hotkey_label, screenshot: settings.screenshot_hotkey_label,
-    master: settings.master_hotkey_label, buffer: settings.buffer_hotkey_label };
+    master: settings.master_hotkey_label, buffer: settings.buffer_hotkey_label,
+    short: settings.short_hotkey_label, long: settings.long_hotkey_label };
   for (const b of document.querySelectorAll(".keybtn")) b.textContent = keyText(labels[b.dataset.which]);
+  syncClipKeys();
 }
+
+// ---------- extra clip keys (0.9.0, part 3) ----------
+// A short and a long clip key, each with its own length. A row shows while it has
+// a key (or waits for one after "Add clip key"); the buffer runs for the longest.
+function lenText(s) {
+  if (s < 60) return TF("{n} s", { n: s });
+  return s % 60 ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : TF("{n} min", { n: s / 60 });
+}
+const extraKey = (w) => !!keyName(settings?.[w + "_hotkey_label"]);
+function bufferLen() {
+  let n = settings.buffer_secs;
+  for (const w of ["short", "long"]) if (extraKey(w)) n = Math.max(n, settings[w + "_secs"]);
+  return Math.min(n, settings.max_buffer_secs || 300);
+}
+function syncClipKeys() {
+  if (!settings) return;
+  for (const w of ["short", "long"]) {
+    const row = $("row-" + w), show = extraKey(w) || listening === $(w + "-hotkey");
+    if (typeof fold === "function") fold(row, show); else row.classList.toggle("hidden", !show);
+    const sel = $(w + "-len");
+    if (sel.value !== String(settings[w + "_secs"])) sel.value = String(settings[w + "_secs"]);
+  }
+  const both = ["short", "long"].every((w) => !$("row-" + w).classList.contains("hidden") || extraKey(w));
+  $("add-clip-key").disabled = both;
+  $("buffer-keeps").textContent = TF("The buffer keeps {len}", { len: lenText(bufferLen()) });
+  $("save-more").classList.toggle("hidden", !extraKey("short") && !extraKey("long"));
+}
+$("add-clip-key").onclick = () => {
+  const w = !extraKey("short") && $("row-short").classList.contains("hidden") ? "short" : "long";
+  $(w + "-hotkey").click();   // waits for the key; the row shows meanwhile
+  syncClipKeys();
+};
+for (const w of ["short", "long"]) {
+  $(w + "-remove").onclick = () => { stopListening(); saveKey($(w + "-hotkey"), null); };
+  $(w + "-len").onchange = (e) => invoke("set_clip_len", { which: w, secs: +e.target.value })
+    .then((secs) => { settings[w + "_secs"] = secs; syncClipKeys(); }, say);
+}
+// Save clip's arrow: the clip keys and their lengths.
+$("save-more").onclick = (e) => {
+  e.stopPropagation();
+  const open = document.querySelector(".share-menu:not(.closing)");
+  closeShare();
+  if (open?.dataset.for === "lengths") return;
+  const menu = document.createElement("div");
+  menu.className = "share-menu len-menu";
+  menu.dataset.for = "lengths";
+  const item = (label, secs, key) => {
+    const b = document.createElement("button");
+    b.className = "share-opt";
+    b.innerHTML = "<span><b></b><small></small></span>";
+    b.querySelector("b").textContent = label;
+    b.querySelector("small").textContent = [lenText(secs), keyName(key)].filter(Boolean).join(" · ");
+    b.disabled = !status.buffer;
+    b.onclick = () => { closeShare(); invoke("save_clip", { secs }).catch(say); };
+    return b;
+  };
+  menu.append(item(T("Save clip"), settings.buffer_secs, settings.hotkey_label));
+  if (extraKey("short")) menu.append(item(T("Save short clip"), settings.short_secs, settings.short_hotkey_label));
+  if (extraKey("long")) menu.append(item(T("Save long clip"), settings.long_secs, settings.long_hotkey_label));
+  document.body.append(menu);
+  const r = e.currentTarget.getBoundingClientRect();
+  menu.style.left = `${Math.max(8, r.left + r.width / 2 - menu.offsetWidth / 2)}px`;
+  menu.style.bottom = `${innerHeight - r.top + 8}px`;
+};
 let listenTimer;
 function stopListening() {
   if (!listening) return;
@@ -1044,7 +1112,7 @@ async function saveKey(btn, key) {
       which: btn.dataset.which,
     });
     settings[{ clip: "hotkey_label", record: "record_hotkey_label", screenshot: "screenshot_hotkey_label",
-      master: "master_hotkey_label", buffer: "buffer_hotkey_label" }[btn.dataset.which]] = label;
+      master: "master_hotkey_label", buffer: "buffer_hotkey_label", short: "short_hotkey_label", long: "long_hotkey_label" }[btn.dataset.which]] = label;
     syncKeyLabels();
     document.dispatchEvent(new Event("keys-changed"));
     say(clear ? T("Key removed.") : T("Key saved."));
