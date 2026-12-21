@@ -221,3 +221,14 @@ body.selecting #clips .clip { cursor:pointer; }
 @media (prefers-reduced-motion: reduce) {
   .lib *, .lib .bars > div, .active-row, .active-row > div, .fold, .lib-pop, .undo { transition:none !important; }
 }
+
+/* Dragging out (0.9.0): the dragged cards fade; a Discord copy being made shows on the date line and the picture's edge. */
+.clip.dragging { opacity:.45; transition:opacity .15s ease-out; }
+.clip .sub { position:relative; }
+.clip.prepping .sub > span:not(.prep) { visibility:hidden; }
+.clip .sub .prep { position:absolute; inset:0; color:var(--dim); font-variant-numeric:tabular-nums; animation:prep-in .18s ease-out; }
+.clip .sub .prep.ready { color:var(--ok); font-weight:600; }
+.thumb .prep-bar { position:absolute; left:0; right:0; bottom:0; height:3px; background:rgba(0,0,0,.45); }
+.thumb .prep-bar i { display:block; height:100%; width:0; background:var(--accent); transition:width .3s ease-out; }
+@keyframes prep-in { from { opacity:0; } }
+@media (prefers-reduced-motion: reduce) { .clip .sub .prep { animation:none; } .thumb .prep-bar i { transition:none; } }

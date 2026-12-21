@@ -832,7 +832,7 @@ function clipCard(c) {
   const el = document.createElement("div");
   el.className = "clip";
   const isImg = c.kind === "image";
-  el.innerHTML = `<div class="thumb${isImg ? " img" : ""}" title="${isImg ? TH("View") : TH("Play and edit")}">${isImg ? "<img alt=''>" : "<img alt=''><span class='dur'></span>"}</div>
+  el.innerHTML = `<div class="thumb${isImg ? " img" : ""}" title="${isImg ? TH("View") : TH("Play and edit")}&#10;${TH("Drag into Discord to send it")}">${isImg ? "<img alt=''>" : "<img alt=''><span class='dur'></span>"}</div>
     <div class="meta"><div><div class="name-row"><div class="name"></div>
       <button class="star iconbtn" aria-label="${TH("Star")}"><svg class="ico" viewBox="0 0 24 24"><path d="m12 3.2 2.7 5.6 6.1.8-4.5 4.2 1.1 6.1L12 17l-5.4 2.9 1.1-6.1-4.5-4.2 6.1-.8Z"/></svg></button></div><div class="sub"></div></div></div>
     <div class="actions"><span class="split"><button data-a="share" class="primary" title="${TH("Copy it to paste in Discord (Ctrl+V)")}"><svg class="ico" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2.5"/><path d="M16 8V5.5A2.5 2.5 0 0 0 13.5 3h-7A2.5 2.5 0 0 0 4 5.5v9A2.5 2.5 0 0 0 6.5 17H8"/></svg>${TH("Copy")}</button>${isImg ? "" : `<button data-a="share-more" class="primary" title="${TH("Copy in another size (for Discord)")}" aria-label="${TH("Other sizes")}" aria-expanded="false"><svg class="ico" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>`}</span>
@@ -907,11 +907,20 @@ function clipCard(c) {
   const thumb = el.querySelector(".thumb");
   thumb.onclick = () => {
     stopHover();
-    if (selecting) return;   // the card's own click selects it
+    if (selecting || dragJustEnded()) return;   // the card's own click selects it; a drag is no click
     isImg ? openViewer(c) : openEditor(c);
   };
   // While selecting, a click anywhere on the card picks it.
-  el.addEventListener("click", (e) => { if (selecting && !e.target.closest(".actions button, .star, input")) lbToggleSelect(c.path); });
+  el.addEventListener("click", (e) => { if (selecting && !dragJustEnded() && !e.target.closest(".actions button, .star, input")) lbToggleSelect(c.path); });
+  // Ctrl+click picks more clips (turns Select on), to drag them together.
+  el.addEventListener("click", (e) => {
+    if (!e.ctrlKey || e.target.closest(".actions button, .star, input")) return;
+    e.preventDefault(); e.stopPropagation();
+    if (!selecting) { selecting = true; lbPop(""); stopHover(); }
+    lbToggleSelect(c.path);
+  }, true);
+  dragHooks(thumb, el, c);
+  prepPaint(c.path, el);
   // Reachable with Tab, opened with Enter or Space, like a button.
   thumb.tabIndex = 0;
   thumb.setAttribute("role", "button");
@@ -927,6 +936,122 @@ function clipCard(c) {
   // One click deletes; Undo brings it back (no "Sure?" any more in the library).
   el.querySelector('[data-a="delete"]').onclick = (e) => { e.stopPropagation(); UNDO.remove([c], !e.detail); };
   return el;
+}
+
+// ---------- dragging clips out (into Discord) ----------
+// Windows does the drag itself (`start_clip_drag`, the shell's own drag). The page notices
+// the start (5 px with the button held on a picture), picks the files (the selected clips
+// when this one is selected, else this one) and the size of the Copy button (Settings →
+// General). A clip bigger than that is made smaller first: dragging it starts that, and the
+// card says "Preparing 42%", then "Ready to drag"; the too-big original never goes along.
+const PREP = new Map();   // path → { state: "wait" | "busy" | "ready", pct, mb }
+let prepQueue = [], prepRunning = false, dragBusy = false, dragEnded = 0;
+const dragJustEnded = () => Date.now() - dragEnded < 400;
+const needsFit = (c, mb) => mb !== null && c.kind !== "image" && c.size > mb * 1e6 * 0.97;
+
+function dragHooks(thumb, el, c) {
+  el.addEventListener("dragstart", (e) => e.preventDefault());   // no in-page picture drag
+  for (const img of thumb.querySelectorAll("img")) img.draggable = false;
+  thumb.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 || e.ctrlKey || dragBusy) return;
+    const x0 = e.clientX, y0 = e.clientY;
+    const off = () => { removeEventListener("pointermove", move); removeEventListener("pointerup", off); removeEventListener("pointercancel", off); };
+    const move = (m) => {
+      if (Math.hypot(m.clientX - x0, m.clientY - y0) < 5) return;
+      off(); stopHover(); dragEnded = Date.now();
+      dragClips(c);
+    };
+    addEventListener("pointermove", move); addEventListener("pointerup", off); addEventListener("pointercancel", off);
+  });
+}
+
+async function dragClips(c) {
+  if (dragBusy) return;
+  dragBusy = true;
+  const list = selecting && selected.includes(c.path)
+    ? selected.map((p) => shownClips.find((x) => x.path === p)).filter(Boolean) : [c];
+  const mb = shareDefault();
+  try {
+    // Which big ones already have their Discord copy (made earlier, also by Copy).
+    const big = list.filter((x) => needsFit(x, mb) && PREP.get(x.path)?.state !== "ready");
+    const made = await Promise.all(big.map((x) => invoke("shared_sizes", { path: x.path }).then((r) => r.includes(mb), () => false)));
+    const todo = big.filter((_, i) => !made[i]);
+    if (todo.length) {
+      prepAdd(todo, mb);
+      say(TP(todo.length, "This clip is made smaller first. Drag again when it says “Ready to drag”.",
+        "These clips are made smaller first. Drag again when they say “Ready to drag”."));
+      return;
+    }
+    const cards = list.map((x) => prepCard(x.path)).filter(Boolean);
+    for (const el of cards) el.classList.add("dragging");
+    const how = await invoke("start_clip_drag", { paths: list.map((x) => x.path), maxMb: mb });
+    for (const el of cards) el.classList.remove("dragging");
+    if (how === "dropped") {
+      say(TP(list.length, "1 file is ready to send", "{n} files are ready to send"));
+      for (const x of list) if (PREP.get(x.path)?.state === "ready") { PREP.delete(x.path); prepPaint(x.path); }
+    }
+  } catch (err) {
+    say(err);
+  } finally {
+    for (const el of document.querySelectorAll("#clips > .clip.dragging")) el.classList.remove("dragging");
+    dragBusy = false;
+    dragEnded = Date.now();   // the button came up during the drag: no click afterwards
+  }
+}
+
+function prepAdd(list, mb) {
+  for (const c of list) {
+    if (["wait", "busy"].includes(PREP.get(c.path)?.state)) continue;
+    PREP.set(c.path, { state: "wait", pct: 0, mb });
+    prepQueue.push(c);
+    prepPaint(c.path);
+  }
+  prepRun();
+}
+
+// One at a time: making a clip smaller keeps the encoder busy.
+async function prepRun() {
+  if (prepRunning) return;
+  prepRunning = true;
+  const un = await listen("prepare-progress", (e) => {
+    const s = PREP.get(e.payload.path);
+    if (s?.state === "busy") { s.pct = e.payload.pct; prepPaint(e.payload.path); }
+  });
+  while (prepQueue.length) {
+    const c = prepQueue.shift(), s = PREP.get(c.path);
+    if (s?.state !== "wait") continue;
+    s.state = "busy"; prepPaint(c.path);
+    try {
+      await invoke("prepare_share", { path: c.path, maxMb: s.mb });
+      s.state = "ready"; prepPaint(c.path);
+      // "Ready to drag" stays a minute, then the card shows its date again.
+      setTimeout(() => { if (PREP.get(c.path) === s) { PREP.delete(c.path); prepPaint(c.path); } }, 60000);
+    } catch (err) {
+      PREP.delete(c.path); prepPaint(c.path); say(err);
+    }
+  }
+  un();
+  prepRunning = false;
+}
+
+const prepCard = (path) => document.querySelector(`#clips > .clip[data-path="${CSS.escape(path)}"]`);
+// The status takes the place of the date line (same height, nothing shifts); the bar runs along the picture's bottom edge.
+function prepPaint(path, el = prepCard(path)) {
+  if (!el) return;
+  const s = PREP.get(path), sub = el.querySelector(".sub"), thumb = el.querySelector(".thumb");
+  let st = sub.querySelector(".prep"), bar = thumb.querySelector(".prep-bar");
+  if (!s) {
+    el.classList.remove("prepping");
+    st?.remove(); bar?.remove();
+    return;
+  }
+  if (!st) { st = document.createElement("span"); st.className = "prep"; st.setAttribute("aria-live", "polite"); sub.append(st); }
+  if (!bar) { bar = document.createElement("span"); bar.className = "prep-bar"; bar.append(document.createElement("i")); thumb.append(bar); }
+  el.classList.add("prepping");
+  st.className = "prep " + s.state;
+  st.textContent = s.state === "ready" ? T("Ready to drag") : s.state === "busy" ? TF("Preparing {pct}%", { pct: s.pct }) : T("Made smaller first");
+  bar.hidden = s.state !== "busy";
+  bar.firstChild.style.width = `${s.pct}%`;
 }
 
 // ---------- language and start ----------

@@ -1,6 +1,7 @@
 mod autobuffer;
 mod autostart;
 mod clips;
+mod drag;
 mod editor;
 mod tools;
 mod thumbs;
@@ -1432,52 +1433,111 @@ fn trash_clip(state: &AppState, path: &str) -> Result<(), String> {
 /// Share = put a file on the clipboard to paste in Discord. With a size limit
 /// (MB) the clip is made to fit first, unless it already does. Fitted copies go
 /// to `<data>/share` (not the library) and are cleaned up after a week without use.
-/// Returns what was copied: "original" or "fitted".
+/// Returns what was copied: "original", "fitted" or "reused".
 #[tauri::command]
 async fn share_clip(app: AppHandle, path: String, max_mb: Option<f64>) -> Result<String, String> {
-    let st = app.state::<AppState>();
-    let p = clips::checked_in(&st.clip_dirs(), &path)?;
-    let size_mb = std::fs::metadata(&p).map(|m| m.len() as f64 / 1e6).unwrap_or(f64::MAX);
-    let is_image = p.extension().is_some_and(|e| e.eq_ignore_ascii_case("png") || e.eq_ignore_ascii_case("jpg"));
-    let (file, kind) = match max_mb {
-        Some(mb) if size_mb > mb * 0.97 && !is_image => {
-            // Same clip (path, size, time) + same limit = the copy made before.
-            let data = st.obs.data_dir.clone();
-            let out_dir = data.join("share");
-            let cached = out_dir.join(share_name(&p, mb));
-            if cached.is_file() {
-                clog!("share: reusing {}", cached.display());
-                let _ = std::fs::File::options().append(true).open(&cached)
-                    .and_then(|f| f.set_modified(std::time::SystemTime::now())); // keep it another week
-                tauri::async_runtime::spawn_blocking(move || clips::copy_file(&cached))
-                    .await
-                    .map_err(|e| e.to_string())??;
-                return Ok("reused".into());
-            }
-            let tools = tools_for(&app).await?;
-            clog!("share: fitting {} ({size_mb:.1} MB) into {mb} MB", p.display());
-            let info = editor::probe(&tools, &p)
-                .await
-                .map_err(|e| i18n::tf("Could not read the clip: {error}", &[("error", &format!("{e:#}"))]))?;
-            std::fs::create_dir_all(&out_dir).map_err(|e| e.to_string())?;
-            let req = editor::ExportRequest {
-                path: info.path.clone(), start: 0.0, end: info.duration, volumes: vec![], target_mb: Some(mb), keep: vec![], fade: 0.0,
-            };
-            let h = app.clone();
-            let out = editor::export(&tools, &out_dir, &info, &req, move |pc| { let _ = h.emit("share-progress", pc); })
-                .await
-                .map_err(|e| { clog!("ERROR share export: {e:#}"); format!("Could not make it smaller: {e:#}") })?;
-            let _ = std::fs::remove_dir_all(data.join("share-cache")); // left by older versions
-            std::fs::rename(&out, &cached).map_err(|e| e.to_string())?;
-            clog!("share: fitted to {:.1} MB", std::fs::metadata(&cached).map(|m| m.len() as f64 / 1e6).unwrap_or(0.0));
-            (cached, "fitted")
-        }
-        _ => (p, "original"),
-    };
+    let h = app.clone();
+    let (file, kind) = fit_for_share(&app, &path, max_mb, move |pc| { let _ = h.emit("share-progress", pc); }).await?;
     tauri::async_runtime::spawn_blocking(move || clips::copy_file(&file))
         .await
         .map_err(|e| e.to_string())??;
     Ok(kind.into())
+}
+
+/// Makes the Discord copy of a clip without touching the clipboard, so it can be
+/// dragged afterwards (0.9.0). Progress: `prepare-progress` {path, pct}.
+#[tauri::command]
+async fn prepare_share(app: AppHandle, path: String, max_mb: f64) -> Result<String, String> {
+    let (h, p) = (app.clone(), path.clone());
+    let (_, kind) = fit_for_share(&app, &path, Some(max_mb), move |pc| {
+        let _ = h.emit("prepare-progress", serde_json::json!({ "path": p, "pct": pc }));
+    }).await?;
+    Ok(kind.into())
+}
+
+/// The file to share for `path` at `max_mb`: the clip itself when it fits (or is a
+/// picture), else its fitted copy in `<data>/share`, made now when needed.
+async fn fit_for_share(app: &AppHandle, path: &str, max_mb: Option<f64>, progress: impl Fn(u32) + Send + 'static)
+    -> Result<(std::path::PathBuf, &'static str), String> {
+    let st = app.state::<AppState>();
+    // Off the runtime: checked_in canonicalizes every clips folder (slow on a sleeping drive).
+    let (dirs, path) = (st.clip_dirs(), path.to_string());
+    let p = tauri::async_runtime::spawn_blocking(move || clips::checked_in(&dirs, &path)).await.map_err(|e| e.to_string())??;
+    let Some(mb) = max_mb.filter(|mb| needs_fit(&p, *mb)) else { return Ok((p, "original")) };
+    // Same clip (path, size, time) + same limit = the copy made before.
+    let data = st.obs.data_dir.clone();
+    let out_dir = data.join("share");
+    let cached = out_dir.join(share_name(&p, mb));
+    if cached.is_file() {
+        clog!("share: reusing {}", cached.display());
+        let _ = std::fs::File::options().append(true).open(&cached)
+            .and_then(|f| f.set_modified(std::time::SystemTime::now())); // keep it another week
+        return Ok((cached, "reused"));
+    }
+    let tools = tools_for(app).await?;
+    clog!("share: fitting {} into {mb} MB", p.display());
+    let info = editor::probe(&tools, &p)
+        .await
+        .map_err(|e| i18n::tf("Could not read the clip: {error}", &[("error", &format!("{e:#}"))]))?;
+    std::fs::create_dir_all(&out_dir).map_err(|e| e.to_string())?;
+    let req = editor::ExportRequest {
+        path: info.path.clone(), start: 0.0, end: info.duration, volumes: vec![], target_mb: Some(mb), keep: vec![], fade: 0.0,
+    };
+    let out = editor::export(&tools, &out_dir, &info, &req, progress)
+        .await
+        .map_err(|e| { clog!("ERROR share export: {e:#}"); format!("Could not make it smaller: {e:#}") })?;
+    let _ = std::fs::remove_dir_all(data.join("share-cache")); // left by older versions
+    std::fs::rename(&out, &cached).map_err(|e| e.to_string())?;
+    clog!("share: fitted to {:.1} MB", std::fs::metadata(&cached).map(|m| m.len() as f64 / 1e6).unwrap_or(0.0));
+    Ok((cached, "fitted"))
+}
+
+/// A video bigger than the limit (with 3 % room) has to be made smaller first.
+fn needs_fit(p: &std::path::Path, mb: f64) -> bool {
+    let size_mb = std::fs::metadata(p).map(|m| m.len() as f64 / 1e6).unwrap_or(f64::MAX);
+    let is_image = p.extension().is_some_and(|e| e.eq_ignore_ascii_case("png") || e.eq_ignore_ascii_case("jpg"));
+    !is_image && size_mb > mb * 0.97
+}
+
+/// Drags clips out of Clipper (into Discord, Explorer …). Each clip goes as
+/// itself, or as its Discord copy when `max_mb` is set and it doesn't fit; that
+/// copy must have been made before (`prepare_share`): a too-big original never
+/// goes along unnoticed. Returns "dropped" or "cancelled".
+#[tauri::command]
+async fn start_clip_drag(app: AppHandle, paths: Vec<String>, max_mb: Option<f64>) -> Result<String, String> {
+    let st = app.state::<AppState>();
+    let dirs = st.clip_dirs();
+    let data = st.obs.data_dir.join("share");
+    // Off the runtime: checked_in canonicalizes every clips folder (slow on a sleeping drive).
+    let files = tauri::async_runtime::spawn_blocking(move || -> Result<Vec<std::path::PathBuf>, String> {
+        let mut files = Vec::with_capacity(paths.len());
+        for path in &paths {
+            let p = clips::checked_in(&dirs, path)?;
+            match max_mb.filter(|mb| needs_fit(&p, *mb)) {
+                None => files.push(p),
+                Some(mb) => {
+                    let cached = data.join(share_name(&p, mb));
+                    if !cached.is_file() {
+                        return Err(i18n::t("This clip is made smaller first. Drag again when it says “Ready to drag”."));
+                    }
+                    let _ = std::fs::File::options().append(true).open(&cached)
+                        .and_then(|f| f.set_modified(std::time::SystemTime::now()));
+                    files.push(cached);
+                }
+            }
+        }
+        Ok(files)
+    }).await.map_err(|e| e.to_string())??;
+    #[cfg(windows)]
+    let hwnd = app.get_webview_window("main").and_then(|w| w.hwnd().ok()).map(|h| h.0 as isize).unwrap_or(0);
+    #[cfg(not(windows))]
+    let hwnd = 0isize;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let n = files.len();
+    app.run_on_main_thread(move || { let _ = tx.send(drag::drag_files(hwnd, &files)); }).map_err(|e| e.to_string())?;
+    let dropped = rx.await.map_err(|e| e.to_string())??;
+    clog!("drag: {n} file(s) {}", if dropped { "dropped" } else { "cancelled" });
+    Ok(if dropped { "dropped" } else { "cancelled" }.into())
 }
 
 /// File name of the fitted copy of `clip` for `mb`: readable (it is what Discord
@@ -2433,7 +2493,7 @@ pub fn run() {
             pick_pictures, editor_open, editor_export, editor_close, editor_track, editor_thumbs, editor_thumbs_dense, editor_frame, ui_log, set_frame_color,
             screenshot, rename_clip, set_favorite, set_storage_limit, combine_clips, finish_setup,
             set_report_token, report_problem, report_github, share_clip, pick_folder, set_clips_dir, whats_new, changelog_all,
-            set_clipping_enabled, set_clip_mode, set_hdr, toast_action, set_toast_kind, page_ready, set_ui_scale, set_share_mb, shared_sizes, set_language
+            set_clipping_enabled, set_clip_mode, set_hdr, toast_action, set_toast_kind, page_ready, set_ui_scale, set_share_mb, shared_sizes, set_language, prepare_share, start_clip_drag
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
