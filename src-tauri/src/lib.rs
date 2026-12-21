@@ -19,6 +19,7 @@ mod report;
 mod changelog;
 mod obs;
 mod settings;
+mod recorder;
 mod pergame;
 mod soundapps;
 mod updater;
@@ -29,7 +30,7 @@ mod testutil;
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) const NO_WINDOW: u32 = 0x0800_0000;
 
-use obs::{config::Settings, ws::DISCONNECTED, ObsManager};
+use obs::{config::Settings, ObsManager};
 use serde::Serialize;
 use serde_json::json;
 use settings::{AudioSettings, UserSettings, MAX_BUFFER_SECS, MIN_BUFFER_SECS};
@@ -442,7 +443,7 @@ pub(crate) async fn save_clip_inner(app: &AppHandle, secs: Option<u32>) -> Resul
         if !st.status.lock().await.buffer {
             return Err(i18n::t("Clipping is off: start a game or press Start clipping"));
         }
-        st.obs.client.call("SaveReplayBuffer", json!({})).await.map_err(|e| e.to_string())?;
+        recorder::save_buffer(&st.obs).await.map_err(|e| e.to_string())?;
         Ok(())
     }
     .await;
@@ -480,13 +481,7 @@ pub(crate) async fn take_screenshot(app: &AppHandle) -> Result<(), String> {
     let _ = std::fs::create_dir_all(&dir);
     // OBS overwrites an existing file: two shots in the same second get " (2)".
     let file = clips::free_name(&dir, &format!("{} {}", clips::sanitize(&folder), chrono::Local::now().format("%Y-%m-%d %H-%M-%S")), Some("png"));
-    let save = || async {
-        let scene = st.obs.client.call("GetCurrentProgramScene", json!({})).await?;
-        st.obs.client.call("SaveSourceScreenshot", json!({
-            "sourceName": scene["currentProgramSceneName"], "imageFormat": "png",
-            "imageFilePath": file.to_string_lossy(),
-        })).await
-    };
+    let save = || recorder::screenshot(&st.obs, &file);
     let mut r = save().await;
     if r.is_err() && !dir.is_dir() {
         // The game folder was removed as empty (last clip deleted) in the meantime.
@@ -1076,14 +1071,12 @@ pub(crate) async fn apply_buffer_len(app: &AppHandle, state: &AppState) -> Resul
         o.buffer_secs = secs;
     }
     clog!("buffer length set to {secs} s");
-    let obs = &state.obs.client;
-    if !obs.is_connected().await {
+    let obs = &*state.obs;
+    if !recorder::connected(obs).await {
         return Ok(()); // applied when OBS starts
     }
     let err = |e: anyhow::Error| e.to_string();
-    let was_running = obs.call("GetReplayBufferStatus", json!({})).await.map_err(err)?["outputActive"]
-        .as_bool()
-        .unwrap_or(false);
+    let was_running = recorder::buffer_active(obs).await.map_err(err)?;
     // Keep the game detector from restarting clipping while we change it
     // (a flag of its own: user_stopped may change meanwhile, e.g. a new game).
     state.buffer_changing.store(true, Ordering::SeqCst);
@@ -1093,22 +1086,17 @@ pub(crate) async fn apply_buffer_len(app: &AppHandle, state: &AppState) -> Resul
     }
     let r = async {
     if was_running {
-        obs.call("StopReplayBuffer", json!({})).await.map_err(err)?;
+        recorder::stop_buffer(obs).await.map_err(err)?;
         for _ in 0..50 {
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-            let st = obs.call("GetReplayBufferStatus", json!({})).await.map_err(err)?;
-            if st["outputActive"] == false {
+            if !recorder::buffer_active(obs).await.map_err(err)? {
                 break;
             }
         }
     }
-    obs.call("SetProfileParameter", json!({
-        "parameterCategory": "AdvOut", "parameterName": "RecRBTime", "parameterValue": obs::config::rb_time(secs).to_string(),
-    }))
-    .await
-    .map_err(err)?;
+    recorder::set_buffer_len(obs, secs).await.map_err(err)?;
     if was_running {
-        obs.call("StartReplayBuffer", json!({})).await.map_err(err)?;
+        recorder::start_buffer(obs).await.map_err(err)?;
     }
     Ok::<(), String>(())
     }
@@ -1447,13 +1435,11 @@ async fn report_github(app: AppHandle, text: String, pictures: Option<Vec<String
 /// "Audio check" in a report shows which sources really give sound.
 static LEVELS: std::sync::Mutex<Vec<(String, f64, std::time::Instant)>> = std::sync::Mutex::new(Vec::new());
 
-fn record_levels(inputs: &serde_json::Value) {
+fn record_levels(list: &[(String, f64)]) {
     let now = std::time::Instant::now();
     let mut l = LEVELS.lock().unwrap();
-    for i in inputs.as_array().into_iter().flatten() {
-        let Some(name) = i["inputName"].as_str() else { continue };
-        let peak = i["inputLevelsMul"].as_array().into_iter().flatten().filter_map(|c| c[1].as_f64()).fold(0.0f64, f64::max);
-        let db = if peak > 0.0 { 20.0 * peak.log10() } else { -100.0 };
+    for (name, db) in list {
+        let (name, db) = (name.as_str(), *db);
         notify::level(name, db);
         match l.iter_mut().find(|(n, _, _)| n == name) {
             // A new loudest level, or the old one is over 10 s old: take this one.
@@ -1930,7 +1916,7 @@ async fn change_clips_dir(app: &AppHandle, path: &str, move_clips: bool) -> Resu
     let incoming = incoming_dir(&new);
     st.obs.set_incoming(incoming.clone());
     if st.obs.client.is_connected().await {
-        if let Err(e) = st.obs.client.call("SetRecordDirectory", json!({ "recordDirectory": incoming.to_string_lossy() })).await {
+        if let Err(e) = recorder::set_record_dir(&st.obs, &incoming).await {
             clog!("ERROR SetRecordDirectory: {e:#}");
         }
     }
@@ -2312,27 +2298,18 @@ async fn clip_thumb(state: tauri::State<'_, AppState>, path: String) -> Result<(
 
 /// Follow OBS events: buffer on/off, and adopt saved replays into the clips folder.
 async fn watch_events(app: AppHandle) {
-    let mut rx = app.state::<AppState>().obs.client.subscribe();
-    loop {
-        let ev = match rx.recv().await {
-            Ok(ev) => ev,
-            Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
-                clog!("WARN: {n} OBS events were missed");
-                continue;
-            }
-            Err(_) => break,
-        };
-        match ev["eventType"].as_str().unwrap_or_default() {
-            "ReplayBufferStateChanged" => {
-                let active = ev["eventData"]["outputActive"].as_bool().unwrap_or(false);
+    use recorder::{Event, Output};
+    let mut events = recorder::events(&app.state::<AppState>().obs);
+    while let Some(ev) = events.next().await {
+        match ev {
+            Event::Buffer { active, state } => {
                 hotkey::set_armed(active);
-                let state = ev["eventData"]["outputState"].as_str().unwrap_or("?");
-                clog!("buffer {}", state.trim_start_matches("OBS_WEBSOCKET_OUTPUT_").to_lowercase());
+                clog!("buffer {}", state.name());
                 // Skipped right after "Clipper on/off" or "Game detected": they said it already.
-                if state == "OBS_WEBSOCKET_OUTPUT_STARTED" {
+                if state == Output::Started {
                     notify::session_start();
                 }
-                if state == "OBS_WEBSOCKET_OUTPUT_STARTED" && !notify::covered_by_lead() && !buffer_quiet() {
+                if state == Output::Started && !notify::covered_by_lead() && !buffer_quiet() {
                     let st = app.state::<AppState>();
                     let key = st.user.lock().await.hotkey.clone();
                     let game = st.status.lock().await.game.clone();
@@ -2342,7 +2319,7 @@ async fn watch_events(app: AppHandle) {
                     };
                     notify::info(&app, title, key.saves_hint());
                 }
-                if state == "OBS_WEBSOCKET_OUTPUT_STOPPED" && !notify::covered_by_lead() && !buffer_quiet() {
+                if state == Output::Stopped && !notify::covered_by_lead() && !buffer_quiet() {
                     let st = app.state::<AppState>();
                     let (on, mode) = { let u = st.user.lock().await; (u.clipping_enabled, u.mode()) };
                     let detail = if on && mode == settings::ClipMode::Games { i18n::t("Waiting for the next game") } else { String::new() };
@@ -2355,33 +2332,28 @@ async fn watch_events(app: AppHandle) {
                     s.buffer = active;
                 })
                 .await;
-                if state == "OBS_WEBSOCKET_OUTPUT_STOPPED" {
+                if state == Output::Stopped {
                     let app = app.clone();
                     tauri::async_runtime::spawn(async move { restart_if_pending(&app).await });
                 }
             }
-            "ReplayBufferSaved" => {
-                let Some(src) = ev["eventData"]["savedReplayPath"].as_str() else { continue };
+            Event::BufferSaved(src) => {
                 let st = app.state::<AppState>();
                 {
                     let wait = lead_wait(st.obs.settings.lock().unwrap().buffer_secs);
                     let mut lead = st.rec_lead.lock().unwrap();
                     if matches!(*lead, RecLead::Waiting(t) if t.elapsed() < wait) {
-                        clog!("buffer saved as the start of the recording: {src}");
-                        *lead = RecLead::Ready(PathBuf::from(src));
+                        clog!("buffer saved as the start of the recording: {}", src.display());
+                        *lead = RecLead::Ready(src);
                         continue;
                     }
                 }
-                clog!("OBS wrote {src}");
-                store_clip(&app, src.to_string()).await;
+                clog!("OBS wrote {}", src.display());
+                store_clip(&app, src.to_string_lossy().into_owned()).await;
             }
-            "RecordStateChanged" => {
-                let d = &ev["eventData"];
-                let active = d["outputActive"].as_bool().unwrap_or(false);
-                let state = d["outputState"].as_str().unwrap_or("?");
-                clog!("recording {}", state.trim_start_matches("OBS_WEBSOCKET_OUTPUT_").to_lowercase());
-                app.state::<AppState>().rec_busy.store(
-                    matches!(state, "OBS_WEBSOCKET_OUTPUT_STARTING" | "OBS_WEBSOCKET_OUTPUT_STOPPING"), Ordering::SeqCst);
+            Event::Record { active, state, path } => {
+                clog!("recording {}", state.name());
+                app.state::<AppState>().rec_busy.store(matches!(state, Output::Starting | Output::Stopping), Ordering::SeqCst);
                 set_status(&app, |s| {
                     if active != s.recording {
                         s.recording_since = active.then(now_ms);
@@ -2389,7 +2361,7 @@ async fn watch_events(app: AppHandle) {
                     s.recording = active;
                 })
                 .await;
-                if state == "OBS_WEBSOCKET_OUTPUT_STARTED" {
+                if state == Output::Started {
                     let st = app.state::<AppState>();
                     let game = st.status.lock().await.game.clone();
                     // All recordings go to "Recordings", named after what was recorded.
@@ -2402,18 +2374,18 @@ async fn watch_events(app: AppHandle) {
                     let detail = if key.is_none() { i18n::t("Stop it in Clipper or the tray") } else { i18n::tf("{key} stops it", &[("key", &key.label())]) };
                     notify::info(&app, i18n::k("Recording"), detail);
                 }
-                if state == "OBS_WEBSOCKET_OUTPUT_STOPPED" {
+                if state == Output::Stopped {
                     let st = app.state::<AppState>();
-                    if d["outputPath"].as_str().is_none() {
+                    if path.is_none() {
                         release_rec_lead(&app).await;
                     }
-                    if let Some(src) = d["outputPath"].as_str() {
+                    if let Some(src) = path {
                         let name = st.rec_folder.lock().unwrap().take().unwrap_or_else(|| clips::DESKTOP.into());
                         let lead = match std::mem::replace(&mut *st.rec_lead.lock().unwrap(), RecLead::None) {
                             RecLead::Ready(p) => Some(p),
                             _ => None,
                         };
-                        let (app, src, dir) = (app.clone(), PathBuf::from(src), st.clips_dir());
+                        let (app, dir) = (app.clone(), st.clips_dir());
                         tauri::async_runtime::spawn(async move {
                             let src = match lead {
                                 Some(lead) => join_lead(&app, lead, src, &dir, &name).await,
@@ -2444,8 +2416,8 @@ async fn watch_events(app: AppHandle) {
                     });
                 }
             }
-            "InputVolumeMeters" => {
-                record_levels(&ev["eventData"]["inputs"]);
+            Event::Levels(list) => {
+                record_levels(&list);
                 // ~20/s from OBS: forward at most 10/s, only while someone looks.
                 static LAST: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
                 if !app.state::<AppState>().meters.load(Ordering::SeqCst) {
@@ -2459,13 +2431,8 @@ async fn watch_events(app: AppHandle) {
                     *l = Some(std::time::Instant::now());
                 }
                 let mut levels = serde_json::Map::new();
-                for i in ev["eventData"]["inputs"].as_array().into_iter().flatten() {
-                    let Some(name) = i["inputName"].as_str() else { continue };
-                    // inputLevelsMul: per channel [magnitude, peak, input peak]; use the peak.
-                    let peak = i["inputLevelsMul"].as_array().into_iter().flatten()
-                        .filter_map(|c| c[1].as_f64()).fold(0.0f64, f64::max);
-                    let db = if peak > 0.0 { 20.0 * peak.log10() } else { -100.0 };
-                    levels.insert(name.to_string(), json!((db * 10.0).round() / 10.0));
+                for (name, db) in &list {
+                    levels.insert(name.clone(), json!((db * 10.0).round() / 10.0));
                 }
                 {
                     // Loudest level per input over ~3 s after opening, then one log line.
@@ -2490,7 +2457,7 @@ async fn watch_events(app: AppHandle) {
                 }
                 let _ = app.emit("meters", levels);
             }
-            DISCONNECTED => {
+            Event::Disconnected => {
                 clog!("OBS websocket disconnected");
                 hotkey::set_armed(false);
                 {
@@ -2518,7 +2485,6 @@ async fn watch_events(app: AppHandle) {
                 })
                 .await
             }
-            _ => {}
         }
     }
 }
@@ -2527,12 +2493,9 @@ async fn watch_events(app: AppHandle) {
 /// still run (DISCONNECTED marked them off), and the scene may be the screen.
 async fn resync_outputs(app: &AppHandle) {
     let st = app.state::<AppState>();
-    let c = &st.obs.client;
-    let active = |v: anyhow::Result<serde_json::Value>| v.map(|v| v["outputActive"] == true).unwrap_or(false);
-    let buffer = active(c.call("GetReplayBufferStatus", json!({})).await);
-    let recording = active(c.call("GetRecordStatus", json!({})).await);
-    let screen = c.call("GetCurrentProgramScene", json!({})).await
-        .map(|v| v["currentProgramSceneName"] == screen::SCREEN_SCENE).unwrap_or(false);
+    let buffer = recorder::buffer_active(&st.obs).await.unwrap_or(false);
+    let recording = recorder::record_active(&st.obs).await.unwrap_or(false);
+    let screen = recorder::showing_screen(&st.obs).await.unwrap_or(false);
     st.screen.store(screen, Ordering::SeqCst);
     st.obs_session.fetch_add(1, Ordering::SeqCst); // point the capture at the game again
     hotkey::set_armed(buffer);
