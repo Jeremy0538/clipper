@@ -56,6 +56,8 @@ pub struct UserSettings {
     pub short_secs: u32,
     pub long_hotkey: Hotkey,
     pub long_secs: u32,
+    /// Settings per game (0.9.0, part 4): only what differs from the general ones.
+    pub per_game: std::collections::BTreeMap<String, GameOverride>,
     /// "system" | "light" | "dark" | "oled" | "clipper" (0.9.0: dark blue, the logo's colours)
     pub theme: String,
     /// Accent colour (0.9.0): "blue" (default), "neutral" (grey/white controls) or "custom"
@@ -181,7 +183,7 @@ fn english() -> String {
 
 impl Default for UserSettings {
     fn default() -> Self {
-        Self { hotkey: Hotkey::default(), record_hotkey: Hotkey::default_record(), screenshot_hotkey: Hotkey::default_screenshot(), storage_limit_gb: 0.0, buffer_secs: 120, sound: true, toast: true, toast_off: vec![], auto_clip: true, clipping_enabled: true, clip_mode: None, master_hotkey: Hotkey::none(), buffer_hotkey: Hotkey::none(), audio: AudioSettings::default(), disabled_games: vec![], custom_games: vec![], autostart: true, autostart_tray: true, close_to_tray: true, test_builds: false, short_hotkey: Hotkey::none(), short_secs: 15, long_hotkey: Hotkey::none(), long_secs: 300, theme: "system".into(), accent: "blue".into(), accent_color: "#ff5fa2".into(), language: "system".into(), simple_settings: true, ui_scale: 0.0, share_mb: 0, screen_monitor: "primary".into(), quality: "balanced".into(), hdr: false, setup_done: false, clips_dir: String::new(), last_version: String::new(), old_clips_dirs: vec![], minecraft_split: true }
+        Self { hotkey: Hotkey::default(), record_hotkey: Hotkey::default_record(), screenshot_hotkey: Hotkey::default_screenshot(), storage_limit_gb: 0.0, buffer_secs: 120, sound: true, toast: true, toast_off: vec![], auto_clip: true, clipping_enabled: true, clip_mode: None, master_hotkey: Hotkey::none(), buffer_hotkey: Hotkey::none(), audio: AudioSettings::default(), disabled_games: vec![], custom_games: vec![], autostart: true, autostart_tray: true, close_to_tray: true, test_builds: false, per_game: Default::default(), short_hotkey: Hotkey::none(), short_secs: 15, long_hotkey: Hotkey::none(), long_secs: 300, theme: "system".into(), accent: "blue".into(), accent_color: "#ff5fa2".into(), language: "system".into(), simple_settings: true, ui_scale: 0.0, share_mb: 0, screen_monitor: "primary".into(), quality: "balanced".into(), hdr: false, setup_done: false, clips_dir: String::new(), last_version: String::new(), old_clips_dirs: vec![], minecraft_split: true }
     }
 }
 
@@ -199,12 +201,56 @@ pub enum ClipMode {
     Manual,
 }
 
+/// What a game does differently from the general settings (None = the general one).
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct GameOverride {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub buffer_secs: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quality: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub game_mode: Option<GameAudioMode>,
+}
+
+impl GameOverride {
+    pub fn is_empty(&self) -> bool {
+        self.buffer_secs.is_none() && self.quality.is_none() && self.game_mode.is_none()
+    }
+}
+
 impl UserSettings {
 
+    /// A game's own settings (names compared without case), or none.
+    pub fn game_override(&self, game: Option<&str>) -> GameOverride {
+        game.and_then(|g| self.per_game.iter().find(|(k, _)| k.eq_ignore_ascii_case(g)).map(|(_, o)| o.clone()))
+            .unwrap_or_default()
+    }
+
+    /// The clip length while `game` runs (its own, or the general one).
+    pub fn clip_secs(&self, game: Option<&str>) -> u32 {
+        self.game_override(game).buffer_secs.unwrap_or(self.buffer_secs).clamp(MIN_BUFFER_SECS, MAX_BUFFER_SECS)
+    }
+
+    /// The quality while `game` runs.
+    pub fn quality_for(&self, game: Option<&str>) -> String {
+        self.game_override(game).quality.unwrap_or_else(|| self.quality.clone())
+    }
+
+    /// The audio settings while `game` runs (only the game sound can differ).
+    pub fn audio_for(&self, game: Option<&str>) -> AudioSettings {
+        let mut a = self.audio.clone();
+        if let Some(m) = self.game_override(game).game_mode {
+            a.game_mode = m;
+        }
+        a
+    }
+
     /// How long OBS's buffer runs: the clip length, or longer when a short/long
-    /// clip key with a longer length is set (0.9.0, part 3).
+    /// clip key with a longer length is set (0.9.0, part 3); while a game with
+    /// its own clip length runs, that length (crate::pergame::active).
     pub fn buffer_len(&self) -> u32 {
-        let mut n = self.buffer_secs;
+        let mut n = self.clip_secs(crate::pergame::active().as_deref());
         if !self.short_hotkey.is_none() {
             n = n.max(self.short_secs);
         }
@@ -337,6 +383,19 @@ fn lenient(text: &str) -> Option<(UserSettings, Vec<String>)> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_game_keeps_only_what_differs() {
+        let mut u = super::UserSettings { buffer_secs: 45, quality: "balanced".into(), ..Default::default() };
+        u.per_game.insert("Cyberpunk 2077".into(), super::GameOverride { buffer_secs: Some(300), quality: Some("high".into()), ..Default::default() });
+        assert_eq!(u.clip_secs(Some("cyberpunk 2077")), 300);
+        assert_eq!(u.quality_for(Some("Cyberpunk 2077")), "high");
+        assert_eq!(u.audio_for(Some("Cyberpunk 2077")).game_mode, u.audio.game_mode);
+        assert_eq!(u.clip_secs(Some("Other")), 45);
+        assert_eq!(u.quality_for(None), "balanced");
+        let json = serde_json::to_string(&u.per_game).unwrap();
+        assert!(!json.contains("game_mode"), "unset choices aren't stored: {json}");
+    }
+
     #[test]
     fn buffer_runs_for_the_longest_clip_key() {
         let mut u = super::UserSettings { buffer_secs: 45, ..Default::default() };

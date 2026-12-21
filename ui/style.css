@@ -752,6 +752,31 @@ details[open]::details-content { height:auto; }
 @keyframes shake { 16% { transform:translateX(-10px); } 33% { transform:translateX(10px); } 50% { transform:translateX(-6px); }
   66% { transform:translateX(6px); } 83% { transform:translateX(-3px); } }
 .shake { animation:shake 360ms; border-color:var(--danger) !important; }
+/* ---------- settings per game (0.9.0, part 4) ---------- */
+.game-row { border-top:1px solid var(--line); }
+.group > .game-row:first-child { border-top:0; }
+.game-row > .game-head { min-height:44px; padding:6px 12px; border-top:0; margin:0 4px; border-radius:var(--r); cursor:pointer; transition:background-color .12s; }
+.game-row > .game-head:hover { background:var(--ctl-hover); }
+.game-name { display:flex; align-items:center; gap:8px; min-width:0; }
+.game-name b { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.custom-tag { flex:none; height:20px; padding:0 8px; border-radius:10px; display:inline-flex; align-items:center; font-style:normal; font-size:11.5px; font-weight:600;
+  color:var(--accent); background:color-mix(in srgb, var(--accent) 18%, transparent); opacity:0; scale:.9; transition:opacity .16s, scale .16s; visibility:hidden; }
+.game-row.custom .custom-tag { opacity:1; scale:1; visibility:visible; }
+.game-back { visibility:hidden; }
+.game-row.open.custom .game-back { visibility:visible; }
+.game-caret { display:grid; place-items:center; width:20px; color:var(--dim); transition:rotate .24s cubic-bezier(.2,.8,.2,1); }
+.game-row.open .game-caret { rotate:180deg; }
+.game-panel { padding:0 16px 8px 52px; }
+.game-panel > .set { min-height:44px; padding:6px 0; border-top:0; }
+.game-panel > .set > select, .game-panel > .set > .select-btn { flex:0 0 240px; height:32px; }
+.game-panel > .set:not(.differs) .select-btn { color:var(--dim); }
+.game-panel > .set.differs .select-btn { border-color:var(--accent); }
+.game-note { margin:4px 0 6px; }
+.settings .game-row > .game-head { flex-wrap:nowrap; }
+.settings .game-row > .game-head > .set-text { flex:1 1 auto; min-width:0; }
+.game-back { flex:none; }
+@media (max-width: 740px) { .game-panel { padding-left:16px; } .game-panel > .set > .select-btn { flex:1 1 200px; } .game-head .set-text small { display:none; } }
+
 /* ---------- extra clip keys (0.9.0, part 3) ---------- */
 .clip-key .set-ctl { align-items:center; gap:8px; }
 .clip-key .set-ctl > .select-btn, .clip-key .set-ctl > select { width:84px; flex:none; }

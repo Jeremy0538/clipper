@@ -19,6 +19,7 @@ mod report;
 mod changelog;
 mod obs;
 mod settings;
+mod pergame;
 mod soundapps;
 mod updater;
 #[cfg(test)]
@@ -408,7 +409,7 @@ pub(crate) async fn save_clip_key(app: &AppHandle, slot: hotkey::Slot) -> Result
         match slot {
             hotkey::Slot::Short => u.short_secs,
             hotkey::Slot::Long => u.long_secs,
-            _ => u.buffer_secs,
+            _ => u.clip_secs(pergame::active().as_deref()),
         }
     };
     save_clip_inner(app, Some(secs)).await
@@ -417,7 +418,7 @@ pub(crate) async fn save_clip_key(app: &AppHandle, slot: hotkey::Slot) -> Result
 pub(crate) async fn save_clip_inner(app: &AppHandle, secs: Option<u32>) -> Result<(), String> {
     let secs = match secs {
         Some(n) => n,
-        None => app.state::<AppState>().user.lock().await.buffer_secs,
+        None => app.state::<AppState>().user.lock().await.clip_secs(pergame::active().as_deref()),
     };
     // A second press within 2 s would save (almost) the same clip twice; two
     // different clip keys within 2 s make one clip with the longer length.
@@ -646,13 +647,20 @@ async fn set_quality(app: AppHandle, state: tauri::State<'_, AppState>, quality:
     if !["high", "balanced", "small"].contains(&quality.as_str()) {
         return Err(format!("unknown quality {quality}"));
     }
-    {
+    let live = {
         let mut u = state.user.lock().await;
         u.quality = quality.clone();
         u.save(&state.settings_file).map_err(|e| e.to_string())?;
-    }
-    state.obs.settings.lock().unwrap().quality = quality.clone();
+        u.quality_for(pergame::active().as_deref())   // a running game may have its own
+    };
     clog!("quality: {quality}");
+    {
+        let mut o = state.obs.settings.lock().unwrap();
+        if o.quality == live {
+            return Ok(false);
+        }
+        o.quality = live;
+    }
     Ok(restart_for_settings(&state, &app).await)
 }
 
@@ -732,6 +740,7 @@ struct SettingsView {
     long_hotkey_label: String,
     short_secs: u32,
     long_secs: u32,
+    per_game: std::collections::BTreeMap<String, settings::GameOverride>,
     /// How long the buffer runs (the longest clip key).
     buffer_len: u32,
     clipping_enabled: bool,
@@ -841,6 +850,7 @@ async fn get_settings(state: tauri::State<'_, AppState>) -> Result<SettingsView,
         long_hotkey_label: u.long_hotkey.label(),
         short_secs: u.short_secs,
         long_secs: u.long_secs,
+        per_game: u.per_game.clone(),
         buffer_len: u.buffer_len(),
         clipping_enabled: u.clipping_enabled,
         clip_mode: u.mode(),
@@ -1010,6 +1020,32 @@ async fn set_buffer(app: AppHandle, state: tauri::State<'_, AppState>, secs: u32
     Ok(secs)
 }
 
+/// A game's own settings (0.9.0, part 4); an empty one removes them.
+#[tauri::command]
+async fn set_game_override(app: AppHandle, state: tauri::State<'_, AppState>, name: String, settings: settings::GameOverride)
+    -> Result<(), String>
+{
+    if settings.quality.as_deref().is_some_and(|q| !["high", "balanced", "small"].contains(&q)) {
+        return Err("unknown quality".into());
+    }
+    let mut o = settings;
+    o.buffer_secs = o.buffer_secs.map(|n| n.clamp(MIN_BUFFER_SECS, MAX_BUFFER_SECS));
+    {
+        let mut u = state.user.lock().await;
+        u.per_game.retain(|k, _| !k.eq_ignore_ascii_case(&name));
+        if !o.is_empty() {
+            u.per_game.insert(name.clone(), o.clone());
+        }
+        u.save(&state.settings_file).map_err(|e| e.to_string())?;
+    }
+    clog!("settings of {name}: {o:?}");
+    pergame::changed();
+    if pergame::active().is_some_and(|a| a.eq_ignore_ascii_case(&name)) {
+        apply_buffer_len(&app, &state).await?;
+    }
+    Ok(())
+}
+
 /// The length of a short or long clip key (0.9.0, part 3).
 #[tauri::command]
 async fn set_clip_len(app: AppHandle, state: tauri::State<'_, AppState>, which: String, secs: u32) -> Result<u32, String> {
@@ -1030,7 +1066,7 @@ async fn set_clip_len(app: AppHandle, state: tauri::State<'_, AppState>, which: 
 
 /// Give OBS's buffer the length the settings need now (the longest clip key);
 /// nothing when it already has it.
-async fn apply_buffer_len(app: &AppHandle, state: &AppState) -> Result<(), String> {
+pub(crate) async fn apply_buffer_len(app: &AppHandle, state: &AppState) -> Result<(), String> {
     let secs = state.user.lock().await.buffer_len();
     {
         let mut o = state.obs.settings.lock().unwrap();
@@ -1119,11 +1155,12 @@ async fn set_option(state: tauri::State<'_, AppState>, name: String, value: bool
 
 #[tauri::command]
 async fn set_audio(app: AppHandle, state: tauri::State<'_, AppState>, audio: AudioSettings) -> Result<(), String> {
-    {
+    let audio = {
         let mut u = state.user.lock().await;
         u.audio = audio.clone();
         u.save(&state.settings_file).map_err(|e| e.to_string())?;
-    }
+        u.audio_for(pergame::active().as_deref())   // a running game may have its own game sound
+    };
     clog!("audio settings: {audio:?}");
     let tracks_changed = {
         let mut s = state.obs.settings.lock().unwrap();
@@ -2680,7 +2717,7 @@ pub fn run() {
             set_screen_monitor, set_quality,
             remove_custom_game, set_meters,
             delete_clip, hold_delete, reveal_clip, open_clips_folder, game_icons,
-            check_update, install_update, set_theme, set_accent, set_clip_len,
+            check_update, install_update, set_theme, set_accent, set_clip_len, set_game_override,
             pick_pictures, editor_open, editor_export, editor_close, editor_track, editor_thumbs, editor_thumbs_dense, editor_frame, ui_log, set_frame_color,
             screenshot, rename_clip, set_favorite, set_storage_limit, combine_clips, finish_setup,
             report_github, share_clip, pick_folder, set_clips_dir, whats_new, changelog_all,
