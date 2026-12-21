@@ -7,13 +7,21 @@ use serde_json::json;
 use tauri::{AppHandle, Emitter, Manager};
 
 pub const TOAST: &str = "toast";
-const TOAST_W: f64 = 340.0;
-const TOAST_H: f64 = 84.0;
+/// The window holds the 340 px card plus 10 px around it for its shadow.
+const TOAST_W: f64 = 360.0;
+const TOAST_H: f64 = 104.0;
+const PAD: f64 = 10.0;
 const MARGIN: f64 = 24.0;
 const SHOW_MS: u64 = 2600;
+/// Problems (and a silent clip) stay longer.
+const PROBLEM_MS: u64 = 6000;
 /// A toast with buttons stays longer and is taller.
 const ASK_MS: u64 = 8000;
-const ASK_H: f64 = 122.0;
+const ASK_H: f64 = 146.0;
+/// The card's leave animation (toast.css) before the window hides.
+const LEAVE_MS: u64 = 230;
+/// A track whose peak stays under this for the whole session is silent (as editor.rs).
+const SILENT_DB: f64 = -80.0;
 
 /// Create the (hidden) toast window. Windows only; on Linux this is a no-op.
 pub fn setup(app: &AppHandle, webview_dir: Option<&std::path::Path>) -> tauri::Result<()> {
@@ -86,6 +94,167 @@ pub fn notice(app: &AppHandle, title: impl Into<String>, detail: impl Into<Strin
     tauri::async_runtime::spawn(async move { show(&app, true, &title, &detail, false, true).await });
 }
 
+// ---------- silent sources (0.9.0) ----------
+// Since the buffer started: did the Mic and Game Audio inputs ever go above
+// SILENT_DB? OBS's meters are after the filters, so a mic that is only quiet
+// (noise suppression) is not told apart from a dead one per clip: Clipper only
+// warns when the input was silent the whole session. At most once per source
+// and game, until it was heard again.
+struct Session {
+    since: Option<std::time::Instant>,
+    heard: Vec<(String, bool)>,
+    warned: Vec<String>,
+}
+static SESSION: std::sync::Mutex<Session> = std::sync::Mutex::new(Session { since: None, heard: Vec::new(), warned: Vec::new() });
+
+/// The buffer (re)started: a new session.
+pub fn session_start() {
+    let mut s = SESSION.lock().unwrap_or_else(|e| e.into_inner());
+    s.since = Some(std::time::Instant::now());
+    s.heard.clear();
+}
+
+/// A meter reading of an input (lib.rs, InputVolumeMeters).
+pub fn level(name: &str, db: f64) {
+    if name != crate::obs::setup::MIC && name != crate::obs::setup::GAME_AUDIO {
+        return;
+    }
+    let mut s = SESSION.lock().unwrap_or_else(|e| e.into_inner());
+    let loud = db > SILENT_DB;
+    match s.heard.iter_mut().find(|(n, _)| n == name) {
+        Some(e) => e.1 |= loud,
+        None => s.heard.push((name.to_string(), loud)),
+    }
+    if loud {
+        s.warned.retain(|w| !w.ends_with(&format!("|{name}")));
+    }
+}
+
+/// Which of the given inputs were silent the whole session (at least `min` long),
+/// not yet warned about for this game. Marks them as warned.
+fn silent(inputs: &[&str], game: &str, min: std::time::Duration) -> Vec<String> {
+    let mut s = SESSION.lock().unwrap_or_else(|e| e.into_inner());
+    if !s.since.is_some_and(|t| t.elapsed() >= min) {
+        return vec![];
+    }
+    let out: Vec<String> = inputs.iter()
+        .filter(|n| s.heard.iter().any(|(h, loud)| h == *n && !loud))
+        .filter(|n| !s.warned.contains(&format!("{game}|{n}")))
+        .map(|n| n.to_string())
+        .collect();
+    for n in &out {
+        s.warned.push(format!("{game}|{n}"));
+    }
+    out
+}
+
+/// Which pop-up a silent clip shows instead of "Clip saved".
+fn silent_detail(mic: bool, game: bool) -> Option<String> {
+    match (mic, game) {
+        (true, true) => Some(crate::i18n::t("Your microphone and the game were silent. Check them in Clipper.")),
+        (true, false) => Some(crate::i18n::t("Your microphone was silent. Check it in Clipper.")),
+        (false, true) => Some(crate::i18n::t("The game was silent. Check it in Clipper.")),
+        _ => None,
+    }
+}
+
+/// When the last "Clip saved" pop-up showed and how many clips it counts: clips
+/// saved while it is still up stack into "3 clips saved".
+static STACK: std::sync::Mutex<Option<(std::time::Instant, u32)>> = std::sync::Mutex::new(None);
+
+/// A kept picture of a game (autobuffer keeps them in `<data>/icons`), if there is one.
+fn game_icon(app: &AppHandle, game: &str) -> Option<String> {
+    let p = app.state::<crate::AppState>().obs.data_dir.join("icons").join(format!("{}.png", crate::clips::sanitize(game)));
+    p.is_file().then(|| p.to_string_lossy().into_owned())
+}
+
+/// A new clip, recording, screenshot or combined clip (0.9.0): the pop-up shows its
+/// picture (with the length), a tick, a count when clips stack up, or a red "!"
+/// when the clip's microphone or game sound was silent the whole session.
+/// `what`: "clip" | "recording" | "screenshot" | "combined"; `game`: its folder.
+pub fn saved(app: &AppHandle, what: &'static str, path: std::path::PathBuf, game: String) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let st = app.state::<crate::AppState>();
+        let (toast_on, sound_on, theme, audio) = {
+            let u = st.user.lock().await;
+            (u.toast, u.sound, (u.theme.clone(), u.accent.clone(), u.accent_color.clone()), u.audio.clone())
+        };
+        if sound_on {
+            chime();
+        }
+        let title_en = match what {
+            "recording" => crate::i18n::k("Recording saved"),
+            "screenshot" => crate::i18n::k("Screenshot saved"),
+            "combined" => crate::i18n::k("Clips combined"),
+            _ => crate::i18n::k("Clip saved"),
+        };
+        // Silent sources: only for clips of a game (the desktop has no "game sound").
+        let mut quiet: Vec<String> = vec![];
+        if what == "clip" && game != crate::clips::DESKTOP {
+            let mut inputs = vec![];
+            if audio.mic_enabled {
+                inputs.push(crate::obs::setup::MIC);
+            }
+            if matches!(audio.game_mode, crate::settings::GameAudioMode::Game | crate::settings::GameAudioMode::Desktop) {
+                inputs.push(crate::obs::setup::GAME_AUDIO);
+            }
+            if toast_on && kind_shown(&app, "Microphone not found").await {
+                quiet = silent(&inputs, &game, std::time::Duration::from_secs(20));
+            }
+        }
+        let warn = silent_detail(quiet.iter().any(|q| q == crate::obs::setup::MIC), quiet.iter().any(|q| q == crate::obs::setup::GAME_AUDIO));
+        if let Some(w) = &warn {
+            crate::clog!("pop-up: silent clip ({w})");
+        }
+        if !toast_on || (warn.is_none() && !kind_shown(&app, title_en).await) {
+            return;
+        }
+        let count = if what == "clip" && warn.is_none() {
+            let mut s = STACK.lock().unwrap_or_else(|e| e.into_inner());
+            let n = match *s {
+                Some((t, n)) if t.elapsed() < std::time::Duration::from_millis(SHOW_MS) => n + 1,
+                _ => 1,
+            };
+            *s = Some((std::time::Instant::now(), n));
+            n
+        } else {
+            1
+        };
+        let title = if count > 1 {
+            crate::i18n::tf("{n} clips saved", &[("n", &count.to_string())])
+        } else {
+            crate::i18n::t(title_en)
+        };
+        // The picture: the screenshot itself, else the clip's still (made by ffmpeg,
+        // given 1.5 s), else the game's icon.
+        let (mut pic, mut dur) = (None, 0.0);
+        if what == "screenshot" {
+            pic = Some(path.to_string_lossy().into_owned());
+        } else if let Some(tools) = crate::tools::installed(&st.obs.data_dir) {
+            let made = tokio::time::timeout(std::time::Duration::from_millis(1500),
+                crate::thumbs::thumb(&tools, &st.obs.data_dir.join("thumbs"), &path)).await;
+            if let Ok(Ok((jpg, d))) = made {
+                pic = Some(jpg);
+                dur = d;
+            }
+        }
+        let icon = if pic.is_none() { game_icon(&app, &game) } else { None };
+        let detail = warn.clone().unwrap_or_else(|| match what {
+            "recording" | "combined" => path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+            _ if game == crate::clips::DESKTOP => crate::i18n::t("Desktop"),
+            _ => game.clone(),
+        });
+        let badge = if warn.is_some() { json!("warn") } else if count > 1 { json!(count) } else { json!("ok") };
+        let _ = app.emit_to(TOAST, "toast", json!({
+            "kind": if warn.is_some() { "error" } else { "saved" }, "title": title, "detail": detail,
+            "pic": pic, "dur": dur, "icon": icon, "badge": badge, "stack": count > 1, "flash": what == "screenshot",
+            "theme": theme.0, "accent": theme.1, "accent_color": theme.2,
+        }));
+        present(&app, TOAST_H, if warn.is_some() { PROBLEM_MS } else { SHOW_MS }, false).await;
+    });
+}
+
 /// "Game detected" with "Not now" / "Never for this game" (toast_action in lib.rs).
 /// The toast takes clicks while these buttons show, but still never takes focus.
 pub fn game_detected(app: &AppHandle, game: &str) {
@@ -103,6 +272,7 @@ pub fn game_detected(app: &AppHandle, game: &str) {
         mark_lead();
         let _ = app.emit_to(TOAST, "toast", json!({
             "kind": "info", "title": crate::i18n::tf("Clipping {game}", &[("game", &game)]), "detail": key, "theme": theme.0, "accent": theme.1, "accent_color": theme.2,
+            "icon": game_icon(&app, &game),
             "context": game, "actions": [["not_now", crate::i18n::t("Not now")], ["never", crate::i18n::t("Never for this game")]],
         }));
         present(&app, ASK_H, ASK_MS, true).await;
@@ -169,10 +339,11 @@ async fn show(app: &AppHandle, ok: bool, title: &str, detail: &str, with_sound: 
     if !always && (!toast_on || !kind_shown(app, title).await) {
         return;
     }
-    // saved = green edge (with chime), info = accent, error = red; same theme as the app.
-    let kind = if !ok { "error" } else if with_sound { "saved" } else { "info" };
+    // error = red edge (problems stay 6 s), else the accent; same theme as the app.
+    let problem = !ok || kind_of(title) == "problems";
+    let kind = if problem { "error" } else if with_sound { "saved" } else { "info" };
     let _ = app.emit_to(TOAST, "toast", json!({ "kind": kind, "title": display_title(title), "detail": detail, "theme": theme.0, "accent": theme.1, "accent_color": theme.2 }));
-    present(app, TOAST_H, SHOW_MS, false).await;
+    present(app, TOAST_H, if problem { PROBLEM_MS } else { SHOW_MS }, false).await;
 }
 
 /// The screen of the active window (the game), so the pop-up shows where the
@@ -204,8 +375,9 @@ async fn present(app: &AppHandle, height: f64, ms: u64, clickable: bool) {
         set_clickable(&w, clickable);
         if let Some(m) = active_monitor(&w).or_else(|| w.primary_monitor().ok().flatten()) {
             let s = m.scale_factor();
-            let x = m.position().x as f64 + m.size().width as f64 - (TOAST_W + MARGIN) * s;
-            let y = m.position().y as f64 + MARGIN * s;
+            // The card (not the window with its shadow room) is MARGIN from the edges.
+            let x = m.position().x as f64 + m.size().width as f64 - (TOAST_W - PAD + MARGIN) * s;
+            let y = m.position().y as f64 + (MARGIN - PAD) * s;
             let _ = w.set_position(tauri::PhysicalPosition::new(x as i32, y as i32));
         }
         if let Ok(hwnd) = w.hwnd() {
@@ -213,6 +385,12 @@ async fn present(app: &AppHandle, height: f64, ms: u64, clickable: bool) {
         }
         let gen = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
         tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+        if GENERATION.load(Ordering::SeqCst) != gen {
+            return;
+        }
+        // Let the card leave (up and transparent) before the window goes.
+        let _ = app.emit_to(TOAST, "toast-leave", ());
+        tokio::time::sleep(std::time::Duration::from_millis(LEAVE_MS)).await;
         if GENERATION.load(Ordering::SeqCst) == gen {
             let _ = w.hide();
             set_clickable(&w, false);
@@ -323,6 +501,24 @@ mod tests {
         assert_eq!(&w[0..4], b"RIFF");
         assert_eq!(u32::from_le_bytes(w[4..8].try_into().unwrap()) as usize, w.len() - 8);
         assert_eq!(u32::from_le_bytes(w[40..44].try_into().unwrap()) as usize, w.len() - 44);
+    }
+
+    #[test]
+    fn silent_sources_warn_once_per_game() {
+        use std::time::Duration;
+        let (mic, game) = (crate::obs::setup::MIC, crate::obs::setup::GAME_AUDIO);
+        super::session_start();
+        super::level(mic, -100.0);
+        super::level(game, -30.0);
+        assert!(super::silent(&[mic, game], "A", Duration::from_secs(60)).is_empty(), "session too short");
+        assert_eq!(super::silent(&[mic, game], "A", Duration::ZERO), vec![mic.to_string()]);
+        assert!(super::silent(&[mic, game], "A", Duration::ZERO).is_empty(), "once per game");
+        assert_eq!(super::silent(&[mic], "B", Duration::ZERO), vec![mic.to_string()], "another game");
+        super::level(mic, -20.0);
+        super::session_start();
+        super::level(mic, -100.0);
+        assert_eq!(super::silent(&[mic], "A", Duration::ZERO), vec![mic.to_string()], "heard again in between");
+        assert!(super::silent_detail(false, false).is_none());
     }
 
     #[test]

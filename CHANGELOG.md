@@ -4,6 +4,11 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.9.0-test.7
+- New pop-ups: a saved clip or recording shows its picture with the length and a green tick; a screenshot flashes first. Clips saved one after the other count up ("3 clips saved").
+- When your microphone or the game made no sound at all since clipping started, the pop-up says so (once per game), so you notice before you clip more silent moments.
+- "Clipping …" shows the game's icon, problems stay a few seconds longer and have a red edge.
+
 ## 0.9.0-test.6
 - A new theme, Clipper: dark blue in the colours of the logo, with soft waves behind your clips.
 - Pick an accent colour in Settings → Appearance: Blue, Neutral (grey and white, no colour) or your own colour. Clipper makes your colour lighter or darker where needed, so text on it stays readable in every theme.
