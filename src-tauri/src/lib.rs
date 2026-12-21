@@ -390,18 +390,52 @@ pub(crate) fn report_error_t(app: &AppHandle, en: &str, args: &[(&str, &dyn std:
     notify::toast(app, false, i18n::k("Clipper problem"), msg);
 }
 
-pub(crate) async fn save_clip_inner(app: &AppHandle) -> Result<(), String> {
-    // A second press within 2 s would save (almost) the same clip twice.
+/// How long the next clip OBS writes should be (0.9.0: short/long clip keys), and
+/// when it was asked. store_clip cuts the replay to it when the buffer holds more.
+static CLIP_LEN: std::sync::Mutex<Option<(std::time::Instant, u32)>> = std::sync::Mutex::new(None);
+
+/// The length a saved replay should get, if it was asked for recently.
+fn take_clip_len() -> Option<u32> {
+    CLIP_LEN.lock().unwrap().take().filter(|(t, _)| t.elapsed() < std::time::Duration::from_secs(60)).map(|(_, n)| n)
+}
+
+/// A clip key: the normal one saves `buffer_secs`, the short/long keys their own length.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) async fn save_clip_key(app: &AppHandle, slot: hotkey::Slot) -> Result<(), String> {
+    let st = app.state::<AppState>();
+    let secs = {
+        let u = st.user.lock().await;
+        match slot {
+            hotkey::Slot::Short => u.short_secs,
+            hotkey::Slot::Long => u.long_secs,
+            _ => u.buffer_secs,
+        }
+    };
+    save_clip_inner(app, Some(secs)).await
+}
+
+pub(crate) async fn save_clip_inner(app: &AppHandle, secs: Option<u32>) -> Result<(), String> {
+    let secs = match secs {
+        Some(n) => n,
+        None => app.state::<AppState>().user.lock().await.buffer_secs,
+    };
+    // A second press within 2 s would save (almost) the same clip twice; two
+    // different clip keys within 2 s make one clip with the longer length.
     static LAST: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
     {
         let mut last = LAST.lock().unwrap();
         if last.is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(2)) {
+            let mut len = CLIP_LEN.lock().unwrap();
+            if let Some((_, n)) = len.as_mut() {
+                *n = (*n).max(secs);
+            }
             clog!("save ignored (pressed again within 2 s)");
             return Ok(());
         }
         *last = Some(std::time::Instant::now());
     }
-    clog!("save requested");
+    *CLIP_LEN.lock().unwrap() = Some((std::time::Instant::now(), secs));
+    clog!("save requested ({secs} s)");
     let st = app.state::<AppState>();
     let r = async {
         if !st.status.lock().await.buffer {
@@ -414,6 +448,7 @@ pub(crate) async fn save_clip_inner(app: &AppHandle) -> Result<(), String> {
     if let Err(e) = &r {
         // A failed save must not block the next press for 2 s.
         *LAST.lock().unwrap() = None;
+        *CLIP_LEN.lock().unwrap() = None;
         report_error_t(app, "Could not save clip: {error}", &[("error", &e)]);
     }
     r
@@ -673,9 +708,10 @@ async fn restart_for_settings(state: &AppState, app: &AppHandle) -> bool {
     true
 }
 
+/// Save clip (the bottom bar): `secs` from its menu of clip lengths, else the normal length.
 #[tauri::command]
-async fn save_clip(app: AppHandle) -> Result<(), String> {
-    save_clip_inner(&app).await
+async fn save_clip(app: AppHandle, secs: Option<u32>) -> Result<(), String> {
+    save_clip_inner(&app, secs.map(|n| n.clamp(MIN_BUFFER_SECS, MAX_BUFFER_SECS))).await
 }
 
 #[derive(Serialize)]
@@ -688,8 +724,16 @@ struct SettingsView {
     screenshot_hotkey: hotkey::Hotkey,
     master_hotkey: hotkey::Hotkey,
     buffer_hotkey: hotkey::Hotkey,
+    short_hotkey: hotkey::Hotkey,
+    long_hotkey: hotkey::Hotkey,
     master_hotkey_label: String,
     buffer_hotkey_label: String,
+    short_hotkey_label: String,
+    long_hotkey_label: String,
+    short_secs: u32,
+    long_secs: u32,
+    /// How long the buffer runs (the longest clip key).
+    buffer_len: u32,
     clipping_enabled: bool,
     clip_mode: settings::ClipMode,
     hotkey_label: String,
@@ -789,8 +833,15 @@ async fn get_settings(state: tauri::State<'_, AppState>) -> Result<SettingsView,
         screenshot_hotkey: u.screenshot_hotkey.clone(),
         master_hotkey: u.master_hotkey.clone(),
         buffer_hotkey: u.buffer_hotkey.clone(),
+        short_hotkey: u.short_hotkey.clone(),
+        long_hotkey: u.long_hotkey.clone(),
         master_hotkey_label: u.master_hotkey.label(),
         buffer_hotkey_label: u.buffer_hotkey.label(),
+        short_hotkey_label: u.short_hotkey.label(),
+        long_hotkey_label: u.long_hotkey.label(),
+        short_secs: u.short_secs,
+        long_secs: u.long_secs,
+        buffer_len: u.buffer_len(),
         clipping_enabled: u.clipping_enabled,
         clip_mode: u.mode(),
         hotkey_label: u.hotkey.label(),
@@ -829,7 +880,7 @@ async fn get_settings(state: tauri::State<'_, AppState>) -> Result<SettingsView,
 
 /// Returns the new key's label.
 #[tauri::command]
-async fn set_hotkey(state: tauri::State<'_, AppState>, hotkey: hotkey::Hotkey, which: Option<String>)
+async fn set_hotkey(app: AppHandle, state: tauri::State<'_, AppState>, hotkey: hotkey::Hotkey, which: Option<String>)
     -> Result<String, String>
 {
     let slot = match which.as_deref() {
@@ -837,6 +888,8 @@ async fn set_hotkey(state: tauri::State<'_, AppState>, hotkey: hotkey::Hotkey, w
         Some("screenshot") => hotkey::Slot::Screenshot,
         Some("master") => hotkey::Slot::Master,
         Some("buffer") => hotkey::Slot::Buffer,
+        Some("short") => hotkey::Slot::Short,
+        Some("long") => hotkey::Slot::Long,
         _ => hotkey::Slot::Clip,
     };
     // An empty key removes it (right-click in the page); every action also has
@@ -844,7 +897,8 @@ async fn set_hotkey(state: tauri::State<'_, AppState>, hotkey: hotkey::Hotkey, w
     let mut u = state.user.lock().await;
     let same = |o: &hotkey::Hotkey| !o.is_none() && o.vk() == hotkey.vk() && o.shift == hotkey.shift && o.ctrl == hotkey.ctrl && o.alt == hotkey.alt;
     let others = [(hotkey::Slot::Clip, &u.hotkey), (hotkey::Slot::Record, &u.record_hotkey), (hotkey::Slot::Screenshot, &u.screenshot_hotkey),
-                  (hotkey::Slot::Master, &u.master_hotkey), (hotkey::Slot::Buffer, &u.buffer_hotkey)];
+                  (hotkey::Slot::Master, &u.master_hotkey), (hotkey::Slot::Buffer, &u.buffer_hotkey),
+                  (hotkey::Slot::Short, &u.short_hotkey), (hotkey::Slot::Long, &u.long_hotkey)];
     if !hotkey.is_none() && others.iter().any(|(s, k)| *s != slot && same(k)) {
         return Err(i18n::t("That key is already used for another action"));
     }
@@ -857,8 +911,24 @@ async fn set_hotkey(state: tauri::State<'_, AppState>, hotkey: hotkey::Hotkey, w
         hotkey::Slot::Clip => u.hotkey = hotkey,
         hotkey::Slot::Master => u.master_hotkey = hotkey,
         hotkey::Slot::Buffer => u.buffer_hotkey = hotkey,
+        hotkey::Slot::Short => u.short_hotkey = hotkey,
+        hotkey::Slot::Long => u.long_hotkey = hotkey,
     }
     u.save(&state.settings_file).map_err(|e| e.to_string())?;
+    let extra = !u.short_hotkey.is_none() || !u.long_hotkey.is_none();
+    drop(u);
+    if matches!(slot, hotkey::Slot::Short | hotkey::Slot::Long) {
+        apply_buffer_len(&app, &state).await?;
+        // A shorter clip is cut out with ffmpeg: fetch it now, not at the first clip.
+        if extra {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                if let Err(e) = tools_for(&app).await {
+                    clog!("ffmpeg for clip keys: {e}");
+                }
+            });
+        }
+    }
     Ok(label)
 }
 
@@ -935,11 +1005,44 @@ async fn set_buffer(app: AppHandle, state: tauri::State<'_, AppState>, secs: u32
         u.buffer_secs = secs;
         u.save(&state.settings_file).map_err(|e| e.to_string())?;
     }
-    state.obs.settings.lock().unwrap().buffer_secs = secs;
+    clog!("clip length set to {secs} s");
+    apply_buffer_len(&app, &state).await?;
+    Ok(secs)
+}
+
+/// The length of a short or long clip key (0.9.0, part 3).
+#[tauri::command]
+async fn set_clip_len(app: AppHandle, state: tauri::State<'_, AppState>, which: String, secs: u32) -> Result<u32, String> {
+    let secs = secs.clamp(MIN_BUFFER_SECS, MAX_BUFFER_SECS);
+    {
+        let mut u = state.user.lock().await;
+        match which.as_str() {
+            "short" => u.short_secs = secs,
+            "long" => u.long_secs = secs,
+            _ => return Err(format!("unknown clip key {which}")),
+        }
+        u.save(&state.settings_file).map_err(|e| e.to_string())?;
+    }
+    clog!("{which} clip length set to {secs} s");
+    apply_buffer_len(&app, &state).await?;
+    Ok(secs)
+}
+
+/// Give OBS's buffer the length the settings need now (the longest clip key);
+/// nothing when it already has it.
+async fn apply_buffer_len(app: &AppHandle, state: &AppState) -> Result<(), String> {
+    let secs = state.user.lock().await.buffer_len();
+    {
+        let mut o = state.obs.settings.lock().unwrap();
+        if o.buffer_secs == secs {
+            return Ok(());
+        }
+        o.buffer_secs = secs;
+    }
     clog!("buffer length set to {secs} s");
     let obs = &state.obs.client;
     if !obs.is_connected().await {
-        return Ok(secs); // applied when OBS starts
+        return Ok(()); // applied when OBS starts
     }
     let err = |e: anyhow::Error| e.to_string();
     let was_running = obs.call("GetReplayBufferStatus", json!({})).await.map_err(err)?["outputActive"]
@@ -977,10 +1080,9 @@ async fn set_buffer(app: AppHandle, state: tauri::State<'_, AppState>, secs: u32
     state.buffer_changing.store(false, Ordering::SeqCst);
     if r.is_err() {
         // The buffer may not have come back: a restart that waited for this can run now.
-        restart_if_pending(&app).await;
+        restart_if_pending(app).await;
     }
-    r?;
-    Ok(secs)
+    r
 }
 
 /// The window's close button hides to the tray (true) or quits Clipper.
@@ -2463,6 +2565,30 @@ fn captured(app: &AppHandle, path: &std::path::Path, kind: &str) {
     let _ = app.emit("captured", json!({ "path": path.to_string_lossy(), "kind": kind }));
 }
 
+/// The last `secs` of a replay (a clip key shorter than the buffer). Keeps the
+/// whole replay when ffmpeg isn't there or the cut fails: never loses the clip.
+async fn cut_clip(app: &AppHandle, src: String, secs: u32) -> String {
+    let st = app.state::<AppState>();
+    let Some(tools) = tools::installed(&st.obs.data_dir) else {
+        clog!("clip kept whole: ffmpeg isn't installed yet");
+        return src;
+    };
+    let from = PathBuf::from(&src);
+    let out = from.with_file_name(format!("{}-cut.mp4", from.file_stem().unwrap_or_default().to_string_lossy()));
+    match editor::tail_copy(&tools, &from, secs, &out).await {
+        Ok(()) => {
+            clog!("clip cut to the last {secs} s");
+            let _ = std::fs::remove_file(&from);
+            out.to_string_lossy().into_owned()
+        }
+        Err(e) => {
+            clog!("ERROR cutting the clip to {secs} s ({e:#}); kept whole");
+            let _ = std::fs::remove_file(&out);
+            src
+        }
+    }
+}
+
 /// File a replay OBS wrote as a clip. The desktop in view (also "Always the
 /// screen" while a game runs): Desktop. Moving the file can take a while
 /// (another drive): never holds up the event follower.
@@ -2475,7 +2601,7 @@ async fn store_clip(app: &AppHandle, src: String) {
         // The game closed a moment ago: still its clip, as long as the buffer can
         // still hold its footage. Later: no game, same as when none was seen.
         None => {
-            let within = std::time::Duration::from_secs(st.user.lock().await.buffer_secs as u64 + 5);
+            let within = std::time::Duration::from_secs(st.user.lock().await.buffer_len() as u64 + 5);
             let last = st.last_game.lock().unwrap().clone();
             match last {
                 Some((g, closed)) if closed.is_none_or(|t| t.elapsed() <= within) => Some(g),
@@ -2485,7 +2611,13 @@ async fn store_clip(app: &AppHandle, src: String) {
     };
     let (app, dir) = (app.clone(), st.clips_dir());
     let folder = game.clone().unwrap_or_else(|| clips::DESKTOP.to_string());
+    let want = take_clip_len();
+    let held = st.obs.settings.lock().unwrap().buffer_secs;
     tauri::async_runtime::spawn(async move {
+        let src = match want {
+            Some(n) if n < held => cut_clip(&app, src, n).await,
+            _ => src,
+        };
         match adopt_blocking(&src, dir, game).await {
             Ok(p) => {
                 clog!("clip saved: {}", p.display());
@@ -2548,7 +2680,7 @@ pub fn run() {
             set_screen_monitor, set_quality,
             remove_custom_game, set_meters,
             delete_clip, hold_delete, reveal_clip, open_clips_folder, game_icons,
-            check_update, install_update, set_theme, set_accent,
+            check_update, install_update, set_theme, set_accent, set_clip_len,
             pick_pictures, editor_open, editor_export, editor_close, editor_track, editor_thumbs, editor_thumbs_dense, editor_frame, ui_log, set_frame_color,
             screenshot, rename_clip, set_favorite, set_storage_limit, combine_clips, finish_setup,
             report_github, share_clip, pick_folder, set_clips_dir, whats_new, changelog_all,
@@ -2661,10 +2793,12 @@ pub fn run() {
             // Optional keys: a bad one is dropped, not a reason to fail the start.
             if let Err(e) = hotkey::apply(hotkey::Slot::Master, &user.master_hotkey) { clog!("clipping on/off key ignored: {e}"); }
             if let Err(e) = hotkey::apply(hotkey::Slot::Buffer, &user.buffer_hotkey) { clog!("start/stop key ignored: {e}"); }
+            if let Err(e) = hotkey::apply(hotkey::Slot::Short, &user.short_hotkey) { clog!("short clip key ignored: {e}"); }
+            if let Err(e) = hotkey::apply(hotkey::Slot::Long, &user.long_hotkey) { clog!("long clip key ignored: {e}"); }
             hotkey::start(handle.clone());
             #[allow(unused_mut)]
             let mut settings = Settings {
-                buffer_secs: user.buffer_secs,
+                buffer_secs: user.buffer_len(),
                 audio: user.audio.clone(),
                 quality: user.quality.clone(),
                 ..Settings::default()
@@ -2734,7 +2868,7 @@ pub fn run() {
                         let app = app.clone();
                         tauri::async_runtime::spawn(async move {
                             // save_clip_inner already reports the error itself.
-                            let _ = save_clip_inner(&app).await;
+                            let _ = save_clip_inner(&app, None).await;
                         });
                     }
                     "record" => {

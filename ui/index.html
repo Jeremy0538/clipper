@@ -415,6 +415,9 @@
       <h3>Clips</h3>
       <div class="group">
         <div data-simple="keys" class="set"><div class="set-text"><b>Save clip</b><small>Saves the last minutes while clipping is on.</small></div><button id="hotkey" class="keybtn" data-which="clip" title="Click, then press the new key combination. Right-click removes the key.">…</button></div>
+        <div data-find="short kort kill length lengte clip key toets" class="set clip-key hidden" id="row-short"><div class="set-text"><b>Save short clip</b></div><div class="set-ctl"><select id="short-len" class="len-sel" aria-label="Length"><option value="10">10 s</option><option value="15">15 s</option><option value="20">20 s</option><option value="30">30 s</option><option value="45">45 s</option><option value="60">1 min</option><option value="90">1:30</option><option value="120">2 min</option><option value="180">3 min</option><option value="240">4 min</option><option value="300">5 min</option></select><button id="short-hotkey" class="keybtn" data-which="short" title="Click, then press the new key combination. Right-click removes the key.">…</button><button type="button" class="icon ghost" id="short-remove" title="Remove" aria-label="Remove"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div></div>
+        <div data-find="long lang fight gevecht length lengte clip key toets" class="set clip-key hidden" id="row-long"><div class="set-text"><b>Save long clip</b></div><div class="set-ctl"><select id="long-len" class="len-sel" aria-label="Length"><option value="10">10 s</option><option value="15">15 s</option><option value="20">20 s</option><option value="30">30 s</option><option value="45">45 s</option><option value="60">1 min</option><option value="90">1:30</option><option value="120">2 min</option><option value="180">3 min</option><option value="240">4 min</option><option value="300">5 min</option></select><button id="long-hotkey" class="keybtn" data-which="long" title="Click, then press the new key combination. Right-click removes the key.">…</button><button type="button" class="icon ghost" id="long-remove" title="Remove" aria-label="Remove"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div></div>
+        <div data-find="extra clip key toets length lengte" class="set" id="row-add-key"><div class="set-text"><b>Add clip key</b><small id="buffer-keeps"></small></div><button type="button" id="add-clip-key">Add</button></div>
       </div>
       <h3>Recordings and screenshots</h3>
       <div class="group">
@@ -569,6 +572,7 @@
           <span data-f="fix"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.4-5.7"/><path d="M20 4v4h-4"/></svg><span class="lb"><span><span class="w">Restart recorder</span><span class="s">Restart</span></span></span></span>
         </span></button>
       </div>
+      <button id="save-more" class="more hidden" title="Clip lengths" aria-label="Clip lengths" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
       <button id="shot" class="round" aria-label="Screenshot"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 8h3l1.5-2.5h6L16.5 8h3A1.5 1.5 0 0 1 21 9.5v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5v-8A1.5 1.5 0 0 1 4.5 8z"/><circle cx="12" cy="13" r="3.2"/></svg></button>
     </div>
     <div class="quick">

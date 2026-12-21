@@ -50,6 +50,12 @@ pub struct UserSettings {
     pub close_to_tray: bool,
     /// Offer test builds (pre-releases) as updates.
     pub test_builds: bool,
+    /// Extra clip keys (0.9.0, part 3): a short and a long clip with their own
+    /// length. No key = not used. The buffer runs as long as the longest one.
+    pub short_hotkey: Hotkey,
+    pub short_secs: u32,
+    pub long_hotkey: Hotkey,
+    pub long_secs: u32,
     /// "system" | "light" | "dark" | "oled" | "clipper" (0.9.0: dark blue, the logo's colours)
     pub theme: String,
     /// Accent colour (0.9.0): "blue" (default), "neutral" (grey/white controls) or "custom"
@@ -175,7 +181,7 @@ fn english() -> String {
 
 impl Default for UserSettings {
     fn default() -> Self {
-        Self { hotkey: Hotkey::default(), record_hotkey: Hotkey::default_record(), screenshot_hotkey: Hotkey::default_screenshot(), storage_limit_gb: 0.0, buffer_secs: 120, sound: true, toast: true, toast_off: vec![], auto_clip: true, clipping_enabled: true, clip_mode: None, master_hotkey: Hotkey::none(), buffer_hotkey: Hotkey::none(), audio: AudioSettings::default(), disabled_games: vec![], custom_games: vec![], autostart: true, autostart_tray: true, close_to_tray: true, test_builds: false, theme: "system".into(), accent: "blue".into(), accent_color: "#ff5fa2".into(), language: "system".into(), simple_settings: true, ui_scale: 0.0, share_mb: 0, screen_monitor: "primary".into(), quality: "balanced".into(), hdr: false, setup_done: false, clips_dir: String::new(), last_version: String::new(), old_clips_dirs: vec![], minecraft_split: true }
+        Self { hotkey: Hotkey::default(), record_hotkey: Hotkey::default_record(), screenshot_hotkey: Hotkey::default_screenshot(), storage_limit_gb: 0.0, buffer_secs: 120, sound: true, toast: true, toast_off: vec![], auto_clip: true, clipping_enabled: true, clip_mode: None, master_hotkey: Hotkey::none(), buffer_hotkey: Hotkey::none(), audio: AudioSettings::default(), disabled_games: vec![], custom_games: vec![], autostart: true, autostart_tray: true, close_to_tray: true, test_builds: false, short_hotkey: Hotkey::none(), short_secs: 15, long_hotkey: Hotkey::none(), long_secs: 300, theme: "system".into(), accent: "blue".into(), accent_color: "#ff5fa2".into(), language: "system".into(), simple_settings: true, ui_scale: 0.0, share_mb: 0, screen_monitor: "primary".into(), quality: "balanced".into(), hdr: false, setup_done: false, clips_dir: String::new(), last_version: String::new(), old_clips_dirs: vec![], minecraft_split: true }
     }
 }
 
@@ -194,6 +200,19 @@ pub enum ClipMode {
 }
 
 impl UserSettings {
+
+    /// How long OBS's buffer runs: the clip length, or longer when a short/long
+    /// clip key with a longer length is set (0.9.0, part 3).
+    pub fn buffer_len(&self) -> u32 {
+        let mut n = self.buffer_secs;
+        if !self.short_hotkey.is_none() {
+            n = n.max(self.short_secs);
+        }
+        if !self.long_hotkey.is_none() {
+            n = n.max(self.long_secs);
+        }
+        n.clamp(MIN_BUFFER_SECS, MAX_BUFFER_SECS)
+    }
 
     pub fn mode(&self) -> ClipMode {
         self.clip_mode.unwrap_or(if self.auto_clip { ClipMode::Games } else { ClipMode::Manual })
@@ -318,6 +337,21 @@ fn lenient(text: &str) -> Option<(UserSettings, Vec<String>)> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn buffer_runs_for_the_longest_clip_key() {
+        let mut u = super::UserSettings { buffer_secs: 45, ..Default::default() };
+        assert_eq!(u.buffer_len(), 45, "no extra keys");
+        u.long_secs = 300;
+        assert_eq!(u.buffer_len(), 45, "a length without a key does nothing");
+        u.long_hotkey = crate::hotkey::Hotkey { code: "F8".into(), shift: true, ctrl: false, alt: false };
+        assert_eq!(u.buffer_len(), 300);
+        u.short_hotkey = crate::hotkey::Hotkey { code: "F7".into(), shift: false, ctrl: false, alt: false };
+        u.short_secs = 15;
+        assert_eq!(u.buffer_len(), 300);
+        u.long_secs = 100_000;
+        assert_eq!(u.buffer_len(), super::MAX_BUFFER_SECS);
+    }
+
     use super::*;
 
     fn dir(name: &str) -> crate::testutil::TempDir {

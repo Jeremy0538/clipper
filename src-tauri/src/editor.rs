@@ -209,6 +209,20 @@ pub async fn join_copy(tools: &Tools, parts: &[PathBuf], out: &Path) -> Result<(
     Ok(())
 }
 
+/// The last `secs` of a clip as a stream copy (0.9.0: a short clip key while the
+/// buffer holds more). All tracks and their names stay; the cut starts on the
+/// keyframe before, so the clip is at most about a second longer.
+pub async fn tail_copy(tools: &Tools, src: &Path, secs: u32, out: &Path) -> Result<()> {
+    let mut c = command(&tools.ffmpeg);
+    c.args(["-hide_banner", "-v", "error", "-y", "-sseof", &format!("-{secs}"), "-i"])
+        .arg(src)
+        .args(["-map", "0", "-c", "copy", "-movflags", "+faststart"])
+        .arg(out);
+    run(c).await?;
+    anyhow::ensure!(out.metadata().map(|m| m.len() > 0).unwrap_or(false), "the cut file is empty");
+    Ok(())
+}
+
 /// The name a track was given, if any.
 fn tag_name(tags: &serde_json::Value) -> Option<String> {
     // OBS writes the track name as "name"; our own exports as title/handler_name.
