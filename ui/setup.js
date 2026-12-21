@@ -4,6 +4,10 @@
 const su = { step: 0, steps: [...document.querySelectorAll("#view-setup .step")], busy: false };
 
 function setupOpen() {
+  // Opened from Settings: the choices count once Save is pressed there (Cancel undoes them),
+  // so the guide goes back to Settings at the end.
+  su.fromSettings = settingsOpen();
+  $("su-from-settings").classList.toggle("hidden", !su.fromSettings);
   su.step = 0;
   su.shown = 0;
   document.body.classList.add("in-setup");
@@ -22,6 +26,7 @@ async function setupClose() {
   await invoke("finish_setup").catch(say);
   await loadSettings();
   document.querySelector('.tab[data-view="clips"]').click();
+  if (su.fromSettings) backToSettings();
 }
 
 function suShow() {

@@ -6,75 +6,15 @@
 //!   status summary carries an "Audio check" (per audio source: active, muted,
 //!   target, loudest level), because the log is often not attached. Issues
 //!   are public, so personal details are removed first (`redact`).
-//! - The owner: with a Todoist API token set, the report (with the full log
-//!   tails) goes to their Todoist Inbox instead. The repo is public, so no key
-//!   is built in: the token is kept in `<data>/todoist-token` (not in
-//!   settings.json, so it never reaches the UI or the log).
+//!   (0.9.0: the owner's Todoist route was removed, owner 2026-12-21; `forget_todoist`
+//!   deletes a token left by older versions.)
 
 use anyhow::{bail, Context, Result};
-use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
-const API: &str = "https://api.todoist.com/api/v1";
-/// Todoist limits: description 16 383 chars, comment 15 000 chars.
-const DESCRIPTION_MAX: usize = 15_000;
-const COMMENT_MAX: usize = 14_000;
-
-fn token_file(data_dir: &Path) -> PathBuf {
-    data_dir.join("todoist-token")
-}
-
-pub fn token(data_dir: &Path) -> Option<String> {
-    let t = std::fs::read_to_string(token_file(data_dir)).ok()?;
-    let t = t.trim().to_string();
-    (!t.is_empty()).then_some(t)
-}
-
-fn client() -> Result<reqwest::Client> {
-    Ok(reqwest::Client::builder()
-        .user_agent(concat!("Clipper/", env!("CARGO_PKG_VERSION")))
-        .timeout(std::time::Duration::from_secs(30))
-        .build()?)
-}
-
-async fn post(token: &str, path: &str, body: Value) -> Result<Value> {
-    let r = client()?
-        .post(format!("{API}/{path}"))
-        .bearer_auth(token)
-        .header(reqwest::header::CONTENT_TYPE, "application/json")
-        .body(body.to_string())
-        .send()
-        .await
-        .context("could not reach Todoist")?;
-    let code = r.status();
-    let text = r.text().await.unwrap_or_default();
-    if code == reqwest::StatusCode::UNAUTHORIZED || code == reqwest::StatusCode::FORBIDDEN {
-        bail!("{}", crate::i18n::t("Todoist did not accept the token. Paste it again in Settings → Help."));
-    }
-    if !code.is_success() {
-        bail!("Todoist answered {code}: {}", text.chars().take(200).collect::<String>());
-    }
-    Ok(serde_json::from_str(&text).unwrap_or(Value::Null))
-}
-
-/// Check the token with a cheap call, then store it ("" removes it).
-pub async fn set_token(data_dir: &Path, token: &str) -> Result<()> {
-    let token = token.trim();
-    if token.is_empty() {
-        let _ = std::fs::remove_file(token_file(data_dir));
-        return Ok(());
-    }
-    let r = client()?
-        .get(format!("{API}/projects?limit=1"))
-        .bearer_auth(token)
-        .send()
-        .await
-        .context("could not reach Todoist")?;
-    if !r.status().is_success() {
-        bail!("{}", crate::i18n::tf("Todoist did not accept this token ({status}). Copy it again from Todoist → Settings → Integrations → Developer.", &[("status", &r.status())]));
-    }
-    std::fs::write(token_file(data_dir), token)?;
-    Ok(())
+/// Older versions kept the owner's Todoist token here; reports only go to GitHub now.
+pub fn forget_todoist(data_dir: &Path) {
+    let _ = std::fs::remove_file(data_dir.join("todoist-token"));
 }
 
 /// The last `max` characters of a file, starting at a whole line.
@@ -130,87 +70,6 @@ fn newest_obs_log(data_dir: &Path) -> Option<PathBuf> {
         .filter(|e| e.path().extension().is_some_and(|x| x == "txt"))
         .max_by_key(|e| e.metadata().and_then(|m| m.modified()).ok())
         .map(|e| e.path())
-}
-
-/// Upload a file to Todoist; returns the file object a comment can attach.
-async fn upload(token: &str, path: &Path) -> Result<serde_json::Value> {
-    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "picture.png".into());
-    let bytes = tokio::fs::read(path).await.with_context(|| format!("could not read {name}"))?;
-    let mime = match path.extension().map(|e| e.to_string_lossy().to_lowercase()).as_deref() {
-        Some("jpg" | "jpeg") => "image/jpeg",
-        Some("gif") => "image/gif",
-        Some("webp") => "image/webp",
-        _ => "image/png",
-    };
-    let part = reqwest::multipart::Part::bytes(bytes).file_name(name).mime_str(mime)?;
-    let r = client()?
-        .post(format!("{API}/uploads"))
-        .bearer_auth(token)
-        .multipart(reqwest::multipart::Form::new().part("file", part))
-        .send()
-        .await
-        .context("could not reach Todoist")?;
-    let status = r.status();
-    let body: serde_json::Value = serde_json::from_str(&r.text().await.unwrap_or_default()).unwrap_or_default();
-    if !status.is_success() {
-        bail!("Todoist upload failed ({status}): {body}");
-    }
-    Ok(body)
-}
-
-fn block(title: &str, body: &str) -> String {
-    format!("**{title}**\n```\n{}\n```", body.trim_end())
-}
-
-/// Create the task and attach the logs as comments. Returns the task URL.
-pub async fn send(data_dir: &Path, text: &str, summary: &str, pictures: &[PathBuf]) -> Result<String> {
-    let Some(token) = token(data_dir) else {
-        bail!("{}", crate::i18n::t("Add your Todoist token first (Settings → Help)."));
-    };
-    let text = text.trim();
-    let first_line = text.lines().next().unwrap_or("").chars().take(120).collect::<String>();
-    let title = if first_line.is_empty() { "problem report".to_string() } else { first_line };
-
-    let description: String = format!("{text}\n\n{summary}").chars().take(DESCRIPTION_MAX).collect();
-    let task = post(&token, "tasks", json!({
-        "content": format!("Clipper {}: {title}", env!("CARGO_PKG_VERSION")),
-        "description": description,
-    }))
-    .await?;
-    let id = task["id"].as_str().context("Todoist did not return a task id")?.to_string();
-
-    // Logs go in comments: each has its own size limit, so both fit whole-ish.
-    let mut comments = vec![];
-    if let Some(p) = crate::log::path() {
-        match tail(p, COMMENT_MAX - 200) {
-            Some(t) => comments.push(block("clipper.log (end)", &t)),
-            None => comments.push("clipper.log could not be read.".into()),
-        }
-    }
-    match newest_obs_log(data_dir).and_then(|p| Some((tail(&p, COMMENT_MAX - 300)?, p))) {
-        Some((t, p)) => {
-            let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            comments.push(block(&format!("OBS log {name} (end)"), &t));
-        }
-        None => comments.push("No OBS log found.".into()),
-    }
-    for c in comments {
-        // A failed comment shouldn't lose the report itself.
-        if let Err(e) = post(&token, "comments", json!({ "task_id": id, "content": c })).await {
-            crate::clog!("report: comment failed: {e:#}");
-        }
-    }
-    // Pictures: uploaded, then each one a comment with it attached.
-    for (i, p) in pictures.iter().enumerate() {
-        let r = async {
-            let file = upload(&token, p).await?;
-            post(&token, "comments", json!({ "task_id": id, "content": format!("Picture {}", i + 1), "attachment": file })).await
-        }.await;
-        if let Err(e) = r {
-            crate::clog!("report: picture {} failed: {e:#}", i + 1);
-        }
-    }
-    Ok(task["url"].as_str().map(String::from).unwrap_or_else(|| format!("https://app.todoist.com/app/task/{id}")))
 }
 
 const ISSUES: &str = "https://github.com/Jeremy0538/clipper/issues/new";

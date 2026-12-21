@@ -979,6 +979,28 @@ pub fn exe_icons(skip: &std::collections::HashSet<String>) -> Vec<(String, Vec<u
     out
 }
 
+/// Why a library folder has no game icon, for the log (issue #32: Epic games lost their
+/// logos): which store knows the game and which exe was tried, or that no store knows it.
+pub fn icon_missing_reasons(folders: &[String]) -> Vec<String> {
+    if folders.is_empty() {
+        return vec![];
+    }
+    let all = index_all();   // once: it reads every store's manifests and scans drives
+    folders.iter().map(|f| format!("{f} ({})", icon_missing_reason(&all, f))).collect()
+}
+
+fn icon_missing_reason(all: &[SteamGame], folder: &str) -> String {
+    let Some(g) = all.iter().find(|g| crate::clips::sanitize(&g.name) == folder) else {
+        return "not installed (no store knows it)".into();
+    };
+    let exe = g.exe.clone().or_else(|| steam_game_exe(std::path::Path::new(g.dir.trim_end_matches('/'))));
+    match exe {
+        Some(p) if !p.is_file() => format!("{}: exe {} is missing", g.store, p.display()),
+        Some(p) => format!("{}: no icon in {}", g.store, p.display()),
+        None => format!("{}: no exe found in {}", g.store, g.dir),
+    }
+}
+
 /// The big icon of an exe file as PNG (always None off Windows).
 pub fn exe_icon_png(path: &std::path::Path) -> Option<Vec<u8>> {
     #[cfg(windows)]

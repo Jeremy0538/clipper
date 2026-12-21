@@ -282,6 +282,21 @@ async fn set_share_mb(state: tauri::State<'_, AppState>, mb: u32) -> Result<(), 
     u.save(&state.settings_file).map_err(|e| e.to_string())
 }
 
+/// Settings opens in Simple (true) or Advanced (false). A view choice: not undone by Cancel.
+#[tauri::command]
+async fn set_simple_settings(state: tauri::State<'_, AppState>, on: bool) -> Result<(), String> {
+    let mut u = state.user.lock().await;
+    u.simple_settings = on;
+    u.save(&state.settings_file).map_err(|e| e.to_string())
+}
+
+/// The settings of a new install: Settings shows a reset button next to a value
+/// that differs, and Simple counts what was changed in Advanced.
+#[tauri::command]
+fn setting_defaults() -> settings::UserSettings {
+    settings::UserSettings::default()
+}
+
 /// Interface size: a fixed zoom (0 = the default, 100 %).
 #[tauri::command]
 async fn set_ui_scale(app: AppHandle, state: tauri::State<'_, AppState>, scale: f64) -> Result<(), String> {
@@ -693,6 +708,7 @@ struct SettingsView {
     theme: String,
     ui_scale: f64,
     share_mb: u32,
+    simple_settings: bool,
     screen_monitor: String,
     quality: String,
     version: String,
@@ -702,7 +718,6 @@ struct SettingsView {
     /// The clips folder is not the default Videos\Clipper.
     clips_dir_custom: bool,
     /// A Todoist token is stored, so "Report a problem" can send.
-    report_ready: bool,
     /// Which chip encodes, e.g. "NVIDIA (NVENC)".
     encoder: String,
     gpu_encoding: bool,
@@ -792,6 +807,7 @@ async fn get_settings(state: tauri::State<'_, AppState>) -> Result<SettingsView,
         theme: u.theme.clone(),
         ui_scale: u.ui_scale,
         share_mb: u.share_mb,
+        simple_settings: u.simple_settings,
         screen_monitor: u.screen_monitor.clone(),
         quality: u.quality.clone(),
         version: env!("CARGO_PKG_VERSION").to_string(),
@@ -799,7 +815,6 @@ async fn get_settings(state: tauri::State<'_, AppState>) -> Result<SettingsView,
         setup_done: u.setup_done,
         clips_dir: state.clips_dir().to_string_lossy().into_owned(),
         clips_dir_custom: state.clips_dir() != state.default_clips_dir,
-        report_ready: report::token(&state.obs.data_dir).is_some(),
         encoder: if force_cpu { gpu::Vendor::Cpu } else { gpu::detect() }.label().into(),
         gpu_encoding: !force_cpu && gpu::detect() != gpu::Vendor::Cpu,
         hdr: u.hdr,
@@ -1224,29 +1239,7 @@ fn set_frame_color(app: AppHandle, color: String) -> bool {
     }
 }
 
-/// Store (after checking) or remove ("") the Todoist token for problem reports.
-#[tauri::command]
-async fn set_report_token(state: tauri::State<'_, AppState>, token: String) -> Result<(), String> {
-    report::set_token(&state.obs.data_dir, &token).await.map_err(|e| format!("{e:#}"))?;
-    clog!("report token {}", if token.trim().is_empty() { "removed" } else { "saved" });
-    Ok(())
-}
-
-/// Send the user's description with the logs to their Todoist Inbox. Returns the task link.
-#[tauri::command]
-async fn report_problem(state: tauri::State<'_, AppState>, text: String, pictures: Option<Vec<String>>) -> Result<String, String> {
-    clog!("problem report: {}", text.chars().take(300).collect::<String>().replace('\n', " / "));
-    let pics = report::check_pictures(&pictures.unwrap_or_default()).map_err(|e| format!("{e:#}"))?;
-    let summary = report_summary(&state).await;
-    let url = report::send(&state.obs.data_dir, &text, &summary, &pics).await.map_err(|e| {
-        clog!("problem report failed: {e:#}");
-        format!("{e:#}")
-    })?;
-    clog!("problem report sent");
-    Ok(url)
-}
-
-/// Everyone without a Todoist token: open a filled-in GitHub issue (personal
+/// Report a problem: open a filled-in GitHub issue (personal
 /// details removed) in the browser; the user checks it and presses Submit.
 #[tauri::command]
 async fn report_github(app: AppHandle, text: String, pictures: Option<Vec<String>>) -> Result<(), String> {
@@ -1838,12 +1831,15 @@ async fn game_icons(state: tauri::State<'_, AppState>) -> Result<std::collection
         keep_app_icon(state.obs.data_dir.clone(), app).await;
     }
     let kept = state.obs.data_dir.join("icons");
+    let clip_dirs = state.clip_dirs();
     tauri::async_runtime::spawn_blocking(move || {
         let mut out = std::collections::HashMap::new();
+        let mut counts = [0usize; 3];   // kept, from exe files, from Steam
         for e in std::fs::read_dir(&kept).into_iter().flatten().flatten() {
             let p = e.path();
             if let (Some(name), Ok(b)) = (p.file_stem().and_then(|s| s.to_str()), std::fs::read(&p)) {
                 out.insert(name.to_string(), games::data_url(&b, "image/png"));
+                counts[0] += 1;
             }
         }
         // Steam's PNG icons first. Steam's JPG icons can't be transparent (round
@@ -1856,6 +1852,7 @@ async fn game_icons(state: tauri::State<'_, AppState>) -> Result<std::collection
         let exe_icons = games::exe_icons(&have);
         // An engine's default icon is not the game's: Steam's JPG is better there.
         let untrusted = games::engine_default_icons(&exe_icons);
+        counts[1] = exe_icons.len();
         for (name, png) in exe_icons {
             out.insert(clips::sanitize(&name), games::data_url(&png, "image/png"));
             out.insert(name.clone(), games::data_url(&png, "image/png"));
@@ -1867,12 +1864,47 @@ async fn game_icons(state: tauri::State<'_, AppState>) -> Result<std::collection
                 // By the folder name too: that is how the library knows a game.
                 out.insert(clips::sanitize(&name), games::data_url(&b, mime));
                 out.insert(name, games::data_url(&b, mime));
+                counts[2] += 1;
             }
         }
+        log_missing_icons(&out, &clip_dirs, counts);
         out
     })
     .await
     .map_err(|e| e.to_string())
+}
+
+/// Which game folders in the library have no icon, and why (issue #32). Logged only when
+/// it changes, since the library asks for the icons at every start and game change.
+fn log_missing_icons(icons: &std::collections::HashMap<String, String>, clip_dirs: &[std::path::PathBuf], counts: [usize; 3]) {
+    static LAST: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+    const NOT_GAMES: [&str; 5] = ["Desktop", "Recordings", "Screenshots", "Recovered", "Clipper"];
+    let mut folders: Vec<String> = clip_dirs.iter()
+        .flat_map(|d| std::fs::read_dir(d).into_iter().flatten().flatten())
+        .filter(|e| e.path().is_dir())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| !n.starts_with('.') && !NOT_GAMES.contains(&n.as_str()) && !icons.contains_key(n))
+        .collect();
+    folders.sort();
+    folders.dedup();
+    // The reasons scan every store: only when the set of folders without an icon changed.
+    static LAST_FOLDERS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    let head = format!("icons: {} kept, {} from exe files, {} from Steam", counts[0], counts[1], counts[2]);
+    {
+        let mut lf = LAST_FOLDERS.lock().unwrap();
+        if *lf == folders && LAST.lock().unwrap().starts_with(&head) {
+            return;
+        }
+        *lf = folders.clone();
+    }
+    let missing = games::icon_missing_reasons(&folders);
+    let line = format!("icons: {} kept, {} from exe files, {} from Steam; no icon for: {}",
+        counts[0], counts[1], counts[2], if missing.is_empty() { "none".into() } else { missing.join("; ") });
+    let mut last = LAST.lock().unwrap();
+    if *last != line {
+        clog!("{line}");
+        *last = line;
+    }
 }
 
 async fn tools_for(app: &AppHandle) -> Result<tools::Tools, String> {
@@ -2492,8 +2524,8 @@ pub fn run() {
             check_update, install_update, set_theme,
             pick_pictures, editor_open, editor_export, editor_close, editor_track, editor_thumbs, editor_thumbs_dense, editor_frame, ui_log, set_frame_color,
             screenshot, rename_clip, set_favorite, set_storage_limit, combine_clips, finish_setup,
-            set_report_token, report_problem, report_github, share_clip, pick_folder, set_clips_dir, whats_new, changelog_all,
-            set_clipping_enabled, set_clip_mode, set_hdr, toast_action, set_toast_kind, page_ready, set_ui_scale, set_share_mb, shared_sizes, set_language, prepare_share, start_clip_drag
+            report_github, share_clip, pick_folder, set_clips_dir, whats_new, changelog_all,
+            set_clipping_enabled, set_clip_mode, set_hdr, toast_action, set_toast_kind, page_ready, set_ui_scale, set_share_mb, shared_sizes, set_language, prepare_share, start_clip_drag, set_simple_settings, setting_defaults
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -2589,6 +2621,7 @@ pub fn run() {
             updater::cleanup();
             let _ = std::fs::remove_dir_all(data_dir.join("editor-cache"));
             clean_share_dir(&data_dir);
+            report::forget_todoist(&data_dir);
             clog!("data {} | clips {}", data_dir.display(), clips_dir.display());
             if !user.clips_dir.is_empty() && clips_dir == default_clips_dir {
                 clog!("ERROR chosen clips folder {} is not available; using {}", user.clips_dir, clips_dir.display());

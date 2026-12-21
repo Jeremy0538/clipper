@@ -66,11 +66,12 @@ const I18N = (() => {
   // where they are made, and a text the code changed since is left alone.
   function scan(root) {
     const visit = (el) => {
-      if (SKIP.has(el.tagName) || el.hasAttribute?.("data-no-t")) return;
+      if (el.hasAttribute?.("data-no-t") || (SKIP.has(el.tagName) && el.tagName !== "TEXTAREA")) return;
       for (const a of ATTRS) {
         const v = el.getAttribute?.(a);
         if (v && worth(v)) records.push({ node: el, attr: a, en: norm(v) });
       }
+      if (el.tagName === "TEXTAREA") return;   // its placeholder yes, what the user typed no
       if (el.hasAttribute?.("data-t")) {
         const kids = [];
         const en = norm([...el.childNodes].map((n) => (n.nodeType === 3 ? n.data : n.nodeType === 1 ? `{${kids.push(n) - 1}}` : "")).join(""));

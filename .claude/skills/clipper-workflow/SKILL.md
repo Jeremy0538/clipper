@@ -14,7 +14,7 @@ work in, learned over many test builds. Follow it unless the owner says otherwis
   messages, in Dutch**, often several in a row while you work. Each one is a
   request: handle all of them, also the ones sent mid-task. Keep a short list
   and say which ones are done.
-- Bug reports with logs come via Todoist (owner) or GitHub issues (others):
+- Bug reports with logs come as GitHub issues (since 0.9.0 also the owner's; download the zip):
   read the log comments first (`gh issue list`).
 - The owner often **dictates by voice**: expect speech-to-text slips and read
   them in context ("testpult" = test build, "EV 1" = AV1, "Blip transfer" = the
