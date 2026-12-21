@@ -6,7 +6,6 @@
 //! clip buffer or recording keeps going through it.
 
 use crate::{clog, obs::config::SCENE, screen, set_status, settings::ClipMode, AppState};
-use serde_json::json;
 use std::{sync::atomic::Ordering, time::Duration};
 use tauri::{AppHandle, Manager};
 
@@ -108,7 +107,7 @@ pub async fn start_clipping(app: &AppHandle) -> Result<(), String> {
 /// buffer again (the automatic modes by themselves, Manual by Start clipping).
 pub async fn start_replay_buffer(app: &AppHandle) -> Result<(), String> {
     let st = app.state::<AppState>();
-    let Err(e) = st.obs.client.call("StartReplayBuffer", json!({})).await else {
+    let Err(e) = crate::recorder::start_buffer(&st.obs).await else {
         st.obs.buffer_started();
         return Ok(());
     };
@@ -116,8 +115,7 @@ pub async fn start_replay_buffer(app: &AppHandle) -> Result<(), String> {
     if msg.contains("not connected") || msg.contains("did not answer") || msg.contains("connection closed") {
         return Err(msg);
     }
-    let running = st.obs.client.call("GetReplayBufferStatus", json!({})).await
-        .map(|v| v["outputActive"] == true).unwrap_or(false);
+    let running = crate::recorder::buffer_active(&st.obs).await.unwrap_or(false);
     if running {
         return Ok(()); // started at the same moment elsewhere ("already active")
     }
@@ -125,7 +123,7 @@ pub async fn start_replay_buffer(app: &AppHandle) -> Result<(), String> {
     // A deleted clips folder is not a broken GPU encoder: fix it and try again.
     match st.obs.ensure_incoming() {
         crate::obs::Incoming::Recreated => {
-            if st.obs.client.call("StartReplayBuffer", json!({})).await.is_ok() {
+            if crate::recorder::start_buffer(&st.obs).await.is_ok() {
                 st.obs.buffer_started();
                 return Ok(());
             }
@@ -169,7 +167,7 @@ pub async fn stop_buffer(app: &AppHandle) -> Result<(), String> {
     let st = app.state::<AppState>();
     // Back to game mode even when the stop fails (the buffer had already
     // stopped): otherwise OBS stays in screen mode with a screen-sized canvas.
-    let r = st.obs.client.call("StopReplayBuffer", json!({})).await.map_err(|e| e.to_string());
+    let r = crate::recorder::stop_buffer(&st.obs).await.map_err(|e| e.to_string());
     if !st.status.lock().await.recording {
         let _ = leave_screen(app).await;
     }
@@ -248,7 +246,6 @@ pub async fn set_clip_mode(app: &AppHandle, mode: ClipMode) -> Result<(), String
 /// Start or stop a normal recording: of the game when one runs, else the screen.
 pub async fn toggle_recording(app: &AppHandle) -> Result<(), String> {
     let st = app.state::<AppState>();
-    let obs = &st.obs.client;
     // OBS reports a recording that is starting or stopping as not active: a
     // second press then would start another one (an error, and the buffer lead
     // turned into a clip). Wait for it instead.
@@ -258,7 +255,7 @@ pub async fn toggle_recording(app: &AppHandle) -> Result<(), String> {
         return Ok(());
     }
     if st.status.lock().await.recording {
-        obs.call("StopRecord", json!({})).await.map_err(|e| e.to_string())?;
+        crate::recorder::stop_record(&st.obs).await.map_err(|e| e.to_string())?;
         return Ok(());
     }
     // Same canvas for both scenes: switching never needs clipping to stop.
@@ -276,12 +273,12 @@ pub async fn toggle_recording(app: &AppHandle) -> Result<(), String> {
     let buffer = st.status.lock().await.buffer;
     if buffer {
         *st.rec_lead.lock().unwrap() = crate::RecLead::Waiting(std::time::Instant::now());
-        if let Err(e) = obs.call("SaveReplayBuffer", json!({})).await {
+        if let Err(e) = crate::recorder::save_buffer(&st.obs).await {
             clog!("recording: could not save the buffer first: {e}");
             *st.rec_lead.lock().unwrap() = crate::RecLead::None;
         }
     }
-    if let Err(e) = obs.call("StartRecord", json!({})).await {
+    if let Err(e) = crate::recorder::start_record(&st.obs).await {
         // A buffer already on its way becomes a normal clip; one already saved too.
         {
             let mut lead = st.rec_lead.lock().unwrap();

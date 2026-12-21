@@ -4,6 +4,9 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.9.0-test.11
+- Behind the scenes: Clipper now talks to its recorder through one layer, a first step toward a Linux version. Clipping, recording and screenshots should work exactly as before; tell us if anything behaves differently.
+
 ## 0.9.0-test.10
 - New setup guide: seven short steps listed on the left (click one to jump there), with the recorder's download progress below them.
 - The test clip now says per source whether Clipper heard it (game, Discord, microphone), offers to fix a silent microphone, and can be made again. The last step says whether the test worked or was skipped.

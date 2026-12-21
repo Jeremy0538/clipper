@@ -135,7 +135,7 @@ pub async fn run(app: AppHandle) {
                     // A recording of the game ends with the game (owner, 2026-12-16):
                     // it would go on recording a black picture.
                     if recording && !screen {
-                        match st.obs.client.call("StopRecord", json!({})).await {
+                        match crate::recorder::stop_record(&st.obs).await {
                             Ok(_) => {
                                 clog!("game closed: recording stopped");
                                 notify::info(&app, i18n::k("Recording stopped"), i18n::tf("{game} closed", &[("game", &closed)]));
@@ -164,7 +164,7 @@ pub async fn run(app: AppHandle) {
                         }
                     } else if ((auto_started && mode != ClipMode::Screen) || !screen) && buffer {
                         // (A screen buffer that "Always the screen" runs is never the game's to stop.)
-                        if let Err(e) = st.obs.client.call("StopReplayBuffer", json!({})).await {
+                        if let Err(e) = crate::recorder::stop_buffer(&st.obs).await {
                             report_error_t(&app, "Could not stop the buffer: {error}", &[("error", &format!("{e:#}"))]);
                             pending_stop = true;
                         }
@@ -176,7 +176,7 @@ pub async fn run(app: AppHandle) {
                     if st.screen.load(Ordering::SeqCst) || !st.status.lock().await.buffer {
                         pending_stop = false;
                     } else if !st.buffer_changing.load(Ordering::SeqCst)
-                        && st.obs.client.call("StopReplayBuffer", json!({})).await.is_ok()
+                        && crate::recorder::stop_buffer(&st.obs).await.is_ok()
                     {
                         clog!("buffer stopped (retry after the game closed)");
                         pending_stop = false;
@@ -361,8 +361,7 @@ pub async fn run(app: AppHandle) {
                 continue; // a screen recording is running: leave it alone
             }
             // A screen buffer that was running goes on with the game (same canvas).
-            let running = st.obs.client.call("GetReplayBufferStatus", json!({})).await
-                .map(|v| v["outputActive"] == true).unwrap_or(false);
+            let running = crate::recorder::buffer_active(&st.obs).await.unwrap_or(false);
             if running {
                 auto_started = true;
                 clog!("buffer handed over to {} (kept running)", game.name);
