@@ -86,12 +86,13 @@ html, body { margin:0; background:transparent; overflow:hidden;
 .acts:empty { display:none; }
 .acts button { font:600 12.5px "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; height:28px; padding:0 12px; border-radius:7px;
   border:1px solid var(--line); background:transparent; color:var(--fg); cursor:pointer; white-space:nowrap; transition:scale .15s ease-out; }
+.acts button { outline:1px solid var(--line); outline-offset:-1px; }   /* twice: full corners, see --bc in style.css */
 .acts button:hover { background:color-mix(in srgb, var(--fg) 8%, transparent); }
 .acts button:active { scale:.97; }
 /* Same tap as the buttons in the app (style.css). */
 .acts button.tap { animation:tap .16s ease-out; }
 @keyframes tap { 40% { scale:.96; } 100% { scale:1; } }
-.acts button:first-child { background:var(--accent); border-color:var(--accent); color:var(--card); }
+.acts button:first-child { background:var(--accent); border-color:var(--accent); outline-color:var(--accent); color:var(--card); }
 @media (prefers-reduced-motion: reduce) {
   .card.enter { animation:none; opacity:1; }
   .card.leave { animation:none; opacity:0; }

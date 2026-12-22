@@ -4,6 +4,11 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.9.0-test.17
+- Dragging a clip out of Clipper shows the clip itself under your mouse, with a play button, instead of a file. Several clips are a small pile.
+- Colored edges (the search field, chosen options, open menus) are a bit thicker, so they are smooth in the corners too.
+- Linux: clicking the search field and similar fields shows one clean ring.
+
 ## 0.9.0-test.16
 - Borders and corners are tidied up in the whole app: buttons follow the rounding of the box they are in, pictures no longer stick out at the corners, and the ring around a selected clip or theme is even all around.
 - Linux: lines are sharp and equally thick everywhere. A text size just above 100 % on your desktop made Clipper draw them between two pixels.
