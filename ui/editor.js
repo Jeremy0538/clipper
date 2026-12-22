@@ -259,8 +259,8 @@ function tick() {
       if (s && !s.keep) { if (s.b >= ed.end) { edv.pause(); edv.currentTime = ed.start; } else edv.currentTime = s.b; }
     }
     renderTimeline();
-  }
-  requestAnimationFrame(tick);
+    requestAnimationFrame(tick);
+  } else setTimeout(() => requestAnimationFrame(tick), 100);   // not open: don't wake up for every frame
 }
 requestAnimationFrame(tick);
 
