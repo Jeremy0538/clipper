@@ -1,11 +1,14 @@
 //! Owns the hidden OBS process: writes its config, starts it, connects, builds the
 //! scene, and restarts it if it dies.
+#![cfg_attr(not(windows), allow(dead_code, unused_imports))] // Linux records with gsr.rs (obs/linux.rs)
 
 pub mod config;
 pub mod download;
 pub mod setup;
 pub mod vcruntime;
 pub mod ws;
+#[cfg(not(windows))]
+pub mod linux;
 
 use anyhow::{bail, Result};
 use config::{ObsPaths, Settings, COLLECTION, PROFILE, WS_PORT};
@@ -43,6 +46,11 @@ pub struct ObsManager {
     /// The supervisor is in that wait (a wake-up at another moment would be kept and
     /// cut a later, needed wait short).
     backing_off: AtomicBool,
+    /// Linux: the recorder itself, and what it should record.
+    #[cfg(not(windows))]
+    pub gsr: Arc<crate::gsr::Gsr>,
+    #[cfg(not(windows))]
+    target: Mutex<linux::Target>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -146,9 +154,14 @@ impl ObsManager {
             vc_install_tried: AtomicBool::new(false),
             retry: tokio::sync::Notify::new(),
             backing_off: AtomicBool::new(false),
+            #[cfg(not(windows))]
+            gsr: crate::gsr::Gsr::new(),
+            #[cfg(not(windows))]
+            target: Mutex::new(linux::Target::Screen("primary".into())),
         }))
     }
 
+    #[cfg(windows)]
     /// Supervisor loop; `report` receives short state strings for the UI.
     pub async fn run(self: Arc<Self>, report: impl Fn(String) + Send + Sync + 'static) {
         let mut failures = 0u32;
@@ -224,6 +237,7 @@ impl ObsManager {
         crate::clog!("Visual C++ runtime is now {}", vcruntime::show(vcruntime::installed()));
     }
 
+    #[cfg(windows)]
     async fn run_once(&self, report: &impl Fn(String)) -> Result<()> {
         // Before an install too: a leftover OBS running from <data>/obs keeps its
         // files locked, and the install could never replace them.
@@ -388,6 +402,7 @@ impl ObsManager {
         Ok(())
     }
 
+    #[cfg(windows)]
     /// Returns only when the websocket dropped and 5 reconnects failed.
     async fn keep_connected(&self, report: &impl Fn(String)) {
         loop {
@@ -412,6 +427,7 @@ impl ObsManager {
         }
     }
 
+    #[cfg(windows)]
     /// Re-apply the audio part of the scene (after a settings change).
     pub async fn apply_audio(&self) -> Result<()> {
         let s = self.settings.lock().unwrap().clone();
@@ -425,6 +441,7 @@ impl ObsManager {
         setup::set_track_names(&self.client, &s.audio).await
     }
 
+    #[cfg(windows)]
     /// An OBS left over from an earlier Clipper (crash, killed in Task Manager)
     /// would fight the new one for the websocket port and the game-capture hook
     /// (black clips). Only OBS processes started from Clipper's own copy are hit.
@@ -481,6 +498,7 @@ impl ObsManager {
         let _ = std::fs::write(self.data_dir.join(AV1_FILE), format!("{} {answer}", crate::gpu::detect().label()));
     }
 
+    #[cfg(windows)]
     /// OBS is up: read from its log whether it has an AV1 encoder for this card.
     /// HDR on without one (another card now) turns HDR off and restarts OBS.
     fn check_av1(&self) {
@@ -583,6 +601,7 @@ impl ObsManager {
         *self.incoming.lock().unwrap() = dir;
     }
 
+    #[cfg(windows)]
     /// Restart OBS so it picks up new encoder settings (only while it's idle).
     /// Doesn't block: the kill runs on its own thread (callers include the event loop).
     pub fn restart(&self) {
@@ -600,6 +619,7 @@ impl ObsManager {
         });
     }
 
+    #[cfg(windows)]
     /// The user asked for a restart: OBS running (hung or not) is closed and started
     /// again; OBS waiting after a failure starts at once.
     pub fn restart_now(&self) {
@@ -611,6 +631,7 @@ impl ObsManager {
         }
     }
 
+    #[cfg(windows)]
     /// Stop OBS for good (app is quitting). Gentle first, forced after a few seconds.
     pub fn shutdown(&self) {
         self.quitting.store(true, Ordering::SeqCst);

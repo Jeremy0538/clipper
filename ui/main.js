@@ -1,4 +1,6 @@
 const { invoke: tauriInvoke, convertFileSrc } = window.__TAURI__.core;
+// A video's address: on Linux from Clipper's own server (media.rs), WebKit can't seek otherwise.
+const videoSrc = (path) => window.CLIPPER_MEDIA ? window.CLIPPER_MEDIA + path.split("/").map(encodeURIComponent).join("/") : convertFileSrc(path);
 // Every call that changes a setting while Settings is open re-checks whether
 // Save/Cancel should show (see settingsDirtyCheck).
 const SETTING_CMD = /^(set_(?!meters$|frame_color$|favorite$|clips_dir$)|add_custom_game$|remove_custom_game$)/;
@@ -771,7 +773,7 @@ function disarmTrash(btn) {
 // Windows can't move a file to the recycle bin while a <video> still has it
 // open: let go of it everywhere (editor, thumbnails) first.
 function releaseMedia(path) {
-  const url = convertFileSrc(path);
+  const url = videoSrc(path);
   for (const v of document.querySelectorAll("video")) {
     const src = v.getAttribute("src") || "";
     if (src && src.split("#")[0] === url) {

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the Windows exe and publish it as a release on the test branch.
+# Build the Windows and Linux programs and publish them as a release on the test branch.
 # usage: scripts/release.sh 0.8.2 "What changed"          (a release for everyone)
 #        scripts/release.sh 0.8.2-test.1 "What to test"   (a test build)
 # Version rule (owner, 2026-12-19): every X.Y.Z is a normal release that everyone
@@ -38,6 +38,13 @@ if ! npx tauri build --runner cargo-xwin --target x86_64-pc-windows-msvc --no-bu
 fi
 grep "Built application" "$log" || true
 exe=src-tauri/target/x86_64-pc-windows-msvc/release/clipper.exe
+# The Linux program (gpu-screen-recorder instead of OBS): the updater there looks for this name.
+if ! npx tauri build --no-bundle >"$log" 2>&1; then
+  grep -E "^error" "$log" | head -20 || tail -30 "$log"
+  git checkout -- src-tauri/Cargo.toml src-tauri/tauri.conf.json src-tauri/Cargo.lock
+  exit 1
+fi
+[[ $(src-tauri/target/release/clipper --version) == "clipper $ver" ]] || { echo "the Linux build doesn't say it is $ver" >&2; exit 1; }
 # Only the version bump: other edits in progress stay out of the release commit.
 vfiles=(src-tauri/Cargo.toml src-tauri/tauri.conf.json src-tauri/Cargo.lock)
 # Commit only these paths, also when other changes are staged.
@@ -48,5 +55,7 @@ git push -q origin main test
 # The updater reads this checksum from github.com instead of GitHub's rate-limited API.
 sumdir=$(mktemp -d)
 (cd "$(dirname "$exe")" && sha256sum clipper.exe) > "$sumdir/clipper.exe.sha256"
-gh release create "v$ver" "$exe" "$sumdir/clipper.exe.sha256" --target test $flag --title "Clipper $ver" --notes "$notes"
+cp src-tauri/target/release/clipper "$sumdir/clipper-linux-x86_64"
+(cd "$sumdir" && sha256sum clipper-linux-x86_64 > clipper-linux-x86_64.sha256)
+gh release create "v$ver" "$exe" "$sumdir/clipper.exe.sha256" "$sumdir/clipper-linux-x86_64" "$sumdir/clipper-linux-x86_64.sha256" --target test $flag --title "Clipper $ver" --notes "$notes"
 rm -rf "$sumdir"

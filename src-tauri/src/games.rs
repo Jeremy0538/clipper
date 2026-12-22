@@ -146,7 +146,11 @@ fn index_other() -> Vec<SteamGame> {
     }
     #[cfg(not(windows))]
     {
-        vec![]
+        let Some(config) = std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")) else { return vec![] };
+        ["legendary/installed.json", "heroic/legendaryConfig/legendary/installed.json"].iter()
+            .filter_map(|f| fs::read_to_string(config.join(f)).ok())
+            .flat_map(|t| legendary_games(&t))
+            .collect()
     }
 }
 
@@ -373,6 +377,19 @@ impl Detector {
                 }
             }
         }
+        // Proton games: Steam gives them their app id, also when the path says nothing.
+        #[cfg(not(windows))]
+        for w in crate::hypr::windows().unwrap_or_default() {
+            if w.class.eq_ignore_ascii_case("steam") || candidates.iter().any(|c| c.1 == w.pid && !c.2) {
+                continue;
+            }
+            let Some(id) = steam_app_id(&fs::read(format!("/proc/{}/environ", w.pid)).unwrap_or_default()) else { continue };
+            if let Some(g) = self.steam.iter().find(|g| g.appid == id) {
+                if !disabled.iter().any(|d| d.eq_ignore_ascii_case(&g.name)) {
+                    candidates.push((g.name.clone(), w.pid, false));
+                }
+            }
+        }
         candidates.sort_by_key(|c| c.1);
         pick(candidates)
     }
@@ -453,23 +470,21 @@ pub fn running_icon(_exe: &str) -> Option<Vec<u8>> {
     None
 }
 
-/// Linux (development): named processes, so the picker can be exercised.
+/// Programs with a window, and programs that play sound under another name.
 #[cfg(not(windows))]
 pub fn running_apps() -> Vec<RunningApp> {
-    let mut sys = System::new();
-    sys.refresh_processes(ProcessesToUpdate::All, true);
-    let mut out: Vec<AppRef> = sys
-        .processes()
-        .values()
-        .filter(|p| p.thread_kind().is_none() && p.exe().is_some())
-        .map(|p| p.name().to_string_lossy().into_owned())
-        .filter(|n| !not_an_app(n))
-        .map(|n| AppRef { name: pretty_name(&n), exe: n, window: String::new() })
+    let mut out: Vec<(u32, AppRef)> = crate::hypr::windows().unwrap_or_default().into_iter()
+        .filter_map(|w| Some((w.pid, fs::read_to_string(format!("/proc/{}/comm", w.pid)).ok()?.trim().to_string())))
+        .filter(|(_, n)| !n.is_empty() && !not_an_app(n) && n != "clipper")
+        .map(|(pid, n)| (pid, AppRef { name: pretty_name(&n), exe: n, window: String::new() }))
         .collect();
-    out.sort_by_key(|a| a.name.to_lowercase());
-    out.dedup_by(|a, b| a.exe == b.exe);
-    out.truncate(60);
-    out.into_iter().map(|app| RunningApp { app, icon: None, pid: 0 }).collect()
+    if let Ok(o) = std::process::Command::new(crate::gsr::EXE).arg("--list-application-audio").output() {
+        out.extend(String::from_utf8_lossy(&o.stdout).lines().map(str::trim).filter(|l| !l.is_empty())
+            .map(|l| (0, AppRef { name: pretty_name(l), exe: l.to_string(), window: String::new() })));
+    }
+    out.sort_by_key(|(pid, a)| (a.name.to_lowercase(), *pid == 0));
+    out.dedup_by(|a, b| a.1.name.eq_ignore_ascii_case(&b.1.name));
+    out.into_iter().map(|(pid, app)| RunningApp { app, icon: None, pid }).collect()
 }
 
 /// Windows: prefer the process with the biggest window (skips launchers' helper
@@ -489,10 +504,37 @@ fn pick(candidates: Vec<(String, u32, bool)>) -> Option<Game> {
 
 #[cfg(not(windows))]
 fn pick(candidates: Vec<(String, u32, bool)>) -> Option<Game> {
+    // Only programs with a window: Steam's and Proton's helpers name the game too.
+    let windows = crate::hypr::windows();
     best(candidates
         .into_iter()
-        .map(|(name, pid, custom)| (0, Game { name, pid, obs_window: String::new(), custom }))
+        .filter_map(|(name, pid, custom)| {
+            let area = match &windows {
+                Some(w) => w.iter().filter(|w| w.pid == pid).map(|w| w.area).max()?,
+                None => 0,
+            };
+            Some((area, Game { name, pid, obs_window: String::new(), custom }))
+        })
         .collect())
+}
+
+/// SteamAppId (or SteamGameId) in a process's environment.
+#[cfg(not(windows))]
+fn steam_app_id(environ: &[u8]) -> Option<String> {
+    let vars: Vec<_> = environ.split(|b| *b == 0).filter_map(|v| std::str::from_utf8(v).ok()?.split_once('=')).collect();
+    ["SteamAppId", "SteamGameId"].iter()
+        .find_map(|k| vars.iter().find(|(n, v)| n == k && !v.is_empty() && *v != "0"))
+        .map(|(_, v)| v.to_string())
+}
+
+/// Epic games installed with Heroic or Legendary (`installed.json`).
+#[cfg(not(windows))]
+fn legendary_games(json: &str) -> Vec<SteamGame> {
+    let v: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
+    v.as_object().into_iter().flatten()
+        .filter(|(_, g)| g["is_dlc"] != true)
+        .filter_map(|(_, g)| lib_game(g["title"].as_str()?, g["install_path"].as_str()?, "Epic"))
+        .collect()
 }
 
 /// A real game always wins over an added app (Discord, Chrome…): those are
@@ -857,6 +899,16 @@ mod win {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(windows))]
+    #[test]
+    fn linux_game_sources() {
+        assert_eq!(super::steam_app_id(b"HOME=/x\0SteamAppId=0\0SteamGameId=1091500\0").as_deref(), Some("1091500"));
+        assert_eq!(super::steam_app_id(b"HOME=/x\0"), None);
+        let g = super::legendary_games(r#"{"a":{"title":"Hades","install_path":"/home/x/Games/Hades"},"b":{"title":"Pack","install_path":"/home/x/p","is_dlc":true}}"#);
+        assert_eq!(g.len(), 1);
+        assert_eq!((g[0].name.as_str(), g[0].dir.as_str()), ("Hades", "/home/x/games/hades/"));
+    }
 
     #[test]
     fn vdf_values() {

@@ -1,5 +1,5 @@
 //! In-app updates from the GitHub releases of the Clipper repo.
-//! A release tagged vX.Y.Z with a `clipper.exe` asset is an update when X.Y.Z is
+//! A release tagged vX.Y.Z with this system's program (`ASSET`) is an update when X.Y.Z is
 //! newer than this build. The download is checked against GitHub's SHA-256
 //! digest, then swapped in next to the running exe and Clipper restarts.
 
@@ -8,7 +8,11 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 const REPO: &str = "Jeremy0538/clipper";
+/// The program in a release: each system looks only for its own.
+#[cfg(windows)]
 const ASSET: &str = "clipper.exe";
+#[cfg(not(windows))]
+const ASSET: &str = "clipper-linux-x86_64";
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Update {
@@ -202,13 +206,22 @@ pub fn cleanup() {
 /// `progress` gets whole percentages.
 /// `hidden`: start the new version in the tray (the window was not open).
 pub async fn install(u: &Update, hidden: bool, progress: impl Fn(u32)) -> Result<()> {
-    if !cfg!(windows) {
-        bail!("Updating is only supported on Windows");
-    }
     let (new, old, exe) = exe_paths()?;
     crate::obs::download::download(&u.url, &u.sha256, &new, &progress)
         .await
         .context("could not download the update")?;
+    // Not every Linux can run a program built on a newer one: try it before the swap.
+    #[cfg(not(windows))]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755))?;
+        let file = new.clone();
+        let says = tokio::task::spawn_blocking(move || crate::installer::version_of(&file)).await?;
+        if says.map(|v| v.to_string()).as_deref() != Some(&u.version) {
+            let _ = std::fs::remove_file(&new);
+            bail!("{}", crate::i18n::t("The new version doesn't run on this system, so nothing was changed"));
+        }
+    }
     // A running exe can be renamed on Windows, not overwritten.
     let _ = std::fs::remove_file(&old);
     std::fs::rename(&exe, &old)?;
@@ -261,7 +274,7 @@ mod tests {
     fn release(tag: &str, prerelease: bool) -> serde_json::Value {
         json!({
             "tag_name": tag, "draft": false, "prerelease": prerelease, "body": format!("notes {tag}"),
-            "assets": [{ "name": "clipper.exe", "browser_download_url": format!("https://x/{tag}/clipper.exe"),
+            "assets": [{ "name": ASSET, "browser_download_url": format!("https://x/{tag}/{ASSET}"),
                          "digest": "sha256:ABCDEF" }],
         })
     }
@@ -311,7 +324,7 @@ mod tests {
         let list = json!([release("v0.4.0", false), release("v0.5.1", true), release("v0.5.0", false), release("v0.3.0", false)]);
         let u = pick_release(list.clone(), &v("0.4.0"), true).unwrap();
         assert_eq!(u.version, "0.5.1");
-        assert_eq!(u.url, "https://x/v0.5.1/clipper.exe");
+        assert_eq!(u.url, format!("https://x/v0.5.1/{ASSET}"));
         assert_eq!(u.sha256, "abcdef");
         assert_eq!(u.notes, "notes v0.5.1");
         // Stable users skip the pre-release.

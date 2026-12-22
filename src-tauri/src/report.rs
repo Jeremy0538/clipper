@@ -34,6 +34,7 @@ fn tail(path: &Path, max: usize) -> Option<String> {
 
 /// What OBS's audio capture (win-wasapi) wrote in its newest log: the last lines about it,
 /// with their indented detail lines. Window titles are left out (they can be personal).
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn obs_audio_lines(data_dir: &Path, max: usize) -> String {
     let Some(text) = newest_obs_log(data_dir).and_then(|p| tail(&p, 400_000)) else { return "(no OBS log)".into() };
     let mut out: Vec<String> = vec![];
@@ -62,6 +63,7 @@ pub fn obs_audio_lines(data_dir: &Path, max: usize) -> String {
 }
 
 /// Newest OBS log (OBS writes one file per start).
+#[cfg_attr(not(windows), allow(dead_code))]
 fn newest_obs_log(data_dir: &Path) -> Option<PathBuf> {
     let dir = crate::obs::config::ObsPaths::resolve(data_dir).config.join("logs");
     std::fs::read_dir(dir)

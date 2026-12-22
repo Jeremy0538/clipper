@@ -109,7 +109,8 @@ impl Hotkey {
     }
     /// For pop-ups: how to save a clip with this as the clip key.
     pub fn saves_hint(&self) -> String {
-        if self.is_none() { crate::i18n::t("Save clip in Clipper or the tray") } else { crate::i18n::tf("{key} saves a clip", &[("key", &self.label())]) }
+        // Linux has no keys of Clipper's own (`clipper --save` for a key of the desktop).
+        if cfg!(not(windows)) || self.is_none() { crate::i18n::t("Save clip in Clipper or the tray") } else { crate::i18n::tf("{key} saves a clip", &[("key", &self.label())]) }
     }
     /// Default record key: F9 (Alt+F9/F10 are NVIDIA's overlay keys).
     pub fn default_record() -> Self {

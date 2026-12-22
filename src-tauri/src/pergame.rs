@@ -47,7 +47,7 @@ pub async fn apply(app: &AppHandle, game: Option<&str>) -> Applied {
     }
     let (quality_differs, tracks_differ, mode_differs) = {
         let o = st.obs.settings.lock().unwrap();
-        (o.quality != quality, crate::obs::setup::track_mask(&o.audio) != crate::obs::setup::track_mask(&audio),
+        (o.quality != quality, crate::recorder::sources_differ(&o.audio, &audio),
          o.audio.game_mode != audio.game_mode)
     };
     if !quality_differs && !mode_differs {
@@ -72,7 +72,7 @@ pub async fn apply(app: &AppHandle, game: Option<&str>) -> Applied {
     // Only the kind of game sound, same tracks: no restart.
     st.obs.settings.lock().unwrap().audio.game_mode = audio.game_mode;
     crate::clog!("settings of {who}: game sound {:?}", audio.game_mode);
-    if st.obs.client.is_connected().await {
+    if crate::recorder::connected(&st.obs).await {
         if let Err(e) = st.obs.apply_audio().await {
             crate::clog!("ERROR game sound for {who}: {e:#}");
         }

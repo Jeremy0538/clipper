@@ -6,6 +6,7 @@
 //! screen is only a scene change, so a running clip buffer keeps going.
 //! "Screen I'm using" has a capture per monitor and shows the one with the
 //! active window (`follow`).
+#![cfg_attr(not(windows), allow(dead_code))] // OBS and Windows only
 
 use crate::obs::{setup, ws::ObsClient};
 use anyhow::{Context, Result};
@@ -47,13 +48,18 @@ fn capture_kind() -> &'static str {
 
 /// Monitors as OBS sees them (a probe input lists them; it is never shown).
 pub async fn list_monitors(obs: &ObsClient) -> Result<Vec<Monitor>> {
-    if !cfg!(windows) {
-        // Development stand-in: two fake screens side by side.
-        return Ok(vec![
-            Monitor { id: "dev-a".into(), name: "Dev screen A: 3440x1440 @ 0,0 (Primary Monitor)".into(), x: 0, y: 0, w: 3440, h: 1440, primary: true },
-            Monitor { id: "dev-b".into(), name: "Dev screen B: 2560x1440 @ 3440,0".into(), x: 3440, y: 0, w: 2560, h: 1440, primary: false },
-        ]);
+    #[cfg(not(windows))]
+    {
+        let _ = obs;
+        let all = tokio::task::spawn_blocking(crate::hypr::screens).await?;
+        let main = crate::hypr::pick(&all, PRIMARY);
+        return Ok(all.into_iter().map(|s| Monitor {
+            primary: main.as_ref() == Some(&s.name),
+            name: format!("{} ({}): {}x{} @ {},{}", s.about, s.name, s.w, s.h, s.x, s.y),
+            id: s.name, x: s.x, y: s.y, w: s.w, h: s.h,
+        }).collect());
     }
+    #[cfg(windows)]
     Ok(crate::obs::setup::probe_items(obs, "monitor_capture", "monitor_id")
         .await?
         .iter()

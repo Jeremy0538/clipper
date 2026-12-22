@@ -276,6 +276,10 @@ pub async fn run(app: AppHandle) {
         // Only retarget when we know a window; never point OBS at "" mid-game.
         if targeted.as_ref() != Some(&want) && !(cfg!(windows) && game.obs_window.is_empty()) {
             let mut ok = true;
+            #[cfg(not(windows))]
+            if !st.screen.load(Ordering::SeqCst) || matches!(mode, ClipMode::Games | ClipMode::GamesScreen) {
+                st.obs.set_target(crate::obs::linux::Target::Game(game.pid));
+            }
             if cfg!(windows) {
                 let audio = st.obs.settings.lock().unwrap().audio.clone();
                 let app_audio = audio.game_mode == crate::settings::GameAudioMode::Game;

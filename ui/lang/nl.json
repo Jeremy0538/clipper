@@ -702,5 +702,7 @@
  "{n} selected": "{n} gekozen",
  "{n} settings changed in Advanced": "{n} instellingen gewijzigd bij Geavanceerd",
  "{n} · storage limit reached": "{n} · opslaglimiet bereikt",
- "{track} volume": "Volume {track}"
+ "{track} volume": "Volume {track}",
+  "Could not change the startup setting: {error}": "De opstartinstelling kon niet worden aangepast: {error}",
+  "The new version doesn't run on this system, so nothing was changed": "De nieuwe versie werkt niet op dit systeem, dus er is niets veranderd"
 }

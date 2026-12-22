@@ -1,0 +1,490 @@
+//! The Linux recorder: gpu-screen-recorder (gsr) in replay mode, driven over its
+//! own unix socket (`-ipc`). One process does the buffer and recordings; OBS is
+//! never started on Linux (owner, 2026-12-22).
+//!
+//! gsr records every sound source on its own track without filters. `finish` makes
+//! the clip out of that: a Mix track in front with the volumes and the microphone's
+//! filters, the sources behind it, the picture copied as it is.
+
+use crate::{
+    clog,
+    recorder::{Event, Output},
+    settings::{AudioSettings, GameAudioMode},
+};
+use anyhow::{bail, Context, Result};
+use serde_json::{json, Value};
+use std::{
+    path::{Path, PathBuf},
+    process::Stdio,
+    sync::{
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        Arc, Mutex as StdMutex,
+    },
+    time::Duration,
+};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+    net::UnixStream,
+    process::Command,
+    sync::{broadcast, Mutex},
+};
+
+pub const EXE: &str = "gpu-screen-recorder";
+/// gsr drops whole keyframe groups, so a clip of N s needs N plus one interval.
+const KEYINT_SECS: u32 = 1;
+/// The names Discord (and its other clients) plays sound under in PipeWire.
+const DISCORD_APPS: [&str; 7] = ["Discord", "WEBRTC VoiceEngine", "vesktop", "webcord", "legcord", "equibop", "discord-screenaudio"];
+
+/// Everything the gsr process is started with; another value needs a new process.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Setup {
+    /// Monitor name ("DP-1").
+    pub monitor: String,
+    pub buffer_secs: u32,
+    pub fps: u32,
+    pub kbps: u32,
+    pub cpu: bool,
+    pub dir: PathBuf,
+    /// Track name and gsr audio source, in track order.
+    pub audio: Vec<(String, String)>,
+}
+
+/// One track per source: Game, Discord, Mic and the extra apps.
+pub fn sources(a: &AudioSettings) -> Vec<(String, String)> {
+    let any = |names: &[&str], kind: &str| names.iter().map(|n| format!("{kind}:{n}")).collect::<Vec<_>>().join("|");
+    let extra: Vec<&str> = a.apps.iter().take(2).map(|x| x.exe.as_str()).collect();
+    // Programs with a track of their own must not be in the game's sound as well.
+    let mut own: Vec<&str> = extra.clone();
+    if a.discord_enabled {
+        own.extend(DISCORD_APPS);
+    }
+    let mut v = vec![];
+    match a.game_mode {
+        GameAudioMode::Off => {}
+        GameAudioMode::Desktop => v.push(("Desktop".to_string(), device(&a.desktop_device, "default_output"))),
+        GameAudioMode::Game | GameAudioMode::ExceptMusic => {
+            let music = a.game_mode == GameAudioMode::ExceptMusic;
+            let mut leave_out = own;
+            if music {
+                leave_out.extend(a.music_apps.iter().map(|m| m.trim_end_matches(".exe")));
+            }
+            let src = if leave_out.is_empty() { "default_output".into() } else { any(&leave_out, "app-inverse") };
+            v.push((if music { "Game & apps" } else { "Game" }.to_string(), src));
+        }
+    }
+    if a.discord_enabled {
+        v.push(("Discord".into(), any(&DISCORD_APPS, "app")));
+    }
+    if a.mic_enabled {
+        v.push(("Mic".into(), device(&a.mic_device, "default_input")));
+    }
+    v.extend(a.apps.iter().take(2).map(|x| (x.name.clone(), format!("app:{}", x.exe))));
+    v
+}
+
+fn device(id: &str, default: &str) -> String {
+    if id.is_empty() || id == "default" { default.into() } else { format!("device:{id}") }
+}
+
+pub fn args(s: &Setup, socket: &Path) -> Vec<String> {
+    let dir = s.dir.to_string_lossy().into_owned();
+    let mut v: Vec<String> = [
+        "-w", &s.monitor, "-c", "mp4", "-k", "h264", "-bm", "cbr", "-q", &s.kbps.to_string(),
+        "-f", &s.fps.to_string(), "-keyint", &KEYINT_SECS.to_string(),
+        "-r", &(s.buffer_secs + KEYINT_SECS).to_string(), "-encoder", if s.cpu { "cpu" } else { "gpu" },
+        "-ac", "aac", "-ab", "192", "-v", "no", "-o", &dir, "-ro", &dir, "-ipc", &socket.to_string_lossy(),
+    ]
+    .map(String::from)
+    .to_vec();
+    for (_, src) in &s.audio {
+        v.extend(["-a".into(), src.clone()]);
+    }
+    v
+}
+
+/// The ffmpeg filter for the Mix (`[mix]`) and, with a microphone, its own
+/// filtered track (`[mic]`). None without sound.
+pub fn mix_filter(names: &[String], a: &AudioSettings, model: Option<&Path>) -> Option<String> {
+    if names.is_empty() {
+        return None;
+    }
+    let mut graph = String::new();
+    let mut mixed = String::new();
+    let mut app = 0;
+    for (i, n) in names.iter().enumerate() {
+        let vol = match n.as_str() {
+            "Game" | "Desktop" | "Game & apps" => a.game_volume,
+            "Discord" => a.discord_volume,
+            "Mic" => a.mic_volume,
+            _ => {
+                app += 1;
+                a.app_volumes.get(app - 1).copied().unwrap_or(1.0)
+            }
+        }
+        .clamp(0.0, 20.0);
+        if n == "Mic" {
+            let mut f: Vec<String> = vec![];
+            if let Some(m) = model.filter(|_| a.mic_noise_suppression) {
+                // Mono float and adenorm: without them arnndn gives NaNs on silence.
+                f.push(format!("pan=mono|c0=c0,aformat=sample_fmts=flt:sample_rates=48000,adenorm,arnndn=m='{}'", m.display()));
+            } else if a.mic_mono {
+                f.push("aformat=channel_layouts=mono".into());
+            }
+            if a.mic_boost_db > 0.05 {
+                f.push(format!("volume={:.1}dB", a.mic_boost_db.clamp(0.0, 30.0)));
+            }
+            f.push("alimiter=limit=0.89:release=60:level=disabled".into());
+            f.push("aformat=channel_layouts=stereo".into());
+            graph += &format!("[0:a:{i}]{},asplit[mic][micm];[micm]volume={vol}[m{i}];", f.join(","));
+        } else {
+            graph += &format!("[0:a:{i}]volume={vol}[m{i}];");
+        }
+        mixed += &format!("[m{i}]");
+    }
+    Some(format!("{graph}{mixed}amix=inputs={}:normalize=0:duration=longest,alimiter=limit=0.97:level=disabled[mix]", names.len()))
+}
+
+struct Proc {
+    pid: u32,
+    setup: Setup,
+    socket: PathBuf,
+}
+
+pub struct Gsr {
+    proc: Mutex<Option<Proc>>,
+    events: broadcast::Sender<Event>,
+    /// The buffer is on for the user (the process may also run just for a recording).
+    buffer: AtomicBool,
+    recording: AtomicBool,
+    next: AtomicU64,
+    /// The audio settings a clip is mixed with (read when it is saved).
+    mix: StdMutex<AudioSettings>,
+    model: StdMutex<Option<PathBuf>>,
+}
+
+impl Gsr {
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self {
+            proc: Mutex::new(None),
+            events: broadcast::channel(1024).0,
+            buffer: AtomicBool::new(false),
+            recording: AtomicBool::new(false),
+            next: AtomicU64::new(1),
+            mix: StdMutex::new(AudioSettings::default()),
+            model: StdMutex::new(None),
+        })
+    }
+
+    pub fn subscribe(&self) -> broadcast::Receiver<Event> {
+        self.events.subscribe()
+    }
+
+    pub fn emit(&self, e: Event) {
+        let _ = self.events.send(e);
+    }
+
+    pub fn buffer_active(&self) -> bool {
+        self.buffer.load(Ordering::SeqCst)
+    }
+
+    pub fn recording(&self) -> bool {
+        self.recording.load(Ordering::SeqCst)
+    }
+
+    /// Volumes and microphone filters: used from the next saved clip on.
+    pub fn set_mix(&self, a: AudioSettings, model: Option<PathBuf>) {
+        *self.mix.lock().unwrap() = a;
+        *self.model.lock().unwrap() = model;
+    }
+
+    /// What the running process records, if any.
+    pub async fn running(&self) -> Option<Setup> {
+        self.proc.lock().await.as_ref().map(|p| p.setup.clone())
+    }
+
+    pub async fn start_buffer(self: &Arc<Self>, setup: Setup) -> Result<()> {
+        if self.buffer_active() {
+            return Ok(());
+        }
+        self.emit(Event::Buffer { active: false, state: Output::Starting });
+        if let Err(e) = self.ensure(setup).await {
+            self.emit(Event::Buffer { active: false, state: Output::Stopped });
+            return Err(e);
+        }
+        self.buffer.store(true, Ordering::SeqCst);
+        self.emit(Event::Buffer { active: true, state: Output::Started });
+        Ok(())
+    }
+
+    pub async fn stop_buffer(self: &Arc<Self>) -> Result<()> {
+        if !self.buffer.swap(false, Ordering::SeqCst) {
+            bail!("the buffer isn't running");
+        }
+        // A recording lives in the same process: that one goes on.
+        if !self.recording() {
+            self.quit().await;
+        }
+        self.emit(Event::Buffer { active: false, state: Output::Stopped });
+        Ok(())
+    }
+
+    /// The last `secs` of the buffer; `Event::BufferSaved` follows with the finished file.
+    pub async fn save(self: &Arc<Self>, secs: u32) -> Result<()> {
+        anyhow::ensure!(self.buffer_active(), "the buffer isn't running");
+        let raw = self.ask("save-replay", json!({ "seconds": secs + KEYINT_SECS })).await?;
+        let raw = PathBuf::from(raw.as_str().context("the recorder gave no file")?);
+        let me = self.clone();
+        tokio::spawn(async move {
+            let file = me.finish(raw).await;
+            me.emit(Event::BufferSaved(file));
+        });
+        Ok(())
+    }
+
+    pub async fn start_record(self: &Arc<Self>, setup: Setup) -> Result<()> {
+        anyhow::ensure!(!self.recording(), "a recording is already running");
+        self.ensure(setup).await?;
+        if let Err(e) = self.ask("start-replay-recording", Value::Null).await {
+            if !self.buffer_active() {
+                self.quit().await;
+            }
+            return Err(e);
+        }
+        self.recording.store(true, Ordering::SeqCst);
+        self.emit(Event::Record { active: true, state: Output::Started, path: None });
+        Ok(())
+    }
+
+    pub async fn stop_record(self: &Arc<Self>) -> Result<()> {
+        anyhow::ensure!(self.recording(), "no recording is running");
+        self.emit(Event::Record { active: true, state: Output::Stopping, path: None });
+        let raw = self.ask("stop-replay-recording", Value::Null).await;
+        self.recording.store(false, Ordering::SeqCst);
+        if !self.buffer_active() {
+            self.quit().await;
+        }
+        let me = self.clone();
+        match raw {
+            Ok(v) => {
+                let raw = v.as_str().map(PathBuf::from);
+                tokio::spawn(async move {
+                    let path = match raw {
+                        Some(r) => Some(me.finish(r).await),
+                        None => None,
+                    };
+                    me.emit(Event::Record { active: false, state: Output::Stopped, path });
+                });
+                Ok(())
+            }
+            Err(e) => {
+                self.emit(Event::Record { active: false, state: Output::Stopped, path: None });
+                Err(e)
+            }
+        }
+    }
+
+    /// Close gsr. A recording is finished first, so its file is never cut off.
+    pub async fn quit(&self) {
+        let Some(p) = self.proc.lock().await.take() else { return };
+        let _ = request(&p.socket, 0, "stop", Value::Null, Duration::from_secs(3)).await;
+        for _ in 0..30 {
+            if !alive(p.pid) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        clog!("gpu-screen-recorder didn't stop: closing it");
+        signal(p.pid, "-KILL");
+    }
+
+    /// Everything off, as when the process died: `Event::Disconnected` follows.
+    pub async fn close(&self) {
+        let was = self.buffer.swap(false, Ordering::SeqCst) | self.recording.swap(false, Ordering::SeqCst);
+        self.quit().await;
+        if was {
+            self.emit(Event::Disconnected);
+        }
+    }
+
+    /// A process with this setup: the running one, or a new one. A running one is
+    /// only replaced while nothing is recorded with it.
+    async fn ensure(self: &Arc<Self>, setup: Setup) -> Result<()> {
+        if let Some(have) = self.running().await {
+            if have == setup || self.recording() {
+                return Ok(());
+            }
+            self.quit().await;
+        }
+        std::fs::create_dir_all(&setup.dir)?;
+        let run = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+        let id = self.next.fetch_add(1, Ordering::SeqCst);
+        let socket = run.join(format!("clipper-gsr-{}-{id}.sock", std::process::id()));
+        let mut child = Command::new(EXE)
+            .args(args(&setup, &socket))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .with_context(|| format!("could not start {EXE}"))?;
+        let pid = child.id().context("the recorder stopped right away")?;
+        // Its last words explain a failed start; devices in them stay out of the log otherwise.
+        let last = Arc::new(StdMutex::new(String::new()));
+        if let Some(err) = child.stderr.take() {
+            let last = last.clone();
+            tokio::spawn(async move {
+                let mut lines = BufReader::new(err).lines();
+                while let Ok(Some(l)) = lines.next_line().await {
+                    if l.contains("rror") {
+                        *last.lock().unwrap() = l;
+                    }
+                }
+            });
+        }
+        let why = || {
+            let l = last.lock().unwrap().clone();
+            if l.is_empty() { "gpu-screen-recorder didn't start".to_string() } else { l }
+        };
+        for _ in 0..100 {
+            if let Some(st) = child.try_wait()? {
+                tokio::time::sleep(Duration::from_millis(50)).await; // the last line
+                bail!("{} ({st})", why());
+            }
+            if UnixStream::connect(&socket).await.is_ok() {
+                clog!("recorder: gpu-screen-recorder on {} ({} s, {} kbit/s, {} audio tracks)",
+                    setup.monitor, setup.buffer_secs, setup.kbps, setup.audio.len());
+                *self.proc.lock().await = Some(Proc { pid, setup, socket });
+                let me = self.clone();
+                tokio::spawn(async move { me.watch(child, pid).await });
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        let _ = child.kill().await;
+        bail!("{}", why());
+    }
+
+    /// gsr ended: expected after `quit`, otherwise everything it did is over.
+    async fn watch(self: Arc<Self>, mut child: tokio::process::Child, pid: u32) {
+        let status = child.wait().await;
+        let mut p = self.proc.lock().await;
+        if p.as_ref().map(|p| p.pid) != Some(pid) {
+            return;
+        }
+        *p = None;
+        drop(p);
+        clog!("ERROR gpu-screen-recorder stopped by itself ({status:?})");
+        self.emit(Event::Disconnected);
+        self.buffer.store(false, Ordering::SeqCst);
+        self.recording.store(false, Ordering::SeqCst);
+    }
+
+    async fn ask(&self, name: &str, data: Value) -> Result<Value> {
+        let socket = self.proc.lock().await.as_ref().map(|p| p.socket.clone()).context("the recorder is not connected")?;
+        let id = self.next.fetch_add(1, Ordering::SeqCst);
+        // Saving a long recording can take a while on a slow disk.
+        request(&socket, id, name, data, Duration::from_secs(60)).await
+    }
+
+    /// Raw file → clip with a Mix track. Keeps the raw file when that fails.
+    async fn finish(&self, raw: PathBuf) -> PathBuf {
+        let setup = self.running().await;
+        let audio = self.mix.lock().unwrap().clone();
+        let model = self.model.lock().unwrap().clone();
+        let names: Vec<String> = setup.map(|s| s.audio).unwrap_or_else(|| sources(&audio)).into_iter().map(|(n, _)| n).collect();
+        let Some(filter) = mix_filter(&names, &audio, model.as_deref()) else { return raw };
+        let stem = raw.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        let (part, out) = (raw.with_file_name(format!("{stem}-mix.part.mp4")), raw.with_file_name(format!("{stem}-mix.mp4")));
+        let mut c = crate::tools::command(Path::new("ffmpeg"));
+        c.args(["-v", "error", "-nostdin", "-y", "-i"]).arg(&raw).args(["-filter_complex", &filter, "-map", "0:v", "-map", "[mix]"]);
+        for (i, n) in names.iter().enumerate() {
+            if n == "Mic" { c.args(["-map", "[mic]"]) } else { c.args(["-map".to_string(), format!("0:a:{i}")]) };
+        }
+        c.args(["-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart+use_metadata_tags"]);
+        for (i, n) in std::iter::once("Mix").chain(names.iter().map(String::as_str)).enumerate() {
+            c.args([format!("-metadata:s:a:{i}"), format!("handler_name={n}"), format!("-metadata:s:a:{i}"), format!("name={n}")]);
+        }
+        let done = c.arg(&part).stdin(Stdio::null()).output().await;
+        match done {
+            Ok(o) if o.status.success() && std::fs::rename(&part, &out).is_ok() => {
+                let _ = std::fs::remove_file(&raw);
+                out
+            }
+            other => {
+                let why = other.map(|o| String::from_utf8_lossy(&o.stderr).lines().last().unwrap_or_default().to_string()).unwrap_or_else(|e| e.to_string());
+                clog!("ERROR mixing the sound: {why}; keeping the clip as recorded");
+                let _ = std::fs::remove_file(&part);
+                raw
+            }
+        }
+    }
+}
+
+async fn request(socket: &Path, id: u64, name: &str, data: Value, wait: Duration) -> Result<Value> {
+    let talk = async {
+        let (read, mut write) = UnixStream::connect(socket).await?.into_split();
+        let mut msg = json!({ "id": id, "name": name });
+        if !data.is_null() {
+            msg["data"] = data;
+        }
+        write.write_all(format!("{msg}\n").as_bytes()).await?;
+        let mut line = String::new();
+        BufReader::new(read).read_line(&mut line).await?;
+        reply(&line)
+    };
+    tokio::time::timeout(wait, talk).await.context("the recorder did not answer")?
+}
+
+fn reply(line: &str) -> Result<Value> {
+    let v: Value = serde_json::from_str(line).context("the recorder closed the connection")?;
+    if v["result"] != "ok" {
+        bail!("{}", v["data"].as_str().unwrap_or("the recorder refused"));
+    }
+    Ok(v["data"].clone())
+}
+
+fn alive(pid: u32) -> bool {
+    // A zombie is gone too: `watch` still has to collect it.
+    std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| !s.rsplit(") ").next().unwrap_or("Z").starts_with('Z'))
+}
+
+fn signal(pid: u32, sig: &str) {
+    let _ = std::process::Command::new("kill").args([sig, &pid.to_string()]).status();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_source_with_its_own_track_is_not_in_the_game_too() {
+        let mut a = AudioSettings::default();
+        let s = sources(&a);
+        assert_eq!(s.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), ["Game", "Discord", "Mic"]);
+        assert!(s[0].1.contains("app-inverse:vesktop") && s[1].1.contains("app:vesktop"));
+        assert_eq!(s[2].1, "default_input");
+        a.discord_enabled = false;
+        a.mic_device = "alsa_input.usb".into();
+        let s = sources(&a);
+        assert_eq!(s[0].1, "default_output");
+        assert_eq!(s[1].1, "device:alsa_input.usb");
+    }
+
+    #[test]
+    fn the_mix_has_every_source_and_the_mic_filters() {
+        let mut a = AudioSettings { mic_boost_db: 6.0, game_volume: 0.5, ..Default::default() };
+        let names = ["Game", "Discord", "Mic"].map(String::from);
+        let f = mix_filter(&names, &a, Some(Path::new("/m.rnnn"))).unwrap();
+        assert!(f.contains("[0:a:0]volume=0.5[m0]") && f.contains("arnndn=m='/m.rnnn'") && f.contains("volume=6.0dB"));
+        assert!(f.contains("[m0][m1][m2]amix=inputs=3"));
+        a.mic_noise_suppression = false;
+        assert!(!mix_filter(&names, &a, Some(Path::new("/m.rnnn"))).unwrap().contains("arnndn"));
+        assert_eq!(mix_filter(&[], &a, None), None);
+    }
+
+    #[test]
+    fn answers() {
+        assert_eq!(reply("{\"id\":1,\"result\":\"ok\",\"data\":\"/x.mp4\"}\n").unwrap(), "/x.mp4");
+        assert_eq!(reply("{\"id\":5,\"result\":\"error\",\"data\":\"no recording is running\"}").unwrap_err().to_string(), "no recording is running");
+        assert!(reply("").is_err());
+    }
+}

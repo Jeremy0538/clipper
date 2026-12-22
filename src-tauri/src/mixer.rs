@@ -8,6 +8,7 @@
 //! at (almost) 0 %, with a pop-up saying so.
 //! The same check names those sessions "Clipper" with Clipper's icon, so the
 //! mixer tells Clipper's recorder apart from a normal OBS ("OBS Studio").
+#![cfg_attr(not(windows), allow(dead_code))] // OBS and Windows only
 
 use crate::clog;
 use tauri::{AppHandle, Manager};
@@ -196,6 +197,9 @@ pub async fn watch_mic(app: AppHandle) {
 
 /// Checks every 20 s while OBS runs (the first check 20 s after Clipper starts).
 pub async fn run(app: AppHandle) {
+    if !cfg!(windows) {
+        return;
+    }
     let mut last_line = String::new();
     // Something that keeps muting OBS (a Stream Deck button) mustn't bring a pop-up every 20 s:
     // the sound is always turned back on, the pop-up shows at most every 10 minutes.

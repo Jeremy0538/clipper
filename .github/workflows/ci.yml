@@ -43,3 +43,17 @@ jobs:
           name: clipper-exe
           path: src-tauri/target/release/clipper.exe
           retention-days: 7
+
+  linux:
+    runs-on: ubuntu-latest # GitHub's machine; the tests run in Arch, like the owner's PC
+    container: archlinux:latest
+    steps:
+      - run: pacman -Syu --noconfirm --needed base-devel git webkit2gtk-4.1 libayatana-appindicator librsvg xdotool
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: Unit tests
+        working-directory: src-tauri
+        run: cargo test --locked

@@ -1,0 +1,10 @@
+{
+  "Boosted as much as possible (+30 dB). Your mic is very quiet: raise it in Windows sound settings too.": { "en": "Boosted as much as possible (+30 dB). Your mic is very quiet: raise it in your system's sound settings too.", "nl": "Zo veel mogelijk versterkt (+30 dB). Je microfoon is erg zacht: zet hem ook hoger in de geluidsinstellingen van je systeem." },
+  "Clipper opens when you sign in to Windows.": { "en": "Clipper opens when you sign in.", "nl": "Clipper opent als je je aanmeldt." },
+  "Clipper's own texts. Messages from Windows stay as they are.": { "en": "Clipper's own texts. Messages from your system stay as they are.", "nl": "De teksten van Clipper zelf. Berichten van je systeem blijven zoals ze zijn." },
+  "Same as Windows": { "en": "Same as system", "nl": "Zelfde als systeem" },
+  "Start with Windows": { "en": "Start at sign-in", "nl": "Starten bij aanmelden" },
+  "Use the Windows default": { "en": "Use the system default", "nl": "Standaard van het systeem gebruiken" },
+  "Windows": { "en": "System", "nl": "Systeem" },
+  "Windows default": { "en": "System default", "nl": "Standaard van het systeem" }
+}

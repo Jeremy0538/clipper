@@ -125,7 +125,7 @@ async function openEditor(c) {
     $("ed-scrub").classList.remove("on");
     // A new source resets playbackRate to defaultPlaybackRate: set both.
     edv.defaultPlaybackRate = ed.rate;
-    edv.src = convertFileSrc(info.path);
+    edv.src = videoSrc(info.path);
     edv.playbackRate = ed.rate;
     ed.ctx = ed.ctx || new AudioContext();
     dropTracks();

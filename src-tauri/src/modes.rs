@@ -5,10 +5,15 @@
 //! canvas, since 0.5.12), so switching is only a scene change and a running
 //! clip buffer or recording keeps going through it.
 
-use crate::{clog, obs::config::SCENE, screen, set_status, settings::ClipMode, AppState};
-use std::{sync::atomic::Ordering, time::Duration};
+#[cfg(windows)]
+use crate::{obs::config::SCENE, screen};
+use crate::{clog, set_status, settings::ClipMode, AppState};
+use std::sync::atomic::Ordering;
+#[cfg(windows)]
+use std::time::Duration;
 use tauri::{AppHandle, Manager};
 
+#[cfg(windows)]
 pub async fn enter_screen(app: &AppHandle) -> Result<(), String> {
     let st = app.state::<AppState>();
     if st.screen.load(Ordering::SeqCst) {
@@ -37,6 +42,7 @@ pub async fn enter_screen(app: &AppHandle) -> Result<(), String> {
 
 /// Build the Screen scene again with the current choice (Settings changed
 /// while the screen is shown). A running buffer keeps going.
+#[cfg(windows)]
 pub async fn refresh_screen(app: &AppHandle) -> Result<(), String> {
     let st = app.state::<AppState>();
     if !st.screen.load(Ordering::SeqCst) {
@@ -53,6 +59,7 @@ pub async fn refresh_screen(app: &AppHandle) -> Result<(), String> {
     screen::prepare(obs, &choice, &audio, canvas).await.map_err(|e| format!("{e:#}"))
 }
 
+#[cfg(windows)]
 pub async fn leave_screen(app: &AppHandle) -> Result<(), String> {
     let st = app.state::<AppState>();
     if !st.screen.load(Ordering::SeqCst) {
@@ -68,9 +75,58 @@ pub async fn leave_screen(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// Linux: gsr records one screen. The choice counts when the buffer starts; a
+/// buffer that runs stays on the screen it is on.
+#[cfg(not(windows))]
+pub async fn enter_screen(app: &AppHandle) -> Result<(), String> {
+    let st = app.state::<AppState>();
+    let s = st.status.lock().await.clone();
+    let choice = st.user.lock().await.screen_monitor.clone();
+    st.obs.set_target(crate::obs::linux::Target::Screen(choice.clone()));
+    if !st.screen.swap(true, Ordering::SeqCst) {
+        clog!("screen mode ({choice}{})", if s.buffer || s.recording { ", same recording" } else { "" });
+        set_status(app, |s| s.screen = true).await;
+    }
+    Ok(())
+}
+
+/// Another screen chosen while the screen is clipped: the buffer starts again there.
+#[cfg(not(windows))]
+pub async fn refresh_screen(app: &AppHandle) -> Result<(), String> {
+    let st = app.state::<AppState>();
+    if !st.screen.load(Ordering::SeqCst) {
+        return Ok(());
+    }
+    let choice = st.user.lock().await.screen_monitor.clone();
+    st.obs.set_target(crate::obs::linux::Target::Screen(choice));
+    let s = st.status.lock().await.clone();
+    if s.buffer && !s.recording {
+        let have = st.obs.gsr.running().await.map(|r| r.monitor);
+        let want = st.obs.gsr_setup().map_err(|e| format!("{e:#}"))?.monitor;
+        if have.as_deref() != Some(&want) {
+            st.obs.restart();
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub async fn leave_screen(app: &AppHandle) -> Result<(), String> {
+    let st = app.state::<AppState>();
+    if st.screen.swap(false, Ordering::SeqCst) {
+        st.obs_session.fetch_add(1, Ordering::SeqCst); // the detector points at the game again
+        clog!("game mode");
+        set_status(app, |s| s.screen = false).await;
+    }
+    Ok(())
+}
+
 /// Follow the active window to another screen while the screen is clipped or
 /// recorded ("Screen I'm using"). Runs for the whole session.
 pub fn spawn_follow(app: AppHandle) {
+    #[cfg(not(windows))]
+    let _ = app;
+    #[cfg(windows)]
     tauri::async_runtime::spawn(async move {
         loop {
             tokio::time::sleep(Duration::from_millis(400)).await;
@@ -138,7 +194,9 @@ pub async fn start_replay_buffer(app: &AppHandle) -> Result<(), String> {
         crate::notify::info(app, crate::i18n::k("HDR clips are off"), crate::i18n::t("Your graphics card couldn't record AV1, so clips are recorded normally"));
         return Err(HDR_FALLBACK.into());
     }
-    if st.obs.fall_back_to_cpu() {
+    // gsr says what is wrong: only a failing encoder is a reason for the CPU.
+    let encoder = cfg!(windows) || { let m = msg.to_lowercase(); m.contains("encod") || m.contains("codec") };
+    if encoder && st.obs.fall_back_to_cpu() {
         crate::notify::info(app, crate::i18n::k("Using CPU encoding"), crate::i18n::t("GPU encoder didn't start"));
         return Err(CPU_FALLBACK.into());
     }

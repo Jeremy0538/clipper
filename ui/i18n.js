@@ -30,6 +30,7 @@ const I18N = (() => {
   const worth = (s) => /[a-z]{2}/.test(s);
 
   function T(en, ctx) {
+    if (ctx == null && boot.linux?.[en]) return boot.linux[en][lang];
     if (lang !== "nl" || en == null) return en;
     const s = String(en);
     return (ctx != null ? NL[`${s}|${ctx}`] : undefined) ?? NL[s] ?? s;
