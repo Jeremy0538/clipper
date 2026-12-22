@@ -27,6 +27,12 @@ const CHECKING: Duration = Duration::from_secs(20 * 60);
 #[derive(Serialize, Deserialize)]
 struct Hello {
     name: String,
+    /// The editor brings a finished video to a clipper, instead of a friend with clips.
+    #[serde(default)]
+    video: bool,
+    /// Finished videos (their sha) this friend has put on YouTube.
+    #[serde(default)]
+    uploaded: Vec<String>,
 }
 
 /// What the editor says to a friend who connects.
@@ -122,6 +128,10 @@ pub struct Node {
     key: SecretKey,
     ep: tokio::sync::Mutex<Option<Endpoint>>,
     inbox: Arc<Inbox>,
+    /// Finished videos from this clipper's editor.
+    videos: Arc<Inbox>,
+    /// Told which videos a friend has uploaded.
+    pub uploaded: std::sync::OnceLock<Box<dyn Fn(Vec<String>) + Send + Sync>>,
     /// Tests: no servers, addresses given by hand.
     local: bool,
     known: Mutex<HashMap<EndpointId, EndpointAddr>>,
@@ -129,7 +139,7 @@ pub struct Node {
 
 impl Node {
     /// The key is this PC's identity: friends keep the editor's code, the editor keeps his friends.
-    pub fn new(data_dir: &Path, inbox: Arc<Inbox>) -> Result<Arc<Self>> {
+    pub fn new(data_dir: &Path, inbox: Arc<Inbox>, videos: Arc<Inbox>) -> Result<Arc<Self>> {
         let f = data_dir.join("share-key");
         let key = match std::fs::read(&f).ok().and_then(|b| <[u8; 32]>::try_from(b.as_slice()).ok()) {
             Some(b) => SecretKey::from_bytes(&b),
@@ -144,11 +154,11 @@ impl Node {
                 k
             }
         };
-        Ok(Self::with(key, inbox, false))
+        Ok(Self::with(key, inbox, videos, false))
     }
 
-    fn with(key: SecretKey, inbox: Arc<Inbox>, local: bool) -> Arc<Self> {
-        Arc::new(Self { key, ep: Default::default(), inbox, local, known: Default::default() })
+    fn with(key: SecretKey, inbox: Arc<Inbox>, videos: Arc<Inbox>, local: bool) -> Arc<Self> {
+        Arc::new(Self { key, ep: Default::default(), inbox, videos, uploaded: Default::default(), local, known: Default::default() })
     }
 
     /// The code friends paste.
@@ -205,13 +215,18 @@ impl Node {
 
     async fn serve(&self, c: &Connection) -> Result<()> {
         let from = c.remote_id().to_string();
-        let gate = tokio::time::timeout(ANSWER, async {
+        let (gate, inbox) = tokio::time::timeout(ANSWER, async {
             let (mut tx, mut rx) = c.accept_bi().await?;
             let hello: Hello = get(&mut rx).await?;
-            let gate = self.inbox.greet(&from, &hello.name);
+            // A video only comes from the editor this clipper chose: nobody can ask.
+            let inbox = if hello.video { &self.videos } else { &self.inbox };
+            let gate = if hello.video && !inbox.may_send(&from) { Gate::Closed } else { inbox.greet(&from, &hello.name) };
             put(&mut tx, &gate).await?;
             tx.finish()?;
-            anyhow::Ok(gate)
+            if gate == Gate::Allowed && !hello.uploaded.is_empty() {
+                if let Some(f) = self.uploaded.get() { f(hello.uploaded) }
+            }
+            anyhow::Ok((gate, inbox))
         })
         .await
         .context("no hello")??;
@@ -221,14 +236,14 @@ impl Node {
         }
         // Until the friend has nothing more to send.
         while let Ok((tx, rx)) = c.accept_bi().await {
-            self.take(&from, tx, rx).await?;
+            self.take(inbox, &from, tx, rx).await?;
         }
         Ok(())
     }
 
-    async fn take(&self, from: &str, mut tx: SendStream, mut rx: RecvStream) -> Result<()> {
+    async fn take(&self, inbox: &Arc<Inbox>, from: &str, mut tx: SendStream, mut rx: RecvStream) -> Result<()> {
         let o: Offer = get(&mut rx).await?;
-        let mut part = match self.inbox.offer(from, &o)? {
+        let mut part = match inbox.offer(from, &o)? {
             Taken::Have => {
                 put(&mut tx, &Reply::Have).await?;
                 return Ok(tx.finish()?);
@@ -255,7 +270,7 @@ impl Node {
             f.write_all(&buf[..n]).await?;
             at += n as u64;
             part.progress(at);
-            if !self.inbox.may_send(from) {
+            if !inbox.may_send(from) {
                 bail!("removed as a friend");
             }
         }
@@ -270,10 +285,10 @@ impl Node {
 
 // ---------- the clipper's side ----------
 
-pub async fn greet(c: &Connection, name: &str) -> Result<Gate> {
+pub async fn greet(c: &Connection, name: &str, video: bool, uploaded: Vec<String>) -> Result<Gate> {
     tokio::time::timeout(ANSWER, async {
         let (mut tx, mut rx) = c.open_bi().await?;
-        put(&mut tx, &Hello { name: name.into() }).await?;
+        put(&mut tx, &Hello { name: name.into(), video, uploaded }).await?;
         tx.finish()?;
         get(&mut rx).await
     })
@@ -326,8 +341,8 @@ pub async fn give(c: &Connection, o: &Offer, file: &Path, go_on: impl Fn() -> bo
 pub mod testing {
     use super::*;
     /// A node without servers that knows the others by address.
-    pub fn node(inbox: Arc<Inbox>) -> Arc<Node> {
-        Node::with(SecretKey::generate(), inbox, true)
+    pub fn node(inbox: Arc<Inbox>, videos: Arc<Inbox>) -> Arc<Node> {
+        Node::with(SecretKey::generate(), inbox, videos, true)
     }
     pub async fn meet(a: &Arc<Node>, b: &Arc<Node>) {
         let addr = b.open().await.unwrap().addr();

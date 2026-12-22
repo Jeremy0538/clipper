@@ -248,7 +248,7 @@ function moPlay(i) {
   v.src = videoSrc(c.path);
   $("mo-player").classList.remove("hidden");
   $("mo-p-name").textContent = `${c.game} · ${c.who} · ${fmtWhen(c.made)}`;
-  $("mo-prev").disabled = i === 0; $("mo-next").disabled = i === mo.list.length - 1;
+  $("mo-prev").disabled = i === 0; $("mo-p-next").disabled = i === mo.list.length - 1;
   v.play().catch(() => {});
   v.focus({ preventScroll: true });
 }
@@ -264,7 +264,7 @@ function moStop() {
 }
 $("mo-close").onclick = moStop;
 $("mo-prev").onclick = () => moPlay(mo.playing - 1);
-$("mo-next").onclick = () => moPlay(mo.playing + 1);
+$("mo-p-next").onclick = () => moPlay(mo.playing + 1);
 $("mo-player").onclick = (e) => { if (e.target === $("mo-player")) moStop(); };
 addEventListener("keydown", (e) => {
   if (e.key !== "Escape" || !editorOn() || settingsOpen() || st.doc) return;

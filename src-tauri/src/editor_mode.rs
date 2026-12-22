@@ -26,6 +26,9 @@ pub struct Sharing {
     pub inbox: std::sync::Arc<inbox::Inbox>,
     pub outbox: std::sync::Arc<outbox::Outbox>,
     pub node: std::sync::Arc<share_p2p::Node>,
+    /// Finished videos: from the editor (outbox) to a clipper who puts them on YouTube (inbox).
+    pub videos_in: std::sync::Arc<inbox::Inbox>,
+    pub videos_out: std::sync::Arc<outbox::Outbox>,
 }
 
 /// At the start of Clipper.
@@ -61,12 +64,41 @@ pub fn setup(app: &AppHandle, data_dir: &std::path::Path, clips_dir: &std::path:
                 .find(|p| p.file_name().is_some_and(|n| n == name) && std::fs::metadata(p).is_ok_and(|m| m.len() == size))
         }),
     });
-    let node = share_p2p::Node::new(data_dir, inbox.clone())?;
+    // The way back: the same queue and the same inbox, with their own folder and files.
+    let vdir = data_dir.join("videos");
+    std::fs::create_dir_all(&vdir)?;
+    let editor = outbox.view().editor;
+    let (h, me) = (app.clone(), std::sync::Arc::new(std::sync::OnceLock::<(std::sync::Weak<inbox::Inbox>, std::sync::atomic::AtomicUsize)>::new()));
+    let me2 = me.clone();
+    let videos_in = inbox::Inbox::new(&vdir, clips_dir.parent().unwrap_or(clips_dir).join("Clipper YouTube"), editor.is_some(), move |progress| {
+        if !progress {
+            if let Some((i, n)) = me2.get().and_then(|(w, n)| Some((w.upgrade()?, n))) {
+                let v = i.view().clips;
+                if v.len() > n.swap(v.len(), Ordering::SeqCst) {
+                    crate::notify::notice(&h, i18n::k("The editor's video is here"), i18n::t("Ready to put on YouTube. Open Clipper."));
+                }
+            }
+        }
+        let _ = h.emit("videos", ());
+    });
+    let _ = me.set((std::sync::Arc::downgrade(&videos_in), videos_in.view().clips.len().into()));
+    let h = app.clone();
+    let videos_out = outbox::Outbox::new(&vdir, outbox::Helpers {
+        changed: Box::new(move || { let _ = h.emit("videos", ()); }), icon: Box::new(|_| None), find: Box::new(|_, _| None),
+    });
+    let node = share_p2p::Node::new(data_dir, inbox.clone(), videos_in.clone())?;
+    let o = videos_out.clone();
+    let _ = node.uploaded.set(Box::new(move |shas| o.mark_uploaded(&shas)));
     tauri::async_runtime::spawn(outbox.clone().run(node.clone()));
+    tauri::async_runtime::spawn(videos_out.clone().run(node.clone()));
+    if let Some(e) = editor {
+        videos_in.trust(&e.id);
+        reachable(node.clone()); // the editor can bring a video at any time
+    }
     if user.receive_clips && possible() {
         listen(app, node.clone(), data_dir.to_path_buf());
     }
-    Ok(Sharing { inbox, outbox, node })
+    Ok(Sharing { inbox, outbox, node, videos_in, videos_out })
 }
 
 /// Lets friends reach this PC; tries again until there is a network. Also fetches ffmpeg,
@@ -80,6 +112,10 @@ fn listen(app: &AppHandle, node: std::sync::Arc<share_p2p::Node>, data_dir: Path
             Err(e) => crate::clog!("ERROR no ffmpeg for the pictures: {e:#}"),
         }
     });
+    reachable(node);
+}
+
+fn reachable(node: std::sync::Arc<share_p2p::Node>) {
     tauri::async_runtime::spawn(async move {
         while let Err(e) = node.open().await {
             crate::log::once("editor network", &format!("ERROR can't listen for clips: {e:#}"));
@@ -237,6 +273,8 @@ pub fn editor_pair(state: State<'_, AppState>, code: String, name: String) -> Re
         return Err(i18n::t("Type your name, so the editor knows who you are."));
     }
     state.sharing.outbox.pair(id.to_string(), &name);
+    state.sharing.videos_in.trust(&id.to_string());
+    reachable(state.sharing.node.clone());
     crate::clog!("editor: code entered, asking to send clips");
     Ok(())
 }
@@ -254,6 +292,71 @@ pub fn editor_name(state: State<'_, AppState>, name: String) -> Result<(), Strin
 pub fn editor_unpair(state: State<'_, AppState>) {
     crate::clog!("editor: link removed");
     state.sharing.outbox.unpair();
+    state.sharing.videos_in.set_open(false);
+    state.sharing.videos_in.forget_friends();
+}
+
+// ---------- the finished video ----------
+
+#[derive(serde::Serialize)]
+pub struct Videos {
+    /// The editor's side: on their way, arrived, on YouTube (`why` = "uploaded").
+    out: outbox::View,
+    /// The clipper's side: ready for YouTube (`seen` = done).
+    got: Vec<inbox::ClipView>,
+    coming: Vec<inbox::Coming>,
+}
+
+#[tauri::command(async)]
+pub fn videos_state(state: State<'_, AppState>) -> Videos {
+    let i = state.sharing.videos_in.view();
+    Videos { out: state.sharing.videos_out.view(), got: i.clips, coming: i.coming }
+}
+
+/// The editor is done: the video goes to one of the friends.
+#[tauri::command(async)]
+pub fn video_send(state: State<'_, AppState>, path: String, to: String) -> Result<(), String> {
+    let (s, p) = (&state.sharing, PathBuf::from(&path));
+    let friend = s.inbox.view().friends.into_iter().find(|f| f.id == to).filter(|f| s.inbox.may_send(&f.id)).ok_or("no friend")?;
+    if !p.starts_with(s.inbox.dir()) || !p.is_file() {
+        return Err(i18n::t("This file is gone"));
+    }
+    let v = s.videos_out.view();
+    if v.editor.as_ref().is_some_and(|e| e.id != to) && v.items.iter().any(|i| i.state == outbox::State::Waiting) {
+        return Err(i18n::tf("Another video is still on its way to {name}", &[("name", &v.name)]));
+    }
+    // The name is what the page shows ("to Sem"); the clipper only knows "the editor".
+    if v.editor.is_none_or(|e| e.id != to) { s.videos_out.pair(friend.id, &friend.name) }
+    s.videos_out.add(&p, p.file_stem().unwrap_or_default().to_string_lossy().into_owned(), inbox::now()).map_err(|e| e.to_string())?;
+    crate::clog!("a finished video goes to a clipper");
+    Ok(())
+}
+
+#[tauri::command(async)]
+pub fn video_cancel(state: State<'_, AppState>, id: u64) {
+    state.sharing.videos_out.cancel(id);
+}
+
+fn got(state: &AppState, id: &str) -> Result<PathBuf, String> {
+    state.sharing.videos_in.view().clips.into_iter().find(|c| c.clip.id == id).map(|c| PathBuf::from(c.path)).ok_or_else(|| i18n::t("This file is gone"))
+}
+
+/// YouTube's upload page, with the file next to it to drag in.
+#[tauri::command(async)]
+pub fn video_upload(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    let p = got(&state, &id)?;
+    let opener = if cfg!(windows) { "explorer" } else { "xdg-open" };
+    std::process::Command::new(opener).arg("https://www.youtube.com/upload").spawn().map_err(|e| e.to_string())?;
+    clips::reveal(&p)
+}
+
+/// It is on YouTube: the editor hears it.
+#[tauri::command(async)]
+pub fn video_uploaded(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    got(&state, &id)?;
+    state.sharing.videos_in.mark_seen(&[id.clone()]);
+    state.sharing.outbox.tell_uploaded(&id);
+    Ok(())
 }
 
 /// How many of `paths` were added (the others wait already).

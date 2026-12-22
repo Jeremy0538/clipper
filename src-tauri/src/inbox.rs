@@ -96,6 +96,8 @@ pub struct Inbox {
     dir: Mutex<PathBuf>,
     /// The editor of the group: friends can ask and send.
     open: AtomicBool,
+    /// Finished videos: the file is called what the video is called, for YouTube.
+    videos: bool,
     full: AtomicBool,
     data: Mutex<Data>,
     coming: Mutex<HashMap<String, Coming>>,
@@ -180,6 +182,7 @@ impl Inbox {
             icons: data_dir.join("inbox-icons"),
             dir: Mutex::new(dir),
             open: AtomicBool::new(open),
+            videos: data_dir.ends_with("videos"),
             full: AtomicBool::new(false),
             coming: Default::default(),
             changed: Box::new(changed),
@@ -263,6 +266,14 @@ impl Inbox {
         Gate::Waiting
     }
 
+    /// The one who may send, without asking: the editor this clipper chose.
+    pub fn trust(&self, id: &str) {
+        let mut d = self.data();
+        d.friends = vec![Friend { id: id.into(), name: "Editor".into(), state: Friendship::Allowed, seen: now() }];
+        self.save(d);
+        self.set_open(true);
+    }
+
     pub fn may_send(&self, id: &str) -> bool {
         self.open.load(Ordering::SeqCst) && self.data().friends.iter().any(|f| f.id == id && f.state == Friendship::Allowed)
     }
@@ -329,7 +340,7 @@ impl Inbox {
         let dir = self.dir().join(&month);
         let mut d = self.data(); // held, so two clips never pick one name
         std::fs::create_dir_all(&dir)?;
-        let dst = clips::free_name(&dir, &format!("{} {game} ({})", at.format("%Y-%m-%d %H-%M-%S"), p.who), Some(&o.ext));
+        let dst = clips::free_name(&dir, &if self.videos { game.clone() } else { format!("{} {game} ({})", at.format("%Y-%m-%d %H-%M-%S"), p.who) }, Some(&o.ext));
         std::fs::rename(&p.file, &dst)?;
         if let Ok(f) = std::fs::File::options().append(true).open(&dst) {
             let _ = f.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(made));

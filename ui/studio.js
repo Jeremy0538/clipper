@@ -435,6 +435,5 @@ const exPct = (p) => { $("ex-bar").style.width = p + "%"; $("ex-pct").textConten
 listen("project-progress", (e) => exPct(e.payload));
 $("ex-stop").onclick = () => invoke("project_export_stop");
 $("ex-show").onclick = () => invoke("project_reveal", { path: exFile }).catch(say);
-function exFriends() {}
 
 I18N.onLang(() => { if (st.doc) { stTab(st.tab, true); stRefresh(false); savedText(); } });

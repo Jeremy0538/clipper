@@ -97,3 +97,17 @@ body:not(.has-editor) :is(.send-btn, #sel-send) { display:none; }
   .mo-ask { flex-wrap:wrap; }
   .mo-ask > div { flex-basis:100%; }
 }
+
+/* The finished video: at the friend's library and on the editor's months (videos.js). */
+.vids { display:grid; gap:8px; margin-bottom:14px; }
+.vid { display:flex; align-items:center; gap:10px; padding:12px 14px; border-radius:var(--r-lg); background:color-mix(in srgb, var(--accent) 12%, var(--surface)); }
+.vid.in { animation:appear .2s ease; }
+.vid > div { flex:1; min-width:0; }
+.vid :is(b, small) { display:block; overflow:hidden; text-overflow:ellipsis; }
+.vid b { white-space:nowrap; }
+.vid small { color:var(--dim); font-size:13px; font-variant-numeric:tabular-nums; }
+.vid small:empty { display:none; }
+.vid button { flex:none; }
+.ex-who { display:flex; flex-wrap:wrap; gap:8px; }
+@media (max-width:759px) { #yt-box .vid { flex-wrap:wrap; } #yt-box .vid > div { flex-basis:100%; } }
+#mo-sent .vid { background:var(--surface); }

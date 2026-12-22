@@ -56,8 +56,9 @@ struct Data {
     editor: Option<Editor>,
     items: Vec<Item>,
     next: u64,
-    /// The editor hasn't heard the new name yet.
+    /// The editor hasn't heard the new name yet, or which videos are on YouTube.
     renamed: bool,
+    uploaded: Vec<String>,
 }
 
 /// What is happening now; not kept.
@@ -99,13 +100,15 @@ pub struct Outbox {
     wake: tokio::sync::Notify,
     /// A game runs: sending would make it lag.
     gaming: AtomicBool,
+    /// The editor's finished videos, on their way to a clipper.
+    videos: bool,
     help: Helpers,
 }
 
 impl Outbox {
     pub fn new(data_dir: &Path, help: Helpers) -> Arc<Self> {
         let file = data_dir.join("outbox.json");
-        Arc::new(Self { data: Mutex::new(load_json(&file)), file, live: Default::default(), wake: Default::default(), gaming: AtomicBool::new(false), help })
+        Arc::new(Self { data: Mutex::new(load_json(&file)), file, live: Default::default(), wake: Default::default(), gaming: AtomicBool::new(false), videos: data_dir.ends_with("videos"), help })
     }
 
     fn data(&self) -> MutexGuard<'_, Data> {
@@ -156,6 +159,22 @@ impl Outbox {
         (d.name, d.renamed) = (name.trim().chars().take(40).collect(), true);
         self.save(d);
         self.wake.notify_one();
+    }
+
+    /// The editor hears that this video is on YouTube.
+    pub fn tell_uploaded(&self, sha: &str) {
+        let mut d = self.data();
+        if !d.uploaded.iter().any(|x| x == sha) { d.uploaded.push(sha.into()) }
+        d.renamed = true;
+        self.save(d);
+        self.wake.notify_one();
+    }
+
+    /// (The editor's side.) A clipper has put these on YouTube.
+    pub fn mark_uploaded(&self, shas: &[String]) {
+        let mut d = self.data();
+        d.items.iter_mut().filter(|i| shas.contains(&i.sha)).for_each(|i| (i.state, i.why) = (State::Sent, "uploaded".into()));
+        self.save(d);
     }
 
     /// No editor any more. Clips that were still waiting are not sent.
@@ -315,13 +334,15 @@ impl Outbox {
         let Some(id) = share_p2p::parse_code(&editor.id) else { anyhow::bail!("bad code") };
         self.live(|l| if l.wait != "offline" && l.wait != "network" { l.wait = "connecting".into() });
         let c = node.connect(id).await?;
-        let gate = share_p2p::greet(&c, name).await?;
+        let uploaded = self.data().uploaded.clone();
+        let gate = share_p2p::greet(&c, name, self.videos, uploaded.clone()).await?;
         crate::log::clear("clips to the editor");
         self.set_gate(&editor.id, gate);
         {
             let mut d = self.data();
-            if d.renamed && d.name == name {
+            if d.renamed && d.name == name && d.uploaded == uploaded && gate == Gate::Allowed {
                 d.renamed = false;
+                d.uploaded.clear();
                 self.save(d);
             }
         }
@@ -459,7 +480,7 @@ impl Outbox {
             if let Some(n) = d.items.iter().position(|i| i.state == State::Sent) { d.items.remove(n); }
         }
         self.save(d);
-        crate::clog!("a clip arrived at the editor");
+        crate::clog!("{}", if self.videos { "the video arrived at the clipper" } else { "a clip arrived at the editor" });
         if let Some(p) = leaving {
             let _ = clips::trash(Path::new(&p));
         }
@@ -484,12 +505,15 @@ mod tests {
     fn helpers() -> Helpers {
         Helpers { changed: Box::new(|| {}), icon: Box::new(|_| None), find: Box::new(|_, _| None) }
     }
-    struct Pc { out: Arc<Outbox>, node: Arc<Node>, inbox: Arc<Inbox> }
+    struct Pc { out: Arc<Outbox>, node: Arc<Node>, inbox: Arc<Inbox>, vout: Arc<Outbox>, vin: Arc<Inbox> }
     fn pc(d: &Path, name: &str, editor: bool) -> Pc {
         let d = d.join(name);
         std::fs::create_dir_all(&d).unwrap();
         let inbox = Inbox::new(&d, d.join("in"), editor, |_| {});
-        Pc { out: Outbox::new(&d, helpers()), node: node(inbox.clone()), inbox }
+        let v = d.join("videos");
+        std::fs::create_dir_all(&v).unwrap();
+        let vin = Inbox::new(&v, d.join("yt"), false, |_| {});
+        Pc { out: Outbox::new(&d, helpers()), node: node(inbox.clone(), vin.clone()), inbox, vout: Outbox::new(&v, helpers()), vin }
     }
     async fn until(what: &str, f: impl Fn() -> bool) {
         for _ in 0..600 {
@@ -554,6 +578,36 @@ mod tests {
         a.out.add(&four, "Portal".into(), 0).unwrap();
         until("refused", || a.out.view().editor.unwrap().gate == Gate::Refused).await;
         assert_eq!(e.inbox.view().clips.len(), 3);
+    }
+
+    /// The finished video goes back to a clipper, only from his own editor, and the editor hears it is on YouTube.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_video_goes_back() {
+        let d = TempDir::new("p2p-video");
+        let (e, a, x) = (pc(&d, "editor", true), pc(&d, "a", false), pc(&d, "stranger", true));
+        for (from, to) in [(&a, &e), (&e, &a), (&x, &a)] { meet(&from.node, &to.node).await; }
+        e.inbox.greet(&a.node.code(), "Sem");
+        e.inbox.set_friend(&a.node.code(), true);
+        a.out.pair(e.node.code(), "Sem");
+        a.vin.trust(&e.node.code());
+        let out = e.vout.clone();
+        let _ = e.node.uploaded.set(Box::new(move |s| out.mark_uploaded(&s)));
+        tokio::spawn(a.out.clone().run(a.node.clone()));
+        for p in [&e, &x] { tokio::spawn(p.vout.clone().run(p.node.clone())); }
+        let v = d.join("Compilation of December.mp4");
+        std::fs::write(&v, vec![7; 4_000_000]).unwrap();
+        x.vout.pair(a.node.code(), "Sem");
+        x.vout.add(&v, "Bad".into(), 1_793_707_200).unwrap();
+        until("a stranger is turned away", || x.vout.view().editor.unwrap().gate == Gate::Closed).await;
+        assert!(a.vin.view().clips.is_empty());
+        e.vout.pair(a.node.code(), "Sem");
+        e.vout.add(&v, "Compilation of December".into(), 1_793_707_200).unwrap();
+        until("arrived", || sent(&e.vout) == 1).await;
+        let got = a.vin.view().clips;
+        assert!(got.len() == 1 && got[0].path.ends_with("Compilation of December.mp4"), "{:?}", got[0].path);
+        assert!(a.inbox.view().clips.is_empty() && e.inbox.view().clips.is_empty());
+        a.out.tell_uploaded(&got[0].clip.id);
+        until("on YouTube", || e.vout.view().items[0].why == "uploaded").await;
     }
 
     /// Cut off halfway, the editor comes back, and it goes on where it was.
