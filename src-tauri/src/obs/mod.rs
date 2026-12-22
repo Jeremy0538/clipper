@@ -200,6 +200,7 @@ impl ObsManager {
     /// and again (every start added a dialog on the user's screen).
     #[cfg(windows)]
     async fn ensure_vcruntime(&self, report: &impl Fn(String)) {
+        loop {
         let have = vcruntime::installed();
         if !vcruntime::too_old(have) {
             return;
@@ -232,9 +233,12 @@ impl ObsManager {
             if self.quitting.load(Ordering::SeqCst) {
                 return;
             }
-            tokio::time::sleep(Duration::from_secs(10)).await;
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_secs(10)) => {}
+                _ = self.retry.notified() => break, // "Restart recorder": try the install again
+            }
         }
-        crate::clog!("Visual C++ runtime is now {}", vcruntime::show(vcruntime::installed()));
+        }
     }
 
     #[cfg(windows)]
@@ -625,7 +629,9 @@ impl ObsManager {
     pub fn restart_now(&self) {
         if self.pid.lock().unwrap().is_some() {
             self.restart();
-        } else if self.backing_off.load(Ordering::SeqCst) {
+        } else {
+            // An admin prompt that was declined may be shown again.
+            self.vc_install_tried.store(false, Ordering::SeqCst);
             // notify_waiters keeps no permit: only the wait that is running now ends.
             self.retry.notify_waiters();
         }

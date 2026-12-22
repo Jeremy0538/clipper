@@ -415,6 +415,20 @@ pub(crate) fn report_error_t(app: &AppHandle, en: &str, args: &[(&str, &dyn std:
 /// when it was asked. store_clip cuts the replay to it when the buffer holds more.
 static CLIP_LEN: std::sync::Mutex<Option<(std::time::Instant, u32)>> = std::sync::Mutex::new(None);
 
+/// Clips and recordings being cut, joined or moved to their folder.
+static STORING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+struct Storing;
+impl Storing {
+    fn new() -> Self { STORING.fetch_add(1, Ordering::SeqCst); Self }
+}
+impl Drop for Storing {
+    fn drop(&mut self) { STORING.fetch_sub(1, Ordering::SeqCst); }
+}
+/// A clip was asked for and isn't in its folder yet: quitting waits for it.
+fn clips_busy() -> bool {
+    STORING.load(Ordering::SeqCst) > 0 || CLIP_LEN.lock().unwrap().is_some_and(|(t, _)| t.elapsed() < std::time::Duration::from_secs(30))
+}
+
 /// The length a saved replay should get, if it was asked for recently.
 fn take_clip_len() -> Option<u32> {
     CLIP_LEN.lock().unwrap().take().filter(|(t, _)| t.elapsed() < std::time::Duration::from_secs(60)).map(|(_, n)| n)
@@ -442,18 +456,21 @@ pub(crate) async fn save_clip_inner(app: &AppHandle, secs: Option<u32>) -> Resul
     };
     // A second press within 2 s would save (almost) the same clip twice; two
     // different clip keys within 2 s make one clip with the longer length.
-    static LAST: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+    // Unless the first is already being cut: then the longer one is a clip of its own.
+    static LAST: std::sync::Mutex<Option<(std::time::Instant, u32)>> = std::sync::Mutex::new(None);
     {
         let mut last = LAST.lock().unwrap();
-        if last.is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(2)) {
+        if let Some((_, before)) = last.filter(|(t, _)| t.elapsed() < std::time::Duration::from_secs(2)) {
             let mut len = CLIP_LEN.lock().unwrap();
             if let Some((_, n)) = len.as_mut() {
                 *n = (*n).max(secs);
             }
-            clog!("save ignored (pressed again within 2 s)");
-            return Ok(());
+            if len.is_some() || secs <= before {
+                clog!("save ignored (pressed again within 2 s)");
+                return Ok(());
+            }
         }
-        *last = Some(std::time::Instant::now());
+        *last = Some((std::time::Instant::now(), secs));
     }
     *CLIP_LEN.lock().unwrap() = Some((std::time::Instant::now(), secs));
     clog!("save requested ({secs} s)");
@@ -1103,20 +1120,22 @@ async fn set_clip_len(app: AppHandle, state: tauri::State<'_, AppState>, which: 
 /// nothing when it already has it.
 pub(crate) async fn apply_buffer_len(app: &AppHandle, state: &AppState) -> Result<(), String> {
     let secs = state.user.lock().await.buffer_len();
-    {
+    let before = {
         let mut o = state.obs.settings.lock().unwrap();
         if o.buffer_secs == secs {
             return Ok(());
         }
-        o.buffer_secs = secs;
-    }
+        std::mem::replace(&mut o.buffer_secs, secs)
+    };
+    // The recorder didn't take it: a next call must try again, not think it is done.
+    let undo = || { let mut o = state.obs.settings.lock().unwrap(); if o.buffer_secs == secs { o.buffer_secs = before; } };
     clog!("buffer length set to {secs} s");
     let obs = &*state.obs;
     if !recorder::connected(obs).await {
         return Ok(()); // applied when OBS starts
     }
     let err = |e: anyhow::Error| e.to_string();
-    let was_running = recorder::buffer_active(obs).await.map_err(err)?;
+    let was_running = recorder::buffer_active(obs).await.map_err(|e| { undo(); err(e) })?;
     // Keep the game detector from restarting clipping while we change it
     // (a flag of its own: user_stopped may change meanwhile, e.g. a new game).
     state.buffer_changing.store(true, Ordering::SeqCst);
@@ -1143,6 +1162,7 @@ pub(crate) async fn apply_buffer_len(app: &AppHandle, state: &AppState) -> Resul
     .await;
     state.buffer_changing.store(false, Ordering::SeqCst);
     if r.is_err() {
+        undo();
         // The buffer may not have come back: a restart that waited for this can run now.
         restart_if_pending(app).await;
     }
@@ -2495,7 +2515,7 @@ async fn watch_events(app: AppHandle) {
                             RecLead::Ready(p) => Some(p),
                             _ => None,
                         };
-                        let (app, dir) = (app.clone(), st.clips_dir());
+                        let (app, dir, storing) = (app.clone(), st.clips_dir(), Storing::new());
                         tauri::async_runtime::spawn(async move {
                             let src = match lead {
                                 Some(lead) => join_lead(&app, lead, src, &dir, &name).await,
@@ -2503,6 +2523,7 @@ async fn watch_events(app: AppHandle) {
                             };
                             let what = name.clone();
                             let adopted = tauri::async_runtime::spawn_blocking(move || clips::adopt_into(&src, &dir, clips::RECORDINGS, &clips::recording_name(&name))).await;
+                            drop(storing);
                             match adopted.map_err(anyhow::Error::from).and_then(|r| r) {
                                 Ok(p) => {
                                     clog!("recording saved: {}", p.display());
@@ -2703,6 +2724,7 @@ async fn cut_clip(app: &AppHandle, src: String, secs: u32) -> String {
 /// screen" while a game runs): Desktop. Moving the file can take a while
 /// (another drive): never holds up the event follower.
 async fn store_clip(app: &AppHandle, src: String) {
+    let storing = Storing::new();
     let st = app.state::<AppState>();
     let running = st.status.lock().await.game.clone(); // not held below (the settings lock)
     let game = match running {
@@ -2728,7 +2750,9 @@ async fn store_clip(app: &AppHandle, src: String) {
             Some(n) if n < held => cut_clip(&app, src, n).await,
             _ => src,
         };
-        match adopt_blocking(&src, dir, game).await {
+        let stored = adopt_blocking(&src, dir, game).await;
+        drop(storing);
+        match stored {
             Ok(p) => {
                 clog!("clip saved: {}", p.display());
                 notify::saved(&app, "clip", p.clone(), folder);
@@ -3146,6 +3170,8 @@ pub fn run() {
             tauri::async_runtime::spawn(mixer::run(handle.clone()));
             #[cfg(not(windows))]
             tauri::async_runtime::spawn(levels::run(handle.clone()));
+            #[cfg(not(windows))]
+            tauri::async_runtime::spawn(modes::follow_devices(handle.clone()));
             tauri::async_runtime::spawn(mixer::watch_mic(handle.clone()));
             notify::setup(&handle, webview_dir.as_deref())?;
             if just_installed {
@@ -3255,6 +3281,25 @@ pub fn run() {
         .expect("error while building Clipper");
 
     app.run(|app, ev| {
+        // Quitting right after a clip key: first put the clip in its folder (it was found back in
+        // "Recovered" otherwise). The window is gone already; at most half a minute.
+        if let RunEvent::ExitRequested { api, code, .. } = &ev {
+            static WAITED: AtomicBool = AtomicBool::new(false);
+            if clips_busy() && !WAITED.swap(true, Ordering::SeqCst) {
+                api.prevent_exit();
+                clog!("quitting: waiting for a clip to be stored");
+                for w in app.webview_windows().values() { let _ = w.hide(); }
+                let (app, code) = (app.clone(), code.unwrap_or(0));
+                tauri::async_runtime::spawn(async move {
+                    let t0 = std::time::Instant::now();
+                    while clips_busy() && t0.elapsed() < std::time::Duration::from_secs(30) {
+                        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                    }
+                    app.exit(code);
+                });
+                return;
+            }
+        }
         if let RunEvent::Exit = ev {
             let state = app.state::<AppState>();
             // Deleted in the library just before quitting: Undo is gone with the window.

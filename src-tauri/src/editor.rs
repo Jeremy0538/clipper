@@ -223,6 +223,19 @@ async fn run(mut c: tokio::process::Command) -> Result<std::process::Output> {
     Ok(out)
 }
 
+/// ffmpeg arguments that give the copy of `src` its track names: ffmpeg drops OBS's `name` tag, and
+/// without names the editor guesses (the microphone became "Discord"). Never fails: no names then.
+async fn keep_names(tools: &Tools, src: &Path) -> Vec<String> {
+    let mut c = command(&tools.ffprobe);
+    c.args(["-v", "error", "-select_streams", "a", "-show_entries", "stream=index:stream_tags=name,title,handler_name", "-of", "json"]).arg(src);
+    let Ok(out) = run(c).await else { return vec![] };
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
+    v["streams"].as_array().into_iter().flatten().enumerate()
+        .filter_map(|(i, s)| Some((i, tag_name(&s["tags"])?)))
+        .flat_map(|(i, n)| [format!("-metadata:s:a:{i}"), format!("title={n}"), format!("-metadata:s:a:{i}"), format!("handler_name={n}")])
+        .collect()
+}
+
 /// Join files with the same streams into one, without re-encoding.
 pub async fn join_copy(tools: &Tools, parts: &[PathBuf], out: &Path) -> Result<()> {
     let list = out.with_extension("txt");
@@ -235,6 +248,7 @@ pub async fn join_copy(tools: &Tools, parts: &[PathBuf], out: &Path) -> Result<(
     c.args(["-hide_banner", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i"])
         .arg(&list)
         .args(["-map", "0", "-c", "copy", "-movflags", "+faststart"])
+        .args(match parts.first() { Some(p) => keep_names(tools, p).await, None => vec![] })
         .arg(out);
     let done = run(c).await.map(|_| ());
     let _ = std::fs::remove_file(&list);
@@ -251,6 +265,7 @@ pub async fn tail_copy(tools: &Tools, src: &Path, secs: u32, out: &Path) -> Resu
     c.args(["-hide_banner", "-v", "error", "-y", "-sseof", &format!("-{secs}"), "-i"])
         .arg(src)
         .args(["-map", "0", "-c", "copy", "-movflags", "+faststart"])
+        .args(keep_names(tools, src).await)
         .arg(out);
     run(c).await?;
     anyhow::ensure!(out.metadata().map(|m| m.len() > 0).unwrap_or(false), "the cut file is empty");
@@ -933,6 +948,27 @@ mod screenshot_place_tests {
 #[cfg(test)]
 mod tests {
     use super::base_name;
+
+    /// Needs ffmpeg on the PATH (Linux has it); skipped without.
+    #[cfg(not(windows))]
+    #[tokio::test]
+    async fn copies_keep_their_track_names() {
+        let Some(tools) = crate::tools::installed(std::path::Path::new("/")) else { return };
+        let dir = std::env::temp_dir().join(format!("clipper-names-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (a, cut, joined) = (dir.join("a.mp4"), dir.join("cut.mp4"), dir.join("joined.mp4"));
+        let mut c = crate::tools::command(&tools.ffmpeg);
+        c.args(["-v", "error", "-y", "-f", "lavfi", "-i", "color=s=64x64:d=4:r=10", "-f", "lavfi", "-i", "sine=d=4", "-map", "0", "-map", "1", "-map", "1", "-map", "1",
+            "-c:v", "mpeg4", "-g", "10", "-metadata:s:a:0", "title=Mix", "-metadata:s:a:1", "title=Game", "-metadata:s:a:2", "title=Mic"]).arg(&a);
+        super::run(c).await.unwrap();
+        super::tail_copy(&tools, &a, 2, &cut).await.unwrap();
+        super::join_copy(&tools, &[a.clone(), cut.clone()], &joined).await.unwrap();
+        for f in [&cut, &joined] {
+            let names: Vec<String> = super::probe(&tools, f).await.unwrap().sources.into_iter().map(|t| t.name).collect();
+            assert_eq!(names, ["Game", "Mic"]);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn filmstrips_are_kept_and_old_ones_go() {

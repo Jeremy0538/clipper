@@ -42,16 +42,20 @@ pub async fn apply(app: &AppHandle, game: Option<&str>) -> Applied {
         let u = st.user.lock().await;
         (u.quality_for(game), u.audio_for(game))
     };
-    if let Err(e) = crate::apply_buffer_len(app, &st).await {
-        crate::clog!("ERROR clip length for {}: {e}", game.unwrap_or("no game"));
-    }
+    let done = match crate::apply_buffer_len(app, &st).await {
+        Ok(()) => { crate::log::clear("clip length"); Applied::Done }
+        Err(e) => {
+            crate::log::once("clip length", &format!("ERROR clip length for {}: {e}", game.unwrap_or("no game")));
+            Applied::Later
+        }
+    };
     let (quality_differs, tracks_differ, mode_differs) = {
         let o = st.obs.settings.lock().unwrap();
         (o.quality != quality, crate::recorder::sources_differ(&o.audio, &audio),
          o.audio.game_mode != audio.game_mode)
     };
     if !quality_differs && !mode_differs {
-        return Applied::Done;
+        return done;
     }
     let who = game.unwrap_or("the general settings");
     if quality_differs || tracks_differ {
@@ -78,5 +82,5 @@ pub async fn apply(app: &AppHandle, game: Option<&str>) -> Applied {
         }
         st.obs_session.fetch_add(1, Ordering::SeqCst);
     }
-    Applied::Done
+    done
 }

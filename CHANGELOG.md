@@ -8,6 +8,14 @@ them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 - Linux: "Only the game" keeps your music out of clips now (Tonal, Spotify and other players), and your browser and Clipper's own sounds too. Before, everything except Discord was in the game's sound.
 - The editor opens faster: the video, the sound and the timeline load at the same time, and a clip you opened before has its whole timeline right away.
 - The picture of a clip you drag has an edge in your accent colour.
+- Clips made with a second clip key keep the right track names in the editor (your microphone could be called "Discord").
+- Pressing the long clip key right after the short one saves the long clip too.
+- The bottom bar and its Save clip menu use a game's own clip length.
+- Quitting right after saving a clip waits until the clip is in its folder.
+- A clip length the recorder didn't take is tried again.
+- Linux: the buffer follows along when you plug your microphone back in, switch to another default microphone, move the game to another screen or pick another clips folder.
+- Linux: an app with its own audio track is found under all its names (Chrome, VLC), and a microphone on the second input of an audio interface is heard with noise suppression on.
+- Windows: Restart recorder asks again to install the Visual C++ runtime when that was declined.
 - No more text pop-up when you rest the mouse on a clip.
 
 ## 0.9.0-test.17

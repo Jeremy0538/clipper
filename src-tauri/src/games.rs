@@ -481,6 +481,22 @@ pub fn sound_names(pid: u32) -> Vec<String> {
     v.extend(more);
     v
 }
+/// The same for programs known by their process name, running or not: (program, its names).
+#[cfg(not(windows))]
+pub fn sound_names_of(exes: &[&str]) -> Vec<(String, Vec<String>)> {
+    if exes.is_empty() {
+        return vec![];
+    }
+    let icons = crate::desktop::Icons::load();
+    let windows: Vec<_> = crate::hypr::windows().unwrap_or_default().into_iter().filter_map(|w| Some((comm(w.pid)?, w.class))).collect();
+    exes.iter().map(|exe| {
+        let mut v = vec![exe.to_string()];
+        v.extend(windows.iter().filter(|(c, _)| c.eq_ignore_ascii_case(exe)).map(|(_, class)| class.clone()));
+        let more = icons.names_with(&v);
+        v.extend(more);
+        (exe.to_string(), v)
+    }).collect()
+}
 #[cfg(not(windows))]
 fn comm(pid: u32) -> Option<String> {
     Some(fs::read_to_string(format!("/proc/{pid}/comm")).ok()?.trim().to_string())
