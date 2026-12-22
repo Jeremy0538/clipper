@@ -1,0 +1,20 @@
+[package]
+name = "clip-send-test"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Proof for 0.10: send a big clip straight from PC to PC (not part of Clipper)"
+
+[workspace]
+
+[dependencies]
+iroh = "1.7"
+tokio = { version = "1", features = ["full"] }
+anyhow = "1"
+sha2 = "0.10"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.55"
+windows = { version = "0.61", features = ["Foundation", "Foundation_Collections", "Devices_Enumeration", "Media_Capture", "Media_Capture_Frames", "Media_MediaProperties", "Graphics_Imaging", "Storage_Streams"] }
