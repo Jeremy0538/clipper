@@ -109,8 +109,11 @@ impl Hotkey {
     }
     /// For pop-ups: how to save a clip with this as the clip key.
     pub fn saves_hint(&self) -> String {
-        // Linux has no keys of Clipper's own (`clipper --save` for a key of the desktop).
-        if cfg!(not(windows)) || self.is_none() { crate::i18n::t("Save clip in Clipper or the tray") } else { crate::i18n::tf("{key} saves a clip", &[("key", &self.label())]) }
+        #[cfg(windows)]
+        let works = true;
+        #[cfg(not(windows))]
+        let works = linux::bound();
+        if !works || self.is_none() { crate::i18n::t("Save clip in Clipper or the tray") } else { crate::i18n::tf("{key} saves a clip", &[("key", &self.label())]) }
     }
     /// Default record key: F9 (Alt+F9/F10 are NVIDIA's overlay keys).
     pub fn default_record() -> Self {
@@ -134,6 +137,10 @@ pub fn set_armed(on: bool) {
 }
 
 pub fn apply(slot: Slot, h: &Hotkey) -> Result<(), String> {
+    #[cfg(not(windows))]
+    if h.is_none() || h.vk().is_some() {
+        linux::set(slot, h);
+    }
     // No key (removed with a right-click in Settings): the slot never fires.
     if h.is_none() {
         VK[slot as usize].store(0, Ordering::SeqCst);
@@ -418,53 +425,173 @@ pub fn start(app: tauri::AppHandle) {
     std::thread::spawn(move || {
         for (slot, via) in rx {
             crate::clog!("{slot:?} key pressed ({via})");
-            let app = app.clone();
-            match slot {
-                Slot::Clip | Slot::Short | Slot::Long => {
-                    tauri::async_runtime::spawn(async move {
-                        let _ = crate::save_clip_key(&app, slot).await; // errors are reported inside
-                    });
-                }
-                Slot::Screenshot => {
-                    tauri::async_runtime::spawn(async move {
-                        if let Err(e) = crate::take_screenshot(&app).await {
-                            crate::report_error_t(&app, "Screenshot: {error}", &[("error", &e)]);
-                        }
-                    });
-                }
-                Slot::Record => {
-                    tauri::async_runtime::spawn(async move {
-                        if let Err(e) = crate::modes::toggle_recording(&app).await {
-                            crate::report_error_t(&app, "Recording: {error}", &[("error", &e)]);
-                        }
-                    });
-                }
-                Slot::Master => {
-                    tauri::async_runtime::spawn(async move {
-                        let on = !tauri::Manager::state::<crate::AppState>(&app).user.lock().await.clipping_enabled;
-                        if let Err(e) = crate::modes::set_clipping_enabled(&app, on).await {
-                            crate::report_error_t(&app, "Clipping: {error}", &[("error", &e)]);
-                        }
-                        // The page's switches follow (as after the tray item).
-                        let _ = tauri::Emitter::emit(&app, "settings-changed", ());
-                    });
-                }
-                Slot::Buffer => {
-                    tauri::async_runtime::spawn(async move {
-                        let running = tauri::Manager::state::<crate::AppState>(&app).status.lock().await.buffer;
-                        let r = if running { crate::modes::stop_clipping(&app).await } else { crate::modes::start_clipping(&app).await };
-                        if let Err(e) = r {
-                            crate::report_error_t(&app, "Clipping: {error}", &[("error", &e)]);
-                        }
-                    });
-                }
-            }
+            act(&app, slot);
         }
     });
 }
 
+/// Do what a key is for.
+fn act(app: &tauri::AppHandle, slot: Slot) {
+    let app = app.clone();
+    match slot {
+        Slot::Clip | Slot::Short | Slot::Long => {
+            tauri::async_runtime::spawn(async move {
+                let _ = crate::save_clip_key(&app, slot).await; // errors are reported inside
+            });
+        }
+        Slot::Screenshot => {
+            tauri::async_runtime::spawn(async move {
+                if let Err(e) = crate::take_screenshot(&app).await {
+                    crate::report_error_t(&app, "Screenshot: {error}", &[("error", &e)]);
+                }
+            });
+        }
+        Slot::Record => {
+            tauri::async_runtime::spawn(async move {
+                if let Err(e) = crate::modes::toggle_recording(&app).await {
+                    crate::report_error_t(&app, "Recording: {error}", &[("error", &e)]);
+                }
+            });
+        }
+        Slot::Master => {
+            tauri::async_runtime::spawn(async move {
+                let on = !tauri::Manager::state::<crate::AppState>(&app).user.lock().await.clipping_enabled;
+                if let Err(e) = crate::modes::set_clipping_enabled(&app, on).await {
+                    crate::report_error_t(&app, "Clipping: {error}", &[("error", &e)]);
+                }
+                // The page's switches follow (as after the tray item).
+                let _ = tauri::Emitter::emit(&app, "settings-changed", ());
+            });
+        }
+        Slot::Buffer => {
+            tauri::async_runtime::spawn(async move {
+                let running = tauri::Manager::state::<crate::AppState>(&app).status.lock().await.buffer;
+                let r = if running { crate::modes::stop_clipping(&app).await } else { crate::modes::start_clipping(&app).await };
+                if let Err(e) = r {
+                    crate::report_error_t(&app, "Clipping: {error}", &[("error", &e)]);
+                }
+            });
+        }
+    }
+}
+
 #[cfg(not(windows))]
-pub fn start(_app: tauri::AppHandle) {}
+pub use linux::start;
+
+/// Hyprland listens for us: Clipper binds its keys in the running Hyprland (never in the user's
+/// config) as `non_consuming`, so the game gets them too. A press sends `custom>>clipper,<slot>`
+/// over Hyprland's event socket. Keys go by their place on the keyboard, as on Windows.
+#[cfg(not(windows))]
+mod linux {
+    use super::*;
+    use std::{io::{BufRead, BufReader}, os::unix::net::UnixStream, process::Command, sync::Mutex, time::Duration};
+
+    static KEYS: Mutex<[Option<Hotkey>; 7]> = Mutex::new([const { None }; 7]);
+    /// Hyprland has our keys.
+    static BOUND: AtomicBool = AtomicBool::new(false);
+    static STARTED: AtomicBool = AtomicBool::new(false);
+
+    pub fn bound() -> bool {
+        BOUND.load(Ordering::SeqCst)
+    }
+
+    pub fn set(slot: Slot, h: &Hotkey) {
+        KEYS.lock().unwrap()[slot as usize] = (!h.is_none()).then(|| h.clone());
+        if STARTED.load(Ordering::SeqCst) {
+            std::thread::spawn(bind);
+        }
+    }
+
+    /// The key's code in Hyprland (evdev + 8).
+    pub(super) fn keycode(code: &str) -> Option<u32> {
+        const ROWS: [(u32, &str); 4] = [(10, "1234567890"), (24, "QWERTYUIOP"), (38, "ASDFGHJKL"), (52, "ZXCVBNM")];
+        if let Some(c) = code.strip_prefix("Key").or_else(|| code.strip_prefix("Digit")) {
+            return ROWS.iter().find_map(|(first, row)| row.find(c).map(|i| first + i as u32));
+        }
+        if let Some(n) = code.strip_prefix('F').and_then(|n| n.parse::<u32>().ok()) {
+            return match n { 1..=10 => Some(66 + n), 11..=12 => Some(84 + n), 13..=24 => Some(178 + n), _ => None };
+        }
+        Some(match code {
+            "Backquote" => 49, "Minus" => 20, "Equal" => 21, "BracketLeft" => 34, "BracketRight" => 35, "Backslash" => 51,
+            "Semicolon" => 47, "Quote" => 48, "Comma" => 59, "Period" => 60, "Slash" => 61, "Space" => 65, "Tab" => 23,
+            "Insert" => 118, "Delete" => 119, "Home" => 110, "End" => 115, "PageUp" => 112, "PageDown" => 117,
+            "PrintScreen" => 107, "Pause" => 127, "ScrollLock" => 78, "ArrowUp" => 111, "ArrowDown" => 116, "ArrowLeft" => 113, "ArrowRight" => 114,
+            "Numpad7" => 79, "Numpad8" => 80, "Numpad9" => 81, "NumpadSubtract" => 82, "Numpad4" => 83, "Numpad5" => 84, "Numpad6" => 85,
+            "NumpadAdd" => 86, "Numpad1" => 87, "Numpad2" => 88, "Numpad3" => 89, "Numpad0" => 90, "NumpadDecimal" => 91,
+            "NumpadMultiply" => 63, "NumpadDivide" => 106,
+            _ => return None,
+        })
+    }
+
+    pub(super) fn lua(keys: &[(Slot, Hotkey)]) -> String {
+        let binds: Vec<String> = keys.iter().filter_map(|(slot, h)| {
+            let mods: String = [(h.ctrl, "CTRL + "), (h.alt, "ALT + "), (h.shift, "SHIFT + ")].iter().filter(|m| m.0).map(|m| m.1).collect();
+            Some(format!("hl.bind(\"{mods}code:{}\", hl.dsp.event(\"clipper,{slot:?}\"), {{ non_consuming = true, dont_inhibit = true, submap_universal = true, desc = \"Clipper: {slot:?}\" }})", keycode(&h.code)?))
+        }).collect();
+        // After a reload of the config the old binds are gone already: removing them may fail.
+        format!("for _, b in ipairs(__clipper_keys or {{}}) do pcall(function() b:remove() end) end __clipper_keys = {{ {} }}", binds.join(", "))
+    }
+
+    fn eval(code: &str) -> Result<(), String> {
+        let out = Command::new("hyprctl").args(["eval", code]).output().map_err(|e| format!("hyprctl: {e}"))?;
+        let said = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if out.status.success() && said == "ok" { Ok(()) } else { Err(said) }
+    }
+
+    fn bind() {
+        static ONE: Mutex<()> = Mutex::new(());
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        let keys: Vec<_> = SLOTS.into_iter().filter_map(|s| Some((s, KEYS.lock().unwrap()[s as usize].clone()?))).collect();
+        match eval(&lua(&keys)) {
+            Ok(()) => {
+                BOUND.store(true, Ordering::SeqCst);
+                crate::clog!("keys: {} in Hyprland", keys.len());
+            }
+            Err(e) => {
+                BOUND.store(false, Ordering::SeqCst);
+                crate::clog!("ERROR keys: Hyprland does not take them: {e}");
+            }
+        }
+    }
+
+    pub fn unbind() {
+        if BOUND.swap(false, Ordering::SeqCst) {
+            let _ = eval(&lua(&[]));
+        }
+    }
+
+    pub fn start(app: tauri::AppHandle) {
+        // A test copy next to the real Clipper must not take its keys.
+        if std::env::var_os("CLIPPER_DATA_DIR").is_some() && std::env::var_os("CLIPPER_DEV_KEYS").is_none() {
+            return;
+        }
+        let (Ok(run), Ok(sig)) = (std::env::var("XDG_RUNTIME_DIR"), std::env::var("HYPRLAND_INSTANCE_SIGNATURE")) else {
+            crate::clog!("keys: only with Hyprland; `clipper --save` works for a key of the desktop");
+            return;
+        };
+        STARTED.store(true, Ordering::SeqCst);
+        std::thread::spawn(move || loop {
+            if let Ok(s) = UnixStream::connect(format!("{run}/hypr/{sig}/.socket2.sock")) {
+                bind();
+                for line in BufReader::new(s).split(b'\n').map_while(Result::ok) {
+                    let line = String::from_utf8_lossy(&line);
+                    if line.starts_with("configreloaded") {
+                        bind();
+                    } else if let Some(name) = line.strip_prefix("custom>>clipper,") {
+                        let Some(slot) = SLOTS.into_iter().find(|s| format!("{s:?}") == name) else { continue };
+                        if !matches!(slot, Slot::Clip | Slot::Short | Slot::Long) || ARMED.load(Ordering::SeqCst) {
+                            crate::clog!("{slot:?} key pressed");
+                            act(&app, slot);
+                        }
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_secs(5));
+        });
+    }
+}
+#[cfg(not(windows))]
+pub use linux::unbind;
 
 #[cfg(test)]
 mod tests {
@@ -480,6 +607,18 @@ mod tests {
         assert_eq!((c.vk(), c.label().as_str()), (Some(0x33), "Ctrl+Alt+3"));
         assert_eq!(Hotkey { code: "ShiftLeft".into(), ..h.clone() }.vk(), None);
         assert_eq!(Hotkey { code: "Fn".into(), ..h }.vk(), None);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn hyprland_keys() {
+        // Every key Settings accepts has a place on the keyboard.
+        for c in ["KeyA", "KeyM", "Digit1", "Digit0", "F8", "F10", "F11", "F24", "Numpad0", "NumpadDivide", "PrintScreen", "Backquote"] {
+            assert!(Hotkey { code: c.into(), ..Hotkey::none() }.vk().is_some() && linux::keycode(c).is_some(), "{c}");
+        }
+        assert_eq!([linux::keycode("F8"), linux::keycode("F11"), linux::keycode("KeyP"), linux::keycode("F13")], [Some(74), Some(95), Some(33), Some(191)]);
+        let lua = linux::lua(&[(Slot::Clip, Hotkey { code: "F8".into(), shift: true, ctrl: true, alt: false })]);
+        assert!(lua.contains("hl.bind(\"CTRL + SHIFT + code:74\", hl.dsp.event(\"clipper,Clip\")"), "{lua}");
     }
 
     #[test]

@@ -4,9 +4,7 @@
 //! clicks through. Both can be switched off in the settings.
 
 use serde_json::json;
-#[cfg(windows)]
-use tauri::Emitter;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
 pub const TOAST: &str = "toast";
 /// The window holds the 340 px card plus 10 px around it for its shadow.
@@ -20,14 +18,15 @@ const PROBLEM_MS: u64 = 6000;
 /// A toast with buttons stays longer and is taller.
 const ASK_MS: u64 = 8000;
 const ASK_H: f64 = 146.0;
+/// "Clip saved" with Play, Edit and Share.
+const SAVED_ASK_MS: u64 = 6000;
 /// The card's leave animation (toast.css) before the window hides.
 const LEAVE_MS: u64 = 230;
 /// A track whose peak stays under this for the whole session is silent (as editor.rs).
 const SILENT_DB: f64 = -80.0;
 
-/// Create the (hidden) toast window. Windows only; on Linux this is a no-op.
+/// Create the (hidden) toast window; on Linux its page then moves into a layer window.
 pub fn setup(app: &AppHandle, webview_dir: Option<&std::path::Path>) -> tauri::Result<()> {
-    #[cfg(windows)]
     {
         use tauri::{WebviewUrl, WebviewWindowBuilder};
         let w = WebviewWindowBuilder::new(app, TOAST, WebviewUrl::App("toast.html".into()))
@@ -47,12 +46,18 @@ pub fn setup(app: &AppHandle, webview_dir: Option<&std::path::Path>) -> tauri::R
             None => w,
         }
         .build()?;
+        #[cfg(windows)]
         let _ = w.set_ignore_cursor_events(true);
+        #[cfg(windows)]
         if let Ok(hwnd) = w.hwnd() {
             win::make_passive(windows::Win32::Foundation::HWND(hwnd.0));
         }
+        #[cfg(not(windows))]
+        {
+            crate::webkit::follow_screen_rate(&w);
+            crate::layer::adopt(&w, (MARGIN - PAD) as i32);
+        }
     }
-    let _ = (app, webview_dir);
     Ok(())
 }
 
@@ -215,7 +220,7 @@ pub fn saved(app: &AppHandle, what: &'static str, path: std::path::PathBuf, game
         let count = if what == "clip" && warn.is_none() {
             let mut s = STACK.lock().unwrap_or_else(|e| e.into_inner());
             let n = match *s {
-                Some((t, n)) if t.elapsed() < std::time::Duration::from_millis(SHOW_MS) => n + 1,
+                Some((t, n)) if t.elapsed() < std::time::Duration::from_millis(if cfg!(windows) { SHOW_MS } else { SAVED_ASK_MS }) => n + 1,
                 _ => 1,
             };
             *s = Some((std::time::Instant::now(), n));
@@ -247,13 +252,23 @@ pub fn saved(app: &AppHandle, what: &'static str, path: std::path::PathBuf, game
             _ if game == crate::clips::DESKTOP => crate::i18n::t("Desktop"),
             _ => game.clone(),
         });
+        // Linux: what the player may want next. (On Windows the pop-up lets clicks through to the game.)
+        let actions = if cfg!(windows) {
+            vec![]
+        } else if what == "screenshot" {
+            vec![["play", &crate::i18n::t("Open")].map(String::from), ["share", &crate::i18n::t("Share")].map(String::from)]
+        } else {
+            vec![["play", &crate::i18n::t("Play")].map(String::from), ["edit", &crate::i18n::t("Edit")].map(String::from), ["share", &crate::i18n::t("Share")].map(String::from)]
+        };
+        let asks = !actions.is_empty();
         let badge = if warn.is_some() { json!("warn") } else if count > 1 { json!(count) } else { json!("ok") };
         send(&app, json!({
             "kind": if warn.is_some() { "error" } else { "saved" }, "title": title, "detail": detail,
             "pic": pic, "dur": dur, "icon": icon, "badge": badge, "stack": count > 1, "flash": what == "screenshot",
+            "context": path, "actions": actions,
             "theme": theme.0, "accent": theme.1, "accent_color": theme.2,
         }));
-        present(&app, TOAST_H, if warn.is_some() { PROBLEM_MS } else { SHOW_MS }, false).await;
+        present(&app, if asks { ASK_H } else { TOAST_H }, if warn.is_some() { PROBLEM_MS } else if asks { SAVED_ASK_MS } else { SHOW_MS }, asks).await;
     });
 }
 
@@ -287,9 +302,13 @@ fn send(app: &AppHandle, toast: serde_json::Value) {
     let _ = app.emit_to(TOAST, "toast", toast);
 }
 
-/// Linux: the desktop's own notifications (they know where to show and never take focus).
+/// Linux: the card (layer.rs), else the desktop's own notifications.
 #[cfg(not(windows))]
 fn send(app: &AppHandle, toast: serde_json::Value) {
+    if crate::layer::ready() {
+        let _ = app.emit_to(TOAST, "toast", toast);
+        return;
+    }
     let s = |k: &str| toast[k].as_str().unwrap_or_default().to_string();
     let problem = s("kind") == "error";
     let mut c = tokio::process::Command::new("notify-send");
@@ -318,15 +337,17 @@ fn send(app: &AppHandle, toast: serde_json::Value) {
 /// Hide the toast now (a button in it was used).
 pub fn hide(app: &AppHandle) {
     GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    #[cfg(not(windows))]
+    crate::layer::hide(app);
+    #[cfg(windows)]
     if let Some(w) = app.get_webview_window(TOAST) {
         let _ = w.hide();
         set_clickable(&w, false);
     }
 }
 
-#[cfg_attr(not(windows), allow(unused_variables))]
+#[cfg(windows)]
 fn set_clickable(w: &tauri::WebviewWindow, on: bool) {
-    #[cfg(windows)]
     {
         let _ = w.set_ignore_cursor_events(!on);
         if let Ok(hwnd) = w.hwnd() {
@@ -402,8 +423,21 @@ fn active_monitor(w: &tauri::WebviewWindow) -> Option<tauri::Monitor> {
 }
 
 /// Show the toast window in the corner for `ms`, then hide it (unless a newer toast came).
-#[cfg_attr(not(windows), allow(unused_variables))]
 async fn present(app: &AppHandle, height: f64, ms: u64, clickable: bool) {
+    #[cfg(not(windows))]
+    if crate::layer::ready() {
+        use std::sync::atomic::Ordering;
+        crate::layer::show(app, TOAST_W as i32, height as i32, PAD as i32, clickable);
+        let gen = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+        tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+        if GENERATION.load(Ordering::SeqCst) == gen {
+            let _ = app.emit_to(TOAST, "toast-leave", ());
+            tokio::time::sleep(std::time::Duration::from_millis(LEAVE_MS)).await;
+            if GENERATION.load(Ordering::SeqCst) == gen {
+                crate::layer::hide(app);
+            }
+        }
+    }
     #[cfg(windows)]
     if let Some(w) = app.get_webview_window(TOAST) {
         use std::sync::atomic::Ordering;

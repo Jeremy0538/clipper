@@ -27,7 +27,11 @@ mod levels;
 #[cfg(not(windows))]
 mod media;
 #[cfg(not(windows))]
+mod desktop;
+#[cfg(not(windows))]
 mod hypr;
+#[cfg(not(windows))]
+mod layer;
 mod pergame;
 mod soundapps;
 mod updater;
@@ -980,6 +984,25 @@ async fn toast_action(app: AppHandle, action: String, game: String, hide: Option
         notify::hide(&app);
     }
     let st = app.state::<AppState>();
+    // "Clip saved": `game` is the file.
+    if matches!(action.as_str(), "play" | "edit" | "share") {
+        let file = clips::checked_in(&st.clip_dirs(), &game)?;
+        clog!("pop-up: {action} {}", file.display());
+        if action != "share" {
+            show_main(&app);
+            #[cfg(not(windows))]
+            hypr::focus_own();
+            let _ = app.emit_to("main", "open-clip", serde_json::json!({ "path": game, "play": action == "play" }));
+            return Ok(());
+        }
+        let image = file.extension().is_some_and(|e| ["png", "jpg", "jpeg"].iter().any(|x| e.eq_ignore_ascii_case(x)));
+        let mb = Some(st.user.lock().await.share_mb as f64).filter(|m| *m > 0.0 && !image);
+        match share_clip(app.clone(), game, mb).await {
+            Ok(_) => notify::toast(&app, true, i18n::k("Copied"), i18n::t("Paste it in Discord with Ctrl+V.")),
+            Err(e) => report_error_t(&app, "Could not share the clip: {error}", &[("error", &e)]),
+        }
+        return Ok(());
+    }
     match action.as_str() {
         "never" => {
             let mut u = st.user.lock().await;
@@ -3191,7 +3214,10 @@ pub fn run() {
             }
             state.obs.shutdown();
             #[cfg(not(windows))]
-            state_file(None);
+            {
+                hotkey::unbind();
+                state_file(None);
+            }
         }
     });
 }

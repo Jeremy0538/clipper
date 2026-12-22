@@ -52,6 +52,11 @@ pub fn windows() -> Option<Vec<Window>> {
     })).collect())
 }
 
+/// Go to Clipper's window, also on another workspace.
+pub fn focus_own() {
+    let _ = std::process::Command::new("hyprctl").args(["dispatch", &format!("hl.dsp.focus({{ window = \"pid:{}\" }})", std::process::id())]).output();
+}
+
 /// The screen with the biggest window of one of these processes.
 pub fn screen_of(pids: &[u32]) -> Option<String> {
     let clients = ask("clients")?;
