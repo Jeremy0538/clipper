@@ -4,6 +4,11 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.9.0-test.14
+- Linux: Clipper really runs at your screen's refresh rate now. Test 13 was still held at 60 frames per second, by NVIDIA's driver and by GTK.
+- Linux: drag a clip from the library into Discord or another program.
+- The trash button in the editor looks like the ones on the clips.
+
 ## 0.9.0-test.13
 - Linux: clips have sound in the editor again; the desktop remembered the editor's silent picture as "Clipper is muted".
 - Linux: the Discord level meter works.

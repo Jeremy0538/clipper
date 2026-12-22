@@ -939,7 +939,7 @@ function clipCard(c) {
 }
 
 // ---------- dragging clips out (into Discord) ----------
-// Windows does the drag itself (`start_clip_drag`, the shell's own drag). The page notices
+// The system does the drag itself (`start_clip_drag`: the shell's own drag, GTK's on Linux). The page notices
 // the start (5 px with the button held on a picture), picks the files (the selected clips
 // when this one is selected, else this one) and the size of the Copy button (Settings →
 // General). A clip bigger than that is made smaller first: dragging it starts that, and the

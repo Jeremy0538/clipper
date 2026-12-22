@@ -1702,10 +1702,23 @@ async fn start_clip_drag(app: AppHandle, paths: Vec<String>, max_mb: Option<f64>
     }).await.map_err(|e| e.to_string())??;
     #[cfg(windows)]
     let hwnd = app.get_webview_window("main").and_then(|w| w.hwnd().ok()).map(|h| h.0 as isize).unwrap_or(0);
-    #[cfg(not(windows))]
-    let hwnd = 0isize;
     let (tx, rx) = tokio::sync::oneshot::channel();
     let n = files.len();
+    #[cfg(not(windows))]
+    {
+        let tx = std::sync::Mutex::new(Some(tx));
+        let w = app.get_webview_window("main").ok_or("no window")?;
+        w.with_webview(move |page| {
+            use gtk::prelude::Cast;
+            let tx = std::rc::Rc::new(tx);
+            let send = move |r| { if let Some(tx) = tx.lock().unwrap().take() { let _ = tx.send(r); } };
+            let end = send.clone();
+            if let Err(e) = drag::drag_files(page.inner().upcast_ref(), &files, move |ok| end(Ok(ok))) {
+                send(Err(e));
+            }
+        }).map_err(|e| e.to_string())?;
+    }
+    #[cfg(windows)]
     app.run_on_main_thread(move || { let _ = tx.send(drag::drag_files(hwnd, &files)); }).map_err(|e| e.to_string())?;
     let dropped = rx.await.map_err(|e| e.to_string())??;
     clog!("drag: {n} file(s) {}", if dropped { "dropped" } else { "cancelled" });

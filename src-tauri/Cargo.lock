@@ -544,6 +544,8 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "futures-util",
+ "gtk",
+ "libc",
  "png",
  "rand 0.9.5",
  "regex",
