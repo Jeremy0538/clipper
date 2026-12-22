@@ -1699,7 +1699,7 @@ fn needs_fit(p: &std::path::Path, mb: f64) -> bool {
 
 /// The picture for dragging `clip` (the first of `count` files). Quick or not at all: the mouse button
 /// is held, and without it the system shows its own.
-async fn drag_picture(app: &AppHandle, clip: Option<std::path::PathBuf>, count: usize) -> Option<drag_pic::Pic> {
+async fn drag_picture(app: &AppHandle, clip: Option<std::path::PathBuf>, count: usize, edge: [u8; 3]) -> Option<drag_pic::Pic> {
     let clip = clip?;
     let scale = app.get_webview_window("main").and_then(|w| w.scale_factor().ok()).unwrap_or(1.0);
     let image = clip.extension().is_some_and(|e| e.eq_ignore_ascii_case("png") || e.eq_ignore_ascii_case("jpg"));
@@ -1714,15 +1714,16 @@ async fn drag_picture(app: &AppHandle, clip: Option<std::path::PathBuf>, count: 
     // The drag waits for this: without a still in time it's a plain card.
     let still: Option<std::path::PathBuf> = tokio::time::timeout(std::time::Duration::from_millis(250), still).await.ok().and_then(|r| r.ok()).flatten();
     if still.is_none() { clog!("drag: no still for the picture"); }
-    tauri::async_runtime::spawn_blocking(move || drag_pic::draw(still.as_deref(), count, !image, scale)).await.ok()
+    tauri::async_runtime::spawn_blocking(move || drag_pic::draw(still.as_deref(), count, !image, scale, edge)).await.ok()
 }
 
 /// Drags clips out of Clipper (into Discord, Explorer …). Each clip goes as
 /// itself, or as its Discord copy when `max_mb` is set and it doesn't fit; that
 /// copy must have been made before (`prepare_share`): a too-big original never
-/// goes along unnoticed. Returns "dropped" or "cancelled".
+/// goes along unnoticed. `accent`: the page's accent colour, for the picture's edge.
+/// Returns "dropped" or "cancelled".
 #[tauri::command]
-async fn start_clip_drag(app: AppHandle, paths: Vec<String>, max_mb: Option<f64>) -> Result<String, String> {
+async fn start_clip_drag(app: AppHandle, paths: Vec<String>, max_mb: Option<f64>, accent: Option<[u8; 3]>) -> Result<String, String> {
     let st = app.state::<AppState>();
     let dirs = st.clip_dirs();
     let data = st.obs.data_dir.join("share");
@@ -1749,7 +1750,7 @@ async fn start_clip_drag(app: AppHandle, paths: Vec<String>, max_mb: Option<f64>
         Ok((files, first))
     }).await.map_err(|e| e.to_string())??;
     let t = std::time::Instant::now();
-    let pic = drag_picture(&app, first, files.len()).await;
+    let pic = drag_picture(&app, first, files.len(), accent.unwrap_or([245; 3])).await;
     clog!("drag: {} in {} ms", if pic.is_some() { "own picture" } else { "no own picture" }, t.elapsed().as_millis());
     #[cfg(windows)]
     let hwnd = app.get_webview_window("main").and_then(|w| w.hwnd().ok()).map(|h| h.0 as isize).unwrap_or(0);

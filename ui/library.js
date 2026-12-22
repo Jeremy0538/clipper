@@ -985,7 +985,8 @@ async function dragClips(c) {
     }
     const cards = list.map((x) => prepCard(x.path)).filter(Boolean);
     for (const el of cards) el.classList.add("dragging");
-    const how = await invoke("start_clip_drag", { paths: list.map((x) => x.path), maxMb: mb });
+    const accent = ACCENT.rgb(getComputedStyle(document.documentElement).getPropertyValue("--accent").trim());
+    const how = await invoke("start_clip_drag", { paths: list.map((x) => x.path), maxMb: mb, accent: accent ? accent.map(Math.round) : null });
     for (const el of cards) el.classList.remove("dragging");
     if (how === "dropped") {
       say(TP(list.length, "1 file is ready to send", "{n} files are ready to send"));
