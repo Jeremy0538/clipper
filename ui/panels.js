@@ -183,6 +183,7 @@ function itemPanel(i) {
   if (m.gone) return [head, hint(T("This file can't be found any more. Delete it here, or ask your friend to send it again."))];
   const v = [head];
   if (main) v.push(zoomBlock(i));
+  if (!main && m.kind === "video") v.push(placeBlock(i));
   v.push(volumeBlock(i));
   if (m.kind !== "image") v.push(block(T("Speed"), chips("", [[.25, "¼×"], [.5, "½×"], [1, T("Normal")], [1.5, "1,5×"], [2, "2×"], [4, "4×"]], val(i, "speed"), (s) => stEdit(() => {
     const len = i.len * val(i, "speed") / s;
@@ -350,5 +351,3 @@ function showMe(h) {
   e.classList.remove("st-look"); void e.offsetWidth; e.classList.add("st-look");
   setTimeout(() => e.classList.remove("st-look"), 3200);
 }
-function camPanel() { return [hint(T("Nothing here yet."))]; }
-function camClose() {}

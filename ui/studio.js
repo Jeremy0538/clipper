@@ -35,6 +35,7 @@ async function studioOpen(id, month) {
     const n = await takeNew();
     st.undo = [];
     stFit(); tlFit(); stRefresh(false); stTab("clips");
+    camLeft(id, doc);
     localStorage.setItem("st-last", id);
     if (!isNew && n) moSay(TP(n, "{n} new clip was put in its place on the timeline", "{n} new clips were put in their place on the timeline"));
     const gone = doc.items.concat(doc.layers).filter((i) => stMedia(i)?.gone).length;
@@ -69,6 +70,7 @@ async function probeClip(c) {
 async function studioClose() {
   if (!st.doc) return;
   stPause();
+  await camClose();
   const v = $("view-studio");
   if (motionOk() && !v.classList.contains("hidden")) { v.classList.add("leaving"); await new Promise((r) => setTimeout(r, 150)); v.classList.remove("leaving"); }
   await stSaveNow();
@@ -191,19 +193,24 @@ function splitAt() {
   if (m && inside(m.at, m.i.len) && (st.sel.has(m.i.id) || !v.length)) v.push(m.i);
   return v;
 }
+// Item `i` ends after `n` frames; the rest is a new item behind it.
+function cutItem(i, n) {
+  const main = inMain(i.id), b = JSON.parse(JSON.stringify(i));
+  b.id = stUid(); b.len = i.len - n;
+  if (i.m && stMedia(i).kind !== "image") b.in = val(i, "in") + n / FPS * val(i, "speed");
+  b.fin = 0; i.fout = 0;
+  if (i.zooms) { b.zooms = i.zooms.filter((z) => z.at + z.len > n).map((z) => ({ ...z, at: Math.max(0, z.at - n), len: z.at < n ? z.at + z.len - n : z.len })); i.zooms = i.zooms.filter((z) => z.at < n); }
+  delete b.trans;
+  i.len = n;
+  if (main) st.doc.items.splice(st.doc.items.indexOf(i) + 1, 0, b); else { b.at = i.at + n; st.doc.layers.push(b); }
+  return b;
+}
 function stSplit() {
   const v = splitAt(), t = Math.round(st.t);
   if (!v.length) return;
   stEdit(() => {
     for (const i of v) {
-      const main = inMain(i.id), at = main ? starts()[st.doc.items.indexOf(i)] : i.at, n = t - at, b = JSON.parse(JSON.stringify(i));
-      b.id = stUid(); b.len = i.len - n;
-      if (i.m && stMedia(i).kind !== "image") b.in = val(i, "in") + n / FPS * val(i, "speed");
-      b.fin = 0; i.fout = 0;
-      if (i.zooms) { b.zooms = i.zooms.filter((z) => z.at + z.len > n).map((z) => ({ ...z, at: Math.max(0, z.at - n), len: z.at < n ? z.at + z.len - n : z.len })); i.zooms = i.zooms.filter((z) => z.at < n); }
-      delete b.trans;
-      i.len = n;
-      if (main) st.doc.items.splice(st.doc.items.indexOf(i) + 1, 0, b); else { b.at = t; st.doc.layers.push(b); }
+      const b = cutItem(i, t - (inMain(i.id) ? starts()[st.doc.items.indexOf(i)] : i.at));
       st.sel.clear(); st.sel.add(b.id);
     }
   }, { ripple: true });

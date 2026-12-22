@@ -23,7 +23,7 @@
 #st-saved.alert { color:var(--danger); }
 #st-export { min-width:104px; }
 
-.st-body { flex:1; min-height:0; display:grid; grid-template-columns:72px 252px minmax(0, 1fr) 272px; grid-template-rows:minmax(0, 1fr); grid-template-areas:"tabs panel mid right"; }
+.st-body { flex:1; min-height:0; display:grid; grid-template-columns:80px 252px minmax(0, 1fr) 272px; grid-template-rows:minmax(0, 1fr); grid-template-areas:"tabs panel mid right"; }
 .st-left { display:contents; }
 .st-tabs { grid-area:tabs; min-height:0; overflow:auto; scrollbar-width:none; display:flex; flex-direction:column; gap:2px; padding:8px 6px; border-right:1px solid var(--line); background:var(--surface-2); }
 .st-tabs button { flex:0 1 54px; min-height:38px; flex-direction:column; gap:3px; padding:0 2px; font-size:11px; font-weight:600; color:var(--dim); background:transparent; border-color:transparent; --bc:transparent; }
@@ -228,7 +228,7 @@
 #ex-friends { display:grid; gap:8px; margin-top:12px; }
 #ex-friends:empty { display:none; }
 
-@media (max-width:1020px) { .st-body { grid-template-columns:64px 216px minmax(0, 1fr) 232px; } .st-tools #st-fit { display:none; } }
+@media (max-width:1020px) { .st-body { grid-template-columns:70px 216px minmax(0, 1fr) 232px; } .st-tools #st-fit { display:none; } }
 @media (max-width:900px) {
   /* The panel and the settings share one place: what is selected comes first. */
   .st-body { grid-template-columns:60px 220px minmax(0, 1fr); grid-template-areas:"tabs panel mid"; }
@@ -241,3 +241,10 @@
 #st-saved { width:64px; }
 }
 @media (max-width:760px) { #st-back span { display:none; } #st-back { width:var(--h); padding:0; } }
+
+/* Camera tab: mirrored like in Discord; the recording itself is not. */
+.cam-view { display:block; width:100%; aspect-ratio:16/9; object-fit:cover; border-radius:var(--r); background:#000; transform:scaleX(-1); margin-bottom:10px; }
+.cam-go { margin-bottom:14px; }
+.cam-go.on { background:var(--danger); color:var(--on-danger); border-color:transparent; --bc:transparent; }
+.cam-time { margin-left:8px; font-variant-numeric:tabular-nums; }
+.st-err { margin:10px 0 0; color:var(--danger); font-size:13px; }

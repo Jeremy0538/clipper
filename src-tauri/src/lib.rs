@@ -1846,6 +1846,25 @@ async fn start_clip_drag(app: AppHandle, paths: Vec<String>, max_mb: Option<f64>
     Ok(if dropped { "dropped" } else { "cancelled" }.into())
 }
 
+/// The editor's Camera tab: no question from the browser on top of the click on "Turn the camera on".
+#[cfg(windows)]
+fn allow_camera(w: &tauri::WebviewWindow) {
+    use webview2_com::{Microsoft::Web::WebView2::Win32::*, PermissionRequestedEventHandler};
+    let _ = w.with_webview(|v| unsafe {
+        let Ok(core) = v.controller().CoreWebView2() else { return };
+        let ask = PermissionRequestedEventHandler::create(Box::new(|_, args| {
+            let Some(args) = args else { return Ok(()) };
+            let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
+            args.PermissionKind(&mut kind)?;
+            if editor_mode::on() && [COREWEBVIEW2_PERMISSION_KIND_CAMERA, COREWEBVIEW2_PERMISSION_KIND_MICROPHONE].contains(&kind) {
+                args.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW)?;
+            }
+            Ok(())
+        }));
+        let _ = core.add_PermissionRequested(&ask, &mut 0);
+    });
+}
+
 /// File name of the fitted copy of `clip` for `mb`: readable (it is what Discord
 /// shows) plus a short hash of path, size, modified time and limit.
 fn share_name(clip: &std::path::Path, mb: f64) -> String {
@@ -2938,7 +2957,7 @@ pub fn run() {
             set_clipping_enabled, set_clip_mode, set_hdr, toast_action, set_toast_kind, page_ready, set_ui_scale, set_share_mb, shared_sizes, set_language, prepare_share, start_clip_drag, set_simple_settings, setting_defaults,
             editor_mode::set_editor_mode, editor_mode::editor_firewall, editor_mode::inbox_state, editor_mode::inbox_friend, editor_mode::inbox_seen,
             editor_mode::inbox_open, editor_mode::outbox_state, project::project_list, project::project_load, project::project_save, project::project_delete, project::project_copy,
-            project::project_versions, project::project_version, project::project_import, project::project_probe, project::project_strip,
+            project::project_versions, project::project_version, project::project_import, project::project_cam, project::project_cam_done, project::project_cam_left, project::project_probe, project::project_strip,
             project::project_wave, project::project_track, project::project_text, project::project_export, project::project_export_stop, project::project_reveal,
             editor_mode::editor_pair, editor_mode::editor_name, editor_mode::editor_unpair,
             editor_mode::send_to_editor, editor_mode::outbox_cancel, editor_mode::outbox_retry,
@@ -2982,6 +3001,8 @@ pub fn run() {
                 main = main.data_directory(d.clone());
             }
             let _main = main.build()?;
+            #[cfg(windows)]
+            allow_camera(&_main);
             #[cfg(not(windows))]
             {
                 webkit::follow_screen_rate(&_main);

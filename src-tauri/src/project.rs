@@ -264,6 +264,69 @@ async fn import(tools: &tools::Tools, dir: &Path, p: &Path) -> anyhow::Result<Va
     Ok(v)
 }
 
+// ---------- the camera ----------
+
+fn cam_file(data_dir: &Path, id: &str, rec: &str) -> Result<PathBuf, String> {
+    if !(1..=20).contains(&rec.len()) || !rec.bytes().all(|b| b.is_ascii_alphanumeric()) { return Err("bad recording".into()) }
+    Ok(dir_of(data_dir, id)?.join("media").join(format!("cam-{rec}.webm")))
+}
+
+/// The next second of a camera recording, as the page's recorder made it.
+#[tauri::command]
+pub fn project_cam(state: State<'_, AppState>, request: tauri::ipc::Request<'_>) -> Result<(), String> {
+    use std::io::Write;
+    let head = |k: &str| request.headers().get(k).and_then(|v| v.to_str().ok()).unwrap_or_default();
+    let f = cam_file(&state.obs.data_dir, head("x-project"), head("x-rec"))?;
+    let tauri::ipc::InvokeBody::Raw(b) = request.body() else { return Err("no data".into()) };
+    std::fs::create_dir_all(f.parent().unwrap()).and_then(|_| std::fs::File::options().create(true).append(true).open(&f)?.write_all(b))
+        .map_err(|e| i18n::tf("The recording can't be saved: {err}", &[("err", &e.to_string())]))
+}
+
+#[tauri::command]
+pub async fn project_cam_done(state: State<'_, AppState>, id: String, rec: String) -> Result<Value, String> {
+    let f = cam_file(&state.obs.data_dir, &id, &rec)?;
+    let r = keep_cam(&tools_of(&state).await?, &f).await;
+    r.map_err(|e| { crate::clog!("ERROR camera: {e:#}"); i18n::t("The recording couldn't be saved. Try again.") })
+}
+
+/// Recordings that a crash cut off.
+#[tauri::command]
+pub async fn project_cam_left(state: State<'_, AppState>, id: String) -> Result<Vec<Value>, String> {
+    let dir = dir_of(&state.obs.data_dir, &id)?.join("media");
+    let left: Vec<PathBuf> = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "webm") && p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("cam-"))).collect();
+    let mut out = vec![];
+    for f in left {
+        match keep_cam(&tools_of(&state).await?, &f).await {
+            Ok(v) => out.push(v),
+            Err(e) => {
+                crate::clog!("ERROR a camera recording that was cut off can't be read: {e:#}");
+                let _ = std::fs::rename(&f, f.with_extension("broken")); // not again at every start
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// The browser's recording (no length, frames when they came) as a normal 60 fps video.
+async fn keep_cam(tools: &tools::Tools, f: &Path) -> anyhow::Result<Value> {
+    let out = f.with_extension("mp4");
+    let mut last = None;
+    for enc in ["h264_nvenc", "h264_amf", "h264_qsv", "libx264"] {
+        let mut c = tools::command(&tools.ffmpeg);
+        c.args(["-hide_banner", "-v", "error", "-y", "-i"]).arg(f)
+            .args(["-map", "0:v:0", "-map", "0:a:0?", "-vf", "fps=60,scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p", "-af", "aresample=48000:async=1:first_pts=0"])
+            .args(editor::video_args(enc, editor::Rate::Quality)).args(["-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"]).arg(&out);
+        last = editor::run(c).await.err();
+        if last.is_none() { break }
+    }
+    if let Some(e) = last { let _ = std::fs::remove_file(&out); return Err(e) }
+    let mut v = probe(tools, &out, "video").await?;
+    v["path"] = out.to_string_lossy().into_owned().into();
+    let _ = std::fs::remove_file(f);
+    Ok(v)
+}
+
 /// What the timeline has to know about a file.
 async fn probe(tools: &tools::Tools, p: &Path, kind: &str) -> anyhow::Result<Value> {
     let mut c = tools::command(&tools.ffprobe);

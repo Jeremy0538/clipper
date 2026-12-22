@@ -164,6 +164,8 @@ case $cmd in
     env="\$env:CLIPPER_DATA_DIR='$T\\data'; \$env:CLIPPER_CLIPS_DIR='$T\\clips';"
     if [ -n "$js" ]; then "${SCP[@]}" "$js" "Quickemu@127.0.0.1:C:/clipper-test/dev.js"; env+=" \$env:CLIPPER_DEV_JS_FILE='$T\\dev.js';"
     else psq "Remove-Item $T\\dev.js -EA SilentlyContinue"; fi
+    # e.g. BROWSER_ARGS="--use-fake-device-for-media-stream" = a camera and microphone that aren't there
+    [ -n "${BROWSER_ARGS:-}" ] && env+=" \$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='$BROWSER_ARGS';"
     [ -n "$view" ] && env+=" \$env:CLIPPER_DEV_VIEW='$view';"
     desk "$env Start-Process $T\\bin\\clipper.exe -ArgumentList '--no-install' -WorkingDirectory $T\\bin; Start-Sleep 5; 'started (dev)'" ;;
   stop) stop_clipper; echo stopped ;;

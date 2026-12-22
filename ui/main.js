@@ -11,9 +11,9 @@ const SETTING_CMD = /^(set_(?!meters$|frame_color$|favorite$|clips_dir$)|add_cus
 const CARET_SVG = '<svg class="ico caret" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
 const CHECK_SVG = '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>';
 const touchedGames = new Set();   // games switched in Settings since it opened
-async function invoke(cmd, args) {
+async function invoke(cmd, args, options) {
   if (cmd === "set_game_enabled" && args?.name) touchedGames.add(args.name);
-  try { return await tauriInvoke(cmd, args); }
+  try { return await tauriInvoke(cmd, args, options); }
   finally { if (SETTING_CMD.test(cmd)) settingsDirtyCheck(); }
 }
 const { listen } = window.__TAURI__.event;
