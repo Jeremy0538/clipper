@@ -165,6 +165,8 @@ pub(crate) async fn set_status(app: &AppHandle, f: impl FnOnce(&mut Status)) {
     let s = {
         let mut s = st.status.lock().await;
         f(&mut s);
+        #[cfg(not(windows))]
+        state_file(Some(&s)); // under the lock: the newest state is the last one written
         s.clone()
     };
     let _ = app.emit("status", s.clone());
@@ -2675,16 +2677,44 @@ fn dir_from_env(var: &str) -> Option<PathBuf> {
     std::env::var_os(var).filter(|v| !v.is_empty()).map(PathBuf::from)
 }
 
-/// Linux: `clipper --save`, `--record` and `--screenshot` act on the running
+/// Linux: `$XDG_RUNTIME_DIR/clipper/state.json`, for a bar or a Stream Deck key that
+/// shows whether a buffer or recording runs. Gone when Clipper is (`pid` for a crash).
+#[cfg(not(windows))]
+fn state_file(s: Option<&Status>) {
+    let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR").map(|d| PathBuf::from(d).join("clipper")) else { return };
+    let file = dir.join("state.json");
+    let Some(s) = s else {
+        let _ = std::fs::remove_file(file);
+        return;
+    };
+    let v = json!({
+        "pid": std::process::id(), "ready": s.obs == "ready", "clipping_enabled": s.clipping_enabled,
+        "game": s.game, "buffer": s.buffer, "buffer_since": s.buffer_since,
+        "recording": s.recording, "recording_since": s.recording_since, "screen": s.screen,
+    });
+    let part = dir.join("state.json.part");
+    let _ = std::fs::create_dir_all(&dir)
+        .and_then(|_| std::fs::write(&part, v.to_string()))
+        .and_then(|_| std::fs::rename(&part, &file));
+}
+
+/// Linux: `clipper --save`, `--record`, `--screenshot` and `--toggle` (clipping on/off) act on the running
 /// Clipper, for a key bound in the desktop's own settings.
 fn remote_action(app: &AppHandle, args: &[String]) -> bool {
-    let Some(what) = args.iter().find(|a| matches!(a.as_str(), "--save" | "--record" | "--screenshot")).cloned() else { return false };
+    let Some(what) = args.iter().find(|a| matches!(a.as_str(), "--save" | "--record" | "--screenshot" | "--toggle")).cloned() else { return false };
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         match what.as_str() {
             // These report their own errors.
             "--save" => { let _ = save_clip_inner(&app, None).await; }
             "--screenshot" => { let _ = take_screenshot(&app).await; }
+            "--toggle" => {
+                let on = !app.state::<AppState>().user.lock().await.clipping_enabled;
+                if let Err(e) = modes::set_clipping_enabled(&app, on).await {
+                    report_error_t(&app, "Clipping: {error}", &[("error", &e)]);
+                }
+                let _ = app.emit("settings-changed", ());
+            }
             _ => if let Err(e) = modes::toggle_recording(&app).await {
                 report_error_t(&app, "Recording: {error}", &[("error", &e)]);
             }
@@ -2706,7 +2736,7 @@ pub fn run() {
         return;
     }
     // Also when a key (`clipper --save`) starts a Clipper that wasn't running.
-    let start_hidden = std::env::args().any(|a| matches!(a.as_str(), "--hidden" | "--save" | "--record" | "--screenshot"));
+    let start_hidden = std::env::args().any(|a| matches!(a.as_str(), "--hidden" | "--save" | "--record" | "--screenshot" | "--toggle"));
     let just_installed = std::env::args().any(|a| a == "--installed");
 
     let app = tauri::Builder::default()
@@ -3130,6 +3160,8 @@ pub fn run() {
                 let _ = trash_clip(&state, &p);
             }
             state.obs.shutdown();
+            #[cfg(not(windows))]
+            state_file(None);
         }
     });
 }
