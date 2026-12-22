@@ -35,6 +35,15 @@ const KEYINT_SECS: u32 = 1;
 /// The names Discord (and its other clients) plays sound under in PipeWire.
 pub const DISCORD_APPS: [&str; 7] = ["Discord", "WEBRTC VoiceEngine", "vesktop", "webcord", "legcord", "equibop", "discord-screenaudio"];
 
+/// Never game sound, by the name it plays under in PipeWire: Clipper itself and its chime, and music players.
+/// (`AudioSettings::music_apps` has the Windows programs and what the user adds.)
+const NOT_GAME: [&str; 25] = ["clipper", "pw-play", "paplay", "Tonal", "Spotify", "spotify-launcher", "ncspot", "librespot", "Strawberry", "Rhythmbox",
+    "Lollypop", "Amberol", "Elisa", "Clementine", "Audacious", "DeaDBeeF", "Quod Libet", "Tauon", "Cider", "Feishin", "Supersonic", "tidal-hifi",
+    "YouTube Music", "Music Player Daemon", "cmus"];
+/// Also left out of "Only the game": browsers and video players.
+const NOT_ONLY_GAME: [&str; 14] = ["Firefox", "LibreWolf", "Zen", "Chromium", "Google Chrome", "Helium", "Brave", "Microsoft Edge", "Vivaldi", "Opera",
+    "mpv", "VLC media player", "VLC media player (LibVLC 3.0.24)", "Haruna"];
+
 /// Everything the gsr process is started with; another value needs a new process.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Setup {
@@ -65,8 +74,10 @@ pub fn sources(a: &AudioSettings) -> Vec<(String, String)> {
         GameAudioMode::Game | GameAudioMode::ExceptMusic => {
             let music = a.game_mode == GameAudioMode::ExceptMusic;
             let mut leave_out = own;
-            if music {
-                leave_out.extend(a.music_apps.iter().map(|m| m.trim_end_matches(".exe")));
+            leave_out.extend(NOT_GAME);
+            leave_out.extend(a.music_apps.iter().map(|m| m.trim_end_matches(".exe")).filter(|m| !NOT_GAME.iter().any(|n| n.eq_ignore_ascii_case(m))));
+            if !music {
+                leave_out.extend(NOT_ONLY_GAME);
             }
             let src = if leave_out.is_empty() { "default_output".into() } else { any(&leave_out, "app-inverse") };
             v.push((if music { "Game & apps" } else { "Game" }.to_string(), src));
@@ -80,6 +91,41 @@ pub fn sources(a: &AudioSettings) -> Vec<(String, String)> {
     }
     v.extend(a.apps.iter().take(2).map(|x| (x.name.clone(), format!("app:{}", x.exe))));
     v
+}
+
+/// The program that is being clipped is the game: an added browser or music player keeps its sound.
+pub fn keep_sound_of(audio: &mut [(String, String)], names: &[String]) {
+    for (_, src) in audio.iter_mut().filter(|(n, _)| n == "Game" || n == "Game & apps") {
+        let kept: Vec<&str> = src.split('|')
+            .filter(|s| s.strip_prefix("app-inverse:").is_none_or(|n| !names.iter().any(|m| m.eq_ignore_ascii_case(n))))
+            .collect();
+        *src = if kept.is_empty() { "default_output".into() } else { kept.join("|") };
+    }
+}
+
+/// Adds the other names of a program next to the one in the settings, in every source that has it.
+pub fn also_known(audio: &mut [(String, String)], names: &[(String, Vec<String>)]) {
+    for (_, src) in audio.iter_mut() {
+        let mut parts: Vec<String> = src.split('|').map(String::from).collect();
+        for part in parts.clone() {
+            let Some((kind, name)) = part.split_once(':').filter(|(k, _)| k.starts_with("app")) else { continue };
+            for other in names.iter().filter(|(n, _)| n.eq_ignore_ascii_case(name)).flat_map(|(_, o)| o) {
+                let new = format!("{kind}:{other}");
+                if !other.is_empty() && !other.contains('|') && !parts.iter().any(|p| p.eq_ignore_ascii_case(&new)) {
+                    parts.push(new);
+                }
+            }
+        }
+        *src = parts.join("|");
+    }
+}
+
+/// The running process records another microphone than wanted, or none, while the wanted one is
+/// there. One that was unplugged is no reason: the buffer would be lost for nothing.
+pub fn mic_changed(have: &Setup, want: Option<&str>, present: impl Fn(&str) -> bool) -> bool {
+    let Some(want) = want else { return false };
+    let has = have.audio.iter().find(|(n, _)| n == "Mic").map(|(_, src)| src.as_str());
+    has != Some(want) && want.strip_prefix("device:").is_some_and(present)
 }
 
 fn device(id: &str, default: &str) -> String {
@@ -103,8 +149,9 @@ pub fn args(s: &Setup, socket: &Path) -> Vec<String> {
 }
 
 /// The ffmpeg filter for the Mix (`[mix]`) and, with a microphone, its own
-/// filtered track (`[mic]`). None without sound.
-pub fn mix_filter(names: &[String], a: &AudioSettings, model: Option<&Path>) -> Option<String> {
+/// filtered track (`[mic]`). None without sound. `mic_right`: the microphone is
+/// only on the right channel (the second input of an audio interface).
+pub fn mix_filter(names: &[String], a: &AudioSettings, model: Option<&Path>, mic_right: bool) -> Option<String> {
     if names.is_empty() {
         return None;
     }
@@ -126,7 +173,7 @@ pub fn mix_filter(names: &[String], a: &AudioSettings, model: Option<&Path>) -> 
             let mut f: Vec<String> = vec![];
             if let Some(m) = model.filter(|_| a.mic_noise_suppression) {
                 // Mono float and adenorm: without them arnndn gives NaNs on silence.
-                f.push(format!("pan=mono|c0=c0,aformat=sample_fmts=flt:sample_rates=48000,highpass=f=80,adenorm,arnndn=m='{}'", m.display()));
+                f.push(format!("pan=mono|c0=c{},aformat=sample_fmts=flt:sample_rates=48000,highpass=f=80,adenorm,arnndn=m='{}'", mic_right as u8, m.display()));
                 // RNNoise leaves some hiss, which the boost lifts: what is under -60 dB (soft speech is
                 // well above it) goes down, 24 dB at most, so pauses are quiet and words stay whole.
                 f.push("agate=threshold=0.001:ratio=3:range=0.06:attack=8:release=220:knee=6".into());
@@ -437,7 +484,11 @@ impl Gsr {
     async fn finish(&self, raw: PathBuf, names: Vec<String>) -> PathBuf {
         let audio = self.mix.lock().unwrap().clone();
         let model = self.model.lock().unwrap().clone();
-        let Some(filter) = mix_filter(&names, &audio, model.as_deref()) else { return raw };
+        let right = match names.iter().position(|n| n == "Mic") {
+            Some(i) if model.is_some() && audio.mic_noise_suppression => only_right(&raw, i).await,
+            _ => false,
+        };
+        let Some(filter) = mix_filter(&names, &audio, model.as_deref(), right) else { return raw };
         let stem = raw.file_stem().unwrap_or_default().to_string_lossy().into_owned();
         let (part, out) = (raw.with_file_name(format!("{stem}-mix.part.mp4")), raw.with_file_name(format!("{stem}-mix.mp4")));
         let mut c = crate::tools::command(Path::new("ffmpeg"));
@@ -463,6 +514,21 @@ impl Gsr {
             }
         }
     }
+}
+
+/// Whether an audio track has its sound on the right channel only (the left 20 dB quieter or more).
+async fn only_right(file: &Path, track: usize) -> bool {
+    let mut c = crate::tools::command(Path::new("ffmpeg"));
+    c.args(["-hide_banner", "-nostats", "-nostdin", "-i"]).arg(file)
+        .args(["-map", &format!("0:a:{track}"), "-af", "astats=measure_overall=none:measure_perchannel=RMS_level", "-f", "null", "-"]);
+    let Ok(out) = c.stdin(Stdio::null()).output().await else { return false };
+    right_louder(&String::from_utf8_lossy(&out.stderr))
+}
+
+fn right_louder(astats: &str) -> bool {
+    // "-inf" (digital silence) parses as minus infinity.
+    let db: Vec<f64> = astats.lines().filter_map(|l| l.split("RMS level dB:").nth(1)?.trim().parse().ok()).collect();
+    matches!(db[..], [l, r] if r.is_finite() && r - l >= 20.0)
 }
 
 async fn request(socket: &Path, id: u64, name: &str, data: Value, wait: Duration) -> Result<Value> {
@@ -532,21 +598,62 @@ mod tests {
         a.discord_enabled = false;
         a.mic_device = "alsa_input.usb".into();
         let s = sources(&a);
-        assert_eq!(s[0].1, "default_output");
+        assert!(!s[0].1.contains("vesktop"));
         assert_eq!(s[1].1, "device:alsa_input.usb");
+    }
+
+    #[test]
+    fn programs_are_known_by_all_their_names() {
+        let mut a = vec![("Game".to_string(), "app-inverse:chrome|app-inverse:Tonal".to_string()), ("Chrome".to_string(), "app:chrome".to_string()), ("Mic".to_string(), "device:x".to_string())];
+        also_known(&mut a, &[("chrome".into(), vec!["chrome".into(), "Google Chrome".into(), "google chrome".into()])]);
+        assert_eq!(a[0].1, "app-inverse:chrome|app-inverse:Tonal|app-inverse:Google Chrome");
+        assert_eq!((a[1].1.as_str(), a[2].1.as_str()), ("app:chrome|app:Google Chrome", "device:x"));
+    }
+
+    #[test]
+    fn a_returned_microphone_is_used() {
+        let with = |mic: Option<&str>| Setup { monitor: "DP-1".into(), buffer_secs: 30, fps: 60, kbps: 1, cpu: false, dir: "/x".into(),
+            audio: mic.map(|m| ("Mic".to_string(), m.to_string())).into_iter().collect() };
+        assert!(mic_changed(&with(None), Some("device:a"), |_| true), "plugged back in");
+        assert!(mic_changed(&with(Some("device:b")), Some("device:a"), |_| true), "another default");
+        assert!(!mic_changed(&with(Some("device:a")), Some("device:a"), |_| true));
+        assert!(!mic_changed(&with(None), Some("device:a"), |_| false), "still unplugged");
+        assert!(!mic_changed(&with(Some("device:a")), None, |_| true));
+    }
+
+    #[test]
+    fn a_microphone_on_the_second_input() {
+        let s = |l: &str, r: &str| format!("[x] Channel: 1\n[x] RMS level dB: {l}\n[x] Channel: 2\n[x] RMS level dB: {r}\n");
+        assert!(right_louder(&s("-inf", "-30.1")) && right_louder(&s("-70.0", "-30.1")));
+        assert!(!right_louder(&s("-30.0", "-30.0")) && !right_louder(&s("-30.0", "-inf")) && !right_louder(&s("-inf", "-inf")) && !right_louder("[x] RMS level dB: -20"));
+    }
+
+    #[test]
+    fn music_is_not_game_sound() {
+        let has = |s: &[(String, String)], n: &str| s[0].1.split('|').any(|x| x == format!("app-inverse:{n}"));
+        let mut a = AudioSettings::default();
+        a.music_apps.push("my player".into());
+        let mut s = sources(&a);
+        assert!(["Tonal", "Spotify", "clipper", "pw-play", "Firefox", "my player"].iter().all(|n| has(&s, n)));
+        // A browser that is clipped itself is heard, the music next to it isn't.
+        keep_sound_of(&mut s, &["firefox".into()]);
+        assert!(!has(&s, "Firefox") && has(&s, "Tonal"));
+        a.game_mode = GameAudioMode::ExceptMusic;
+        let s = sources(&a);
+        assert!(has(&s, "Tonal") && !has(&s, "Firefox"));
     }
 
     #[test]
     fn the_mix_has_every_source_and_the_mic_filters() {
         let mut a = AudioSettings { mic_boost_db: 6.0, game_volume: 0.5, ..Default::default() };
         let names = ["Game", "Discord", "Mic"].map(String::from);
-        let f = mix_filter(&names, &a, Some(Path::new("/m.rnnn"))).unwrap();
+        let f = mix_filter(&names, &a, Some(Path::new("/m.rnnn")), false).unwrap();
         assert!(f.contains("[0:a:0]volume=0.5[m0]") && f.contains("arnndn=m='/m.rnnn'") && f.contains("volume=6.0dB"));
         assert!(f.find("agate=").unwrap() < f.find("volume=6.0dB").unwrap(), "the gate measures the voice before the boost");
         assert!(f.contains("[m0][m1][m2]amix=inputs=3"));
         a.mic_noise_suppression = false;
-        assert!(!mix_filter(&names, &a, Some(Path::new("/m.rnnn"))).unwrap().contains("arnndn"));
-        assert_eq!(mix_filter(&[], &a, None), None);
+        assert!(!mix_filter(&names, &a, Some(Path::new("/m.rnnn")), false).unwrap().contains("arnndn"));
+        assert_eq!(mix_filter(&[], &a, None, false), None);
     }
 
     #[test]

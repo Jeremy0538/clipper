@@ -109,11 +109,15 @@ impl ObsManager {
         let dir = self.incoming.lock().unwrap().clone();
         let s = self.settings.lock().unwrap().clone();
         let mut audio = gsr::sources(&s.audio);
-        // `default_input` is silent with some pro-audio cards; the device's own name isn't.
+        let target = self.target.lock().unwrap().clone();
+        if let Target::Game(pid) = target {
+            gsr::keep_sound_of(&mut audio, &crate::games::sound_names(pid));
+        }
+        // Programs play under other names than their process ("chrome" is "Google Chrome").
+        let apps: Vec<&str> = s.audio.apps.iter().map(|a| a.exe.as_str()).chain(s.audio.music_apps.iter().map(|m| m.trim_end_matches(".exe"))).collect();
+        gsr::also_known(&mut audio, &crate::games::sound_names_of(&apps));
         if let Some(mic) = audio.iter_mut().find(|(_, src)| src == "default_input") {
-            if let Some(name) = default_source() {
-                mic.1 = format!("device:{name}");
-            }
+            mic.1 = own_name(&mic.1);
         }
         // gsr doesn't start with a device that is unplugged: clip without it (watch_mic warns).
         audio.retain(|(name, src)| {
@@ -124,6 +128,23 @@ impl ObsManager {
             there
         });
         Ok(gsr::Setup { monitor, buffer_secs: s.buffer_secs, fps: s.fps, kbps: kbps(&s.quality), cpu: s.force_cpu, dir, audio })
+    }
+
+    /// What the running buffer has wrong by now, if anything.
+    pub fn changed_since(&self, have: &gsr::Setup) -> Option<&'static str> {
+        if have.dir != *self.incoming.lock().unwrap() {
+            return Some("clips folder");
+        }
+        // Only a game's window is followed, and only while it has one.
+        let target = self.target.lock().unwrap().clone();
+        if let Target::Game(pid) = target {
+            if hypr::screen_of(&[pid]).is_some_and(|m| m != have.monitor) {
+                return Some("game's screen");
+            }
+        }
+        let audio = self.settings.lock().unwrap().audio.clone();
+        let want = gsr::sources(&audio).into_iter().find(|(n, _)| n == "Mic").map(|(_, src)| own_name(&src));
+        gsr::mic_changed(have, want.as_deref(), crate::mixer::input_present).then_some("microphone")
     }
 
     /// The noise suppression model for ffmpeg, written to the data folder when needed.
@@ -141,6 +162,14 @@ impl ObsManager {
             bail!("{}", String::from_utf8_lossy(&out.stderr).lines().last().unwrap_or("no picture"));
         }
         Ok(())
+    }
+}
+
+/// `default_input` is silent with some pro-audio cards; the device's own name isn't.
+fn own_name(src: &str) -> String {
+    match default_source() {
+        Some(name) if src == "default_input" => format!("device:{name}"),
+        _ => src.to_string(),
     }
 }
 

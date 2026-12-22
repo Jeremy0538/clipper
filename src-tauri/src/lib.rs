@@ -415,6 +415,20 @@ pub(crate) fn report_error_t(app: &AppHandle, en: &str, args: &[(&str, &dyn std:
 /// when it was asked. store_clip cuts the replay to it when the buffer holds more.
 static CLIP_LEN: std::sync::Mutex<Option<(std::time::Instant, u32)>> = std::sync::Mutex::new(None);
 
+/// Clips and recordings being cut, joined or moved to their folder.
+static STORING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+struct Storing;
+impl Storing {
+    fn new() -> Self { STORING.fetch_add(1, Ordering::SeqCst); Self }
+}
+impl Drop for Storing {
+    fn drop(&mut self) { STORING.fetch_sub(1, Ordering::SeqCst); }
+}
+/// A clip was asked for and isn't in its folder yet: quitting waits for it.
+fn clips_busy() -> bool {
+    STORING.load(Ordering::SeqCst) > 0 || CLIP_LEN.lock().unwrap().is_some_and(|(t, _)| t.elapsed() < std::time::Duration::from_secs(30))
+}
+
 /// The length a saved replay should get, if it was asked for recently.
 fn take_clip_len() -> Option<u32> {
     CLIP_LEN.lock().unwrap().take().filter(|(t, _)| t.elapsed() < std::time::Duration::from_secs(60)).map(|(_, n)| n)
@@ -442,18 +456,21 @@ pub(crate) async fn save_clip_inner(app: &AppHandle, secs: Option<u32>) -> Resul
     };
     // A second press within 2 s would save (almost) the same clip twice; two
     // different clip keys within 2 s make one clip with the longer length.
-    static LAST: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+    // Unless the first is already being cut: then the longer one is a clip of its own.
+    static LAST: std::sync::Mutex<Option<(std::time::Instant, u32)>> = std::sync::Mutex::new(None);
     {
         let mut last = LAST.lock().unwrap();
-        if last.is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(2)) {
+        if let Some((_, before)) = last.filter(|(t, _)| t.elapsed() < std::time::Duration::from_secs(2)) {
             let mut len = CLIP_LEN.lock().unwrap();
             if let Some((_, n)) = len.as_mut() {
                 *n = (*n).max(secs);
             }
-            clog!("save ignored (pressed again within 2 s)");
-            return Ok(());
+            if len.is_some() || secs <= before {
+                clog!("save ignored (pressed again within 2 s)");
+                return Ok(());
+            }
         }
-        *last = Some(std::time::Instant::now());
+        *last = Some((std::time::Instant::now(), secs));
     }
     *CLIP_LEN.lock().unwrap() = Some((std::time::Instant::now(), secs));
     clog!("save requested ({secs} s)");
@@ -1103,20 +1120,22 @@ async fn set_clip_len(app: AppHandle, state: tauri::State<'_, AppState>, which: 
 /// nothing when it already has it.
 pub(crate) async fn apply_buffer_len(app: &AppHandle, state: &AppState) -> Result<(), String> {
     let secs = state.user.lock().await.buffer_len();
-    {
+    let before = {
         let mut o = state.obs.settings.lock().unwrap();
         if o.buffer_secs == secs {
             return Ok(());
         }
-        o.buffer_secs = secs;
-    }
+        std::mem::replace(&mut o.buffer_secs, secs)
+    };
+    // The recorder didn't take it: a next call must try again, not think it is done.
+    let undo = || { let mut o = state.obs.settings.lock().unwrap(); if o.buffer_secs == secs { o.buffer_secs = before; } };
     clog!("buffer length set to {secs} s");
     let obs = &*state.obs;
     if !recorder::connected(obs).await {
         return Ok(()); // applied when OBS starts
     }
     let err = |e: anyhow::Error| e.to_string();
-    let was_running = recorder::buffer_active(obs).await.map_err(err)?;
+    let was_running = recorder::buffer_active(obs).await.map_err(|e| { undo(); err(e) })?;
     // Keep the game detector from restarting clipping while we change it
     // (a flag of its own: user_stopped may change meanwhile, e.g. a new game).
     state.buffer_changing.store(true, Ordering::SeqCst);
@@ -1143,6 +1162,7 @@ pub(crate) async fn apply_buffer_len(app: &AppHandle, state: &AppState) -> Resul
     .await;
     state.buffer_changing.store(false, Ordering::SeqCst);
     if r.is_err() {
+        undo();
         // The buffer may not have come back: a restart that waited for this can run now.
         restart_if_pending(app).await;
     }
@@ -1699,7 +1719,7 @@ fn needs_fit(p: &std::path::Path, mb: f64) -> bool {
 
 /// The picture for dragging `clip` (the first of `count` files). Quick or not at all: the mouse button
 /// is held, and without it the system shows its own.
-async fn drag_picture(app: &AppHandle, clip: Option<std::path::PathBuf>, count: usize) -> Option<drag_pic::Pic> {
+async fn drag_picture(app: &AppHandle, clip: Option<std::path::PathBuf>, count: usize, edge: [u8; 3]) -> Option<drag_pic::Pic> {
     let clip = clip?;
     let scale = app.get_webview_window("main").and_then(|w| w.scale_factor().ok()).unwrap_or(1.0);
     let image = clip.extension().is_some_and(|e| e.eq_ignore_ascii_case("png") || e.eq_ignore_ascii_case("jpg"));
@@ -1714,15 +1734,16 @@ async fn drag_picture(app: &AppHandle, clip: Option<std::path::PathBuf>, count: 
     // The drag waits for this: without a still in time it's a plain card.
     let still: Option<std::path::PathBuf> = tokio::time::timeout(std::time::Duration::from_millis(250), still).await.ok().and_then(|r| r.ok()).flatten();
     if still.is_none() { clog!("drag: no still for the picture"); }
-    tauri::async_runtime::spawn_blocking(move || drag_pic::draw(still.as_deref(), count, !image, scale)).await.ok()
+    tauri::async_runtime::spawn_blocking(move || drag_pic::draw(still.as_deref(), count, !image, scale, edge)).await.ok()
 }
 
 /// Drags clips out of Clipper (into Discord, Explorer …). Each clip goes as
 /// itself, or as its Discord copy when `max_mb` is set and it doesn't fit; that
 /// copy must have been made before (`prepare_share`): a too-big original never
-/// goes along unnoticed. Returns "dropped" or "cancelled".
+/// goes along unnoticed. `accent`: the page's accent colour, for the picture's edge.
+/// Returns "dropped" or "cancelled".
 #[tauri::command]
-async fn start_clip_drag(app: AppHandle, paths: Vec<String>, max_mb: Option<f64>) -> Result<String, String> {
+async fn start_clip_drag(app: AppHandle, paths: Vec<String>, max_mb: Option<f64>, accent: Option<[u8; 3]>) -> Result<String, String> {
     let st = app.state::<AppState>();
     let dirs = st.clip_dirs();
     let data = st.obs.data_dir.join("share");
@@ -1749,7 +1770,7 @@ async fn start_clip_drag(app: AppHandle, paths: Vec<String>, max_mb: Option<f64>
         Ok((files, first))
     }).await.map_err(|e| e.to_string())??;
     let t = std::time::Instant::now();
-    let pic = drag_picture(&app, first, files.len()).await;
+    let pic = drag_picture(&app, first, files.len(), accent.unwrap_or([245; 3])).await;
     clog!("drag: {} in {} ms", if pic.is_some() { "own picture" } else { "no own picture" }, t.elapsed().as_millis());
     #[cfg(windows)]
     let hwnd = app.get_webview_window("main").and_then(|w| w.hwnd().ok()).map(|h| h.0 as isize).unwrap_or(0);
@@ -2241,6 +2262,10 @@ async fn editor_thumbs(app: AppHandle) -> Result<Vec<(f64, String)>, String> {
     let tools = tools_for(&app).await?;
     let cache = std::path::PathBuf::from(&info.cache);
     let t0 = std::time::Instant::now();
+    if let Some(all) = thumbs::key(std::path::Path::new(&info.path)).and_then(|k| editor::kept_strip(&st.obs.data_dir.join("editor-strips"), &k)) {
+        clog!("editor: {} filmstrip images kept from before", all.len());
+        return Ok(all);
+    }
     let th = editor_job(&st, async move { editor::keyframe_thumbs(&tools, std::path::Path::new(&info.path), &cache, info.start, info.hdr).await })
         .await
         .unwrap_or_default();
@@ -2255,10 +2280,20 @@ async fn editor_thumbs_dense(app: AppHandle) -> Result<Vec<(f64, String)>, Strin
     let st = app.state::<AppState>();
     let info = st.editor.lock().await.clone().ok_or_else(|| i18n::t("No clip is open in the editor"))?;
     let tools = tools_for(&app).await?;
-    let cache = std::path::PathBuf::from(&info.cache);
+    let root = st.obs.data_dir.join("editor-strips");
+    let key = thumbs::key(std::path::Path::new(&info.path)).ok_or("the clip is gone")?;
+    if let Some(all) = editor::kept_strip(&root, &key) {
+        return Ok(all);
+    }
     let t0 = std::time::Instant::now();
     let th = editor_job(&st, async move {
-        editor::dense_thumbs(&tools, std::path::Path::new(&info.path), &cache, info.start, info.duration, info.hdr).await
+        // Its own work folder; it gets the clip's name when all pictures are there.
+        let work = root.join(format!("{key}.{}", std::path::Path::new(&info.cache).file_name().and_then(|n| n.to_str()).unwrap_or("0")));
+        let _ = std::fs::remove_dir_all(&work);
+        if std::fs::create_dir_all(&work).is_err() { return vec![]; }
+        let made = editor::dense_thumbs(&tools, std::path::Path::new(&info.path), &work, info.start, info.duration, info.hdr).await;
+        if made.is_empty() { let _ = std::fs::remove_dir_all(&work); return made; }
+        editor::keep_strip(&root, &key, &work, &made).unwrap_or(made)
     })
     .await
     .ok_or("stopped")?;
@@ -2480,7 +2515,7 @@ async fn watch_events(app: AppHandle) {
                             RecLead::Ready(p) => Some(p),
                             _ => None,
                         };
-                        let (app, dir) = (app.clone(), st.clips_dir());
+                        let (app, dir, storing) = (app.clone(), st.clips_dir(), Storing::new());
                         tauri::async_runtime::spawn(async move {
                             let src = match lead {
                                 Some(lead) => join_lead(&app, lead, src, &dir, &name).await,
@@ -2488,6 +2523,7 @@ async fn watch_events(app: AppHandle) {
                             };
                             let what = name.clone();
                             let adopted = tauri::async_runtime::spawn_blocking(move || clips::adopt_into(&src, &dir, clips::RECORDINGS, &clips::recording_name(&name))).await;
+                            drop(storing);
                             match adopted.map_err(anyhow::Error::from).and_then(|r| r) {
                                 Ok(p) => {
                                     clog!("recording saved: {}", p.display());
@@ -2688,6 +2724,7 @@ async fn cut_clip(app: &AppHandle, src: String, secs: u32) -> String {
 /// screen" while a game runs): Desktop. Moving the file can take a while
 /// (another drive): never holds up the event follower.
 async fn store_clip(app: &AppHandle, src: String) {
+    let storing = Storing::new();
     let st = app.state::<AppState>();
     let running = st.status.lock().await.game.clone(); // not held below (the settings lock)
     let game = match running {
@@ -2713,7 +2750,9 @@ async fn store_clip(app: &AppHandle, src: String) {
             Some(n) if n < held => cut_clip(&app, src, n).await,
             _ => src,
         };
-        match adopt_blocking(&src, dir, game).await {
+        let stored = adopt_blocking(&src, dir, game).await;
+        drop(storing);
+        match stored {
             Ok(p) => {
                 clog!("clip saved: {}", p.display());
                 notify::saved(&app, "clip", p.clone(), folder);
@@ -3131,6 +3170,8 @@ pub fn run() {
             tauri::async_runtime::spawn(mixer::run(handle.clone()));
             #[cfg(not(windows))]
             tauri::async_runtime::spawn(levels::run(handle.clone()));
+            #[cfg(not(windows))]
+            tauri::async_runtime::spawn(modes::follow_devices(handle.clone()));
             tauri::async_runtime::spawn(mixer::watch_mic(handle.clone()));
             notify::setup(&handle, webview_dir.as_deref())?;
             if just_installed {
@@ -3240,6 +3281,25 @@ pub fn run() {
         .expect("error while building Clipper");
 
     app.run(|app, ev| {
+        // Quitting right after a clip key: first put the clip in its folder (it was found back in
+        // "Recovered" otherwise). The window is gone already; at most half a minute.
+        if let RunEvent::ExitRequested { api, code, .. } = &ev {
+            static WAITED: AtomicBool = AtomicBool::new(false);
+            if clips_busy() && !WAITED.swap(true, Ordering::SeqCst) {
+                api.prevent_exit();
+                clog!("quitting: waiting for a clip to be stored");
+                for w in app.webview_windows().values() { let _ = w.hide(); }
+                let (app, code) = (app.clone(), code.unwrap_or(0));
+                tauri::async_runtime::spawn(async move {
+                    let t0 = std::time::Instant::now();
+                    while clips_busy() && t0.elapsed() < std::time::Duration::from_secs(30) {
+                        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                    }
+                    app.exit(code);
+                });
+                return;
+            }
+        }
         if let RunEvent::Exit = ev {
             let state = app.state::<AppState>();
             // Deleted in the library just before quitting: Undo is gone with the window.

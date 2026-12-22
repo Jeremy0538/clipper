@@ -332,7 +332,7 @@ function syncDock(quiet) {
     box.dataset.face = face;
     for (const f of act.querySelectorAll("[data-f]")) { f.classList.toggle("see", f.dataset.f === face); f.setAttribute("aria-hidden", String(f.dataset.f !== face)); }
   }
-  const len = settings?.buffer_secs || 120;
+  const len = settings ? clipLen() : 120;
   const have = status.buffer && status.buffer_since ? Math.max(0, Math.min(len, (Date.now() - status.buffer_since) / 1000)) : 0;
   const frac = have / len;
   box.style.setProperty("--n", (frac * 100).toFixed(1));
@@ -1044,8 +1044,10 @@ function lenText(s) {
   return s % 60 ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : TF("{n} min", { n: s / 60 });
 }
 const extraKey = (w) => !!keyName(settings?.[w + "_hotkey_label"]);
+// The normal clip key's length now: a running game can have its own (not when only the screen is clipped).
+const clipLen = () => (settings.clip_mode !== "screen" && status.game && settings.per_game?.[status.game]?.buffer_secs) || settings.buffer_secs;
 function bufferLen() {
-  let n = settings.buffer_secs;
+  let n = clipLen();
   for (const w of ["short", "long"]) if (extraKey(w)) n = Math.max(n, settings[w + "_secs"]);
   return Math.min(n, settings.max_buffer_secs || 300);
 }
@@ -1091,7 +1093,7 @@ $("save-more").onclick = (e) => {
     b.onclick = () => { closeShare(); invoke("save_clip", { secs }).catch(say); };
     return b;
   };
-  menu.append(item(T("Save clip"), settings.buffer_secs, settings.hotkey_label));
+  menu.append(item(T("Save clip"), clipLen(), settings.hotkey_label));
   if (extraKey("short")) menu.append(item(T("Save short clip"), settings.short_secs, settings.short_hotkey_label));
   if (extraKey("long")) menu.append(item(T("Save long clip"), settings.long_secs, settings.long_hotkey_label));
   document.body.append(menu);

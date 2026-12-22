@@ -37,9 +37,10 @@ fn rounded(x: f64, y: f64, half: (f64, f64), r: f64) -> f64 {
 }
 
 /// `still`: a clip's still or a screenshot (a dark card without one, e.g. before ffmpeg is there); `count`: how many files are dragged; `video`: show the
-/// play button; `scale`: the screen's scaling.
-pub fn draw(still: Option<&Path>, count: usize, video: bool, scale: f64) -> Pic {
+/// play button; `scale`: the screen's scaling; `edge`: the line around the card, the app's accent colour.
+pub fn draw(still: Option<&Path>, count: usize, video: bool, scale: f64, edge: [u8; 3]) -> Pic {
     let scale = scale.clamp(1.0, 3.0);
+    let edge = edge.map(|v| v as f64 / 255.0);
     let img = still
         .and_then(|f| image::ImageReader::open(f).ok()?.with_guessed_format().ok()?.decode().ok())
         .map(|i| i.into_rgb8())
@@ -71,7 +72,7 @@ pub fn draw(still: Option<&Path>, count: usize, video: bool, scale: f64) -> Pic 
                 c.over(x, y, [0.0; 3], 0.34 * (1.0 - shadow.max(0.0) / (pad * 0.72)).clamp(0.0, 1.0).powi(2));
                 if d >= 0.5 { continue; }
                 // The edge first, the picture on top of it: nothing shines through the corners.
-                c.over(x, y, [0.96; 3], inside(d));
+                c.over(x, y, edge, inside(d));
                 let fill = inside(d + line);
                 if fill <= 0.0 { continue; }
                 if i > 0 {
@@ -107,10 +108,14 @@ mod tests {
         let f = dir.join("still.png");
         image::RgbImage::from_fn(640, 360, |x, _| image::Rgb([(x / 3) as u8, 120, 40])).save(&f).unwrap();
         for (n, scale) in [(1, 1.0), (3, 1.5)] {
-            let p = draw(Some(&f), n, true, scale);
+            let p = draw(Some(&f), n, true, scale, [0x60, 0xcd, 0xff]);
             assert_eq!(p.px.len(), (p.w * p.h * 4) as usize);
             assert!(p.hot.0 < p.w && p.hot.1 < p.h);
             assert_eq!(p.px[3], 0, "the corner is empty");
+            // The front card's left edge, halfway up: the accent colour (BGRA, a little see-through).
+            let (x, y) = (p.w as f64 - (PAD + CARD.0) * scale + scale, p.h as f64 - (PAD + CARD.1 / 2.0) * scale);
+            let at = ((y as i32 * p.w + x as i32) * 4) as usize;
+            assert!(p.px[at..at + 3].iter().zip([0xff, 0xcd, 0x60]).all(|(v, want)| (*v as f64 - want as f64 * 0.92).abs() < 3.0), "{:?}", &p.px[at..at + 4]);
             // Premultiplied: no colour is stronger than its alpha.
             assert!(p.px.chunks(4).all(|c| c[..3].iter().all(|v| *v <= c[3])));
             if let Some(out) = std::env::var_os("CLIPPER_DRAGPIC_OUT") {
@@ -119,7 +124,7 @@ mod tests {
             }
         }
         // No still, or a broken one: a plain card, never a file icon.
-        let (plain, gone) = (draw(None, 1, true, 1.0), draw(Some(&dir.join("none.jpg")), 1, true, 1.0));
+        let (plain, gone) = (draw(None, 1, true, 1.0, [255; 3]), draw(Some(&dir.join("none.jpg")), 1, true, 1.0, [255; 3]));
         assert_eq!((plain.w, plain.px.len()), (gone.w, gone.px.len()));
         let _ = std::fs::remove_dir_all(dir);
     }

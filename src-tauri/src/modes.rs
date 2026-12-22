@@ -371,6 +371,34 @@ pub async fn game_started(app: &AppHandle) -> bool {
     leave_screen(app).await.is_ok()
 }
 
+/// Linux: gsr can't change its microphone, screen or folder while it runs. When one of them changed
+/// (a mic plugged back in, another default mic, the game moved to another screen, a new clips folder)
+/// the buffer starts again with it; the raw buffer until then is lost, but clips are right from there on.
+#[cfg(not(windows))]
+pub async fn follow_devices(app: AppHandle) {
+    let mut seen: Option<&str> = None;
+    loop {
+        tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+        let st = app.state::<AppState>();
+        let s = st.status.lock().await.clone();
+        // A setting that waits for the game to close keeps waiting; a clip being saved goes first.
+        let busy = s.recording || st.rec_busy.load(Ordering::SeqCst) || st.restart_pending.load(Ordering::SeqCst)
+            || st.buffer_changing.load(Ordering::SeqCst) || crate::clips_busy();
+        let have = if s.buffer && !busy { st.obs.gsr.running().await } else { None };
+        let Some(have) = have else { seen = None; continue };
+        let obs = st.obs.clone();
+        let now = tokio::task::spawn_blocking(move || obs.changed_since(&have)).await.ok().flatten();
+        // Twice in a row: a headset that is connecting changes the default a few times.
+        if now.is_some() && now == seen {
+            clog!("the {} changed: the buffer starts again with it", now.unwrap_or_default());
+            seen = None;
+            st.obs.restart();
+        } else {
+            seen = now;
+        }
+    }
+}
+
 /// Linux: the running buffer is on another screen than the target (the game opened
 /// on a second monitor, or closed): start it again there. gsr can't switch.
 #[cfg(not(windows))]

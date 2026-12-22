@@ -472,6 +472,31 @@ pub fn running_icon(exe: &str) -> Option<Vec<u8>> {
     let class = crate::hypr::windows().unwrap_or_default().into_iter().find(|w| comm(w.pid).as_deref() == Some(exe)).map(|w| w.class);
     crate::desktop::Icons::load().png(&[class.as_deref().unwrap_or_default(), exe])
 }
+/// The names a program may play sound under: its own, its window's class and its desktop entry's.
+#[cfg(not(windows))]
+pub fn sound_names(pid: u32) -> Vec<String> {
+    let class = crate::hypr::windows().unwrap_or_default().into_iter().find(|w| w.pid == pid).map(|w| w.class);
+    let mut v: Vec<String> = comm(pid).into_iter().chain(class).collect();
+    let more = crate::desktop::Icons::load().names_with(&v);
+    v.extend(more);
+    v
+}
+/// The same for programs known by their process name, running or not: (program, its names).
+#[cfg(not(windows))]
+pub fn sound_names_of(exes: &[&str]) -> Vec<(String, Vec<String>)> {
+    if exes.is_empty() {
+        return vec![];
+    }
+    let icons = crate::desktop::Icons::load();
+    let windows: Vec<_> = crate::hypr::windows().unwrap_or_default().into_iter().filter_map(|w| Some((comm(w.pid)?, w.class))).collect();
+    exes.iter().map(|exe| {
+        let mut v = vec![exe.to_string()];
+        v.extend(windows.iter().filter(|(c, _)| c.eq_ignore_ascii_case(exe)).map(|(_, class)| class.clone()));
+        let more = icons.names_with(&v);
+        v.extend(more);
+        (exe.to_string(), v)
+    }).collect()
+}
 #[cfg(not(windows))]
 fn comm(pid: u32) -> Option<String> {
     Some(fs::read_to_string(format!("/proc/{pid}/comm")).ok()?.trim().to_string())
