@@ -4,6 +4,12 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.9.0-test.15
+- Linux: the keys in Settings → Shortcuts work now (Hyprland): F8 saves a clip, F9 records, F10 takes a screenshot, also in a game. The game still gets the key.
+- Linux: Clipper's own pop-ups, with the clip's picture and buttons to play, edit or share it.
+- Linux: programs you add show their own icon.
+- Scrolling through the library is smooth the first time too: the pictures are loaded ahead.
+
 ## 0.9.0-test.14
 - Linux: Clipper really runs at your screen's refresh rate now. Test 13 was still held at 60 frames per second, by NVIDIA's driver and by GTK.
 - Linux: drag a clip from the library into Discord or another program.

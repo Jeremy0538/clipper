@@ -716,6 +716,29 @@ const lazy = new IntersectionObserver((entries) => {
     });
   }
 }, { rootMargin: "200px" });
+// The other cards get their picture ahead of the scroll, one at a time while nothing else is
+// going on: pictures arriving during the first scroll made it stutter.
+let aheadTimer = 0, scrolledAt = 0;
+document.addEventListener("scroll", () => { scrolledAt = performance.now(); }, { capture: true, passive: true });
+function loadAhead(wait = 700) {
+  clearTimeout(aheadTimer);
+  aheadTimer = setTimeout(async () => {
+    if (thumbsOff) return;
+    if (document.hidden || status.game || performance.now() - scrolledAt < 400) return loadAhead(1500);
+    const thumb = [...document.querySelectorAll("#clips .thumb[data-key]")].slice(0, 300)
+      .find((t) => !t.dataset.ahead && thumbMemo.get(t.dataset.path)?.key !== t.dataset.key);
+    if (!thumb) return;
+    const { path, key } = thumb.dataset;
+    thumb.dataset.ahead = "1";
+    try {
+      const [file, dur] = await invoke("clip_thumb", { path });
+      const t = { src: convertFileSrc(file), dur, key };
+      thumbMemo.set(path, t); lazy.unobserve(thumb); showThumb(thumb, t);
+      await thumb.querySelector("img")?.decode();
+    } catch { /* its turn comes when it is scrolled into view */ }
+    loadAhead(20);
+  }, wait);
+}
 
 $("open-folder").onclick = () => invoke("open_clips_folder", { folder: openFolderTarget() }).catch(say);
 
@@ -1779,6 +1802,15 @@ async function foldExternal() {
 }
 listen("clip-saved", (e) => { say(TF("Saved: {name}", { name: e.payload })); loadClips(); });
 listen("clips-changed", () => loadClips());
+// Play or Edit in the "Clip saved" pop-up.
+listen("open-clip", async ({ payload }) => {
+  let c;
+  for (let i = 0; i < 3 && !c; i++) { await loadClips(); c = lastAll?.find((x) => x.path === payload.path); }
+  if (!c) return;
+  if (c.kind === "image") return openViewer(c);
+  await openEditor(c);
+  if (payload.play && ed.info?.path === c.path && edv.paused) togglePlay();
+});
 listen("error", (e) => say(e.payload));
 
 // ---------- what's new after an update ----------

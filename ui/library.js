@@ -663,6 +663,7 @@ async function loadClipsNow(cached = false) {
   lbSetAll();
   $("lib").classList.toggle("hidden", !all.length);
   lbDrawNow();
+  loadAhead();
 }
 // The list the library works with: Undo's clips are left out until they are really gone or back.
 function lbSetAll() {

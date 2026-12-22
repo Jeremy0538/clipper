@@ -468,15 +468,21 @@ pub fn running_icon(exe: &str) -> Option<Vec<u8>> {
     win::all_windows().into_iter().find(|w| w.exe.eq_ignore_ascii_case(exe)).and_then(|w| icon_png(w.pid))
 }
 #[cfg(not(windows))]
-pub fn running_icon(_exe: &str) -> Option<Vec<u8>> {
-    None
+pub fn running_icon(exe: &str) -> Option<Vec<u8>> {
+    let class = crate::hypr::windows().unwrap_or_default().into_iter().find(|w| comm(w.pid).as_deref() == Some(exe)).map(|w| w.class);
+    crate::desktop::Icons::load().png(&[class.as_deref().unwrap_or_default(), exe])
+}
+#[cfg(not(windows))]
+fn comm(pid: u32) -> Option<String> {
+    Some(fs::read_to_string(format!("/proc/{pid}/comm")).ok()?.trim().to_string())
 }
 
 /// Programs with a window, and programs that play sound under another name.
 #[cfg(not(windows))]
 pub fn running_apps() -> Vec<RunningApp> {
-    let mut out: Vec<(u32, AppRef)> = crate::hypr::windows().unwrap_or_default().into_iter()
-        .filter_map(|w| Some((w.pid, fs::read_to_string(format!("/proc/{}/comm", w.pid)).ok()?.trim().to_string())))
+    let windows = crate::hypr::windows().unwrap_or_default();
+    let mut out: Vec<(u32, AppRef)> = windows.iter()
+        .filter_map(|w| Some((w.pid, comm(w.pid)?)))
         .filter(|(_, n)| !n.is_empty() && !not_an_app(n) && n != "clipper")
         .map(|(pid, n)| (pid, AppRef { name: pretty_name(&n), exe: n, window: String::new() }))
         .collect();
@@ -486,7 +492,11 @@ pub fn running_apps() -> Vec<RunningApp> {
     }
     out.sort_by_key(|(pid, a)| (a.name.to_lowercase(), *pid == 0));
     out.dedup_by(|a, b| a.1.name.eq_ignore_ascii_case(&b.1.name));
-    out.into_iter().map(|(pid, app)| RunningApp { app, icon: None, pid }).collect()
+    let icons = crate::desktop::Icons::load();
+    out.into_iter().map(|(pid, app)| {
+        let class = windows.iter().find(|w| w.pid == pid).map(|w| w.class.as_str()).unwrap_or_default();
+        RunningApp { icon: icons.png(&[class, &app.exe]).map(|p| data_url(&p, "image/png")), app, pid }
+    }).collect()
 }
 
 /// Windows: prefer the process with the biggest window (skips launchers' helper

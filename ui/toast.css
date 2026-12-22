@@ -99,3 +99,10 @@ html, body { margin:0; background:transparent; overflow:hidden;
   .card.enter .badge { animation:none; transform:none; }
   .card.enter .badge svg path { animation:none; stroke-dashoffset:0; }
 }
+/* A saved clip with Play, Edit and Share: the buttons under the picture and the text. */
+.card.ask.media { display:grid; grid-template-columns:107px 1fr; column-gap:14px; row-gap:0; align-content:start; }
+.card.ask.media .pic { grid-row:1 / 3; }
+.card.ask.media .text { display:contents; }
+.card.ask.media .t { align-self:end; }
+.card.ask.media .acts { grid-column:1 / -1; }
+.card.ask.media .acts button { flex:1; }
