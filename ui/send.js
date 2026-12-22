@@ -82,11 +82,11 @@ function outDraw() {
   q.append(alert && !waiting.length ? T("Editor") : waiting.length ? TF("{n} to the editor", { n: waiting.length }) : T("Waiting for the editor"));
   q.title = sendLine();
   if (!settingsOpen()) return;
-  $("pair-form").classList.toggle("hidden", !!out.editor);
+  $("pair-ask").classList.toggle("hidden", !!out.editor);
   $("pair-on").classList.toggle("hidden", !out.editor);
   if (!out.editor) return;
   $("pair-state").textContent = sendLine();
-  $("pair-name").textContent = TF("The editor sees you as {name}.", { name: out.name });
+  if (document.activeElement !== $("pair-name")) $("pair-name").value = out.name;
   const list = [...waiting, ...failed];
   $("queue-title").classList.toggle("hidden", !list.length);
   $("queue").replaceChildren(...list.slice(0, 50).map((i) => {
@@ -103,17 +103,30 @@ function outDraw() {
 $("send-queue").onclick = () => openEditorSettings();
 async function openEditorSettings() {
   await openSettings();
-  if (setViewNow === "simple") showSetView("advanced");
-  showSection("editor");
+  if (setViewNow === "simple") $("ed-box").scrollIntoView({ block: "center" });
+  else showSection("editor");
 }
 
 // ---------- Settings → Editor ----------
+function pairOpen(on) {
+  $("pair-form").classList.toggle("hidden", !on);
+  $("pair-open").setAttribute("aria-expanded", String(on));
+  if (on) $("pair-code").focus();
+}
+$("pair-open").onclick = () => pairOpen($("pair-form").classList.contains("hidden"));
+$("pair-name").onchange = async (e) => {
+  await invoke("editor_name", { name: e.target.value }).then(() => say(T("Saved.")), say);
+  e.target.blur();
+  outLoad();
+};
+$("pair-name").onkeydown = (e) => { if (e.key === "Enter") e.target.blur(); };
 $("pair-go").onclick = async () => {
   const b = $("pair-go");
   b.disabled = true;
   try {
     await invoke("editor_pair", { code: $("pair-code").value, name: $("pair-me").value });
     $("pair-code").value = "";
+    pairOpen(false);
     $("pair-err").textContent = "";
     await outLoad();
   } catch (err) { $("pair-err").textContent = String(err); }
@@ -153,16 +166,20 @@ function wallShow(ok) {
 function editorPage() {
   const possible = !!settings.editor_possible, on = editorOn(), receive = !!settings.receive_clips;
   $("row-editor").classList.toggle("hidden", !possible);
-  $("row-editor-title").classList.toggle("hidden", !possible);
   $("editor-switch").textContent = on ? T("Turn off…") : T("Turn on…");
   $("ed-receive").classList.toggle("hidden", !receive);
   $("ed-send-part").classList.toggle("hidden", on);
   $("in-stop-row").classList.toggle("hidden", on);
 }
+let edSeen = false;
 new MutationObserver(() => {
-  if (!settingsOpen() || $("sec-editor").classList.contains("hidden")) return;
+  const open = settingsOpen();
+  if (open === edSeen) return;
+  edSeen = open;
+  if (!open) return;
+  pairOpen(false);
   outDraw();
   if (settings?.receive_clips) invoke("editor_firewall", { ask: false }).then(wallShow).catch(() => {});
-}).observe($("sec-editor"), { attributes: true, attributeFilter: ["class"] });
+}).observe($("view-settings"), { attributes: true, attributeFilter: ["class"] });
 I18N.onLang(() => { outLoad(); if (settings) editorPage(); });
 // (The first outLoad is at the end of months.js, when everything is there.)

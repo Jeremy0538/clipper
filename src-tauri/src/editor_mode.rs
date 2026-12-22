@@ -235,6 +235,15 @@ pub fn editor_pair(state: State<'_, AppState>, code: String, name: String) -> Re
 }
 
 #[tauri::command(async)]
+pub fn editor_name(state: State<'_, AppState>, name: String) -> Result<(), String> {
+    if name.trim().is_empty() {
+        return Err(i18n::t("Type your name, so the editor knows who you are."));
+    }
+    state.sharing.outbox.rename(&name);
+    Ok(())
+}
+
+#[tauri::command(async)]
 pub fn editor_unpair(state: State<'_, AppState>) {
     crate::clog!("editor: link removed");
     state.sharing.outbox.unpair();

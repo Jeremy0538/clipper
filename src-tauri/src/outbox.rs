@@ -56,6 +56,8 @@ struct Data {
     editor: Option<Editor>,
     items: Vec<Item>,
     next: u64,
+    /// The editor hasn't heard the new name yet.
+    renamed: bool,
 }
 
 /// What is happening now; not kept.
@@ -144,6 +146,14 @@ impl Outbox {
         let mut d = self.data();
         d.name = name.trim().chars().take(40).collect();
         d.editor = Some(Editor { id, gate: Gate::Waiting });
+        self.save(d);
+        self.wake.notify_one();
+    }
+
+    /// Another name; the editor hears it at once, or when his PC is on.
+    pub fn rename(&self, name: &str) {
+        let mut d = self.data();
+        (d.name, d.renamed) = (name.trim().chars().take(40).collect(), true);
         self.save(d);
         self.wake.notify_one();
     }
@@ -247,7 +257,8 @@ impl Outbox {
         let clips = d.items.iter().any(|i| i.state == State::Waiting);
         let yes = match e.gate {
             Gate::Waiting => true,
-            Gate::Allowed | Gate::Closed => clips,
+            Gate::Allowed => clips || d.renamed,
+            Gate::Closed => clips,
             Gate::Refused => false,
         };
         yes.then(|| (e, d.name.clone()))
@@ -307,6 +318,13 @@ impl Outbox {
         let gate = share_p2p::greet(&c, name).await?;
         crate::log::clear("clips to the editor");
         self.set_gate(&editor.id, gate);
+        {
+            let mut d = self.data();
+            if d.renamed && d.name == name {
+                d.renamed = false;
+                self.save(d);
+            }
+        }
         let r = self.send_all(&c, editor, gate).await;
         c.close(0u32.into(), b"done");
         r
@@ -524,6 +542,11 @@ mod tests {
         // Deleted while it waits: it still goes, and then to the recycle bin (not in this test).
         a.out.set_gaming(false);
         until("after the game", || sent(&a.out) == 2).await;
+        // Another name, without a clip to send.
+        a.out.rename("Sem 2");
+        until("new name", || e.inbox.view().friends.iter().any(|f| f.name == "Sem 2")).await;
+        a.out.rename("Sem");
+        until("old name", || e.inbox.view().friends.iter().any(|f| f.name == "Sem")).await;
         // Refused in the end.
         let id = e.inbox.view().friends.iter().find(|f| f.name == "Sem").unwrap().id.clone();
         e.inbox.set_friend(&id, false);

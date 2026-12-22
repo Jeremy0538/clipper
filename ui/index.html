@@ -383,6 +383,8 @@
       <div class="cards sound-cards"><div class="group card" data-slot="sound-game"></div><div class="group card" data-slot="sound-discord"></div><div class="group card" data-slot="sound-mic"></div></div>
       <h3>Sharing</h3>
       <div class="group" data-slot="sharing"></div>
+      <h3>Editor</h3>
+      <div data-slot="editor"></div>
       <div class="group else">
         <div class="set"><div class="set-text"><b>Everything else</b><small>Theme, language, notifications and more are in Advanced.</small></div><div class="set-ctl"><button id="simple-setup">Setup guide</button><button id="simple-adv">Open Advanced</button></div></div>
       </div>
@@ -399,10 +401,6 @@
         <div data-find="boot autostart opstarten" class="set"><label class="set-text" for="opt-autostart"><b>Start with Windows</b><small>Clipper opens when you sign in to Windows.</small></label><input type="checkbox" class="switch" id="opt-autostart"></div>
         <div class="set"><label class="set-text" for="opt-autostart_tray"><b>Start minimized to the tray</b><small>Only the tray icon at startup; the window stays closed.</small></label><input type="checkbox" class="switch" id="opt-autostart_tray"></div>
         <div class="set"><label class="set-text" for="opt-close_to_tray"><b>Close button minimizes to the tray</b><small>Off: closing the window quits Clipper.</small></label><input type="checkbox" class="switch" id="opt-close_to_tray"></div>
-      </div>
-      <h3 id="row-editor-title" class="hidden">Clipper or editor</h3>
-      <div class="group">
-        <div data-find="editor compilation montage months maanden bewerken" class="set hidden" id="row-editor"><div class="set-text"><b>Editor mode</b><small>For the one in your group who makes the videos. Friends' clips come in here, sorted by month. Clipping is off meanwhile.</small></div><button id="editor-switch"></button></div>
       </div>
     </section>
 
@@ -535,6 +533,7 @@
 
     <section class="sec hidden" data-sec="editor" id="sec-editor">
       <h2>Editor</h2>
+      <div id="ed-box" data-simple="editor">
       <div id="ed-receive" class="hidden">
         <h3>Clips from friends</h3>
         <div class="group">
@@ -547,22 +546,32 @@
         <div class="group"><div class="set" id="friends-none"><div class="set-text"><small>Nobody has used your code yet.</small></div></div><div id="friends"></div></div>
       </div>
       <div id="ed-send-part">
-        <h3>Send clips to your editor</h3>
-        <div class="group pad pair" id="pair-form">
-          <p class="hint">Does someone in your group make the videos? Ask them for their code. Your clips then go straight from your PC to theirs, in full quality.</p>
+        <div class="group" id="pair-ask">
+          <div data-find="code send sturen versturen vriend" class="set"><div class="set-text"><b>Do you have an editor?</b><small>Someone in your group who makes the videos. With their code you send clips straight to their PC.</small></div><button id="pair-open" aria-expanded="false">Enter the code</button></div>
+          <div class="pair hidden" id="pair-form">
           <label>The editor's code<input type="text" id="pair-code" autocomplete="off" spellcheck="false" placeholder="Paste the code here"></label>
           <label>Your name<input type="text" id="pair-me" maxlength="40" autocomplete="off" spellcheck="false" placeholder="So the editor knows who you are"></label>
           <p class="pair-err hidden" id="pair-err" role="alert"></p>
           <button class="primary" id="pair-go">Connect</button>
+          </div>
         </div>
         <div id="pair-on" class="hidden">
+          <h3 id="send-title">Send clips to your editor</h3>
           <div class="group">
-            <div class="set"><div class="set-text"><b id="pair-state" role="status"></b><small id="pair-name"></small></div><button id="pair-retry">Try now</button></div>
+            <div class="set"><div class="set-text"><b id="pair-state" role="status"></b></div><button id="pair-retry">Try now</button></div>
+            <div class="set"><label class="set-text" for="pair-name"><b>Your name</b><small>This is how the editor sees you. Clips already sent keep the old name.</small></label><input type="text" id="pair-name" maxlength="40" autocomplete="off" spellcheck="false"></div>
             <div class="set"><div class="set-text"><b>Link with the editor</b><small>Clips that still wait are not sent then.</small></div><button id="pair-off">Remove</button></div>
           </div>
           <h3 id="queue-title" class="hidden">Waiting to be sent</h3>
           <div class="group" id="queue"></div>
         </div>
+      </div>
+      <div id="row-editor" class="hidden">
+      <h3>Clipper or editor</h3>
+      <div class="group">
+        <div data-find="editor compilation montage months maanden bewerken" class="set"><div class="set-text"><b>Editor mode</b><small>For the one in your group who makes the videos. Friends' clips come in here, sorted by month. Clipping is off meanwhile.</small></div><button id="editor-switch"></button></div>
+      </div>
+      </div>
       </div>
     </section>
 

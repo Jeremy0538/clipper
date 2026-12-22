@@ -6,7 +6,7 @@ them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
 ## 0.10.0-test.1
 - Send clips straight to the one in your group who makes the videos: paste their code once in Settings → Editor, then press the paper plane on a clip. It goes from PC to PC in full quality, waits while the editor's PC is off, and pauses while you play.
-- Windows: editor mode. Clips of your friends come in by themselves and are sorted by month. Turn it on in Settings → General, and off again whenever you like.
+- Windows: editor mode. Clips of your friends come in by themselves and are sorted by month. Turn it on in Settings → Editor, and off again whenever you like.
 
 ## 0.9.0
 - A new look: a new library with search and filters, a new bottom bar, new pop-ups with a picture of your clip, simpler Settings, and a new setup guide.

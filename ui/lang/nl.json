@@ -721,7 +721,6 @@
   "Clips that still wait are not sent then.": "Clips die nog wachten, worden dan niet verstuurd.",
   "Connect": "Verbinden",
   "Copy the code": "Kopieer de code",
-  "Does someone in your group make the videos? Ask them for their code. Your clips then go straight from your PC to theirs, in full quality.": "Maakt iemand in je groep de video's? Vraag diegene om de code. Je clips gaan dan rechtstreeks van jouw pc naar die van de editor, in volle kwaliteit.",
   "Editor": "Editor",
   "Editor mode": "Editormodus",
   "Editor mode is only on Windows": "De editormodus is er alleen op Windows",
@@ -791,7 +790,6 @@
   "The editor doesn't accept clips from you. Ask them about it, then connect again.": "De editor neemt geen clips van je aan. Vraag het na en verbind daarna opnieuw.",
   "The editor has this clip": "De editor heeft deze clip",
   "The editor has this clip already.": "De editor heeft deze clip al.",
-  "The editor sees you as {name}.": "De editor ziet je als {name}.",
   "The editor's PC is off. Your clips go by themselves when it is on.": "De pc van de editor staat uit. Je clips gaan vanzelf zodra die aanstaat.",
   "The editor's drive is full. Your clips wait until there is room.": "De schijf van de editor is vol. Je clips wachten tot er ruimte is.",
   "These clips are on their way already.": "Deze clips zijn al onderweg.",
@@ -818,5 +816,9 @@
   "{n} new": "{n} nieuw",
   "{n} to the editor": "{n} naar de editor",
   "{n} clip": "{n} clip",
-  "{n} clips": "{n} clips"
+  "{n} clips": "{n} clips",
+  "Do you have an editor?": "Heb je een editor?",
+  "Someone in your group who makes the videos. With their code you send clips straight to their PC.": "Iemand in je groep die de video's maakt. Met de code van je editor stuur je clips rechtstreeks naar die pc.",
+  "Enter the code": "Code invullen",
+  "This is how the editor sees you. Clips already sent keep the old name.": "Zo ziet de editor je. Clips die al verstuurd zijn, houden de oude naam."
 }
