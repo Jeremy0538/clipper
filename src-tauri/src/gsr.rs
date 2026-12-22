@@ -33,7 +33,7 @@ pub const EXE: &str = "gpu-screen-recorder";
 /// gsr drops whole keyframe groups, so a clip of N s needs N plus one interval.
 const KEYINT_SECS: u32 = 1;
 /// The names Discord (and its other clients) plays sound under in PipeWire.
-const DISCORD_APPS: [&str; 7] = ["Discord", "WEBRTC VoiceEngine", "vesktop", "webcord", "legcord", "equibop", "discord-screenaudio"];
+pub const DISCORD_APPS: [&str; 7] = ["Discord", "WEBRTC VoiceEngine", "vesktop", "webcord", "legcord", "equibop", "discord-screenaudio"];
 
 /// Everything the gsr process is started with; another value needs a new process.
 #[derive(Clone, Debug, PartialEq)]

@@ -1,10 +1,13 @@
 //! Linux: the level meters (Settings, bottom bar, setup guide). gsr has none, so
 //! while someone looks at them `parec` listens to the microphone and the output.
 
-use crate::{obs::setup::{GAME_AUDIO, MIC}, recorder::Event, settings::GameAudioMode, AppState};
+use crate::{obs::setup::{DISCORD, GAME_AUDIO, MIC}, recorder::Event, settings::GameAudioMode, AppState};
 use std::{process::Stdio, sync::{atomic::Ordering, Arc, Mutex}, time::Duration};
 use tauri::{AppHandle, Manager};
 use tokio::io::AsyncReadExt;
+
+/// Stands for Discord's own streams instead of a parec device.
+const DISCORD_STREAMS: &str = "@DISCORD@";
 
 /// What to listen to: (source name, parec device, boost in dB).
 fn wanted(app: &AppHandle) -> Vec<(&'static str, String, f64)> {
@@ -23,6 +26,9 @@ fn wanted(app: &AppHandle) -> Vec<(&'static str, String, f64)> {
     if a.game_mode != GameAudioMode::Off {
         v.push((GAME_AUDIO, "@DEFAULT_MONITOR@".into(), 0.0));
     }
+    if a.discord_enabled {
+        v.push((DISCORD, DISCORD_STREAMS.into(), 0.0));
+    }
     v
 }
 
@@ -37,7 +43,11 @@ pub async fn run(app: AppHandle) {
         // Loudest since the last event, per source.
         let peaks = Arc::new(Mutex::new(vec![-100.0f64; list.len()]));
         for (i, (_, device, boost)) in list.clone().into_iter().enumerate() {
-            tasks.spawn(listen(peaks.clone(), i, device, boost));
+            if device == DISCORD_STREAMS {
+                tasks.spawn(listen_discord(peaks.clone(), i));
+            } else {
+                tasks.spawn(listen(peaks.clone(), i, vec!["-d".into(), device], boost));
+            }
         }
         // Until something else is wanted; dropping the tasks stops parec.
         while wanted(&app) == list && !tasks.is_empty() {
@@ -51,9 +61,43 @@ pub async fn run(app: AppHandle) {
     }
 }
 
-async fn listen(peaks: Arc<Mutex<Vec<f64>>>, i: usize, device: String, boost: f64) {
+/// Discord plays through streams that come and go (a call, a stream, a sound):
+/// listen to each one while it exists.
+async fn listen_discord(peaks: Arc<Mutex<Vec<f64>>>, i: usize) {
+    let mut on: std::collections::HashMap<u64, tokio::task::JoinSet<()>> = Default::default();
+    loop {
+        let out = tokio::process::Command::new("pactl").args(["-f", "json", "list", "sink-inputs"])
+            .stdin(Stdio::null()).stderr(Stdio::null()).kill_on_drop(true).output().await;
+        let ids = out.map(|o| discord_streams(&o.stdout)).unwrap_or_default();
+        on.retain(|id, _| ids.contains(id)); // dropping its task stops parec
+        for id in ids {
+            on.entry(id).or_insert_with(|| {
+                let mut t = tokio::task::JoinSet::new();
+                t.spawn(listen(peaks.clone(), i, vec![format!("--monitor-stream={id}")], 0.0));
+                t
+            });
+        }
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    }
+}
+
+/// The playing streams of Discord in `pactl -f json list sink-inputs`.
+fn discord_streams(json: &[u8]) -> Vec<u64> {
+    let list: Vec<serde_json::Value> = serde_json::from_slice(json).unwrap_or_default();
+    list.iter()
+        .filter(|s| s["corked"] != true)
+        .filter(|s| {
+            let name = s["properties"]["application.name"].as_str().unwrap_or_default();
+            crate::gsr::DISCORD_APPS.iter().any(|d| d.eq_ignore_ascii_case(name))
+        })
+        .filter_map(|s| s["index"].as_u64())
+        .collect()
+}
+
+async fn listen(peaks: Arc<Mutex<Vec<f64>>>, i: usize, source: Vec<String>, boost: f64) {
     let child = tokio::process::Command::new("parec")
-        .args(["-d", &device, "--raw", "--format=s16le", "--rate=16000", "--channels=1", "--latency-msec=60", "--client-name=Clipper meters"])
+        .args(&source)
+        .args(["--raw", "--format=s16le", "--rate=16000", "--channels=1", "--latency-msec=60", "--client-name=Clipper meters"])
         .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null())
         .kill_on_drop(true)
         .spawn();
@@ -77,6 +121,15 @@ fn peak_db(pcm: &[u8], boost: f64) -> f64 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn finds_discord() {
+        let j = br#"[{"index":1,"corked":false,"properties":{"application.name":"vesktop"}},
+            {"index":2,"corked":true,"properties":{"application.name":"vesktop"}},
+            {"index":3,"corked":false,"properties":{"application.name":"Firefox"}},
+            {"index":4,"corked":false,"properties":{"application.name":"WEBRTC VoiceEngine"}}]"#;
+        assert_eq!(super::discord_streams(j), [1, 4]);
+        assert!(super::discord_streams(b"").is_empty());
+    }
     #[test]
     fn peaks() {
         assert_eq!(super::peak_db(&[0, 0, 0, 0], 20.0), -100.0);

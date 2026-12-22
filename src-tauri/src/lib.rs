@@ -2681,6 +2681,9 @@ fn dir_from_env(var: &str) -> Option<PathBuf> {
 /// shows whether a buffer or recording runs. Gone when Clipper is (`pid` for a crash).
 #[cfg(not(windows))]
 fn state_file(s: Option<&Status>) {
+    if std::env::var_os("CLIPPER_DATA_DIR").is_some() {
+        return; // a test run next to the real Clipper
+    }
     let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR").map(|d| PathBuf::from(d).join("clipper")) else { return };
     let file = dir.join("state.json");
     let Some(s) = s else {
@@ -2738,6 +2741,13 @@ pub fn run() {
     // Also when a key (`clipper --save`) starts a Clipper that wasn't running.
     let start_hidden = std::env::args().any(|a| matches!(a.as_str(), "--hidden" | "--save" | "--record" | "--screenshot" | "--toggle"));
     let just_installed = std::env::args().any(|a| a == "--installed");
+    // The editor's video is muted (its tracks play through Web Audio). PipeWire remembers
+    // "muted" per app name and gave it to the next stream too: clips without sound.
+    #[cfg(not(windows))]
+    {
+        let old = std::env::var("PULSE_PROP").map(|p| p + " ").unwrap_or_default();
+        std::env::set_var("PULSE_PROP", old + "state.restore-props=false");
+    }
 
     let app = tauri::Builder::default()
         // A second start (desktop icon while it runs in the tray) opens the
