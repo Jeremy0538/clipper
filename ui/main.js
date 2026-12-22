@@ -1860,10 +1860,23 @@ document.addEventListener("scroll", (e) => {
 
 // Scroll edges: fade the top/bottom where more content is hidden, so it doesn't look cut off.
 function scrollEdges(el) {
-  const fade = (px) => `${Math.min(28, Math.max(0, px))}px`;
-  el.style.setProperty("--ft", fade(el.scrollTop));
-  el.style.setProperty("--fb", fade(el.scrollHeight - el.clientHeight - el.scrollTop));
+  // Only when it changes: WebKit works out every card's style again on each set, also of the
+  // same value, and scrolling stuttered.
+  const fade = (name, px) => {
+    // WebKitGTK paints the mask on the CPU, the whole window each time: on or off there.
+    const v = `${window.CLIPPER_MEDIA ? (px >= 1 ? 28 : 0) : Math.min(28, Math.max(0, Math.round(px)))}px`;
+    if (el.style.getPropertyValue(name) !== v) el.style.setProperty(name, v);
+  };
+  fade("--ft", el.scrollTop);
+  fade("--fb", el.scrollHeight - el.clientHeight - el.scrollTop);
 }
+// The frame rate the page really gets, once, for the log ("everything is laggy" reports).
+setTimeout(() => {
+  if (document.hidden) return;
+  let n = 0, from = 0;
+  const f = (t) => { from ||= t; if (t - from < 1000) { n++; requestAnimationFrame(f); } else uiLog(`page: ${Math.round(n * 1000 / (t - from))} fps`); };
+  requestAnimationFrame(f);
+}, 4000);
 for (const el of document.querySelectorAll(".view:not(#view-settings), .set-body, .ed-scroll, .picker-scroll")) {
   el.addEventListener("scroll", () => scrollEdges(el), { passive: true });
   new ResizeObserver(() => scrollEdges(el)).observe(el);

@@ -7,6 +7,9 @@ them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 ## 0.9.0-test.13
 - Linux: clips have sound in the editor again; the desktop remembered the editor's silent picture as "Clipper is muted".
 - Linux: the Discord level meter works.
+- Linux: Clipper follows your screen's refresh rate instead of about 60 frames per second.
+- Scrolling through a big library is much smoother.
+- The editor's play button no longer shows "playing" on a clip that is paused, after you closed the previous one while it played.
 
 ## 0.9.0-test.12
 - Clipper now runs on Linux with Hyprland. It records with gpu-screen-recorder instead of OBS, finds your Steam, Epic (Heroic) and Minecraft games, and updates itself like on Windows. To clip with a key there, bind `clipper --save` in your Hyprland config (also `--record`, `--screenshot` and `--toggle` for clipping on or off). A bar can read what Clipper is doing from `$XDG_RUNTIME_DIR/clipper/state.json`.

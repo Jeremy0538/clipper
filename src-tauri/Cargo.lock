@@ -561,6 +561,7 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "trash",
+ "webkit2gtk",
  "windows 0.61.3",
  "winreg 0.55.0",
  "zip",

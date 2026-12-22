@@ -31,6 +31,8 @@ mod hypr;
 mod pergame;
 mod soundapps;
 mod updater;
+#[cfg(not(windows))]
+mod webkit;
 #[cfg(test)]
 mod testutil;
 
@@ -2813,7 +2815,9 @@ pub fn run() {
             if let Some(d) = &webview_dir {
                 main = main.data_directory(d.clone());
             }
-            main.build()?;
+            let _main = main.build()?;
+            #[cfg(not(windows))]
+            webkit::follow_screen_rate(&_main);
             installer::refresh_shortcuts(&data_dir);
             let user_clipping = user.clipping_enabled;
             *UI_SCALE.lock().unwrap() = user.ui_scale;
