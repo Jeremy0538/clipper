@@ -126,7 +126,10 @@ pub fn mix_filter(names: &[String], a: &AudioSettings, model: Option<&Path>) -> 
             let mut f: Vec<String> = vec![];
             if let Some(m) = model.filter(|_| a.mic_noise_suppression) {
                 // Mono float and adenorm: without them arnndn gives NaNs on silence.
-                f.push(format!("pan=mono|c0=c0,aformat=sample_fmts=flt:sample_rates=48000,adenorm,arnndn=m='{}'", m.display()));
+                f.push(format!("pan=mono|c0=c0,aformat=sample_fmts=flt:sample_rates=48000,highpass=f=80,adenorm,arnndn=m='{}'", m.display()));
+                // RNNoise leaves some hiss, which the boost lifts: what is under -60 dB (soft speech is
+                // well above it) goes down, 24 dB at most, so pauses are quiet and words stay whole.
+                f.push("agate=threshold=0.001:ratio=3:range=0.06:attack=8:release=220:knee=6".into());
             } else if a.mic_mono {
                 f.push("aformat=channel_layouts=mono".into());
             }
@@ -539,6 +542,7 @@ mod tests {
         let names = ["Game", "Discord", "Mic"].map(String::from);
         let f = mix_filter(&names, &a, Some(Path::new("/m.rnnn"))).unwrap();
         assert!(f.contains("[0:a:0]volume=0.5[m0]") && f.contains("arnndn=m='/m.rnnn'") && f.contains("volume=6.0dB"));
+        assert!(f.find("agate=").unwrap() < f.find("volume=6.0dB").unwrap(), "the gate measures the voice before the boost");
         assert!(f.contains("[m0][m1][m2]amix=inputs=3"));
         a.mic_noise_suppression = false;
         assert!(!mix_filter(&names, &a, Some(Path::new("/m.rnnn"))).unwrap().contains("arnndn"));

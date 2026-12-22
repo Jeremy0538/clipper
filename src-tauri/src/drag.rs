@@ -9,7 +9,7 @@
 /// (main, OLE) thread while the mouse button is still held. Returns true when the
 /// files were dropped somewhere that took them (copy or link), false when cancelled.
 #[cfg(windows)]
-pub fn drag_files(hwnd: isize, paths: &[std::path::PathBuf]) -> Result<bool, String> {
+pub fn drag_files(hwnd: isize, paths: &[std::path::PathBuf], pic: Option<&crate::drag_pic::Pic>) -> Result<bool, String> {
     use std::os::windows::ffi::OsStrExt;
     use windows::core::PCWSTR;
     use windows::Win32::Foundation::HWND;
@@ -35,6 +35,9 @@ pub fn drag_files(hwnd: isize, paths: &[std::path::PathBuf]) -> Result<bool, Str
         let result = (|| {
             let items = SHCreateShellItemArrayFromIDLists(&list)?;
             let data: IDataObject = items.BindToHandler(None, &BHID_DataObject)?;
+            if let Some(e) = pic.and_then(|p| set_picture(&data, p).err()) {
+                crate::clog!("ERROR drag picture: {e}"); // Explorer's own picture then
+            }
             // No own drop source: the shell's default one also draws the drag picture.
             SHDoDragDrop(Some(HWND(hwnd as _)), &data, None, DROPEFFECT_COPY | DROPEFFECT_LINK)
         })();
@@ -43,10 +46,43 @@ pub fn drag_files(hwnd: isize, paths: &[std::path::PathBuf]) -> Result<bool, Str
     }
 }
 
+/// Our own picture instead of the one Explorer shows for these files.
+#[cfg(windows)]
+unsafe fn set_picture(data: &windows::Win32::System::Com::IDataObject, pic: &crate::drag_pic::Pic) -> windows::core::Result<()> {
+    use windows::Win32::Foundation::{COLORREF, POINT, SIZE};
+    use windows::Win32::Graphics::Gdi::{CreateDIBSection, DeleteObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS};
+    use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
+    use windows::Win32::UI::Shell::{CLSID_DragDropHelper, IDragSourceHelper, SHDRAGIMAGE};
+    let helper: IDragSourceHelper = CoCreateInstance(&CLSID_DragDropHelper, None, CLSCTX_INPROC_SERVER)?;
+    let info = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: pic.w,
+            biHeight: -pic.h, // top row first
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut bits = std::ptr::null_mut();
+    let bitmap = CreateDIBSection(None, &info, DIB_RGB_COLORS, &mut bits, None, 0)?;
+    std::ptr::copy_nonoverlapping(pic.px.as_ptr(), bits as *mut u8, pic.px.len());
+    let image = SHDRAGIMAGE {
+        sizeDragImage: SIZE { cx: pic.w, cy: pic.h },
+        ptOffset: POINT { x: pic.hot.0, y: pic.hot.1 },
+        hbmpDragImage: bitmap,
+        crColorKey: COLORREF(0xFFFF_FFFF), // none: the bitmap has alpha
+    };
+    // On success the helper owns the bitmap.
+    helper.InitializeFromBitmap(&image, data).inspect_err(|_| { let _ = DeleteObject(bitmap.into()); })
+}
+
 /// Drag `paths` with the mouse, out of the window of the page `view` (GTK, on the main thread, with
 /// the button still held). `done` hears whether something took them.
 #[cfg(not(windows))]
-pub fn drag_files(view: &gtk::Widget, paths: &[std::path::PathBuf], done: impl Fn(bool) + 'static) -> Result<(), String> {
+pub fn drag_files(view: &gtk::Widget, paths: &[std::path::PathBuf], pic: Option<crate::drag_pic::Pic>, done: impl Fn(bool) + 'static) -> Result<(), String> {
     use gtk::{gdk, glib, prelude::*};
     use std::{cell::{Cell, RefCell}, rc::Rc};
     let uris: Vec<String> = paths.iter()
@@ -86,12 +122,24 @@ pub fn drag_files(view: &gtk::Widget, paths: &[std::path::PathBuf], done: impl F
         }
     }));
     *handlers.borrow_mut() = ids;
-    if window.drag_begin_with_coordinates(&targets, gdk::DragAction::COPY, 1, None, -1, -1).is_none() {
+    let Some(drag) = window.drag_begin_with_coordinates(&targets, gdk::DragAction::COPY, 1, None, -1, -1) else {
         for id in handlers.borrow_mut().drain(..) {
             window.disconnect(id);
         }
         restore();
         return Err("the drag did not start".into());
+    };
+    if let Some(p) = pic {
+        use gtk::cairo::{Format, ImageSurface};
+        let scale = window.scale_factor() as f64;
+        match ImageSurface::create_for_data(p.px, Format::ARgb32, p.w, p.h, p.w * 4) {
+            Ok(s) => {
+                s.set_device_scale(scale, scale);
+                s.set_device_offset(-p.hot.0 as f64, -p.hot.1 as f64);
+                drag.drag_set_icon_surface(&s);
+            }
+            Err(e) => crate::clog!("ERROR drag picture: {e}"),
+        }
     }
     Ok(())
 }

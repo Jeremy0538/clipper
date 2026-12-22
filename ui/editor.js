@@ -139,7 +139,8 @@ async function openEditor(c) {
     }
     // Connected only now: a stale open (newer clip took over) leaves nothing
     // attached to the speakers.
-    for (const t of tracks) t.gain.connect(ed.ctx.destination);
+    if (ed.out?.context !== ed.ctx) { ed.out = ed.ctx.createGain(); ed.out.connect(ed.ctx.destination); }   // the fade's volume
+    for (const t of tracks) t.gain.connect(ed.out);
     ed.tracks = tracks;
     makePeaks(); ed.drawKey = null;
     renderTracks();
@@ -258,6 +259,7 @@ function tick() {
       const s = segAt(edv.currentTime);
       if (s && !s.keep) { if (s.b >= ed.end) { edv.pause(); edv.currentTime = ed.start; } else edv.currentTime = s.b; }
     }
+    showFade();
     renderTimeline();
     requestAnimationFrame(tick);
   } else setTimeout(() => requestAnimationFrame(tick), 100);   // not open: don't wake up for every frame
@@ -273,6 +275,26 @@ function fadeNote() {
   return kin && kout ? T("Already fades in and out: it isn't faded twice.")
     : kin ? T("Already fades in: only the end gets a fade.")
     : kout ? T("Already fades out: only the start gets a fade.") : "";
+}
+// How visible the finished clip is at a moment of this one (1 = fully), the same sum as
+// editor.rs: the fades count over what is kept, and an end with its own fade gets no second one.
+function fadeLevel(t) {
+  if (!$("ed-fade").checked) return 1;
+  const i = ed.info, parts = (ed.segs.length ? keptParts() : [[ed.start, ed.end]]).map(([a, b]) => [Math.max(a, ed.start), Math.min(b, ed.end)]).filter(([a, b]) => b > a);
+  if (!parts.length) return 1;
+  const len = parts.reduce((n, [a, b]) => n + b - a, 0), fade = Math.min(0.5, len / 3);
+  const at = parts.reduce((n, [a, b]) => n + Math.max(0, Math.min(t, b) - a), 0);
+  const fin = i.fade_in > 0 && parts[0][0] < i.fade_in ? 1 : at / fade;
+  const fout = i.fade_out > 0 && parts[parts.length - 1][1] > i.duration - i.fade_out ? 1 : (len - at) / fade;
+  return Math.max(0, Math.min(1, fin, fout));
+}
+// Playing shows and plays the fade; a paused picture stays whole, or the first frame would be black while trimming.
+function showFade() {
+  const v = edv.paused ? 1 : fadeLevel(edv.currentTime);
+  if (v === ed.faded) return;
+  ed.faded = v;
+  edv.style.opacity = v;
+  if (ed.out) ed.out.gain.setTargetAtTime(v, ed.ctx.currentTime, 0.008);
 }
 function syncFadeNote() {
   const n = fadeNote(), el = $("ed-fade-note");

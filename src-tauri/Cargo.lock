@@ -545,6 +545,7 @@ dependencies = [
  "chrono",
  "futures-util",
  "gtk",
+ "image",
  "libc",
  "png",
  "rand 0.9.5",
@@ -1906,6 +1907,8 @@ dependencies = [
  "num-traits",
  "png",
  "tiff",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]

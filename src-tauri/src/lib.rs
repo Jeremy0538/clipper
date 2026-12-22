@@ -2,6 +2,7 @@ mod autobuffer;
 mod autostart;
 mod clips;
 mod drag;
+mod drag_pic;
 mod editor;
 mod tools;
 mod thumbs;
@@ -1696,6 +1697,26 @@ fn needs_fit(p: &std::path::Path, mb: f64) -> bool {
     !is_image && size_mb > mb * 0.97
 }
 
+/// The picture for dragging `clip` (the first of `count` files). Quick or not at all: the mouse button
+/// is held, and without it the system shows its own.
+async fn drag_picture(app: &AppHandle, clip: Option<std::path::PathBuf>, count: usize) -> Option<drag_pic::Pic> {
+    let clip = clip?;
+    let scale = app.get_webview_window("main").and_then(|w| w.scale_factor().ok()).unwrap_or(1.0);
+    let image = clip.extension().is_some_and(|e| e.eq_ignore_ascii_case("png") || e.eq_ignore_ascii_case("jpg"));
+    let h = app.clone();
+    // Its own task: a still that takes too long is still made, for the next drag.
+    let still = tauri::async_runtime::spawn(async move {
+        if image { return Some(clip) }
+        let st = h.state::<AppState>();
+        let tools = tools::installed(&st.obs.data_dir)?;
+        thumbs::thumb(&tools, &st.obs.data_dir.join("thumbs"), &clip).await.ok().map(|t| t.0.into())
+    });
+    // The drag waits for this: without a still in time it's a plain card.
+    let still: Option<std::path::PathBuf> = tokio::time::timeout(std::time::Duration::from_millis(250), still).await.ok().and_then(|r| r.ok()).flatten();
+    if still.is_none() { clog!("drag: no still for the picture"); }
+    tauri::async_runtime::spawn_blocking(move || drag_pic::draw(still.as_deref(), count, !image, scale)).await.ok()
+}
+
 /// Drags clips out of Clipper (into Discord, Explorer …). Each clip goes as
 /// itself, or as its Discord copy when `max_mb` is set and it doesn't fit; that
 /// copy must have been made before (`prepare_share`): a too-big original never
@@ -1706,10 +1727,12 @@ async fn start_clip_drag(app: AppHandle, paths: Vec<String>, max_mb: Option<f64>
     let dirs = st.clip_dirs();
     let data = st.obs.data_dir.join("share");
     // Off the runtime: checked_in canonicalizes every clips folder (slow on a sleeping drive).
-    let files = tauri::async_runtime::spawn_blocking(move || -> Result<Vec<std::path::PathBuf>, String> {
-        let mut files = Vec::with_capacity(paths.len());
+    let (files, first) = tauri::async_runtime::spawn_blocking(move || -> Result<_, String> {
+        let mut files: Vec<std::path::PathBuf> = Vec::with_capacity(paths.len());
+        let mut first = None;
         for path in &paths {
             let p = clips::checked_in(&dirs, path)?;
+            first.get_or_insert_with(|| p.clone());
             match max_mb.filter(|mb| needs_fit(&p, *mb)) {
                 None => files.push(p),
                 Some(mb) => {
@@ -1723,8 +1746,11 @@ async fn start_clip_drag(app: AppHandle, paths: Vec<String>, max_mb: Option<f64>
                 }
             }
         }
-        Ok(files)
+        Ok((files, first))
     }).await.map_err(|e| e.to_string())??;
+    let t = std::time::Instant::now();
+    let pic = drag_picture(&app, first, files.len()).await;
+    clog!("drag: {} in {} ms", if pic.is_some() { "own picture" } else { "no own picture" }, t.elapsed().as_millis());
     #[cfg(windows)]
     let hwnd = app.get_webview_window("main").and_then(|w| w.hwnd().ok()).map(|h| h.0 as isize).unwrap_or(0);
     let (tx, rx) = tokio::sync::oneshot::channel();
@@ -1738,13 +1764,13 @@ async fn start_clip_drag(app: AppHandle, paths: Vec<String>, max_mb: Option<f64>
             let tx = std::rc::Rc::new(tx);
             let send = move |r| { if let Some(tx) = tx.lock().unwrap().take() { let _ = tx.send(r); } };
             let end = send.clone();
-            if let Err(e) = drag::drag_files(page.inner().upcast_ref(), &files, move |ok| end(Ok(ok))) {
+            if let Err(e) = drag::drag_files(page.inner().upcast_ref(), &files, pic, move |ok| end(Ok(ok))) {
                 send(Err(e));
             }
         }).map_err(|e| e.to_string())?;
     }
     #[cfg(windows)]
-    app.run_on_main_thread(move || { let _ = tx.send(drag::drag_files(hwnd, &files)); }).map_err(|e| e.to_string())?;
+    app.run_on_main_thread(move || { let _ = tx.send(drag::drag_files(hwnd, &files, pic.as_ref())); }).map_err(|e| e.to_string())?;
     let dropped = rx.await.map_err(|e| e.to_string())??;
     clog!("drag: {n} file(s) {}", if dropped { "dropped" } else { "cancelled" });
     Ok(if dropped { "dropped" } else { "cancelled" }.into())
@@ -3233,6 +3259,22 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+    /// Every border is drawn twice (`--bc`, style.css): a rule that sets a border's colour and
+    /// forgets `--bc` would keep the old colour on top of the new one.
+    #[test]
+    fn borders_set_their_outline_colour() {
+        let rule = regex::Regex::new(r"([^{}]+)\{([^{}]*)\}").unwrap();
+        let border = regex::Regex::new(r"(^|[^\w-])(border:\s*(0|none|1px solid)|border-color:)").unwrap();
+        for css in [include_str!("../../ui/style.css"), include_str!("../../ui/library.css")] {
+            for r in rule.captures_iter(css) {
+                let sel = r[1].trim();
+                if border.is_match(&r[2]) && !sel.contains("::") && !sel.ends_with("html") {
+                    assert!(r[2].contains("--bc:"), "a border without --bc: {sel}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn accent_colours_are_checked() {
         assert_eq!(super::hex_color("#FF5fA2").as_deref(), Some("#ff5fa2"));
