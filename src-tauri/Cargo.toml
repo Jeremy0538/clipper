@@ -31,6 +31,8 @@ tauri-plugin-clipboard-manager = "2"
 trash = "5"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
 zip = { version = "4", default-features = false, features = ["deflate"] }
+# Clips from PC to PC (0.10): MIT/Apache-2.0
+iroh = "1.7"
 sysinfo = { version = "0.37", default-features = false, features = ["system"] }
 
 [target.'cfg(not(windows))'.dependencies]

@@ -691,6 +691,7 @@ function syncSelection() {
   $("sel-combine").title = canCombine ? T("Join the selected videos into one, in the order of their numbers")
     : selected.some(isImage) ? T("Screenshots can't be combined: select only videos") : T("Select two or more videos to join them into one");
   $("sel-delete").disabled = !selected.length;
+  $("sel-send").disabled = !selected.length || selected.every(isImage);
   for (const el of document.querySelectorAll("#clips > .clip")) {
     const i = selected.indexOf(el.dataset.path);
     const was = el.classList.contains("selected");
@@ -798,6 +799,7 @@ const UNDO = (() => {
     held = [];
     bar.classList.remove("open"); bar.inert = true;
     refilter();
+    if (editorOn()) moDraw();
   };
   bar.addEventListener("mouseenter", stay); bar.addEventListener("mouseleave", wait);
   bar.addEventListener("focusin", stay); bar.addEventListener("focusout", wait);
@@ -922,6 +924,7 @@ function clipCard(c) {
   }, true);
   dragHooks(thumb, el, c);
   prepPaint(c.path, el);
+  if (!isImg) { el.querySelector('[data-a="reveal"]').before(sendButton(c)); sendPaint(el); }
   // Reachable with Tab, opened with Enter or Space, like a button.
   thumb.tabIndex = 0;
   thumb.setAttribute("role", "button");
@@ -971,7 +974,7 @@ async function dragClips(c) {
   dragBusy = true;
   const list = selecting && selected.includes(c.path)
     ? selected.map((p) => shownClips.find((x) => x.path === p)).filter(Boolean) : [c];
-  const mb = shareDefault();
+  const mb = c.original ? null : shareDefault();   // a friend's clip goes to the video editor whole
   try {
     // Which big ones already have their Discord copy (made earlier, also by Copy).
     const big = list.filter((x) => needsFit(x, mb) && PREP.get(x.path)?.state !== "ready");

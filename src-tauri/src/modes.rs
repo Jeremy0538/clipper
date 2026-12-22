@@ -139,7 +139,7 @@ pub fn spawn_follow(app: AppHandle) {
 /// mode is "Always screen"), otherwise the screen.
 pub async fn start_clipping(app: &AppHandle) -> Result<(), String> {
     let st = app.state::<AppState>();
-    let (enabled, mode) = { let u = st.user.lock().await; (u.clipping_enabled, u.mode()) };
+    let (enabled, mode) = { let u = st.user.lock().await; (u.clipping_on(), u.mode()) };
     if !enabled {
         return Err(crate::i18n::t("Clipping is turned off. Turn it on first."));
     }
@@ -235,6 +235,9 @@ pub async fn start_screen_buffer(app: &AppHandle) -> Result<(), String> {
 /// The main switch. Off stops the buffer and keeps it from starting (by hand,
 /// by key or by itself); on lets the mode decide again.
 pub async fn set_clipping_enabled(app: &AppHandle, on: bool) -> Result<(), String> {
+    if crate::editor_mode::on() {
+        return Ok(()); // a tray menu or key from before the switch
+    }
     let st = app.state::<AppState>();
     {
         let mut u = st.user.lock().await;

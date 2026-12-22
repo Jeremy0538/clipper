@@ -36,7 +36,7 @@ async function setupClose() {
   document.body.classList.remove("in-setup");
   await invoke("finish_setup").catch(say);
   await loadSettings();
-  document.querySelector('.tab[data-view="clips"]').click();
+  document.querySelector(".tab.home").click();
   if (su.fromSettings) backToSettings();
 }
 
@@ -61,10 +61,29 @@ function suShow() {
   $("su-skip").classList.toggle("hidden", last);
   if (last) suDone();
   suReady();
+  suRole();
   $("view-setup").scrollTop = 0;
 }
 
-$("su-next").onclick = () => (su.step === su.steps.length - 1 ? setupClose() : (su.step++, suShow()));
+// The first step's choice (Windows): an editor needs none of the other steps.
+$("su-role").onchange = () => suRole();
+const suEditor = () => document.querySelector('input[name="su-role"]:checked')?.value === "editor";
+function suRole() {
+  const first = su.step === 0 && !$("su-role").classList.contains("hidden") && suEditor();
+  if (first) $("su-next").textContent = T("Start as the editor");
+  else if (su.step < su.steps.length - 1) $("su-next").textContent = T("Next");
+}
+async function suNext() {
+  if (su.step || $("su-role").classList.contains("hidden")) return false;
+  const editor = suEditor();
+  if (editor === editorOn()) { if (editor) await setupClose(); return editor; }
+  $("su-next").disabled = true;
+  const ok = await setEditorMode(editor, editor || !!settings.receive_clips);
+  $("su-next").disabled = false;
+  if (ok && editor) { su.fromSettings = false; await setupClose(); }
+  return editor || !ok;
+}
+$("su-next").onclick = async () => (await suNext()) || (su.step === su.steps.length - 1 ? setupClose() : (su.step++, suShow()));
 $("su-back").onclick = () => { su.step = Math.max(0, su.step - 1); suShow(); };
 $("su-skip").onclick = setupClose;
 $("run-setup").onclick = setupOpen;
@@ -90,6 +109,8 @@ function suFill() {
   $("su-mono").checked = !!a.mic_mono;
   radio("su-q", settings.quality);
   radio("su-mode", settings.clip_mode);
+  $("su-role").classList.toggle("hidden", !settings.editor_possible);
+  radio("su-role", settings.editor_mode ? "editor" : "clipper");
   $("su-storage").value = String(settings.storage_limit_gb);
   $("su-autostart").checked = settings.autostart;
   $("su-autostart_tray").checked = settings.autostart_tray;

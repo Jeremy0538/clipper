@@ -34,6 +34,11 @@ mod hypr;
 #[cfg(not(windows))]
 mod layer;
 mod pergame;
+mod editor_mode;
+mod firewall;
+mod inbox;
+mod outbox;
+mod share_p2p;
 mod soundapps;
 mod updater;
 #[cfg(not(windows))]
@@ -136,12 +141,20 @@ pub struct AppState {
     /// ffmpeg work of the open clip (opening, scrub images): stopped when the
     /// editor closes, so the clip isn't held open (Windows can't delete it then).
     editor_work: std::sync::Mutex<Vec<tokio::task::AbortHandle>>,
+    /// Clips to the group's editor, and of friends when this is the editor (0.10).
+    pub sharing: editor_mode::Sharing,
 }
 
 impl AppState {
     /// Where new clips go.
     pub fn clips_dir(&self) -> PathBuf {
         self.clips_dir.read().unwrap().clone()
+    }
+    /// Clips the page may show, drag and reveal: the library's and what friends sent.
+    fn page_dirs(&self) -> Vec<PathBuf> {
+        let mut v = self.clip_dirs();
+        v.push(self.sharing.inbox.dir());
+        v
     }
     /// Every folder whose clips the library shows: the current one first,
     /// then earlier Clipper folders that still exist and don't overlap it.
@@ -185,6 +198,17 @@ static TRAY_CLIPPING: std::sync::OnceLock<tauri::menu::CheckMenuItem<tauri::Wry>
 /// The tray menu's other items (open, save, record, quit): their texts change with the language.
 static TRAY_ITEMS: std::sync::OnceLock<[MenuItem<tauri::Wry>; 4]> = std::sync::OnceLock::new();
 
+/// Editor mode: nothing to clip from the tray.
+fn tray_mode() {
+    let on = !editor_mode::on();
+    if let Some([_, save, record, _]) = TRAY_ITEMS.get() {
+        let _ = (save.set_enabled(on), record.set_enabled(on));
+    }
+    if let Some(c) = TRAY_CLIPPING.get() {
+        let _ = c.set_enabled(on);
+    }
+}
+
 /// The tray menu in the current language.
 fn tray_texts(_app: &AppHandle) {
     if let Some(items) = TRAY_ITEMS.get() {
@@ -213,6 +237,7 @@ fn update_tray(app: &AppHandle, s: &Status) {
         (_, _, true) => i18n::t("Clipper: recording"),
         (Some(g), true, _) => i18n::tf("Clipper: clipping {game}", &[("game", g)]),
         (None, true, _) => i18n::t("Clipper: clipping your screen"),
+        _ if editor_mode::on() => i18n::t("Clipper: editor mode"),
         _ if !s.clipping_enabled => i18n::t("Clipper: clipping is turned off"),
         _ if s.obs.starts_with("error") => i18n::t("Clipper: the recorder has a problem"),
         _ if s.obs.starts_with("downloading") => i18n::t("Clipper: downloading the recorder"),
@@ -220,7 +245,7 @@ fn update_tray(app: &AppHandle, s: &Status) {
         _ if s.obs != "ready" => i18n::t("Clipper: starting the recorder"),
         _ => i18n::t("Clipper: clipping is on, waiting"),
     };
-    let state = if s.buffer || s.recording { 1 } else if !s.clipping_enabled { 2 } else { 0 };
+    let state = if s.buffer || s.recording { 1 } else if !s.clipping_enabled && !editor_mode::on() { 2 } else { 0 };
     if let Some(item) = TRAY_CLIPPING.get() {
         let _ = item.set_checked(s.clipping_enabled);
     }
@@ -548,6 +573,7 @@ async fn after_new_file_keeping(app: &AppHandle, keep: &[PathBuf]) {
         return;
     }
     let mut keep: Vec<String> = keep.iter().map(|p| clips::fav_key(&p.to_string_lossy())).collect();
+    keep.extend(st.sharing.outbox.waiting_paths().iter().map(|p| clips::fav_key(&p.to_string_lossy())));
     if let Some(info) = st.editor.lock().await.as_ref() {
         keep.push(clips::fav_key(&info.path));
     }
@@ -583,6 +609,7 @@ fn rename_clip(state: tauri::State<'_, AppState>, path: String, name: String) ->
     let favs = clips::Favorites::new(&state.obs.data_dir);
     favs.moved(&old_key, &new.to_string_lossy());
     clips::Recorded::new(&state.obs.data_dir).moved_many(&[(old_key, new.clone())]);
+    state.sharing.outbox.renamed(&p, &new);
     clog!("renamed {} → {}", p.display(), new.display());
     Ok(new.to_string_lossy().into_owned())
 }
@@ -775,6 +802,10 @@ struct SettingsView {
     /// How long the buffer runs (the longest clip key).
     buffer_len: u32,
     clipping_enabled: bool,
+    /// 0.10: editor mode, being the group's editor, and whether this PC can (Windows).
+    editor_mode: bool,
+    receive_clips: bool,
+    editor_possible: bool,
     clip_mode: settings::ClipMode,
     hotkey_label: String,
     record_hotkey_label: String,
@@ -885,6 +916,9 @@ async fn get_settings(state: tauri::State<'_, AppState>) -> Result<SettingsView,
         per_game: u.per_game.clone(),
         buffer_len: u.buffer_len(),
         clipping_enabled: u.clipping_enabled,
+        editor_mode: editor_mode::on(),
+        receive_clips: u.receive_clips && editor_mode::possible(),
+        editor_possible: editor_mode::possible(),
         clip_mode: u.mode(),
         hotkey_label: u.hotkey.label(),
         record_hotkey_label: u.record_hotkey.label(),
@@ -1628,8 +1662,18 @@ fn hold_delete(state: tauri::State<'_, AppState>, paths: Vec<String>, on: bool) 
 }
 
 fn trash_clip(state: &AppState, path: &str) -> Result<(), String> {
+    if let Some(r) = state.sharing.inbox.trash(std::path::Path::new(path)) {
+        return r;
+    }
     let dirs = state.clip_dirs();
     let p = clips::checked_in(&dirs, path)?;
+    // Still on its way to the editor: out of the library now, to the recycle bin once it has arrived.
+    if let Some(root) = dirs.iter().find(|d| clips::checked(d, path).is_ok()) {
+        if state.sharing.outbox.keep_deleted(&p, root) {
+            clog!("clip deleted, kept until it has reached the editor: {}", p.display());
+            return Ok(());
+        }
+    }
     // An ffmpeg just stopped (editor closed) may hold the file a moment longer.
     let mut r = clips::trash(&p);
     for _ in 0..6 {
@@ -1745,7 +1789,7 @@ async fn drag_picture(app: &AppHandle, clip: Option<std::path::PathBuf>, count: 
 #[tauri::command]
 async fn start_clip_drag(app: AppHandle, paths: Vec<String>, max_mb: Option<f64>, accent: Option<[u8; 3]>) -> Result<String, String> {
     let st = app.state::<AppState>();
-    let dirs = st.clip_dirs();
+    let dirs = st.page_dirs();
     let data = st.obs.data_dir.join("share");
     // Off the runtime: checked_in canonicalizes every clips folder (slow on a sleeping drive).
     let (files, first) = tauri::async_runtime::spawn_blocking(move || -> Result<_, String> {
@@ -1836,7 +1880,7 @@ fn clean_share_dir(data_dir: &std::path::Path) {
 /// which can block for seconds on a slow or unplugged drive.
 #[tauri::command]
 async fn reveal_clip(state: tauri::State<'_, AppState>, path: String) -> Result<(), String> {
-    let dirs = state.clip_dirs();
+    let dirs = state.page_dirs();
     tauri::async_runtime::spawn_blocking(move || clips::reveal(&clips::checked_in(&dirs, &path)?))
         .await
         .map_err(|e| e.to_string())?
@@ -2421,7 +2465,7 @@ fn renamed_to_clipper(app_id_dir: &std::path::Path, markers: &[&str], what: &str
 /// when ffmpeg isn't installed yet: the card then falls back to a video.
 #[tauri::command]
 async fn clip_thumb(state: tauri::State<'_, AppState>, path: String) -> Result<(String, f64), String> {
-    let p = clips::checked_in(&state.clip_dirs(), &path)?;
+    let p = clips::checked_in(&state.page_dirs(), &path)?;
     let tools = tools::installed(&state.obs.data_dir).ok_or("ffmpeg isn't installed yet")?;
     thumbs::thumb(&tools, &state.obs.data_dir.join("thumbs"), &p).await.map_err(|e| format!("{e:#}"))
 }
@@ -2451,7 +2495,7 @@ async fn watch_events(app: AppHandle) {
                 }
                 if state == Output::Stopped && !notify::covered_by_lead() && !buffer_quiet() {
                     let st = app.state::<AppState>();
-                    let (on, mode) = { let u = st.user.lock().await; (u.clipping_enabled, u.mode()) };
+                    let (on, mode) = { let u = st.user.lock().await; (u.clipping_on(), u.mode()) };
                     let detail = if on && mode == settings::ClipMode::Games { i18n::t("Waiting for the next game") } else { String::new() };
                     notify::info(&app, i18n::k("Clipping stopped"), detail);
                 }
@@ -2842,6 +2886,10 @@ pub fn run() {
         println!("clipper {}", env!("CARGO_PKG_VERSION")); // the updater reads this
         return;
     }
+    if std::env::args().any(|a| a == "--allow-firewall") {
+        firewall::make_rule();
+        return;
+    }
     updater::wait_for_previous();
     if let installer::Action::Exit = installer::handle_start() {
         return;
@@ -2882,7 +2930,10 @@ pub fn run() {
             pick_pictures, editor_open, editor_export, editor_close, editor_track, editor_thumbs, editor_thumbs_dense, editor_frame, ui_log, set_frame_color,
             screenshot, rename_clip, set_favorite, set_storage_limit, combine_clips, finish_setup,
             report_github, share_clip, pick_folder, set_clips_dir, whats_new, changelog_all,
-            set_clipping_enabled, set_clip_mode, set_hdr, toast_action, set_toast_kind, page_ready, set_ui_scale, set_share_mb, shared_sizes, set_language, prepare_share, start_clip_drag, set_simple_settings, setting_defaults
+            set_clipping_enabled, set_clip_mode, set_hdr, toast_action, set_toast_kind, page_ready, set_ui_scale, set_share_mb, shared_sizes, set_language, prepare_share, start_clip_drag, set_simple_settings, setting_defaults,
+            editor_mode::set_editor_mode, editor_mode::editor_firewall, editor_mode::inbox_state, editor_mode::inbox_friend, editor_mode::inbox_seen,
+            editor_mode::inbox_open, editor_mode::outbox_state, editor_mode::editor_pair, editor_mode::editor_unpair,
+            editor_mode::send_to_editor, editor_mode::outbox_cancel, editor_mode::outbox_retry
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -2932,7 +2983,6 @@ pub fn run() {
                 });
             }
             installer::refresh_shortcuts(&data_dir);
-            let user_clipping = user.clipping_enabled;
             *UI_SCALE.lock().unwrap() = user.ui_scale;
             let default_clips_dir = match dir_from_env("CLIPPER_CLIPS_DIR") {
                 Some(d) => d,
@@ -3000,14 +3050,9 @@ pub fn run() {
             }
             let _ = autostart::apply(user.autostart, user.autostart_tray); // logged; retried next start
             CLOSE_TO_TRAY.store(user.close_to_tray, Ordering::SeqCst);
-            hotkey::apply(hotkey::Slot::Clip, &user.hotkey)?;
-            hotkey::apply(hotkey::Slot::Record, &user.record_hotkey)?;
-            hotkey::apply(hotkey::Slot::Screenshot, &user.screenshot_hotkey)?;
-            // Optional keys: a bad one is dropped, not a reason to fail the start.
-            if let Err(e) = hotkey::apply(hotkey::Slot::Master, &user.master_hotkey) { clog!("clipping on/off key ignored: {e}"); }
-            if let Err(e) = hotkey::apply(hotkey::Slot::Buffer, &user.buffer_hotkey) { clog!("start/stop key ignored: {e}"); }
-            if let Err(e) = hotkey::apply(hotkey::Slot::Short, &user.short_hotkey) { clog!("short clip key ignored: {e}"); }
-            if let Err(e) = hotkey::apply(hotkey::Slot::Long, &user.long_hotkey) { clog!("long clip key ignored: {e}"); }
+            let user_clipping = user.clipping_on();
+            let sharing = editor_mode::setup(&handle, &data_dir, &clips_dir, &user)?;
+            editor_mode::apply_keys(&user); // a bad key is dropped, not a reason to fail the start
             hotkey::start(handle.clone());
             #[allow(unused_mut)]
             let mut settings = Settings {
@@ -3034,7 +3079,9 @@ pub fn run() {
                 if !ok { clog!("HDR clips wanted, but AV1 isn't known to work here yet: recording normally"); }
             }
             obs.set_incoming(incoming_dir(&clips_dir));
+            obs.set_paused(editor_mode::on());
             app.manage(AppState {
+                sharing,
                 obs: obs.clone(),
                 clips_dir: std::sync::RwLock::new(clips_dir),
                 moving: AtomicBool::new(false),
@@ -3122,6 +3169,8 @@ pub fn run() {
                     }
                 })
                 .build(app)?;
+
+            tray_mode();
 
             // OBS supervisor + event follower
             // One task applies OBS states in the order they were reported

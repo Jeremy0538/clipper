@@ -903,7 +903,7 @@ details[open]::details-content { height:auto; }
 }
 /* The Clipper theme: a soft gradient and two waves behind the library. */
 [data-theme="clipper"] body { background:linear-gradient(160deg, var(--bg), var(--bg2)); }
-[data-theme="clipper"] #view-clips { background:url("waves.svg") 0 0 / 100% 100% no-repeat fixed; }
+[data-theme="clipper"] :is(#view-clips, #view-months) { background:url("waves.svg") 0 0 / 100% 100% no-repeat fixed; }
 /* Switching theme or accent: one cross-fade of the whole window. */
 ::view-transition-old(root), ::view-transition-new(root) { animation-duration:220ms; animation-timing-function:ease; }
 

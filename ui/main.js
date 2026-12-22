@@ -38,6 +38,7 @@ function dockPanel(which) {
 }
 function say(t) {
   t = t == null ? "" : String(t);
+  if (document.body.classList.contains("editor-mode")) return moSay(t);
   clearTimeout(dk.msgTimer);
   const back = () => { if (dk.panel === "msg") dockPanel(dk.note ? "note" : "who"); };
   if (!t) return back();
@@ -979,6 +980,8 @@ async function loadSettings() {
   syncQuick();
   showAudio(settings.audio);
   syncClipsDir();
+  // (months.js loads after this file, and then does it itself.)
+  if (window.editorReady) { editorSync(); editorPage(); }
 }
 
 // ---------- clips folder (Settings and the setup guide) ----------

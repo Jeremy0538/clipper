@@ -46,6 +46,8 @@ pub struct ObsManager {
     /// The supervisor is in that wait (a wake-up at another moment would be kept and
     /// cut a later, needed wait short).
     backing_off: AtomicBool,
+    /// Editor mode: no recorder at all.
+    paused: AtomicBool,
     /// Linux: the recorder itself, and what it should record.
     #[cfg(not(windows))]
     pub gsr: Arc<crate::gsr::Gsr>,
@@ -154,6 +156,7 @@ impl ObsManager {
             vc_install_tried: AtomicBool::new(false),
             retry: tokio::sync::Notify::new(),
             backing_off: AtomicBool::new(false),
+            paused: AtomicBool::new(false),
             #[cfg(not(windows))]
             gsr: crate::gsr::Gsr::new(),
             #[cfg(not(windows))]
@@ -161,11 +164,28 @@ impl ObsManager {
         }))
     }
 
+    /// Editor mode: the recorder stops and stays off; `false` starts it again. (On Linux it
+    /// uses nothing while no buffer runs.)
+    pub fn set_paused(&self, on: bool) {
+        self.paused.store(on, Ordering::SeqCst);
+        if on && cfg!(windows) {
+            self.restart();
+        }
+    }
+
     #[cfg(windows)]
     /// Supervisor loop; `report` receives short state strings for the UI.
     pub async fn run(self: Arc<Self>, report: impl Fn(String) + Send + Sync + 'static) {
         let mut failures = 0u32;
         while !self.quitting.load(Ordering::SeqCst) {
+            if self.paused.load(Ordering::SeqCst) {
+                report("stopped".into());
+                while self.paused.load(Ordering::SeqCst) && !self.quitting.load(Ordering::SeqCst) {
+                    tokio::time::sleep(Duration::from_millis(300)).await;
+                }
+                failures = 0;
+                continue;
+            }
             let started = Instant::now();
             match self.run_once(&report).await {
                 Ok(()) => report("restarting".into()),
