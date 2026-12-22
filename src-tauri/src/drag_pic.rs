@@ -36,11 +36,14 @@ fn rounded(x: f64, y: f64, half: (f64, f64), r: f64) -> f64 {
     dx.max(dy).min(0.0) + dx.max(0.0).hypot(dy.max(0.0)) - r
 }
 
-/// `still`: a clip's still or a screenshot; `count`: how many files are dragged; `video`: show the
+/// `still`: a clip's still or a screenshot (a dark card without one, e.g. before ffmpeg is there); `count`: how many files are dragged; `video`: show the
 /// play button; `scale`: the screen's scaling.
-pub fn draw(still: &Path, count: usize, video: bool, scale: f64) -> Option<Pic> {
+pub fn draw(still: Option<&Path>, count: usize, video: bool, scale: f64) -> Pic {
     let scale = scale.clamp(1.0, 3.0);
-    let img = image::ImageReader::open(still).ok()?.with_guessed_format().ok()?.decode().ok()?.into_rgb8();
+    let img = still
+        .and_then(|f| image::ImageReader::open(f).ok()?.with_guessed_format().ok()?.decode().ok())
+        .map(|i| i.into_rgb8())
+        .unwrap_or_else(|| image::RgbImage::from_pixel(16, 9, image::Rgb([44, 46, 54])));
     let (cw, ch) = ((CARD.0 * scale).round(), (CARD.1 * scale).round());
     // The middle of the picture, filling the card.
     let (iw, ih) = (img.width() as f64, img.height() as f64);
@@ -90,7 +93,7 @@ pub fn draw(still: &Path, count: usize, video: bool, scale: f64) -> Option<Pic> 
     }
     // A little see-through, so the place to drop it stays visible.
     let px = c.px.iter().flat_map(|p| [p[2], p[1], p[0], p[3]]).map(|v| (v * 0.92 * 255.0).round().clamp(0.0, 255.0) as u8).collect();
-    Some(Pic { w, h, px, hot: ((pad + more + half.0) as i32, (pad + more + ch * 0.82) as i32) })
+    Pic { w, h, px, hot: ((pad + more + half.0) as i32, (pad + more + ch * 0.82) as i32) }
 }
 
 #[cfg(test)]
@@ -104,7 +107,7 @@ mod tests {
         let f = dir.join("still.png");
         image::RgbImage::from_fn(640, 360, |x, _| image::Rgb([(x / 3) as u8, 120, 40])).save(&f).unwrap();
         for (n, scale) in [(1, 1.0), (3, 1.5)] {
-            let p = draw(&f, n, true, scale).unwrap();
+            let p = draw(Some(&f), n, true, scale);
             assert_eq!(p.px.len(), (p.w * p.h * 4) as usize);
             assert!(p.hot.0 < p.w && p.hot.1 < p.h);
             assert_eq!(p.px[3], 0, "the corner is empty");
@@ -115,7 +118,9 @@ mod tests {
                 image::RgbaImage::from_raw(p.w as u32, p.h as u32, rgba).unwrap().save(Path::new(&out).join(format!("{n}.png"))).unwrap();
             }
         }
-        assert!(draw(&dir.join("none.jpg"), 1, true, 1.0).is_none());
+        // No still, or a broken one: a plain card, never a file icon.
+        let (plain, gone) = (draw(None, 1, true, 1.0), draw(Some(&dir.join("none.jpg")), 1, true, 1.0));
+        assert_eq!((plain.w, plain.px.len()), (gone.w, gone.px.len()));
         let _ = std::fs::remove_dir_all(dir);
     }
 }

@@ -1702,16 +1702,19 @@ fn needs_fit(p: &std::path::Path, mb: f64) -> bool {
 async fn drag_picture(app: &AppHandle, clip: Option<std::path::PathBuf>, count: usize) -> Option<drag_pic::Pic> {
     let clip = clip?;
     let scale = app.get_webview_window("main").and_then(|w| w.scale_factor().ok()).unwrap_or(1.0);
-    let make = async {
-        let image = clip.extension().is_some_and(|e| e.eq_ignore_ascii_case("png") || e.eq_ignore_ascii_case("jpg"));
-        let still = if image { clip } else {
-            let st = app.state::<AppState>();
-            let tools = tools::installed(&st.obs.data_dir)?;
-            thumbs::thumb(&tools, &st.obs.data_dir.join("thumbs"), &clip).await.ok()?.0.into()
-        };
-        tauri::async_runtime::spawn_blocking(move || drag_pic::draw(&still, count, !image, scale)).await.ok()?
-    };
-    tokio::time::timeout(std::time::Duration::from_millis(250), make).await.ok()?
+    let image = clip.extension().is_some_and(|e| e.eq_ignore_ascii_case("png") || e.eq_ignore_ascii_case("jpg"));
+    let h = app.clone();
+    // Its own task: a still that takes too long is still made, for the next drag.
+    let still = tauri::async_runtime::spawn(async move {
+        if image { return Some(clip) }
+        let st = h.state::<AppState>();
+        let tools = tools::installed(&st.obs.data_dir)?;
+        thumbs::thumb(&tools, &st.obs.data_dir.join("thumbs"), &clip).await.ok().map(|t| t.0.into())
+    });
+    // The drag waits for this: without a still in time it's a plain card.
+    let still: Option<std::path::PathBuf> = tokio::time::timeout(std::time::Duration::from_millis(250), still).await.ok().and_then(|r| r.ok()).flatten();
+    if still.is_none() { clog!("drag: no still for the picture"); }
+    tauri::async_runtime::spawn_blocking(move || drag_pic::draw(still.as_deref(), count, !image, scale)).await.ok()
 }
 
 /// Drags clips out of Clipper (into Discord, Explorer …). Each clip goes as

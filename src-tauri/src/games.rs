@@ -572,17 +572,10 @@ pub fn window_of(pid: u32) -> Option<(String, String)> {
     win::main_window(pid).map(|w| (w.obs_string(), w.exe))
 }
 
-/// The program's icon as PNG (None if it has none, and always off Windows).
+/// The program's icon as PNG (None if it has none).
+#[cfg(windows)]
 pub fn icon_png(pid: u32) -> Option<Vec<u8>> {
-    #[cfg(windows)]
-    {
-        win::icon_png(pid)
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = pid;
-        None
-    }
+    win::icon_png(pid)
 }
 
 /// Image bytes as a data: URL for the page.
@@ -1084,12 +1077,25 @@ pub fn icon_for(name: &str, pid: u32) -> Option<Vec<u8>> {
     if let Some(png) = fixed_icon_exe(name).and_then(|p| exe_icon_png(&p)) {
         return Some(png);
     }
+    // Linux: a game has no icon of its own to read, so Steam's, or else the desktop's for its window.
+    #[cfg(not(windows))]
+    {
+        let folder = crate::clips::sanitize(name);
+        if let Some(b) = steam_icons().into_iter().find(|(n, _)| crate::clips::sanitize(n) == folder).and_then(|(_, p)| fs::read(p).ok()) {
+            return Some(b);
+        }
+        let class = crate::hypr::windows().unwrap_or_default().into_iter().find(|w| w.pid == pid).map(|w| w.class);
+        let exe = comm(pid);
+        return crate::desktop::Icons::load().png(&[class.as_deref().unwrap_or_default(), exe.as_deref().unwrap_or_default()]);
+    }
     // Unreal games: Steam's icon, their exe often has Unreal's own.
+    #[cfg(windows)]
     if unreal_games().contains(name) {
         if let Some(b) = steam_icons().into_iter().find(|(n, _)| n == name).and_then(|(_, p)| fs::read(p).ok()) {
             return Some(b);
         }
     }
+    #[cfg(windows)]
     icon_png(pid)
 }
 

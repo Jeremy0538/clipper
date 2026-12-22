@@ -310,7 +310,7 @@ function syncDock(quiet) {
   const mode = settings?.clip_mode || "games";
   const reason = err ? status.obs.replace(/^error:\s*/, "") : "";
   // Left: what Clipper follows and its state.
-  const icon = err || !on ? "icons/off.svg" : desk ? "icons/desktop.svg" : status.game ? status.game_icon || "icons/game.svg"
+  const icon = err || !on ? "icons/off.svg" : desk ? "icons/desktop.svg" : status.game ? icons[folderName(status.game)] || status.game_icon || "icons/game.svg"   // the library's icon first: one game, one icon
     : busy ? "icons/desktop.svg" : "icons/idle.png";
   if ($("dk-icon").getAttribute("src") !== icon) $("dk-icon").src = icon;
   put($("dk-name"), err ? T("Recorder stopped") : desk ? T("Desktop") : status.game || (busy ? T("Your screen") : on ? T("Not clipping") : T("Clipping is off")));
@@ -771,6 +771,7 @@ function refreshIcons() {
     const want = folderIcon(img.dataset.src);
     if (img.getAttribute("src") !== want) img.src = want;
   }
+  syncDock(true);
   srcKey = "";   // the Filter menu's sources and the labels get the new pictures at the next draw
   for (const c of document.querySelectorAll("#act .fchip")) c.dataset.t = "";
   lbDraw();
