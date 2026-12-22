@@ -50,6 +50,11 @@ impl Icons {
         Self(out)
     }
 
+    /// Everything the programs with one of these names are known as.
+    pub fn names_with(&self, names: &[String]) -> Vec<String> {
+        self.0.iter().filter(|e| e.names.iter().any(|n| names.iter().any(|m| m.eq_ignore_ascii_case(n)))).flat_map(|e| e.names.clone()).collect()
+    }
+
     /// The icon of the first of these names (window class, program) that has one, as PNG.
     pub fn png(&self, names: &[&str]) -> Option<Vec<u8>> {
         let e = names.iter().filter(|n| !n.is_empty()).find_map(|n| {

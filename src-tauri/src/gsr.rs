@@ -35,6 +35,15 @@ const KEYINT_SECS: u32 = 1;
 /// The names Discord (and its other clients) plays sound under in PipeWire.
 pub const DISCORD_APPS: [&str; 7] = ["Discord", "WEBRTC VoiceEngine", "vesktop", "webcord", "legcord", "equibop", "discord-screenaudio"];
 
+/// Never game sound, by the name it plays under in PipeWire: Clipper itself and its chime, and music players.
+/// (`AudioSettings::music_apps` has the Windows programs and what the user adds.)
+const NOT_GAME: [&str; 25] = ["clipper", "pw-play", "paplay", "Tonal", "Spotify", "spotify-launcher", "ncspot", "librespot", "Strawberry", "Rhythmbox",
+    "Lollypop", "Amberol", "Elisa", "Clementine", "Audacious", "DeaDBeeF", "Quod Libet", "Tauon", "Cider", "Feishin", "Supersonic", "tidal-hifi",
+    "YouTube Music", "Music Player Daemon", "cmus"];
+/// Also left out of "Only the game": browsers and video players.
+const NOT_ONLY_GAME: [&str; 14] = ["Firefox", "LibreWolf", "Zen", "Chromium", "Google Chrome", "Helium", "Brave", "Microsoft Edge", "Vivaldi", "Opera",
+    "mpv", "VLC media player", "VLC media player (LibVLC 3.0.24)", "Haruna"];
+
 /// Everything the gsr process is started with; another value needs a new process.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Setup {
@@ -65,8 +74,10 @@ pub fn sources(a: &AudioSettings) -> Vec<(String, String)> {
         GameAudioMode::Game | GameAudioMode::ExceptMusic => {
             let music = a.game_mode == GameAudioMode::ExceptMusic;
             let mut leave_out = own;
-            if music {
-                leave_out.extend(a.music_apps.iter().map(|m| m.trim_end_matches(".exe")));
+            leave_out.extend(NOT_GAME);
+            leave_out.extend(a.music_apps.iter().map(|m| m.trim_end_matches(".exe")).filter(|m| !NOT_GAME.iter().any(|n| n.eq_ignore_ascii_case(m))));
+            if !music {
+                leave_out.extend(NOT_ONLY_GAME);
             }
             let src = if leave_out.is_empty() { "default_output".into() } else { any(&leave_out, "app-inverse") };
             v.push((if music { "Game & apps" } else { "Game" }.to_string(), src));
@@ -80,6 +91,16 @@ pub fn sources(a: &AudioSettings) -> Vec<(String, String)> {
     }
     v.extend(a.apps.iter().take(2).map(|x| (x.name.clone(), format!("app:{}", x.exe))));
     v
+}
+
+/// The program that is being clipped is the game: an added browser or music player keeps its sound.
+pub fn keep_sound_of(audio: &mut [(String, String)], names: &[String]) {
+    for (_, src) in audio.iter_mut().filter(|(n, _)| n == "Game" || n == "Game & apps") {
+        let kept: Vec<&str> = src.split('|')
+            .filter(|s| s.strip_prefix("app-inverse:").is_none_or(|n| !names.iter().any(|m| m.eq_ignore_ascii_case(n))))
+            .collect();
+        *src = if kept.is_empty() { "default_output".into() } else { kept.join("|") };
+    }
 }
 
 fn device(id: &str, default: &str) -> String {
@@ -532,8 +553,23 @@ mod tests {
         a.discord_enabled = false;
         a.mic_device = "alsa_input.usb".into();
         let s = sources(&a);
-        assert_eq!(s[0].1, "default_output");
+        assert!(!s[0].1.contains("vesktop"));
         assert_eq!(s[1].1, "device:alsa_input.usb");
+    }
+
+    #[test]
+    fn music_is_not_game_sound() {
+        let has = |s: &[(String, String)], n: &str| s[0].1.split('|').any(|x| x == format!("app-inverse:{n}"));
+        let mut a = AudioSettings::default();
+        a.music_apps.push("my player".into());
+        let mut s = sources(&a);
+        assert!(["Tonal", "Spotify", "clipper", "pw-play", "Firefox", "my player"].iter().all(|n| has(&s, n)));
+        // A browser that is clipped itself is heard, the music next to it isn't.
+        keep_sound_of(&mut s, &["firefox".into()]);
+        assert!(!has(&s, "Firefox") && has(&s, "Tonal"));
+        a.game_mode = GameAudioMode::ExceptMusic;
+        let s = sources(&a);
+        assert!(has(&s, "Tonal") && !has(&s, "Firefox"));
     }
 
     #[test]

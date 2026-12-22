@@ -4,6 +4,10 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.9.0-test.18
+- Linux: "Only the game" keeps your music out of clips now (Tonal, Spotify and other players), and your browser and Clipper's own sounds too. Before, everything except Discord was in the game's sound.
+- No more text pop-up when you rest the mouse on a clip.
+
 ## 0.9.0-test.17
 - Dragging a clip out of Clipper shows the clip itself under your mouse, with a play button, instead of a file. Several clips are a small pile.
 - Colored edges (the search field, chosen options, open menus) are a bit thicker, so they are smooth in the corners too.

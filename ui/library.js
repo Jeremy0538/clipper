@@ -833,7 +833,7 @@ function clipCard(c) {
   const el = document.createElement("div");
   el.className = "clip";
   const isImg = c.kind === "image";
-  el.innerHTML = `<div class="thumb${isImg ? " img" : ""}" title="${isImg ? TH("View") : TH("Play and edit")}&#10;${TH("Drag into Discord to send it")}">${isImg ? "<img alt=''>" : "<img alt=''><span class='dur'></span>"}</div>
+  el.innerHTML = `<div class="thumb${isImg ? " img" : ""}">${isImg ? "<img alt=''>" : "<img alt=''><span class='dur'></span>"}</div>
     <div class="meta"><div><div class="name-row"><div class="name"></div>
       <button class="star iconbtn" aria-label="${TH("Star")}"><svg class="ico" viewBox="0 0 24 24"><path d="m12 3.2 2.7 5.6 6.1.8-4.5 4.2 1.1 6.1L12 17l-5.4 2.9 1.1-6.1-4.5-4.2 6.1-.8Z"/></svg></button></div><div class="sub"></div></div></div>
     <div class="actions"><span class="split"><button data-a="share" class="primary" title="${TH("Copy it to paste in Discord (Ctrl+V)")}"><svg class="ico" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2.5"/><path d="M16 8V5.5A2.5 2.5 0 0 0 13.5 3h-7A2.5 2.5 0 0 0 4 5.5v9A2.5 2.5 0 0 0 6.5 17H8"/></svg>${TH("Copy")}</button>${isImg ? "" : `<button data-a="share-more" class="primary" title="${TH("Copy in another size (for Discord)")}" aria-label="${TH("Other sizes")}" aria-expanded="false"><svg class="ico" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>`}</span>

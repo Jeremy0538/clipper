@@ -109,6 +109,10 @@ impl ObsManager {
         let dir = self.incoming.lock().unwrap().clone();
         let s = self.settings.lock().unwrap().clone();
         let mut audio = gsr::sources(&s.audio);
+        let target = self.target.lock().unwrap().clone();
+        if let Target::Game(pid) = target {
+            gsr::keep_sound_of(&mut audio, &crate::games::sound_names(pid));
+        }
         // `default_input` is silent with some pro-audio cards; the device's own name isn't.
         if let Some(mic) = audio.iter_mut().find(|(_, src)| src == "default_input") {
             if let Some(name) = default_source() {
