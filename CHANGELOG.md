@@ -4,6 +4,11 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.9.0-test.16
+- Borders and corners are tidied up in the whole app: buttons follow the rounding of the box they are in, pictures no longer stick out at the corners, and the ring around a selected clip or theme is even all around.
+- Linux: lines are sharp and equally thick everywhere. A text size just above 100 % on your desktop made Clipper draw them between two pixels.
+- Linux: Clipper no longer draws its own line around the window, which your desktop cut off at the rounded corners.
+
 ## 0.9.0-test.15
 - Linux: the keys in Settings → Shortcuts work now (Hyprland): F8 saves a clip, F9 records, F10 takes a screenshot, also in a game. The game still gets the key.
 - Linux: Clipper's own pop-ups, with the clip's picture and buttons to play, edit or share it.
