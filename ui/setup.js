@@ -346,7 +346,6 @@ function showResults(peak) {
     [T("Microphone"), !a.mic_enabled ? "off" : peak.mic > HEARD_DB ? "ok" : "bad",
       !a.mic_enabled ? T("Off") : peak.mic > HEARD_DB ? T("Heard") : T("Nothing heard")],
   ];
-  if (window.CLIPPER_MEDIA) rows.splice(2, 1);   // Linux: Discord has no level meter
   $("su-results").replaceChildren(...rows.map(([what, cls, text]) => {
     const li = document.createElement("li");
     li.className = cls;

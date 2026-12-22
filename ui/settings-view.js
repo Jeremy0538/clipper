@@ -94,7 +94,7 @@ function advChanged(s, d) {
     ["clipping", !!s.hdr !== !!d.hdr], ["clipping", s.screen_monitor !== d.screen_monitor],
     ["keys", J(s.master_hotkey) !== J(d.master_hotkey)], ["keys", J(s.buffer_hotkey) !== J(d.buffer_hotkey)],
     ["general", s.autostart !== d.autostart], ["general", s.autostart_tray !== d.autostart_tray], ["general", s.close_to_tray !== d.close_to_tray],
-    ["appearance", uiScale(s) !== uiScale(d)],
+    ["appearance", uiScale(s) !== uiScale(d)], ["appearance", !!s.hide_titlebar !== !!d.hide_titlebar],
     ["notifications", s.sound !== d.sound], ["notifications", s.toast !== d.toast], ["notifications", (s.toast_off || []).length > 0],
     ["audio", a.game_volume !== da.game_volume], ["audio", a.discord_volume !== da.discord_volume], ["audio", a.mic_volume !== da.mic_volume],
     ["audio", a.mic_boost_db !== da.mic_boost_db], ["audio", a.mic_noise_suppression !== da.mic_noise_suppression],

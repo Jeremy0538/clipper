@@ -241,7 +241,8 @@ function startAudio() {
 edv.onplay = () => { $("ed-play").classList.add("playing"); $("ed-play").title = T("Pause (Space)"); };
 edv.addEventListener("playing", () => { $("ed-play").classList.remove("waiting"); if (!edv.paused) startAudio(); });
 edv.addEventListener("waiting", () => { if (!edv.paused) { $("ed-play").classList.add("waiting"); stopAudio(); } });
-edv.onpause = () => { $("ed-play").classList.remove("playing", "waiting"); $("ed-play").title = T("Play (Space)"); stopAudio(); };
+const showPaused = () => { $("ed-play").classList.remove("playing", "waiting"); $("ed-play").title = T("Play (Space)"); };
+edv.onpause = () => { showPaused(); stopAudio(); };
 edv.addEventListener("play", () => $("ed-scrub").classList.remove("on"));
 edv.onseeked = () => { if (!edv.paused && edv.readyState >= 3) startAudio(); renderTimeline(); };
 setInterval(() => {   // drift correction
@@ -620,6 +621,7 @@ async function releaseEditor() {
   ed.opening++;   // a clip that is still loading stops
   edv.pause(); stopAudio();
   edv.removeAttribute("src"); edv.load();
+  showPaused();   // load() drops the "pause" event still waiting: the next clip's button said "playing"
   ed.info = null; dropTracks();
   await invoke("editor_close").catch(() => {});
 }

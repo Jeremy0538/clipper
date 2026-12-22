@@ -166,6 +166,10 @@ input.switch:disabled { opacity:.4; cursor:default; }
 
 /* ---------- title bar (window chrome) ---------- */
 .titlebar { flex:none; display:flex; align-items:center; height:34px; padding-left:14px; background:var(--chrome); border-bottom:1px solid var(--line); user-select:none; }
+.titlebar { overflow:hidden; transition:height .2s ease, visibility .2s; }
+:root { --tb:35px; }   /* the title bar with its line */
+.no-titlebar { --tb:0px; }
+.no-titlebar .titlebar { height:0; border-bottom:0; visibility:hidden; }
 .brand { display:flex; align-items:center; gap:8px; font-size:13px; font-weight:600; color:var(--dim); }
 .brand img { width:16px; height:16px; display:block; }
 .winctl { display:flex; align-self:stretch; }
@@ -404,7 +408,7 @@ body.moving-clips #clips, body.moving-clips #lib { opacity:.35; pointer-events:n
 
 /* ---------- settings ---------- */
 /* A window over the app: dimmed backdrop, the dialog in the middle. */
-#view-settings { position:fixed; inset:35px 0 0 0; /* below the title bar: the window can still be moved */ z-index:10; display:flex; align-items:center; justify-content:center;
+#view-settings { position:fixed; inset:var(--tb) 0 0 0; /* below the title bar: the window can still be moved */ z-index:10; display:flex; align-items:center; justify-content:center;
   background:var(--scrim); overflow:hidden; animation:fade-in .22s ease-out; }
 #view-settings.hidden { display:none; }
 #view-settings.closing { animation:fade-out .16s ease-in forwards; pointer-events:none; }
@@ -412,7 +416,7 @@ body.moving-clips #clips, body.moving-clips #lib { opacity:.35; pointer-events:n
 @keyframes dialog-in { from { opacity:0; transform:translateY(10px) scale(.96); } }
 @keyframes dialog-out { to { opacity:0; transform:translateY(6px) scale(.97); } }
 @keyframes fade-out { to { opacity:0; } }
-.settings { display:flex; flex-direction:column; width:min(980px, calc(100vw - 64px)); height:min(640px, calc(100vh - 35px - 48px));
+.settings { display:flex; flex-direction:column; width:min(980px, calc(100vw - 64px)); height:min(640px, calc(100vh - var(--tb) - 48px));
   background:var(--bg); border:1px solid var(--ctl-border); border-radius:var(--r-lg); overflow:hidden;
   box-shadow:var(--shadow-dialog); animation:dialog-in .24s cubic-bezier(.2,.8,.2,1); }
 .set-head { flex:none; display:flex; align-items:center; gap:8px; height:48px; padding:0 10px 0 20px; border-bottom:1px solid var(--line); background:var(--chrome); }
@@ -886,6 +890,9 @@ details[open]::details-content { height:auto; }
 }
 
 /* Scroll edges: content fades out at an edge where more is hidden (scrollEdges in main.js). */
+/* Not inherited: a change only touches the scrolling box, not everything in it. */
+@property --ft { syntax:"<length>"; inherits:false; initial-value:0px; }
+@property --fb { syntax:"<length>"; inherits:false; initial-value:0px; }
 .view:not(#view-settings), .set-body, .ed-scroll, .picker-scroll { --ft:0px; --fb:0px;
   -webkit-mask-image:linear-gradient(to bottom, transparent, rgb(0 0 0 / .3) calc(var(--ft) * .35), rgb(0 0 0 / .75) calc(var(--ft) * .7), #000 var(--ft), #000 calc(100% - var(--fb)), rgb(0 0 0 / .75) calc(100% - var(--fb) * .7), rgb(0 0 0 / .3) calc(100% - var(--fb) * .35), transparent);
   mask-image:linear-gradient(to bottom, transparent, rgb(0 0 0 / .3) calc(var(--ft) * .35), rgb(0 0 0 / .75) calc(var(--ft) * .7), #000 var(--ft), #000 calc(100% - var(--fb)), rgb(0 0 0 / .75) calc(100% - var(--fb) * .7), rgb(0 0 0 / .3) calc(100% - var(--fb) * .35), transparent); }
@@ -964,7 +971,7 @@ button.trash.armed, button.danger.armed { animation:arm .18s ease-out; }
 /* ---------- narrow windows (640–760 CSS px; 0.9.0: the page only zooms out below 640) ---------- */
 @media (max-width: 740px) {
   /* Settings: the side bar becomes a 53 px column of icons (their names in the tooltip). */
-  .settings { width:calc(100vw - 24px); height:calc(100vh - 35px - 24px); }
+  .settings { width:calc(100vw - 24px); height:calc(100vh - var(--tb) - 24px); }
   .set-nav { width:53px; padding:12px 6px; align-items:stretch; }
   .set-nav button { justify-content:center; padding:0; font-size:0; gap:0; }
   .set-nav button svg.ico { width:19px; height:19px; }

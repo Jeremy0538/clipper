@@ -31,6 +31,8 @@ mod hypr;
 mod pergame;
 mod soundapps;
 mod updater;
+#[cfg(not(windows))]
+mod webkit;
 #[cfg(test)]
 mod testutil;
 
@@ -762,6 +764,7 @@ struct SettingsView {
     autostart: bool,
     autostart_tray: bool,
     close_to_tray: bool,
+    hide_titlebar: bool,
     test_builds: bool,
     theme: String,
     accent: String,
@@ -871,6 +874,7 @@ async fn get_settings(state: tauri::State<'_, AppState>) -> Result<SettingsView,
         autostart: u.autostart,
         autostart_tray: u.autostart_tray,
         close_to_tray: u.close_to_tray,
+        hide_titlebar: u.hide_titlebar,
         test_builds: u.test_builds,
         theme: u.theme.clone(),
         accent: u.accent.clone(),
@@ -1123,7 +1127,7 @@ pub(crate) async fn apply_buffer_len(app: &AppHandle, state: &AppState) -> Resul
 /// Read by the window event handler, which can't wait for the settings lock.
 static CLOSE_TO_TRAY: AtomicBool = AtomicBool::new(true);
 
-/// sound | toast | test_builds | autostart | autostart_tray | close_to_tray
+/// sound | toast | test_builds | autostart | autostart_tray | close_to_tray | hide_titlebar
 #[tauri::command]
 async fn set_option(state: tauri::State<'_, AppState>, name: String, value: bool) -> Result<(), String> {
     let mut u = state.user.lock().await;
@@ -1131,6 +1135,7 @@ async fn set_option(state: tauri::State<'_, AppState>, name: String, value: bool
         "sound" => u.sound = value,
         "toast" => u.toast = value,
         "test_builds" => u.test_builds = value,
+        "hide_titlebar" => u.hide_titlebar = value,
         // Windows first: a refused Run entry must not leave a stored setting
         // that says otherwise.
         "autostart" => {
@@ -2681,6 +2686,9 @@ fn dir_from_env(var: &str) -> Option<PathBuf> {
 /// shows whether a buffer or recording runs. Gone when Clipper is (`pid` for a crash).
 #[cfg(not(windows))]
 fn state_file(s: Option<&Status>) {
+    if std::env::var_os("CLIPPER_DATA_DIR").is_some() {
+        return; // a test run next to the real Clipper
+    }
     let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR").map(|d| PathBuf::from(d).join("clipper")) else { return };
     let file = dir.join("state.json");
     let Some(s) = s else {
@@ -2738,6 +2746,13 @@ pub fn run() {
     // Also when a key (`clipper --save`) starts a Clipper that wasn't running.
     let start_hidden = std::env::args().any(|a| matches!(a.as_str(), "--hidden" | "--save" | "--record" | "--screenshot" | "--toggle"));
     let just_installed = std::env::args().any(|a| a == "--installed");
+    // The editor's video is muted (its tracks play through Web Audio). PipeWire remembers
+    // "muted" per app name and gave it to the next stream too: clips without sound.
+    #[cfg(not(windows))]
+    {
+        let old = std::env::var("PULSE_PROP").map(|p| p + " ").unwrap_or_default();
+        std::env::set_var("PULSE_PROP", old + "state.restore-props=false");
+    }
 
     let app = tauri::Builder::default()
         // A second start (desktop icon while it runs in the tray) opens the
@@ -2797,13 +2812,15 @@ pub fn run() {
             let mut main = tauri::WebviewWindowBuilder::from_config(app.handle(), &main_cfg)?.initialization_script(i18n::init_script(&user.language));
             #[cfg(not(windows))]
             match media::start(app.handle()) {
-                Ok(base) => main = main.initialization_script(format!("window.CLIPPER_MEDIA = {};", json!(base))),
+                Ok(base) => main = main.initialization_script(format!("window.CLIPPER_MEDIA = {}; window.CLIPPER_NO_TITLEBAR = {};", json!(base), user.hide_titlebar)),
                 Err(e) => clog!("ERROR no video server: {e}"),
             }
             if let Some(d) = &webview_dir {
                 main = main.data_directory(d.clone());
             }
-            main.build()?;
+            let _main = main.build()?;
+            #[cfg(not(windows))]
+            webkit::follow_screen_rate(&_main);
             installer::refresh_shortcuts(&data_dir);
             let user_clipping = user.clipping_enabled;
             *UI_SCALE.lock().unwrap() = user.ui_scale;
