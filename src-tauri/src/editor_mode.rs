@@ -117,6 +117,9 @@ pub async fn set_editor_mode(app: AppHandle, state: State<'_, AppState>, on: boo
     if state.status.lock().await.recording {
         return Err(i18n::t("Stop the recording first"));
     }
+    if crate::project::exporting() {
+        return Err(i18n::t("Your video is still being made. Wait a moment, or stop it first."));
+    }
     let was = self::on();
     let (user, stopped) = {
         let mut u = state.user.lock().await;
@@ -184,11 +187,15 @@ pub struct InboxView {
     #[serde(flatten)]
     view: inbox::View,
     code: String,
+    /// Clips that are in a video, and in which.
+    videos: std::collections::HashMap<String, String>,
 }
 
 #[tauri::command(async)]
 pub fn inbox_state(state: State<'_, AppState>) -> InboxView {
-    InboxView { view: state.sharing.inbox.view(), code: state.sharing.node.code() }
+    let (mut view, videos) = (state.sharing.inbox.view(), crate::project::used(&state.obs.data_dir));
+    view.clips.iter_mut().for_each(|c| c.clip.used |= videos.contains_key(&c.clip.id));
+    InboxView { view, code: state.sharing.node.code(), videos }
 }
 
 #[tauri::command(async)]

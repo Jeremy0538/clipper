@@ -6,6 +6,7 @@
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="library.css">
   <link rel="stylesheet" href="months.css">
+  <link rel="stylesheet" href="studio.css">
 </head>
 <body>
   <header class="titlebar" data-tauri-drag-region>
@@ -60,11 +61,14 @@
         <code class="mo-code" id="mo-code" data-no-t></code>
         <button class="primary" id="mo-copy">Copy the code</button>
       </div>
+      <div id="mo-next" class="hidden"></div>
       <div id="mo-months"></div>
+      <h3 id="mo-others-h" class="hidden">Other videos</h3><div id="mo-others"></div>
     </div>
     <div id="mo-in" class="hidden">
       <div class="mo-top"><button id="mo-back" title="Back to the months (Esc)"><svg class="ico" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>Months</button>
         <h1 id="mo-title"></h1><span class="mo-n" id="mo-n"></span><span class="spacer"></span>
+        <button id="mo-make" class="primary">Make the video</button>
         <button id="mo-folder">Open the folder</button></div>
       <div class="mo-chips" id="mo-chips"></div>
       <div id="mo-grid"></div>
@@ -73,6 +77,61 @@
   <div id="mo-player" class="hidden" role="dialog" aria-label="Clip"><video id="mo-video" controls playsinline></video>
     <div class="mo-p-bar"><button id="mo-prev">Previous</button><span id="mo-p-name"></span><button id="mo-next">Next</button><button id="mo-close">Close</button></div></div>
   <div id="mo-msg" role="status"></div>
+
+  <main id="view-studio" class="view hidden">
+    <div class="st-head">
+      <button id="st-back" title="Back to the months (Esc)"><svg class="ico" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg><span>Months</span></button>
+      <input type="text" id="st-name" maxlength="80" aria-label="Name of the video" autocomplete="off" spellcheck="false">
+      <span id="st-saved" role="status"></span><span class="spacer"></span>
+      <button id="st-undo" class="icon-btn" title="Undo (Ctrl+Z)" aria-label="Undo"><svg class="ico" viewBox="0 0 24 24"><path d="M9 5 4.5 9.5 9 14"/><path d="M5 9.5h9a5 5 0 0 1 0 10h-3"/></svg></button>
+      <button id="st-redo" class="icon-btn" title="Redo (Ctrl+Y)" aria-label="Redo"><svg class="ico" viewBox="0 0 24 24"><path d="m15 5 4.5 4.5L15 14"/><path d="M19 9.5h-9a5 5 0 0 0 0 10h3"/></svg></button>
+      <button id="st-more" class="icon-btn" title="More" aria-label="More"><svg class="ico" viewBox="0 0 24 24"><path d="M6 12h.01M12 12h.01M18 12h.01" stroke-width="2.6"/></svg></button>
+      <button id="st-export" class="primary">Export</button>
+    </div>
+    <div class="st-body">
+      <aside class="st-left"><div id="st-tabs" class="st-tabs"></div><div id="st-panel" class="st-panel"></div></aside>
+      <section class="st-mid">
+        <div id="st-stage"><div id="st-frame"><div id="st-view"></div><i id="st-mid-x"></i><i id="st-mid-y"></i><div id="st-pick"><b id="st-size"></b></div></div>
+          <p id="st-empty" class="hidden">Click a clip on the left to start.</p></div>
+        <div class="st-transport"><span id="st-time" data-no-t></span><span class="spacer"></span>
+          <button id="st-prev-f" class="icon-btn" title="One frame back (←)" aria-label="One frame back"><svg class="ico" viewBox="0 0 24 24"><path d="M17 6l-7 6 7 6V6Z"/><path d="M7 6v12"/></svg></button>
+          <button id="st-play" class="primary play" title="Play (Space)"><svg class="ico" viewBox="0 0 24 24"><path class="i-play" d="M8 5.5v13l10.5-6.5L8 5.5Z"/><path class="i-pause" d="M8 5v14M16 5v14"/></svg></button>
+          <button id="st-next-f" class="icon-btn" title="One frame forward (→)" aria-label="One frame forward"><svg class="ico" viewBox="0 0 24 24"><path d="M7 6l7 6-7 6V6Z"/><path d="M17 6v12"/></svg></button>
+          <span class="spacer"></span><button id="st-full" class="icon-btn" title="Full screen" aria-label="Full screen"><svg class="ico" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button></div>
+      </section>
+      <aside class="st-right" id="st-right"><div id="st-inspect"></div></aside>
+    </div>
+    <div class="st-tools">
+      <button id="st-split" title="Split the clip at the line (S)"><span>Split</span></button>
+      <button id="st-del" class="iconbtn trash" title="Delete what is selected (Delete)" aria-label="Delete"></button>
+      <button id="st-copy" title="Put a copy next to it (Ctrl+C, Ctrl+V)"><span>Duplicate</span></button>
+      <button id="st-sort" title="Put all clips in the order they were made"><span>In order</span></button>
+      <span class="spacer"></span>
+      <button id="st-fit">Show all</button>
+      <button id="st-out" class="icon-btn" title="Zoom out on the timeline (-)" aria-label="Zoom out"></button>
+      <button id="st-in" class="icon-btn" title="Zoom in on the timeline (+)" aria-label="Zoom in"></button>
+    </div>
+    <div id="st-tl"><div id="st-tl-in"><canvas id="st-ruler"></canvas><div id="st-main-bg"></div><div id="st-lanes"></div><div id="st-cuts"></div><i id="st-snap"></i><i id="st-line"></i></div></div>
+  </main>
+  <div id="st-ex" class="hidden" role="dialog" aria-label="Export">
+    <div class="st-dialog" data-step="ask">
+      <h2>Make the video</h2><p class="lead"><b id="ex-name" data-no-t></b> · <span id="ex-len" data-no-t></span></p>
+      <label class="st-choice"><input type="radio" name="ex-size" value="0" checked><span><b>Best quality</b><small>For YouTube: 3440×1440, 60 frames a second.</small></span></label>
+      <label class="st-choice"><input type="radio" name="ex-size" value="1080"><span><b>Smaller file</b><small>2580×1080. Handy for a quick look.</small></span></label>
+      <div class="st-dfoot"><button id="ex-cancel">Cancel</button><button id="ex-go" class="primary">Export</button></div>
+    </div>
+    <div class="st-dialog hidden" data-step="busy">
+      <h2>Making your video…</h2><p class="lead">You can keep using your PC. Leave Clipper open.</p>
+      <div class="st-bar"><i id="ex-bar"></i></div><p id="ex-pct" class="st-pct" data-no-t></p>
+      <div class="st-dfoot"><button id="ex-stop">Stop</button></div>
+    </div>
+    <div class="st-dialog wide hidden" data-step="done">
+      <h2>Your video is ready</h2><p class="lead">Watch it first. Is everything right?</p>
+      <video id="st-ex-v" controls playsinline></video>
+      <div id="ex-friends"></div>
+      <div class="st-dfoot"><button id="ex-again">Change something</button><button id="ex-show" class="primary">Show the file</button></div>
+    </div>
+  </div>
 
   <main id="view-editor" class="view hidden">
     <div class="ed-head">
@@ -685,6 +744,10 @@
   <script src="library.js"></script>
   <script src="editor.js"></script>
   <script src="setup.js"></script>
+  <script src="player.js"></script>
   <script src="months.js"></script>
+  <script src="timeline.js"></script>
+  <script src="studio.js"></script>
+  <script src="panels.js"></script>
 </body>
 </html>

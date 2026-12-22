@@ -1,0 +1,639 @@
+//! Turns a project of the editor (project.rs, ui/studio.js) into a video.
+//!
+//! The timeline is cut into pieces: the body of each clip, and each transition between two
+//! clips. A piece needs one or two clips at a time, so a month with 60 clips asks no more
+//! of the PC than one with 3. All pieces have the same settings and are joined without
+//! encoding again. The sound is made in one go for the whole video, so it has no seams.
+//!
+//! Every place and length on the timeline is in frames (60 a second). The page draws the
+//! preview with the same sums (`place`, `zoom`, transitions): change both together.
+
+use crate::{editor::{self, run_with_progress, to_sdr, video_args, Rate}, tools::{command, Tools}};
+use anyhow::{bail, ensure, Context, Result};
+use futures_util::StreamExt;
+use serde::Deserialize;
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicI64, Ordering},
+};
+
+const FPS: i64 = 60;
+/// Samples per frame at 48 kHz.
+const SPF: i64 = 800;
+/// Sounds in one ffmpeg.
+const BATCH: usize = 32;
+
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct Media {
+    path: String,
+    kind: String,
+    dur: f64,
+    w: f64,
+    h: f64,
+    hdr: bool,
+    tracks: Vec<String>,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Zoom {
+    at: i64,
+    len: i64,
+    /// How far in: 2 = twice as big.
+    s: f64,
+    /// The point that stays where it is (0..1).
+    x: f64,
+    y: f64,
+    /// Frames to go in, and the same to go out.
+    ease: i64,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Transition {
+    kind: String,
+    len: i64,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+#[serde(default)]
+pub struct Item {
+    /// Its media; a text has none.
+    m: String,
+    #[serde(rename = "in")]
+    from: f64,
+    len: i64,
+    speed: f64,
+    vol: f64,
+    /// Volume per sound track, instead of the clip's own mix.
+    tv: Option<BTreeMap<usize, f64>>,
+    x: f64,
+    y: f64,
+    s: f64,
+    rot: f64,
+    /// Cut off: left, top, right, bottom (0..1).
+    crop: [f64; 4],
+    op: f64,
+    fin: i64,
+    fout: i64,
+    zooms: Vec<Zoom>,
+    /// How the clip before goes over into this one.
+    trans: Option<Transition>,
+    // Layers only.
+    at: i64,
+    lane: i64,
+    /// A drawn text: file and its place in the video.
+    png: Option<(String, f64, f64)>,
+}
+
+impl Default for Item {
+    fn default() -> Self {
+        Self { m: String::new(), from: 0.0, len: 0, speed: 1.0, vol: 1.0, tv: None, x: 0.5, y: 0.5, s: 1.0, rot: 0.0, crop: [0.0; 4], op: 1.0,
+            fin: 0, fout: 0, zooms: vec![], trans: None, at: 0, lane: 0, png: None }
+    }
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Project {
+    w: i64,
+    h: i64,
+    media: HashMap<String, Media>,
+    items: Vec<Item>,
+    #[serde(default)]
+    layers: Vec<Item>,
+}
+
+/// Reads the page's document and refuses what can't be rendered.
+pub fn parse(v: &serde_json::Value) -> Result<Project> {
+    let mut p = Project::deserialize(v).context("the project is damaged")?;
+    ensure!((16..=7680).contains(&p.w) && (16..=4320).contains(&p.h) && p.w % 2 == 0 && p.h % 2 == 0, "bad size");
+    for i in p.items.iter_mut().chain(p.layers.iter_mut()) {
+        ensure!(i.m.is_empty() || p.media.contains_key(&i.m), "a clip without a file");
+        ensure!(i.len > 0 && i.at >= 0 && [i.from, i.speed, i.vol, i.x, i.y, i.s, i.rot, i.op].iter().all(|n| n.is_finite()), "bad numbers");
+        i.speed = i.speed.clamp(0.1, 10.0);
+        i.vol = i.vol.clamp(0.0, 10.0);
+        i.s = i.s.clamp(0.02, 20.0);
+        i.from = i.from.max(0.0);
+        for c in &mut i.crop { *c = c.clamp(0.0, 0.95) }
+    }
+    ensure!(p.items.iter().all(|i| !i.m.is_empty()), "a clip without a file");
+    p.layers.sort_by_key(|l| l.lane);
+    Ok(p)
+}
+
+/// One piece of the timeline.
+#[derive(Debug, PartialEq)]
+struct Piece {
+    at: i64,
+    len: i64,
+    /// The clip (and the one it goes over into).
+    a: Option<usize>,
+    b: Option<usize>,
+}
+
+impl Project {
+    pub fn media_used(&self) -> impl Iterator<Item = &str> {
+        self.items.iter().chain(&self.layers).filter_map(|i| self.media.get(&i.m)).map(|m| m.path.as_str())
+    }
+
+    /// The transition into clip `k`: kind and an even length both clips can carry.
+    fn trans(&self, k: usize) -> Option<(&str, i64)> {
+        let (a, b) = (self.items.get(k.checked_sub(1)?)?, self.items.get(k)?);
+        let t = b.trans.as_ref()?;
+        let len = t.len.min(a.len).min(b.len) / 2 * 2;
+        (len >= 2).then_some((t.kind.as_str(), len))
+    }
+
+    /// Only these show both clips at once; "black" and "white" are a fade out and a fade in.
+    fn overlap(&self, k: usize) -> i64 {
+        self.trans(k).filter(|(k, _)| matches!(*k, "fade" | "slide" | "wipe")).map_or(0, |(_, l)| l)
+    }
+
+    fn pieces(&self) -> Vec<Piece> {
+        let (mut v, mut at) = (vec![], 0);
+        for (k, i) in self.items.iter().enumerate() {
+            let (before, after) = (self.overlap(k) / 2, self.overlap(k + 1) / 2);
+            if before > 0 { v.push(Piece { at: at - before, len: before * 2, a: Some(k - 1), b: Some(k) }) }
+            if i.len > before + after { v.push(Piece { at: at + before, len: i.len - before - after, a: Some(k), b: None }) }
+            at += i.len;
+        }
+        let end = self.layers.iter().map(|l| l.at + l.len).max().unwrap_or(0);
+        if end > at { v.push(Piece { at, len: end - at, a: None, b: None }) }
+        v
+    }
+
+    fn len(&self) -> i64 {
+        self.pieces().iter().map(|p| p.len).sum()
+    }
+
+    fn start(&self, k: usize) -> i64 {
+        self.items[..k].iter().map(|i| i.len).sum()
+    }
+}
+
+/// Where the picture goes: the part of the source that is used, and its place in the video.
+#[derive(Debug, PartialEq)]
+struct Place {
+    src: [i64; 4],
+    dst: [i64; 4],
+}
+
+fn even(v: f64) -> i64 {
+    (v / 2.0).round() as i64 * 2
+}
+
+/// `s` = 1 fits the picture in the video. None: it is entirely outside.
+fn place(i: &Item, m: &Media, w: f64, h: f64) -> Option<Place> {
+    let [l, t, r, b] = i.crop;
+    let (sx, sy, sw, sh) = (m.w * l, m.h * t, m.w * (1.0 - l - r).max(0.02), m.h * (1.0 - t - b).max(0.02));
+    let f = (w / sw).min(h / sh) * i.s;
+    let (dw, dh) = (sw * f, sh * f);
+    let (x, y) = (i.x * w - dw / 2.0, i.y * h - dh / 2.0);
+    // Only what is in the video is scaled: a big zoom costs nothing extra. (Turned: all of it.)
+    let (x0, y0, x1, y1) = if i.rot.abs() > 0.01 { (x, y, x + dw, y + dh) } else { (x.max(0.0), y.max(0.0), (x + dw).min(w), (y + dh).min(h)) };
+    if x1 - x0 < 2.0 || y1 - y0 < 2.0 { return None }
+    let src = [(sx + (x0 - x) / f).round() as i64, (sy + (y0 - y) / f).round() as i64, (((x1 - x0) / f).round() as i64).max(2), (((y1 - y0) / f).round() as i64).max(2)];
+    let dst = [even(x0), even(y0), even(x1 - x0).max(2), even(y1 - y0).max(2)];
+    Some(Place { src, dst })
+}
+
+/// The zooms as one `perspective`: corners of the part that fills the video, per frame.
+fn zoom(zs: &[Zoom], first: i64, w: i64, h: i64) -> Option<String> {
+    if zs.is_empty() { return None }
+    let (mut x0, mut x1, mut y0, mut y1) = (String::new(), format!("{w}"), String::new(), format!("{h}"));
+    for z in zs {
+        let e = z.ease.clamp(1, (z.len / 2).max(1));
+        let (a, b) = (z.at - first + 1, z.at + z.len - first + 1); // `on` counts from 1
+        // 0..1 with a soft start and end, then what is cut off of the full size.
+        let k = format!("(1-1/(1+{:.5}*(st(0,clip(min((on-{a})/{e},({b}-on)/{e}),0,1))*ld(0)*(3-2*ld(0)))))", z.s.clamp(1.0, 10.0) - 1.0);
+        let (x, y) = (z.x.clamp(0.0, 1.0), z.y.clamp(0.0, 1.0));
+        x0 += &format!("+{:.3}*{k}", x * w as f64);
+        x1 += &format!("-{:.3}*{k}", (1.0 - x) * w as f64);
+        y0 += &format!("+{:.3}*{k}", y * h as f64);
+        y1 += &format!("-{:.3}*{k}", (1.0 - y) * h as f64);
+    }
+    Some(format!("perspective=x0='{x0}':y0='{y0}':x1='{x1}':y1='{y0}':x2='{x0}':y2='{y1}':x3='{x1}':y3='{y1}':interpolation=linear:eval=frame"))
+}
+
+/// Later by whole frames; rounded, or a frame can land one too early.
+fn shift(frames: i64) -> String {
+    format!("setpts='round(PTS+({frames})/(60*TB))'")
+}
+
+/// Fades of a stream whose first frame is frame `first` of the item.
+fn fades(i: &[(bool, i64, i64, &str)], first: i64) -> String {
+    let on: Vec<String> = i.iter().filter(|f| f.2 > 0)
+        .map(|(into, st, len, how)| format!("fade=t={}:st={:.5}:d={:.5}:{how}", if *into { "in" } else { "out" }, *st as f64 / 60.0, *len as f64 / 60.0)).collect();
+    if on.is_empty() { return String::new() }
+    format!(",{},{},{}", shift(first), on.join(","), shift(-first))
+}
+
+/// ffmpeg inputs and filters of one piece.
+#[derive(Default)]
+struct Graph {
+    inputs: Vec<Vec<String>>,
+    chains: Vec<String>,
+}
+
+impl Graph {
+    fn input(&mut self, a: Vec<String>) -> usize {
+        self.inputs.push(a);
+        self.inputs.len() - 1
+    }
+
+    /// `n` frames of an item's file, starting at its frame `first` (before 0 or past the end: the
+    /// first or last picture stands still). No label at the end yet.
+    fn frames(&mut self, i: &Item, m: &Media, first: i64, n: i64) -> String {
+        if m.kind == "image" {
+            let k = self.input(["-loop", "1", "-framerate", "60", "-pattern_type", "none", "-f", "image2", "-i", &m.path].map(String::from).to_vec());
+            return format!("[{k}:v:0]trim=end_frame={n},setpts='round(N/(60*TB))'");
+        }
+        let want = i.from + first as f64 / 60.0 * i.speed;
+        let still = if want < 0.0 { ((-want / i.speed * 60.0).round() as i64).min(n - 1) } else { 0 };
+        let ss = want.clamp(0.0, (m.dur - 0.1).max(0.0));
+        let read = (n - still) as f64 / 60.0 * i.speed + 0.2;
+        let k = self.input(vec!["-hwaccel".into(), "auto".into(), "-ss".into(), format!("{ss:.5}"), "-t".into(), format!("{read:.5}"), "-i".into(), m.path.clone()]);
+        let speed = if (i.speed - 1.0).abs() > 1e-6 { format!("setpts=PTS/{:.5},", i.speed) } else { String::new() };
+        format!("[{k}:v:0]{speed}fps=60:start_time=0,tpad=start={still}:start_mode=clone:stop=-1:stop_mode=clone,trim=end_frame={n},setpts=PTS-STARTPTS,{}setsar=1", to_sdr(m.hdr))
+    }
+
+    /// A clip as full pictures of the video, with its zooms and fades.
+    fn clip(&mut self, p: &Project, k: usize, first: i64, n: i64, out: &str) {
+        let (i, m) = (&p.items[k], &p.media[&p.items[k].m]);
+        let (w, h) = (p.w, p.h);
+        let mut c = match place(i, m, w as f64, h as f64) {
+            None => format!("color=black:s={w}x{h}:r=60,trim=end_frame={n}"),
+            Some(pl) if i.rot.abs() > 0.01 => {
+                let f = self.frames(i, m, first, n);
+                self.chains.push(format!("{f},{}[{out}t]", turned(&pl, i.rot)));
+                self.chains.push(format!("color=black:s={w}x{h}:r=60,trim=end_frame={n}[{out}k]"));
+                let [x, y, dw, dh] = pl.dst;
+                format!("[{out}k][{out}t]overlay=x={}-w/2:y={}-h/2:eof_action=repeat", x + dw / 2, y + dh / 2)
+            }
+            Some(Place { src: [sx, sy, sw, sh], dst: [x, y, dw, dh] }) => {
+                let mut f = self.frames(i, m, first, n);
+                if (sx, sy, sw, sh) != (0, 0, m.w as i64, m.h as i64) { f += &format!(",crop={sw}:{sh}:{sx}:{sy}:exact=1") }
+                if (sw, sh) != (dw, dh) { f += &format!(",scale={dw}:{dh}:flags=bicubic") }
+                if (dw, dh) != (w, h) { f += &format!(",pad={w}:{h}:{x}:{y}:black") }
+                f
+            }
+        };
+        c += ",setsar=1,format=yuv420p";
+        if let Some(z) = zoom(&i.zooms, first, w, h) { c += &format!(",{z}") }
+        // "Through black" and "flash" are half on each side of the cut.
+        let half = |k: usize| p.trans(k).and_then(|(kind, l)| match kind { "black" => Some(("c=black", l / 2)), "white" => Some(("c=white", l / 2)), _ => None });
+        let (before, after) = (half(k).unwrap_or(("", 0)), half(k + 1).unwrap_or(("", 0)));
+        c += &fades(&[(true, 0, i.fin, "c=black"), (false, i.len - i.fout, i.fout, "c=black"), (true, 0, before.1, before.0), (false, i.len - after.1, after.1, after.0)], first);
+        self.chains.push(format!("{c}[{out}]"));
+    }
+}
+
+fn turned(p: &Place, deg: f64) -> String {
+    let ([sx, sy, sw, sh], [_, _, dw, dh]) = (p.src, p.dst);
+    let a = deg.to_radians();
+    format!("crop={sw}:{sh}:{sx}:{sy}:exact=1,scale={dw}:{dh}:flags=bicubic,format=yuva420p,rotate={a:.6}:ow='rotw({a:.6})':oh='roth({a:.6})':c=black@0")
+}
+
+/// Everything of one piece except the encoder.
+fn graph(p: &Project, s: &Piece, height: i64) -> Graph {
+    let mut g = Graph::default();
+    let (w, h, n) = (p.w, p.h, s.len);
+    match (s.a, s.b) {
+        (Some(a), Some(b)) => {
+            g.clip(p, a, s.at - p.start(a), n, "a");
+            g.clip(p, b, s.at - p.start(b), n, "b");
+            let (kind, len) = p.trans(b).unwrap_or(("fade", n));
+            let kind = match kind { "slide" => "slideleft", "wipe" => "wipeleft", _ => "fade" };
+            g.chains.push(format!("[a]settb=1/60[a1];[b]settb=1/60[b1];[a1][b1]xfade=transition={kind}:duration={:.5}:offset=0[v0]", len as f64 / 60.0));
+        }
+        (Some(a), None) => g.clip(p, a, s.at - p.start(a), n, "v0"),
+        _ => g.chains.push(format!("color=black:s={w}x{h}:r=60,trim=end_frame={n},format=yuv420p[v0]")),
+    }
+    let mut k = 0;
+    for l in &p.layers {
+        let (a, b) = (l.at.max(s.at), (l.at + l.len).min(s.at + n));
+        let m = p.media.get(&l.m);
+        if a >= b || m.is_some_and(|m| m.kind == "audio") { continue }
+        let (first, count) = (a - l.at, b - a);
+        let (c, x, y) = if let Some((file, x, y)) = &l.png {
+            let still = Media { path: file.clone(), kind: "image".into(), ..Default::default() };
+            (format!("{},scale=out_color_matrix=bt709:out_range=tv,format=yuva444p", g.frames(l, &still, first, count)), format!("{x:.0}"), format!("{y:.0}"))
+        } else {
+            let Some(m) = m else { continue };
+            let Some(pl) = place(l, m, w as f64, h as f64) else { continue };
+            let f = g.frames(l, m, first, count);
+            let f = if m.kind == "image" { format!("{f},format=rgba") } else { f };
+            let [x, y, dw, dh] = pl.dst;
+            if l.rot.abs() > 0.01 {
+                (format!("{f},{}", turned(&pl, l.rot)), format!("{}-w/2", x + dw / 2), format!("{}-h/2", y + dh / 2))
+            } else {
+                let [sx, sy, sw, sh] = pl.src;
+                (format!("{f},crop={sw}:{sh}:{sx}:{sy}:exact=1,scale={dw}:{dh}:flags=bicubic:out_color_matrix=bt709:out_range=tv,format=yuva420p"), x.to_string(), y.to_string())
+            }
+        };
+        let op = if l.op < 0.999 { format!(",colorchannelmixer=aa={:.3}", l.op.max(0.0)) } else { String::new() };
+        let fade = fades(&[(true, 0, l.fin, "alpha=1"), (false, l.len - l.fout, l.fout, "alpha=1")], first);
+        g.chains.push(format!("{c}{op}{fade},{}[l{k}]", shift(a - s.at)));
+        g.chains.push(format!("[v{k}][l{k}]overlay=x={x}:y={y}:eof_action=pass[v{}]", k + 1));
+        k += 1;
+    }
+    let small = if height != h { format!("scale={}:{height}:flags=bicubic,", even(w as f64 * height as f64 / h as f64)) } else { String::new() };
+    g.chains.push(format!("[v{k}]{small}format=yuv420p,trim=end_frame={n}[out]"));
+    g
+}
+
+// ---------- sound ----------
+
+#[derive(Debug)]
+struct Sound {
+    path: String,
+    /// Seconds in the file, and how long.
+    from: f64,
+    speed: f64,
+    /// Track and volume.
+    tracks: Vec<(usize, f64)>,
+    at: i64,
+    len: i64,
+    fin: i64,
+    fout: i64,
+}
+
+fn sounds(p: &Project) -> Vec<Sound> {
+    let mut v = vec![];
+    let mut add = |i: &Item, at: i64, before: i64, after: i64, edge: (i64, i64)| {
+        let Some(m) = p.media.get(&i.m).filter(|m| m.kind != "image" && !m.tracks.is_empty()) else { return };
+        let tracks: Vec<(usize, f64)> = match &i.tv {
+            Some(t) => t.iter().filter(|(k, _)| **k < m.tracks.len()).map(|(k, x)| (*k, x * i.vol)).collect(),
+            None => vec![(0, i.vol)],
+        }.into_iter().filter(|t| t.1 > 0.001).collect();
+        // The part before its start that isn't in the file is silent.
+        let short = ((before as f64 - i.from / i.speed * 60.0).ceil() as i64).clamp(0, before);
+        let before = before - short;
+        if !tracks.is_empty() {
+            v.push(Sound { path: m.path.clone(), from: (i.from - before as f64 / 60.0 * i.speed).max(0.0), speed: i.speed, tracks, at: at - before, len: i.len + before + after,
+                fin: i.fin.max(edge.0), fout: i.fout.max(edge.1) });
+        }
+    };
+    for (k, i) in p.items.iter().enumerate() {
+        let (a, b) = (p.overlap(k), p.overlap(k + 1));
+        let half = |k: usize| p.trans(k).filter(|(t, _)| matches!(*t, "black" | "white")).map_or(0, |t| t.1 / 2);
+        add(i, p.start(k), a / 2, b / 2, (a.max(half(k)), b.max(half(k + 1))));
+    }
+    for l in &p.layers { add(l, l.at, 0, 0, (0, 0)) }
+    v
+}
+
+fn tempo(mut s: f64) -> String {
+    let mut v = String::new();
+    while s < 0.5 { v += "atempo=0.5,"; s /= 0.5; }
+    if (s - 1.0).abs() > 1e-6 { v += &format!("atempo={s:.5},") }
+    v
+}
+
+fn sound_graph(list: &[Sound], total: i64) -> Graph {
+    let mut g = Graph::default();
+    for (k, s) in list.iter().enumerate() {
+        // Starts a little early: the first packet after a jump isn't whole.
+        let ss = (s.from - 0.2).max(0.0);
+        let long = s.len as f64 / 60.0 * s.speed;
+        g.input(vec!["-vn".into(), "-ss".into(), format!("{ss:.5}"), "-t".into(), format!("{:.5}", long + 0.5), "-i".into(), s.path.clone()]);
+        let mut ins = String::new();
+        for (j, (t, vol)) in s.tracks.iter().enumerate() {
+            g.chains.push(format!("[{k}:a:{t}]aresample=48000:async=1:first_pts=0,aformat=sample_fmts=fltp:channel_layouts=stereo,volume={vol:.4}[t{k}_{j}]"));
+            ins += &format!("[t{k}_{j}]");
+        }
+        let mix = if s.tracks.len() > 1 { format!("{ins}amix=inputs={}:normalize=0:dropout_transition=0,", s.tracks.len()) } else { ins };
+        let (samples, secs) = (s.len * SPF, |f: i64| f as f64 / 60.0);
+        let mut f = String::new();
+        if s.fin > 0 { f += &format!(",afade=t=in:st=0:d={:.5}:curve=tri", secs(s.fin)) }
+        if s.fout > 0 { f += &format!(",afade=t=out:st={:.5}:d={:.5}:curve=tri", secs(s.len - s.fout), secs(s.fout)) }
+        g.chains.push(format!("{mix}atrim=start={:.5}:duration={long:.5},asetpts=PTS-STARTPTS,{}apad=whole_len={samples},atrim=end_sample={samples}{f},adelay={}S:all=1[s{k}]", s.from - ss, tempo(s.speed), s.at * SPF));
+    }
+    let ins: String = (0..list.len()).map(|k| format!("[s{k}]")).collect();
+    let all = total * SPF;
+    g.chains.push(format!("{ins}amix=inputs={}:normalize=0:dropout_transition=0,apad=whole_len={all},atrim=end_sample={all}[out]", list.len().max(1)));
+    g
+}
+
+// ---------- running ----------
+
+fn ffmpeg(tools: &Tools, g: &Graph, script: &Path) -> Result<tokio::process::Command> {
+    let mut c = command(&tools.ffmpeg);
+    c.args(["-hide_banner", "-v", "error", "-y", "-progress", "pipe:1", "-nostats"]);
+    for i in &g.inputs { c.args(i); }
+    // In a file: Windows limits how long a command may be.
+    std::fs::write(script, g.chains.join(";\n"))?;
+    c.arg("-/filter_complex").arg(script).args(["-map", "[out]"]);
+    Ok(c)
+}
+
+/// Whether this encoder works here, before a long export counts on it.
+async fn works(tools: &Tools, encoder: &'static str, w: i64, h: i64) -> bool {
+    let mut c = command(&tools.ffmpeg);
+    c.args(["-v", "error", "-f", "lavfi", "-i", &format!("color=black:s={w}x{h}:r=60"), "-frames:v", "10"]).args(video_args(encoder, Rate::Quality))
+        .args(["-pix_fmt", "yuv420p", "-f", "null", "-"]);
+    editor::run(c).await.is_ok()
+}
+
+pub async fn export(tools: &Tools, p: &Project, work: &Path, out: &Path, height: u32, progress: impl Fn(u32) + Send + Sync) -> Result<()> {
+    let pieces = p.pieces();
+    ensure!(!pieces.is_empty(), "{}", crate::i18n::t("There is nothing on the timeline yet"));
+    std::fs::create_dir_all(work)?;
+    let (total, h) = (p.len(), if height == 0 { p.h } else { height as i64 & !1 });
+    let w = even(p.w as f64 * h as f64 / p.h as f64);
+    let t0 = std::time::Instant::now();
+    // Twice the video for a moment (pieces and the result), at about 60 Mbit/s.
+    let need = (total / FPS) as u64 * 15_000_000;
+    if crate::inbox::free_space(out.parent().unwrap_or(work)).is_some_and(|f| f < need) {
+        bail!("{}", crate::i18n::t("There is not enough room on your drive. Delete something first."));
+    }
+    let gpu = crate::gpu::detect().ffmpeg_encoder();
+    let first = if gpu != "libx264" && works(tools, gpu, w, h).await { gpu } else { "libx264" };
+    let mut encoders = vec![first];
+    if first != "libx264" { encoders.push("libx264") }
+    let done = AtomicI64::new(0);
+    let tell = |more: i64| progress((done.fetch_add(more, Ordering::Relaxed) + more).clamp(0, total) as u32 * 95 / total.max(1) as u32);
+
+    let mut result = None;
+    for encoder in encoders {
+        done.store(0, Ordering::Relaxed);
+        let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
+        let at_once = if encoder == "libx264" || cores < 8 { 1 } else if cores < 16 { 2 } else { 3 };
+        let mut jobs: Vec<futures_util::future::BoxFuture<'_, Result<PathBuf>>> = vec![];
+        for (k, s) in pieces.iter().enumerate() {
+            let tell = &tell;
+            jobs.push(Box::pin(async move {
+                let file = work.join(format!("{k:04}.mp4"));
+                let mut c = ffmpeg(tools, &graph(p, s, h), &work.join(format!("{k:04}.txt")))?;
+                c.args(video_args(encoder, Rate::Quality)).args(["-pix_fmt", "yuv420p", "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
+                    "-color_range", "tv", "-frames:v", &s.len.to_string(), "-r", "60", "-video_track_timescale", "60000", "-f", "mp4"]).arg(&file);
+                let had = AtomicI64::new(0);
+                let r = run_with_progress(c, s.len as f64 / 60.0, &|pct| {
+                    let now = s.len * pct as i64 / 100;
+                    tell(now - had.swap(now, Ordering::Relaxed));
+                }).await?;
+                if let Some(err) = r { bail!("{err}") }
+                tell(s.len - had.load(Ordering::Relaxed));
+                Ok(file)
+            }));
+        }
+        let mut files = vec![];
+        let mut s = futures_util::stream::iter(jobs).buffered(at_once);
+        let mut failed = None;
+        while let Some(r) = s.next().await {
+            match r { Ok(f) => files.push(f), Err(e) => { failed = Some(e); break } }
+        }
+        drop(s);
+        match failed {
+            None => { result = Some((encoder, files)); break }
+            Some(e) => { crate::clog!("project export with {encoder} failed: {e:#}"); result = None; if encoder == "libx264" { return Err(e) } }
+        }
+    }
+    let (encoder, files) = result.context("no encoder")?;
+
+    let all = sounds(p);
+    let mut wavs = vec![];
+    for (k, b) in all.chunks(BATCH).enumerate() {
+        let f = work.join(format!("sound{k}.wav"));
+        let mut c = ffmpeg(tools, &sound_graph(b, total), &work.join(format!("sound{k}.txt")))?;
+        c.args(["-c:a", "pcm_f32le", "-rf64", "auto", "-f", "wav"]).arg(&f);
+        if let Some(e) = run_with_progress(c, total as f64 / 60.0, &|_| {}).await? { bail!("{e}") }
+        wavs.push(f);
+    }
+    progress(97);
+
+    let list = work.join("list.txt");
+    std::fs::write(&list, files.iter().map(|f| format!("file '{}'\n", f.to_string_lossy().replace('\\', "/").replace('\'', "'\\''"))).collect::<String>())?;
+    let part = out.with_extension("part.mp4");
+    let mut c = command(&tools.ffmpeg);
+    c.args(["-hide_banner", "-v", "error", "-y", "-progress", "pipe:1", "-nostats", "-f", "concat", "-safe", "0", "-i"]).arg(&list);
+    for f in &wavs { c.arg("-i").arg(f); }
+    if wavs.is_empty() {
+        c.args(["-f", "lavfi", "-t", &format!("{:.5}", total as f64 / 60.0), "-i", "anullsrc=r=48000:cl=stereo"]);
+    }
+    let n = wavs.len().max(1);
+    let ins: String = (1..=n).map(|k| format!("[{k}:a]")).collect();
+    c.args(["-filter_complex", &format!("{ins}amix=inputs={n}:normalize=0,alimiter=limit=0.97:level=0[a]"), "-map", "0:v", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "320k",
+        "-movflags", "+faststart", "-f", "mp4"]).arg(&part);
+    if let Some(e) = run_with_progress(c, total as f64 / 60.0, &|_| {}).await? {
+        let _ = std::fs::remove_file(&part);
+        bail!("{e}")
+    }
+    std::fs::rename(&part, out)?;
+    progress(100);
+    crate::clog!("project exported: {} s of video in {:.0} s ({encoder}, {} pieces, {} sounds)", total / FPS, t0.elapsed().as_secs_f64(), pieces.len(), all.len());
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn project(items: serde_json::Value, layers: serde_json::Value) -> Project {
+        parse(&json!({ "w": 860, "h": 360, "items": items, "layers": layers, "media": {
+            "a": { "path": "a.mp4", "kind": "video", "dur": 4.0, "w": 640, "h": 360, "tracks": ["Mix"] },
+            "b": { "path": "b.mp4", "kind": "video", "dur": 4.0, "w": 860, "h": 360, "tracks": ["Mix"] },
+            "p": { "path": "p.png", "kind": "image", "w": 100, "h": 100 } } })).unwrap()
+    }
+
+    #[test]
+    fn pieces_cover_every_frame_once() {
+        let p = project(json!([
+            { "m": "a", "len": 120 }, { "m": "b", "len": 60, "trans": { "kind": "fade", "len": 30 } },
+            { "m": "a", "len": 20, "trans": { "kind": "slide", "len": 500 } },   // longer than the clips: shortened
+            { "m": "b", "len": 40, "trans": { "kind": "black", "len": 20 } }]), json!([{ "m": "p", "at": 230, "len": 30 }]));
+        let v = p.pieces();
+        let mut at = 0;
+        for s in &v { assert_eq!(s.at, at); at += s.len; }
+        assert_eq!(at, 260);
+        assert_eq!(p.trans(2), Some(("slide", 20)));
+        assert_eq!(v.iter().filter(|s| s.b.is_some()).count(), 2);
+        assert_eq!(v.last().unwrap(), &Piece { at: 240, len: 20, a: None, b: None });
+    }
+
+    #[test]
+    fn pictures_are_placed_like_the_page_does() {
+        let m = |w, h| Media { w, h, ..Default::default() };
+        let i = Item::default();
+        // 16:9 in 21:9: bars left and right.
+        assert_eq!(place(&i, &m(1920.0, 1080.0), 3440.0, 1440.0).unwrap(), Place { src: [0, 0, 1920, 1080], dst: [440, 0, 2560, 1440] });
+        // Twice as big: only the middle is used.
+        let big = Item { s: 2.0, ..Item::default() };
+        assert_eq!(place(&big, &m(3440.0, 1440.0), 3440.0, 1440.0).unwrap(), Place { src: [860, 360, 1720, 720], dst: [0, 0, 3440, 1440] });
+        assert!(place(&Item { x: 3.0, ..Item::default() }, &m(100.0, 100.0), 3440.0, 1440.0).is_none());
+    }
+
+    #[test]
+    fn damaged_projects_are_refused() {
+        for v in [json!({}), json!({ "w": 100, "h": 100, "media": {}, "items": [{ "m": "x", "len": 9 }] }), json!({ "w": 100, "h": 100, "media": {}, "items": [{ "len": 9 }] })] {
+            assert!(parse(&v).is_err());
+        }
+    }
+
+    /// Everything at once through the real ffmpeg: cargo test --lib render_real -- --ignored --nocapture
+    /// CLIPPER_TEST_OUT = a folder (made if needed); out.mp4 stays there to look at.
+    #[tokio::test]
+    #[ignore]
+    async fn render_real() {
+        let d = PathBuf::from(std::env::var("CLIPPER_TEST_OUT").unwrap());
+        std::fs::create_dir_all(&d).unwrap();
+        let tools = crate::tools::ensure(&d, |_| {}).await.unwrap();
+        let mk = |args: &str, name: &str| { let mut c = std::process::Command::new(&tools.ffmpeg); c.args(["-v", "error", "-y"]).args(args.split(' ')).arg(d.join(name)); assert!(c.status().unwrap().success()) };
+        mk("-f lavfi -i color=red:s=640x360:r=60:d=4 -f lavfi -i sine=440:d=4:r=48000 -c:v libx264 -pix_fmt yuv420p -c:a aac", "a.mp4");
+        mk("-f lavfi -i color=blue:s=860x360:r=30:d=4 -f lavfi -i sine=880:d=4:r=48000 -c:v libx264 -pix_fmt yuv420p -c:a aac", "b.mp4");
+        mk("-f lavfi -i color=lime:s=100x100 -frames:v 1", "p.png");
+        let f = |n: &str| d.join(n).to_string_lossy().into_owned();
+        let p = parse(&json!({ "w": 860, "h": 360, "media": {
+            "a": { "path": f("a.mp4"), "kind": "video", "dur": 4.0, "w": 640, "h": 360, "tracks": ["Mix"] },
+            "b": { "path": f("b.mp4"), "kind": "video", "dur": 4.0, "w": 860, "h": 360, "tracks": ["Mix"] },
+            "p": { "path": f("p.png"), "kind": "image", "w": 100, "h": 100 } },
+          "items": [
+            { "m": "a", "in": 1.0, "len": 60 },
+            { "m": "b", "in": 0.0, "len": 60, "trans": { "kind": "fade", "len": 20 } },            // no spare picture before it
+            { "m": "a", "in": 0.0, "len": 60, "speed": 2.0, "zooms": [{ "at": 10, "len": 40, "ease": 10, "s": 2.0, "x": 0.0, "y": 0.5 }] },
+            { "m": "b", "in": 1.0, "len": 60, "trans": { "kind": "black", "len": 20 }, "rot": 20.0, "s": 0.5 },
+            { "m": "a", "in": 2.0, "len": 60, "trans": { "kind": "slide", "len": 20 } }],
+          "layers": [{ "m": "p", "at": 20, "len": 20, "s": 0.2, "x": 0.5, "y": 0.5 }, { "png": [f("p.png"), 0, 0], "at": 290, "len": 40, "fin": 5 }] })).unwrap();
+        let out = d.join("out.mp4");
+        export(&tools, &p, &d.join("work"), &out, 0, |_| {}).await.unwrap();
+        let mut c = command(&tools.ffmpeg);
+        c.args(["-v", "error", "-i"]).arg(&out).args(["-vf", "scale=out_range=pc,format=rgb24", "-f", "rawvideo", "-"]);
+        let raw = editor::run(c).await.unwrap().stdout;
+        let size = 860 * 360 * 3;
+        assert_eq!(raw.len() / size, 330, "frames");
+        let px = |n: usize, x: usize, y: usize| { let o = n * size + (y * 860 + x) * 3; (raw[o] as i32, raw[o + 1] as i32, raw[o + 2] as i32) };
+        let is = |n, x, y, want: (i32, i32, i32), what: &str| { let g = px(n, x, y); assert!([(g.0, want.0), (g.1, want.1), (g.2, want.2)].iter().all(|(a, b)| (a - b).abs() < 45), "{what}: frame {n} at {x},{y} is {g:?}, not {want:?}") };
+        let (red, blue, green, black) = ((254, 0, 0), (0, 0, 254), (0, 254, 0), (0, 0, 0));
+        is(5, 430, 100, red, "first clip"); is(5, 20, 100, black, "bar of a 16:9 clip");
+        is(19, 430, 180, red, "before the photo"); is(20, 430, 180, green, "photo's first frame"); is(39, 430, 180, green, "photo's last frame"); is(40, 430, 180, red, "after the photo");
+        is(60, 430, 100, (127, 0, 127), "middle of the fade"); is(71, 430, 100, blue, "after the fade");
+        is(119, 430, 100, blue, "last frame before a hard cut"); is(120, 430, 100, red, "first after it");
+        is(125, 200, 100, red, "not zoomed yet"); is(150, 200, 100, black, "zoomed at the left edge: the bar is twice as wide"); is(150, 240, 100, red, "next to it"); is(172, 200, 100, (203, 0, 0), "zoomed out again");
+        is(179, 430, 180, (13, 0, 0), "through black"); is(230, 430, 180, blue, "turned"); is(230, 60, 30, black, "around the turned clip");
+        is(299, 5, 5, green, "text layer at the very end"); is(325, 430, 200, black, "after the clips");
+        // The sound is exactly as long, and is there from the first to the last clip.
+        let mut c = command(&tools.ffmpeg);
+        c.args(["-v", "error", "-i"]).arg(&out).args(["-ac", "1", "-f", "s16le", "-"]);
+        let a = editor::run(c).await.unwrap().stdout;
+        let s: Vec<i16> = a.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
+        assert!((s.len() as i64 - 330 * SPF).abs() < 2048, "{} samples", s.len());
+        let loud = |f: usize| s[f * 800..(f + 4) * 800].iter().map(|x| x.unsigned_abs() as u32).max().unwrap();
+        for f in [2, 60, 90, 117, 121, 150, 230, 290] { assert!(loud(f) > 800, "silent at frame {f}: {}", loud(f)) }
+        assert!(loud(315) < 50, "sound after the end");
+    }
+
+    /// A saved project.json as a video, for speed and for comparing with the preview:
+    /// CLIPPER_TEST_PROJECT=… CLIPPER_TEST_OUT=… cargo test --lib render_file -- --ignored --nocapture
+    #[tokio::test]
+    #[ignore]
+    async fn render_file() {
+        let (f, d) = (std::env::var("CLIPPER_TEST_PROJECT").unwrap(), PathBuf::from(std::env::var("CLIPPER_TEST_OUT").unwrap()));
+        std::fs::create_dir_all(&d).unwrap();
+        let p = parse(&serde_json::from_slice(&std::fs::read(f).unwrap()).unwrap()).unwrap();
+        let tools = crate::tools::ensure(&d, |_| {}).await.unwrap();
+        let t = std::time::Instant::now();
+        export(&tools, &p, &d.join("work-file"), &d.join("file.mp4"), 0, |_| {}).await.unwrap();
+        println!("{:.1} s of video in {:.1} s", p.len() as f64 / 60.0, t.elapsed().as_secs_f64());
+    }
+}

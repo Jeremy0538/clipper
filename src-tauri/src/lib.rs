@@ -37,6 +37,8 @@ mod pergame;
 mod editor_mode;
 mod firewall;
 mod inbox;
+mod project;
+mod render;
 mod outbox;
 mod share_p2p;
 mod soundapps;
@@ -1433,6 +1435,9 @@ async fn install_update(app: AppHandle, version: String) -> Result<(), String> {
     // Updating restarts Clipper (and OBS): a running recording would be cut off.
     if app.state::<AppState>().status.lock().await.recording {
         return Err(i18n::t("Stop the recording first: updating restarts Clipper"));
+    }
+    if project::exporting() {
+        return Err(i18n::t("Your video is still being made. Wait a moment, or stop it first."));
     }
     clog!("installing update {}", update.version);
     let h = app.clone();
@@ -2932,7 +2937,10 @@ pub fn run() {
             report_github, share_clip, pick_folder, set_clips_dir, whats_new, changelog_all,
             set_clipping_enabled, set_clip_mode, set_hdr, toast_action, set_toast_kind, page_ready, set_ui_scale, set_share_mb, shared_sizes, set_language, prepare_share, start_clip_drag, set_simple_settings, setting_defaults,
             editor_mode::set_editor_mode, editor_mode::editor_firewall, editor_mode::inbox_state, editor_mode::inbox_friend, editor_mode::inbox_seen,
-            editor_mode::inbox_open, editor_mode::outbox_state, editor_mode::editor_pair, editor_mode::editor_name, editor_mode::editor_unpair,
+            editor_mode::inbox_open, editor_mode::outbox_state, project::project_list, project::project_load, project::project_save, project::project_delete, project::project_copy,
+            project::project_versions, project::project_version, project::project_import, project::project_probe, project::project_strip,
+            project::project_wave, project::project_track, project::project_text, project::project_export, project::project_export_stop, project::project_reveal,
+            editor_mode::editor_pair, editor_mode::editor_name, editor_mode::editor_unpair,
             editor_mode::send_to_editor, editor_mode::outbox_cancel, editor_mode::outbox_retry
         ])
         .setup(move |app| {
@@ -3051,6 +3059,7 @@ pub fn run() {
             let _ = autostart::apply(user.autostart, user.autostart_tray); // logged; retried next start
             CLOSE_TO_TRAY.store(user.close_to_tray, Ordering::SeqCst);
             let user_clipping = user.clipping_on();
+            project::clean(&data_dir);
             let sharing = editor_mode::setup(&handle, &data_dir, &clips_dir, &user)?;
             editor_mode::apply_keys(&user); // a bad key is dropped, not a reason to fail the start
             hotkey::start(handle.clone());
@@ -3154,6 +3163,8 @@ pub fn run() {
                         let recording = app.state::<AppState>().status.try_lock().map(|s| s.recording).unwrap_or(true);
                         if recording {
                             notify::notice(app, i18n::k("Still recording"), i18n::t("Stop the recording first, then quit"));
+                        } else if project::exporting() {
+                            notify::notice(app, i18n::k("Still making your video"), i18n::t("Clipper can close when it is done"));
                         } else {
                             app.exit(0);
                         }
@@ -3310,6 +3321,11 @@ pub fn run() {
                     // Quitting mid-recording would cut the file off unfinished:
                     // keep running in the tray until the recording is stopped.
                     let recording = window.app_handle().state::<AppState>().status.try_lock().map(|s| s.recording).unwrap_or(true);
+                    if !recording && project::exporting() {
+                        let _ = window.hide();
+                        notify::notice(window.app_handle(), i18n::k("Still making your video"), i18n::t("Clipper can close when it is done"));
+                        return;
+                    }
                     if !recording {
                         clog!("window closed: quitting (close to tray is off)");
                         window.app_handle().exit(0);
@@ -3374,7 +3390,7 @@ mod tests {
     fn borders_set_their_outline_colour() {
         let rule = regex::Regex::new(r"([^{}]+)\{([^{}]*)\}").unwrap();
         let border = regex::Regex::new(r"(^|[^\w-])(border:\s*(0|none|1px solid)|border-color:)").unwrap();
-        for css in [include_str!("../../ui/style.css"), include_str!("../../ui/library.css")] {
+        for css in [include_str!("../../ui/style.css"), include_str!("../../ui/library.css"), include_str!("../../ui/months.css"), include_str!("../../ui/studio.css")] {
             for r in rule.captures_iter(css) {
                 let sel = r[1].trim();
                 if border.is_match(&r[2]) && !sel.contains("::") && !sel.ends_with("html") {

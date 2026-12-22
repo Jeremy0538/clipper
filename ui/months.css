@@ -61,6 +61,20 @@ body.editor-mode #set-view, body.editor-mode .set-head .head-switch { display:no
   font-size:13.5px; font-weight:500; opacity:0; visibility:hidden; transition:opacity .16s, visibility 0s .16s; }
 #mo-msg.open { opacity:1; visibility:visible; transition:opacity .16s, visibility 0s; }
 
+#mo-player { animation:fade-in .2s ease-out; }
+#mo-player:not(.closing) #mo-video { animation:dialog-in .24s cubic-bezier(.2,.8,.2,1); }
+#mo-player.closing { animation:fade-out .15s ease-in forwards; pointer-events:none; }
+#mo-next { display:flex; align-items:center; gap:14px; padding:14px 16px; margin-bottom:14px; border-radius:var(--r-lg); background:color-mix(in srgb, var(--accent) 12%, var(--surface)); }
+#mo-next > div { flex:1; min-width:0; }
+#mo-next b { display:block; font-size:17px; }
+#mo-next small { color:var(--dim); font-size:13px; }
+#mo-next button { height:var(--h-lg); padding:0 20px; font-size:14.5px; }
+#mo-others-h { margin:24px 0 10px; font-size:15px; }
+#mo-others { display:grid; gap:8px; }
+.mo-other { height:auto; justify-content:space-between; padding:10px 16px; text-align:left; background:var(--surface); border-color:var(--line); --bc:var(--line); }
+.mo-other :is(b, small) { display:block; line-height:1.4; }
+.mo-other small, .mo-other .mo-n { color:var(--dim); font-weight:500; font-size:12.5px; }
+
 /* Sending */
 body:not(.has-editor) :is(.send-btn, #sel-send) { display:none; }
 .send-btn.sent, .send-btn.sent:hover { color:var(--ok); }

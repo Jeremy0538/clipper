@@ -1,7 +1,7 @@
 // Editor mode (0.10): the months. Friends' clips come in by themselves (inbox.rs); every month
 // is one big block, and inside a month the clips are in the order they were made.
 // Also the switch between clipper and editor (settings.editor_mode).
-const mo = { data: null, month: null, who: "", unused: false, list: [], playing: -1, again: 0 };
+const mo = { data: null, videos: [], month: null, who: "", unused: false, list: [], playing: -1, again: 0 };
 const editorOn = () => !!settings?.editor_mode;
 const homeView = () => (editorOn() ? "months" : "clips");
 const isoMonth = (secs) => { const d = new Date(secs * 1000); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`; };
@@ -39,7 +39,8 @@ async function moLoad() {
   if (moLoading) { mo.again = 1; return; }
   moLoading = true;
   try {
-    mo.data = await invoke("inbox_state");
+    [mo.data, mo.videos] = await Promise.all([invoke("inbox_state"), invoke("project_list").then((v) => v || [])]);
+    if (typeof st !== "undefined" && st.doc) { if (await takeNew() && st.fresh.size) moSay(T("New clips came in. They are on the timeline, with an orange edge.")); if (st.doc && st.tab === "clips") stTab("clips", true); }
     moDraw();
   } catch (err) { uiLog("inbox: " + err); }
   moLoading = false;
@@ -59,9 +60,13 @@ function moDraw() {
   moComing();
   friendsDraw();
   $("mo-full").classList.toggle("hidden", !mo.data.full);
+  // In and out of a month: pushed sideways, like the setup guide's pages.
+  const was = $("mo-in").classList.contains("hidden") ? null : 1, on = mo.month ? 1 : null;
   $("mo-home").classList.toggle("hidden", !!mo.month);
   $("mo-in").classList.toggle("hidden", !mo.month);
   mo.month ? moMonth() : moHome();
+  if (was !== on && $("mo-home").dataset.drawn) slideIn(on ? $("mo-in") : $("mo-home"), on ? 1 : -1);
+  $("mo-home").dataset.drawn = 1;
 }
 
 // Friends who want to send: calm, at the top, until answered.
@@ -94,7 +99,9 @@ function moHome() {
   const now = isoMonth(Date.now() / 1000);
   if (clips.length && !months.has(now)) months.set(now, []);
   $("mo-empty").classList.toggle("hidden", clips.length > 0);
+  moNext(now, months);
   $("mo-code").textContent = mo.data.code;
+  moOthers();
   $("mo-months").replaceChildren(...[...months.keys()].sort().reverse().map((m) => moBlock(m, months.get(m), m === now)));
 }
 function moBlock(m, list, current) {
@@ -136,6 +143,9 @@ function moMonth() {
   if (mo.who && !people.includes(mo.who)) mo.who = "";
   mo.list = all.filter((c) => (!mo.who || c.who === mo.who) && (!mo.unused || !c.used));
   $("mo-title").textContent = moTitle(mo.month);
+  const v = mo.videos.find((x) => x.id === mo.month), left = v && all.filter((c) => !v.clips.includes(c.id)).length;
+  $("mo-make").textContent = v ? T("Go on with the video") : T("Make the video");
+  $("mo-make").title = v && left ? TP(left, "{n} clip isn't in it yet", "{n} clips aren't in it yet") : "";
   $("mo-n").textContent = TP(mo.list.length, "{n} clip", "{n} clips");
   const chip = (text, on, click) => { const b = mk("button", "mo-chip" + (on ? " on" : ""), text); b.setAttribute("aria-pressed", String(on)); b.onclick = () => { click(); moMonth(); }; return b; };
   const chips = [chip(T("Everyone"), !mo.who, () => (mo.who = ""))];
@@ -144,9 +154,42 @@ function moMonth() {
   if (all.some((c) => c.used)) chips.push(chip(T("Not used yet"), mo.unused, () => (mo.unused = !mo.unused)));
   $("mo-chips").replaceChildren(...chips);
   stopHover();
-  $("mo-grid").replaceChildren(...mo.list.map(moCard));
+  // Cards that stay slide to their new place, like in the library.
+  const grid = $("mo-grid"), before = grid.dataset.month === mo.month && !lbStill() ? [...grid.children].filter((e) => e.classList.contains("clip")).slice(0, 60).map((e) => ({ e, r: e.getBoundingClientRect() })) : [];
+  grid.dataset.month = mo.month;
+  const cards = new Map();
+  for (const c of mo.list) { const key = [c.seen, c.used, c.path, I18N.lang()].join(), had = moCards.get(c.id); cards.set(c.id, had?.key === key ? had : { key, el: moCard(c) }); }
+  moCards = cards;
+  grid.replaceChildren(...[...cards.values()].map((x) => x.el));
+  lbMoveCards(grid, before);
 }
-function moCard(c, i) {
+let moCards = new Map();
+// What to do next, in one line and one button.
+function moNext(now, months) {
+  const box = $("mo-next"), days = new Date().getDate(), made = (m) => mo.videos.find((v) => v.id === m);
+  // The month that is over and has no video yet, else the video last worked on.
+  const past = [...months.keys()].filter((m) => m < now && months.get(m).length).sort().pop();
+  const m = past && (!made(past) || days <= 14) ? past : mo.videos.find((v) => v.month)?.id || (months.get(now)?.length ? now : null);
+  box.classList.toggle("hidden", !m);
+  if (!m) return;
+  const v = made(m), left = (months.get(m) || []).filter((c) => !v?.clips.includes(c.id)).length, text = mk("div"), go = mk("button", "primary", v ? T("Go on") : T("Make the video"));
+  text.append(mk("b", "", v ? TF("Go on with the video of {month}", { month: monthName(m) }) : TF("Make the video of {month}", { month: monthName(m) })),
+    mk("small", "", v ? (left ? TP(left, "{n} clip isn't in it yet", "{n} clips aren't in it yet") : TF("Last changed {when}", { when: fmtWhen(v.modified) })) : TP(left, "{n} clip is ready", "{n} clips are ready")));
+  go.onclick = () => studioOpen(m, m);
+  box.replaceChildren(text, go);
+}
+// Copies, and videos that don't belong to a month.
+function moOthers() {
+  const v = mo.videos.filter((x) => !x.month), list = $("mo-others");
+  $("mo-others-h").classList.toggle("hidden", !v.length);
+  list.replaceChildren(...v.map((x) => {
+    const b = mk("button", "mo-other"), s = mk("span");
+    s.append(mk("b", "", x.name), mk("small", "", TF("Last changed {when}", { when: fmtWhen(x.modified) })));
+    b.append(s, mk("span", "mo-n", stTime(x.len))); b.onclick = () => studioOpen(x.id, "");
+    return b;
+  }));
+}
+function moCard(c) {
   const el = mk("div", "clip"), thumb = moThumb(c, true), meta = mk("div", "meta"), box = mk("div"), row = mk("div", "name-row");
   el.dataset.path = c.path;
   const icon = mo.data.icons[c.game] || folderIcon(c.game);
@@ -160,9 +203,9 @@ function moCard(c, i) {
   play.innerHTML = MO_PLAY; play.append(T("Play"));
   show.innerHTML = $("open-folder").innerHTML; show.title = T("Show in folder"); show.setAttribute("aria-label", T("Show in folder"));
   del.innerHTML = TRASH; del.title = T("Delete"); del.setAttribute("aria-label", T("Delete"));
-  play.onclick = thumb.onclick = () => { if (!dragJustEnded()) moPlay(i); };
+  play.onclick = thumb.onclick = () => { if (!dragJustEnded()) moPlay(mo.list.findIndex((x) => x.id === c.id)); };
   show.onclick = () => invoke("reveal_clip", { path: c.path }).catch(say);
-  del.onclick = (e) => { UNDO.remove([moItem(c)], !e.detail); moDraw(); };
+  del.onclick = (e) => { const v = mo.data.videos?.[c.id]; if (v) return moSay(TF("This clip is in the video “{name}”. Take it out there first.", { name: v })); UNDO.remove([moItem(c)], !e.detail); moDraw(); };
   act.append(play, show, mk("span", "spacer"), del);
   el.append(thumb, meta, act);
   dragHooks(thumb, el, moItem(c));
@@ -180,6 +223,8 @@ function moLeave() {
   $("view-months").scrollTop = 0;
 }
 $("mo-back").onclick = moLeave;
+$("mo-make").onclick = () => studioOpen(mo.month, mo.month);
+listen("projects", () => { if (!st.doc && editorOn()) moLoad(); });
 $("mo-folder").onclick = () => invoke("inbox_open", { month: mo.month }).catch(say);
 $("mo-gear").innerHTML = $("tab-settings").innerHTML;
 $("mo-gear").onclick = () => $("tab-settings").click();
@@ -212,14 +257,17 @@ function moStop() {
   mo.playing = -1;
   const v = $("mo-video");
   v.pause(); v.removeAttribute("src"); v.load();
-  $("mo-player").classList.add("hidden");
+  const p = $("mo-player");
+  if (!motionOk()) return p.classList.add("hidden");
+  p.classList.add("closing");
+  setTimeout(() => { p.classList.remove("closing"); if (mo.playing < 0) p.classList.add("hidden"); }, 150);
 }
 $("mo-close").onclick = moStop;
 $("mo-prev").onclick = () => moPlay(mo.playing - 1);
 $("mo-next").onclick = () => moPlay(mo.playing + 1);
 $("mo-player").onclick = (e) => { if (e.target === $("mo-player")) moStop(); };
 addEventListener("keydown", (e) => {
-  if (e.key !== "Escape" || !editorOn() || settingsOpen()) return;
+  if (e.key !== "Escape" || !editorOn() || settingsOpen() || st.doc) return;
   if (mo.playing >= 0) { e.stopImmediatePropagation(); moStop(); }
   else if (mo.month && !$("view-months").classList.contains("hidden") && !document.querySelector(".share-menu:not(.closing)")) moLeave();
 }, true);
