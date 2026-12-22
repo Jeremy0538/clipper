@@ -126,8 +126,9 @@ mod tests {
         let j = br#"[{"index":1,"corked":false,"properties":{"application.name":"vesktop"}},
             {"index":2,"corked":true,"properties":{"application.name":"vesktop"}},
             {"index":3,"corked":false,"properties":{"application.name":"Firefox"}},
-            {"index":4,"corked":false,"properties":{"application.name":"WEBRTC VoiceEngine"}}]"#;
-        assert_eq!(super::discord_streams(j), [1, 4]);
+            {"index":4,"corked":false,"properties":{"application.name":"WEBRTC VoiceEngine"}},
+            {"index":5,"corked":false,"properties":{"application.name":"Discord"}}]"#;
+        assert_eq!(super::discord_streams(j), [1, 4, 5]); // Vesktop, and the normal client's two names
         assert!(super::discord_streams(b"").is_empty());
     }
     #[test]

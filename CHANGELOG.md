@@ -8,6 +8,7 @@ them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 - Linux: clips have sound in the editor again; the desktop remembered the editor's silent picture as "Clipper is muted".
 - Linux: the Discord level meter works.
 - Linux: Clipper follows your screen's refresh rate instead of about 60 frames per second.
+- Linux: hide the title bar in Settings → Appearance, for desktops that manage windows themselves.
 - Scrolling through a big library is much smoother.
 - The editor's play button no longer shows "playing" on a clip that is paused, after you closed the previous one while it played.
 

@@ -1,6 +1,9 @@
 const { invoke: tauriInvoke, convertFileSrc } = window.__TAURI__.core;
 // A video's address: on Linux from Clipper's own server (media.rs), WebKit can't seek otherwise.
 const videoSrc = (path) => window.CLIPPER_MEDIA ? window.CLIPPER_MEDIA + path.split("/").map(encodeURIComponent).join("/") : convertFileSrc(path);
+// Linux: the title bar can be hidden (Settings → Appearance). From the first frame, so nothing jumps.
+const showTitlebar = (on) => document.documentElement.classList.toggle("no-titlebar", !on);
+showTitlebar(!window.CLIPPER_NO_TITLEBAR);
 // Every call that changes a setting while Settings is open re-checks whether
 // Save/Cancel should show (see settingsDirtyCheck).
 const SETTING_CMD = /^(set_(?!meters$|frame_color$|favorite$|clips_dir$)|add_custom_game$|remove_custom_game$)/;
@@ -122,7 +125,7 @@ for (const tab of document.querySelectorAll(".tab")) {
 // Not undone: a moved clips folder (the files have moved) and a removed added app.
 let settingsSnap = null;
 // What Cancel puts back (see cancelSettings); Save/Cancel only show when one differs.
-const UNDOABLE = ["sound", "toast", "autostart", "autostart_tray", "close_to_tray", "test_builds", "clipping_enabled", "clip_mode",
+const UNDOABLE = ["sound", "toast", "autostart", "autostart_tray", "close_to_tray", "hide_titlebar", "test_builds", "clipping_enabled", "clip_mode",
   "ui_scale", "share_mb", "toast_off", "buffer_secs", "quality", "hdr", "screen_monitor", "storage_limit_gb", "theme", "accent", "accent_color", "audio",
   "hotkey", "record_hotkey", "screenshot_hotkey", "master_hotkey", "buffer_hotkey", "short_hotkey", "long_hotkey",
   "short_secs", "long_secs", "per_game", "language"];
@@ -188,7 +191,7 @@ async function cancelSettings() {
   const run = async (cmd, args) => { undone++; await invoke(cmd, args).catch((e) => uiLog(`undo ${cmd}: ${e}`)); };
   try {
     const now = await invoke("get_settings");
-    for (const k of ["sound", "toast", "autostart", "autostart_tray", "close_to_tray", "test_builds"]) {
+    for (const k of ["sound", "toast", "autostart", "autostart_tray", "close_to_tray", "hide_titlebar", "test_builds"]) {
       if (now[k] !== o[k]) await run("set_option", { name: k, value: o[k] });
     }
     if (now.clipping_enabled !== o.clipping_enabled) await run("set_clipping_enabled", { on: o.clipping_enabled });
@@ -940,6 +943,9 @@ async function loadSettings() {
   $("opt-autostart").checked = settings.autostart;
   $("opt-autostart_tray").checked = settings.autostart_tray;
   $("opt-close_to_tray").checked = settings.close_to_tray;
+  $("opt-hide_titlebar").checked = !!settings.hide_titlebar;
+  $("row-titlebar").classList.toggle("hidden", !window.CLIPPER_MEDIA);
+  showTitlebar(!settings.hide_titlebar);
   syncStartup();
   $("opt-test_builds").checked = settings.test_builds;
   $("version").textContent = settings.version;
@@ -1138,7 +1144,7 @@ async function setOption(name, value) {
     syncQuick();
   } catch (err) { loadSettings(); throw err; }
 }
-for (const name of ["sound", "toast", "autostart", "autostart_tray", "close_to_tray", "test_builds"]) {
+for (const name of ["sound", "toast", "autostart", "autostart_tray", "close_to_tray", "hide_titlebar", "test_builds"]) {
   $("opt-" + name).onchange = (e) => setOption(name, e.target.checked)
     // Another channel: check again, so a found test build is forgotten (or one is found).
     .then(() => { if (name === "test_builds") $("check-update").click(); })
