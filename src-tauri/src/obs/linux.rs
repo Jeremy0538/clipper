@@ -25,6 +25,7 @@ fn kbps(quality: &str) -> u32 {
 
 impl ObsManager {
     pub async fn run(self: Arc<Self>, report: impl Fn(String) + Send + Sync + 'static) {
+        let _ = tokio::task::spawn_blocking(gsr::end_orphans).await;
         while !self.quitting.load(Ordering::SeqCst) {
             report("starting".into());
             let found = tokio::process::Command::new(gsr::EXE).arg("--version").output().await;
@@ -114,6 +115,14 @@ impl ObsManager {
                 mic.1 = format!("device:{name}");
             }
         }
+        // gsr doesn't start with a device that is unplugged: clip without it (watch_mic warns).
+        audio.retain(|(name, src)| {
+            let there = src.strip_prefix("device:").is_none_or(crate::mixer::input_present);
+            if !there {
+                crate::log::once(&format!("no device {name}"), &format!("{name}: {src} is not there, recording without it"));
+            }
+            there
+        });
         Ok(gsr::Setup { monitor, buffer_secs: s.buffer_secs, fps: s.fps, kbps: kbps(&s.quality), cpu: s.force_cpu, dir, audio })
     }
 

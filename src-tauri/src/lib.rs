@@ -1448,7 +1448,10 @@ fn record_levels(list: &[(String, f64)]) {
     let mut l = LEVELS.lock().unwrap();
     for (name, db) in list {
         let (name, db) = (name.as_str(), *db);
-        notify::level(name, db);
+        // Linux only measures while someone looks: too little to call a source silent.
+        if cfg!(windows) {
+            notify::level(name, db);
+        }
         match l.iter_mut().find(|(n, _, _)| n == name) {
             // A new loudest level, or the old one is over 10 s old: take this one.
             Some(e) if db >= e.1 || e.2.elapsed() > std::time::Duration::from_secs(10) => { e.1 = db; e.2 = now; }

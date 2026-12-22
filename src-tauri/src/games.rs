@@ -361,9 +361,11 @@ impl Detector {
                 // Bedrock: its own game, under the name the Xbox app gives it.
                 Some("Minecraft for Windows")
             } else {
-                // Windows: the exe sits in the game folder. Linux/Proton: the game
-                // path is on the command line of the wine process.
-                if cfg!(windows) { self.steam_name(&[exe]) } else { self.steam_name(&[exe, cmd]) }
+                // Windows: the exe sits in the game folder. Linux/Proton: wine's process names
+                // the game's program first. Not the rest of the command line: an editor with
+                // a mod folder open is no game.
+                let program = p.cmd().first().map(|a| norm(&a.to_string_lossy())).unwrap_or_default();
+                if cfg!(windows) { self.steam_name(&[exe]) } else { self.steam_name(&[exe, program]) }
             };
             let custom_name = || custom.iter().find(|c| {
                 let e = c.exe.to_lowercase();

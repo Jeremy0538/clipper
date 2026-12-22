@@ -151,7 +151,13 @@ struct Proc {
 }
 
 pub struct Gsr {
+    /// One start or stop at a time: two at once would leave a process nobody knows.
+    ops: Mutex<()>,
     proc: Mutex<Option<Proc>>,
+    /// What the buffer should run with once the recording that kept the old process is done.
+    stale: StdMutex<Option<Setup>>,
+    /// The last file being finished: files are handed over in the order they were made.
+    last: StdMutex<Option<tokio::task::JoinHandle<()>>>,
     events: broadcast::Sender<Event>,
     /// The buffer is on for the user (the process may also run just for a recording).
     buffer: AtomicBool,
@@ -165,7 +171,10 @@ pub struct Gsr {
 impl Gsr {
     pub fn new() -> Arc<Self> {
         Arc::new(Self {
+            ops: Mutex::new(()),
             proc: Mutex::new(None),
+            stale: StdMutex::new(None),
+            last: StdMutex::new(None),
             events: broadcast::channel(1024).0,
             buffer: AtomicBool::new(false),
             recording: AtomicBool::new(false),
@@ -203,20 +212,25 @@ impl Gsr {
     }
 
     pub async fn start_buffer(self: &Arc<Self>, setup: Setup) -> Result<()> {
+        let _one = self.ops.lock().await;
         if self.buffer_active() {
             return Ok(());
         }
         self.emit(Event::Buffer { active: false, state: Output::Starting });
+        let wanted = setup.clone();
         if let Err(e) = self.ensure(setup).await {
             self.emit(Event::Buffer { active: false, state: Output::Stopped });
             return Err(e);
         }
+        *self.stale.lock().unwrap() = (self.running().await.as_ref() != Some(&wanted)).then_some(wanted);
         self.buffer.store(true, Ordering::SeqCst);
         self.emit(Event::Buffer { active: true, state: Output::Started });
         Ok(())
     }
 
     pub async fn stop_buffer(self: &Arc<Self>) -> Result<()> {
+        let _one = self.ops.lock().await;
+        *self.stale.lock().unwrap() = None;
         if !self.buffer.swap(false, Ordering::SeqCst) {
             bail!("the buffer isn't running");
         }
@@ -231,17 +245,19 @@ impl Gsr {
     /// The last `secs` of the buffer; `Event::BufferSaved` follows with the finished file.
     pub async fn save(self: &Arc<Self>, secs: u32) -> Result<()> {
         anyhow::ensure!(self.buffer_active(), "the buffer isn't running");
+        let names = self.track_names().await;
         let raw = self.ask("save-replay", json!({ "seconds": secs + KEYINT_SECS })).await?;
         let raw = PathBuf::from(raw.as_str().context("the recorder gave no file")?);
         let me = self.clone();
-        tokio::spawn(async move {
-            let file = me.finish(raw).await;
+        self.in_order(async move {
+            let file = me.finish(raw, names).await;
             me.emit(Event::BufferSaved(file));
         });
         Ok(())
     }
 
     pub async fn start_record(self: &Arc<Self>, setup: Setup) -> Result<()> {
+        let _one = self.ops.lock().await;
         anyhow::ensure!(!self.recording(), "a recording is already running");
         self.ensure(setup).await?;
         if let Err(e) = self.ask("start-replay-recording", Value::Null).await {
@@ -256,20 +272,31 @@ impl Gsr {
     }
 
     pub async fn stop_record(self: &Arc<Self>) -> Result<()> {
+        let _one = self.ops.lock().await;
         anyhow::ensure!(self.recording(), "no recording is running");
         self.emit(Event::Record { active: true, state: Output::Stopping, path: None });
+        let names = self.track_names().await; // before the process may go
         let raw = self.ask("stop-replay-recording", Value::Null).await;
         self.recording.store(false, Ordering::SeqCst);
+        let stale = self.stale.lock().unwrap().take();
         if !self.buffer_active() {
             self.quit().await;
+        } else if let Some(setup) = stale {
+            // The buffer was started again with other settings during the recording.
+            self.quit().await;
+            if let Err(e) = self.ensure(setup).await {
+                clog!("ERROR the buffer could not go on after the recording: {e:#}");
+                self.buffer.store(false, Ordering::SeqCst);
+                self.emit(Event::Disconnected);
+            }
         }
         let me = self.clone();
         match raw {
             Ok(v) => {
                 let raw = v.as_str().map(PathBuf::from);
-                tokio::spawn(async move {
+                self.in_order(async move {
                     let path = match raw {
-                        Some(r) => Some(me.finish(r).await),
+                        Some(r) => Some(me.finish(r, names).await),
                         None => None,
                     };
                     me.emit(Event::Record { active: false, state: Output::Stopped, path });
@@ -299,6 +326,8 @@ impl Gsr {
 
     /// Everything off, as when the process died: `Event::Disconnected` follows.
     pub async fn close(&self) {
+        let _one = self.ops.lock().await;
+        *self.stale.lock().unwrap() = None;
         let was = self.buffer.swap(false, Ordering::SeqCst) | self.recording.swap(false, Ordering::SeqCst);
         self.quit().await;
         if was {
@@ -307,10 +336,10 @@ impl Gsr {
     }
 
     /// A process with this setup: the running one, or a new one. A running one is
-    /// only replaced while nothing is recorded with it.
+    /// only replaced while nothing is buffered or recorded with it. Needs `ops`.
     async fn ensure(self: &Arc<Self>, setup: Setup) -> Result<()> {
         if let Some(have) = self.running().await {
-            if have == setup || self.recording() {
+            if have == setup || self.recording() || self.buffer_active() {
                 return Ok(());
             }
             self.quit().await;
@@ -385,12 +414,26 @@ impl Gsr {
         request(&socket, id, name, data, Duration::from_secs(60)).await
     }
 
+    fn in_order(&self, job: impl std::future::Future<Output = ()> + Send + 'static) {
+        let mut last = self.last.lock().unwrap();
+        let before = last.take();
+        *last = Some(tokio::spawn(async move {
+            if let Some(b) = before {
+                let _ = b.await;
+            }
+            job.await;
+        }));
+    }
+
+    /// The tracks in what the running process writes.
+    async fn track_names(&self) -> Vec<String> {
+        self.running().await.map(|s| s.audio).unwrap_or_default().into_iter().map(|(n, _)| n).collect()
+    }
+
     /// Raw file → clip with a Mix track. Keeps the raw file when that fails.
-    async fn finish(&self, raw: PathBuf) -> PathBuf {
-        let setup = self.running().await;
+    async fn finish(&self, raw: PathBuf, names: Vec<String>) -> PathBuf {
         let audio = self.mix.lock().unwrap().clone();
         let model = self.model.lock().unwrap().clone();
-        let names: Vec<String> = setup.map(|s| s.audio).unwrap_or_else(|| sources(&audio)).into_iter().map(|(n, _)| n).collect();
         let Some(filter) = mix_filter(&names, &audio, model.as_deref()) else { return raw };
         let stem = raw.file_stem().unwrap_or_default().to_string_lossy().into_owned();
         let (part, out) = (raw.with_file_name(format!("{stem}-mix.part.mp4")), raw.with_file_name(format!("{stem}-mix.mp4")));
@@ -447,6 +490,27 @@ fn alive(pid: u32) -> bool {
     std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| !s.rsplit(") ").next().unwrap_or("Z").starts_with('Z'))
 }
 
+/// A recorder whose Clipper crashed would go on forever: end it at the next start.
+pub fn end_orphans() {
+    for e in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
+        let Some(pid) = e.file_name().to_str().and_then(|n| n.parse::<u32>().ok()) else { continue };
+        let cmd = std::fs::read(e.path().join("cmdline")).unwrap_or_default();
+        if owner_of(&cmd).is_some_and(|clipper| !alive(clipper)) {
+            clog!("ending gpu-screen-recorder {pid}, left by an earlier Clipper");
+            signal(pid, "-INT");
+        }
+    }
+}
+
+/// The Clipper that started this gsr, from the name of its socket.
+fn owner_of(cmdline: &[u8]) -> Option<u32> {
+    let mut args = cmdline.split(|b| *b == 0).map(String::from_utf8_lossy);
+    if !args.next()?.ends_with(EXE) {
+        return None;
+    }
+    args.find_map(|a| a.rsplit_once("/clipper-gsr-")?.1.split('-').next()?.parse().ok())
+}
+
 fn signal(pid: u32, sig: &str) {
     let _ = std::process::Command::new("kill").args([sig, &pid.to_string()]).status();
 }
@@ -479,6 +543,13 @@ mod tests {
         a.mic_noise_suppression = false;
         assert!(!mix_filter(&names, &a, Some(Path::new("/m.rnnn"))).unwrap().contains("arnndn"));
         assert_eq!(mix_filter(&[], &a, None), None);
+    }
+
+    #[test]
+    fn finds_its_own_recorders_only() {
+        assert_eq!(owner_of(b"/usr/bin/gpu-screen-recorder\0-ipc\0/run/user/1000/clipper-gsr-4242-1.sock\0"), Some(4242));
+        assert_eq!(owner_of(b"gpu-screen-recorder\0-w\0DP-1\0"), None);
+        assert_eq!(owner_of(b"grep\0/clipper-gsr-4242-1.sock\0"), None);
     }
 
     #[test]

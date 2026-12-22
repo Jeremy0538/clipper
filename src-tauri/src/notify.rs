@@ -294,7 +294,8 @@ fn send(app: &AppHandle, toast: serde_json::Value) {
     let problem = s("kind") == "error";
     let mut c = tokio::process::Command::new("notify-send");
     c.args(["-a", "Clipper", "-u", if problem { "critical" } else { "normal" }]);
-    c.args(["-t", &if problem { PROBLEM_MS } else { SHOW_MS }.to_string()]);
+    let asks = toast["actions"].as_array().is_some_and(|a| !a.is_empty());
+    c.args(["-t", &if asks { ASK_MS } else if problem { PROBLEM_MS } else { SHOW_MS }.to_string()]);
     c.args(["-i", &["pic", "icon"].map(s).into_iter().find(|p| !p.is_empty()).unwrap_or("clipper".into())]);
     for a in toast["actions"].as_array().into_iter().flatten() {
         c.args(["-A", &format!("{}={}", a[0].as_str().unwrap_or_default(), a[1].as_str().unwrap_or_default())]);

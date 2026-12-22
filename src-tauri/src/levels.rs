@@ -14,7 +14,9 @@ fn wanted(app: &AppHandle) -> Vec<(&'static str, String, f64)> {
     }
     let a = st.obs.settings.lock().unwrap().audio.clone();
     let mut v = vec![];
-    if a.mic_enabled {
+    // parec would quietly listen to another microphone when the chosen one is gone.
+    let gone = st.status.try_lock().map(|s| s.mic_missing).unwrap_or(false);
+    if a.mic_enabled && !gone {
         let d = if a.mic_device.is_empty() || a.mic_device == "default" { "@DEFAULT_SOURCE@".into() } else { a.mic_device.clone() };
         v.push((MIC, d, a.mic_boost_db as f64));
     }

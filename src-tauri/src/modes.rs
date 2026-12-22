@@ -99,14 +99,8 @@ pub async fn refresh_screen(app: &AppHandle) -> Result<(), String> {
     }
     let choice = st.user.lock().await.screen_monitor.clone();
     st.obs.set_target(crate::obs::linux::Target::Screen(choice));
-    let s = st.status.lock().await.clone();
-    if s.buffer && !s.recording {
-        let have = st.obs.gsr.running().await.map(|r| r.monitor);
-        let want = st.obs.gsr_setup().map_err(|e| format!("{e:#}"))?.monitor;
-        if have.as_deref() != Some(&want) {
-            st.obs.restart();
-        }
-    }
+    st.obs.gsr_setup().map_err(|e| format!("{e:#}"))?; // the screen is there
+    move_to_target(app).await;
     Ok(())
 }
 
@@ -355,6 +349,10 @@ pub async fn toggle_recording(app: &AppHandle) -> Result<(), String> {
 /// after still has the end of the game.
 pub async fn game_closed_keep_clipping(app: &AppHandle) -> Result<(), String> {
     enter_screen(app).await?;
+    #[cfg(not(windows))]
+    if move_to_target(app).await {
+        return Ok(());
+    }
     clog!("game closed: clipping goes on with the screen (buffer kept)");
     Ok(())
 }
@@ -371,4 +369,21 @@ pub async fn game_started(app: &AppHandle) -> bool {
     }
     // A running screen buffer simply goes on with the game.
     leave_screen(app).await.is_ok()
+}
+
+/// Linux: the running buffer is on another screen than the target (the game opened
+/// on a second monitor, or closed): start it again there. gsr can't switch.
+#[cfg(not(windows))]
+pub async fn move_to_target(app: &AppHandle) -> bool {
+    let st = app.state::<AppState>();
+    if st.status.lock().await.recording {
+        return false;
+    }
+    let (Some(have), Ok(want)) = (st.obs.gsr.running().await, st.obs.gsr_setup()) else { return false };
+    if have.monitor == want.monitor {
+        return false;
+    }
+    clog!("the buffer moves from {} to {}", have.monitor, want.monitor);
+    st.obs.restart();
+    true
 }

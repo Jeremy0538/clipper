@@ -87,7 +87,21 @@ fn menu_entry(exe: &Path) -> std::io::Result<()> {
     let data = data_home().ok_or_else(|| std::io::Error::other("no HOME"))?;
     let icon = data.join("icons/hicolor/128x128/apps/clipper.png");
     write_if_changed(&icon, ICON)?;
-    write_if_changed(&data.join("applications/clipper.desktop"), desktop_entry(exe, "").as_bytes())
+    write_if_changed(&data.join("applications/clipper.desktop"), desktop_entry(exe, "").as_bytes())?;
+    // `clipper --save` for a key. Another program with that name stays.
+    if let Some(link) = command_link() {
+        if fs::symlink_metadata(&link).is_err() {
+            if let Some(d) = link.parent() {
+                fs::create_dir_all(d)?;
+            }
+            std::os::unix::fs::symlink(exe, &link)?;
+        }
+    }
+    Ok(())
+}
+
+fn command_link() -> Option<PathBuf> {
+    Some(home()?.join(".local/bin/clipper"))
 }
 
 fn write_if_changed(p: &Path, bytes: &[u8]) -> std::io::Result<()> {
@@ -120,6 +134,9 @@ fn uninstall() {
     if let Some(d) = data_home() {
         let _ = fs::remove_file(d.join("applications/clipper.desktop"));
         let _ = fs::remove_file(d.join("icons/hicolor/128x128/apps/clipper.png"));
+    }
+    if let Some(link) = command_link().filter(|l| fs::read_link(l).ok() == installed_exe()) {
+        let _ = fs::remove_file(link);
     }
     if let (Some(exe), Some(dir)) = (installed_exe(), install_dir()) {
         for f in [exe.clone(), exe.with_extension("exe.old"), exe.with_extension("exe.new")] {
