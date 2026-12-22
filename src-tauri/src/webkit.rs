@@ -258,3 +258,44 @@ mod tests {
         assert_ne!(unsafe { drmWaitVBlank(-1, &mut v) }, 0);
     }
 }
+
+// ---------- the desktop's text size ----------
+// WebKitGTK enlarges the whole page by the desktop's text size (GTK's font DPI / 96). A text
+// size a few percent off 100 % (1.023, which some themes set) puts every 1 px line between two
+// rows of pixels: uneven borders, jagged corners. Such a small one is undone with the zoom; a
+// bigger one is someone's choice and stays.
+
+static UNDO_TEXT_SCALE: std::sync::Mutex<f64> = std::sync::Mutex::new(1.0);
+
+/// What to multiply the page's zoom by.
+pub fn undo_text_scale() -> f64 {
+    *UNDO_TEXT_SCALE.lock().unwrap()
+}
+
+fn undo_for(xft_dpi: i32) -> f64 {
+    let scale = xft_dpi as f64 / 1024.0 / 96.0; // -1 = not set
+    if (scale - 1.0).abs() < 0.06 { 1.0 / scale } else { 1.0 }
+}
+
+/// Reads the text size and keeps following it; `changed` runs after every change. Main thread.
+pub fn follow_text_scale(changed: impl Fn() + 'static) {
+    let Some(settings) = gtk::Settings::default() else { return };
+    *UNDO_TEXT_SCALE.lock().unwrap() = undo_for(settings.gtk_xft_dpi());
+    settings.connect_gtk_xft_dpi_notify(move |s| {
+        *UNDO_TEXT_SCALE.lock().unwrap() = undo_for(s.gtk_xft_dpi());
+        changed();
+    });
+}
+
+#[cfg(test)]
+mod text_scale_tests {
+    #[test]
+    fn only_small_text_scales_are_undone() {
+        use super::undo_for;
+        let dpi = |s: f64| (s * 96.0 * 1024.0).round() as i32;
+        assert_eq!(undo_for(dpi(1.0)), 1.0);
+        assert!((undo_for(dpi(1.023)) * 1.023 - 1.0).abs() < 1e-4);
+        assert_eq!(undo_for(dpi(1.25)), 1.0);
+        assert_eq!(undo_for(-1), 1.0);
+    }
+}

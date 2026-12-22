@@ -28,7 +28,7 @@
 /* Tabs: one box with a border and 2 px room, 26 px buttons inside; the picked one in the accent. */
 .lib .tabs { display:flex; flex:none; gap:0; background:var(--ctl); border:1px solid var(--ctl-border); border-radius:var(--r); padding:2px; max-width:640px; overflow:hidden;
   transition:max-width .19s cubic-bezier(.2,.8,.2,1), opacity .16s, padding .24s, border-color .2s; }
-.lib .tabs button { height:26px; padding:0 9px; border:0; background:transparent; border-radius:6px; font-weight:600; }
+.lib .tabs button { height:26px; padding:0 9px; border:0; background:transparent; border-radius:var(--in-ctl); font-weight:600; }
 .lib .tabs button:hover:not(.on) { background:var(--ctl-hover); }
 .lib .tabs button.on { background:var(--accent); color:var(--on-accent); }
 
@@ -94,7 +94,7 @@
   opacity:0; visibility:hidden; transform:translateY(-6px) scale(.98); transform-origin:top right; transition:opacity .14s, transform .18s cubic-bezier(.2,.8,.2,1), visibility 0s .18s; }
 .lib-pop.open { opacity:1; visibility:visible; transform:none; transition:opacity .14s, transform .18s cubic-bezier(.2,.8,.2,1), visibility 0s; }
 .lib-pop.list { width:190px; padding:6px; }
-.lib-pop.list button { width:100%; height:var(--h-md); justify-content:flex-start; border-color:transparent; background:transparent; font-size:13px; padding:0 10px; }
+.lib-pop.list button { border-radius:var(--in-menu); width:100%; height:var(--h-md); justify-content:flex-start; border-color:transparent; background:transparent; font-size:13px; padding:0 10px; }
 .lib-pop.list button:hover:not(:disabled) { background:var(--ctl-hover); }
 .lib-pop.list button.on { color:var(--accent); }
 #filter-pop > b, #filter-pop .f-other > b, .fp-h b { display:block; font-size:12.5px; font-weight:600; color:var(--dim); margin:14px 0 8px; }
@@ -118,7 +118,7 @@
   border:1px solid var(--ctl-border); border-radius:var(--r); font-size:13px; font-weight:500; cursor:pointer; }
 #src-more summary::-webkit-details-marker { display:none; }
 #src-more summary:hover { background:var(--ctl-hover); }
-#src-more summary::after { content:""; width:6px; height:6px; border:solid currentColor; border-width:0 1.5px 1.5px 0; transform:rotate(45deg); margin-left:auto; }
+#src-more summary::after { content:""; width:6px; height:6px; border:solid currentColor; border-width:0 2px 2px 0; transform:rotate(45deg); margin-left:auto; }
 #src-more[open] summary::after { transform:rotate(225deg); }
 #src-picked { color:var(--dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 #src-q { width:100%; min-height:36px; margin-top:8px; padding:0 10px; border:1px solid var(--ctl-border); border-radius:var(--r); background:var(--ctl); color:var(--fg); font:inherit; font-size:13px; }
@@ -142,7 +142,7 @@
 .f-other { border-top:1px solid var(--line); margin-top:14px; padding-top:12px; }
 .f-other > b { margin-top:0 !important; }
 /* The calendar: always 212 px high (six weeks), days 30 px, a 5 px dot under days with clips. */
-.cal-p { margin-top:8px; padding:0 8px 8px; border:1px solid var(--line); border-radius:10px; background:var(--surface-2); }
+.cal-p { margin-top:8px; padding:0 8px 8px; border:1px solid var(--line); border-radius:var(--r-lg); background:var(--surface-2); }
 .cal-h { display:flex; align-items:center; justify-content:space-between; padding-top:8px; }
 .cal-h > button { width:30px; height:28px; padding:0; font-size:18px; border-color:transparent; background:transparent; }
 .cal-h button:disabled { opacity:.3; cursor:default; }
@@ -187,7 +187,6 @@
 #clips .ghosts { position:absolute; inset:0; pointer-events:none; z-index:1; }
 #clips .ghosts > .clip { position:absolute; margin:0; }
 body.selecting #clips .clip { cursor:pointer; }
-.clip.selected { outline:2px solid var(--accent); outline-offset:-1px; }
 
 /* ---- a card: icon, name, star; "Edited · date"; Copy | ▾, folder, trash ---- */
 .clip .meta { padding:9px 12px 8px; }
@@ -204,7 +203,7 @@ body.selecting #clips .clip { cursor:pointer; }
 .clip .actions .trash:hover:not(:disabled) { color:var(--danger); }
 
 /* The four-line size menu next to Copy: as wide as its longest line. */
-.share-menu.size-menu { min-width:0; padding:4px; }
+.share-menu.size-menu { min-width:0; padding:4px; --in-menu:var(--in-tight); }
 .size-menu button.share-opt { height:var(--h-md); padding:0 10px; justify-content:flex-start; gap:8px; font-size:13px; font-weight:500; white-space:nowrap; }
 .size-menu button.share-opt.on { color:var(--accent); font-weight:600; }
 .size-menu .ready { font-style:normal; font-weight:600; font-size:11px; padding:1px 6px; border-radius:999px; margin-left:auto;
@@ -212,10 +211,10 @@ body.selecting #clips .clip { cursor:pointer; }
 
 /* ---- Undo: 44 px, centred, 14 px above the bottom bar, over the cards, for six seconds ---- */
 .undo { position:fixed; left:50%; bottom:calc(var(--dock-h, 60px) + 14px); z-index:20; transform:translate(-50%, 0); display:flex; align-items:center; gap:18px;
-  height:44px; padding:0 6px 0 16px; background:var(--surface); border:1px solid var(--ctl-border); border-radius:12px; box-shadow:var(--shadow-pop);
+  height:44px; padding:0 6px 0 16px; background:var(--surface); border:1px solid var(--ctl-border); border-radius:var(--r-lg); box-shadow:var(--shadow-pop);
   font-size:13.5px; font-weight:500; white-space:nowrap; opacity:0; visibility:hidden; transition:opacity .16s, visibility 0s .16s; }
 .undo.open { opacity:1; visibility:visible; transition:opacity .16s, visibility 0s; }
-.undo button { height:var(--h-md); padding:0 10px; border-color:transparent; background:transparent; color:var(--accent); font-weight:700; }
+.undo button { border-radius:6px; height:var(--h-md); padding:0 10px; border-color:transparent; background:transparent; color:var(--accent); font-weight:700; }
 .undo button:hover:not(:disabled) { background:var(--ctl-hover); }
 
 @media (prefers-reduced-motion: reduce) {

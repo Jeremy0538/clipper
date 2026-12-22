@@ -55,10 +55,19 @@ pub fn setup(app: &AppHandle, webview_dir: Option<&std::path::Path>) -> tauri::R
         #[cfg(not(windows))]
         {
             crate::webkit::follow_screen_rate(&w);
+            fit_zoom(app);
             crate::layer::adopt(&w, (MARGIN - PAD) as i32);
         }
     }
     Ok(())
+}
+
+/// Linux: undo a text size a few percent off 100 %, like in the main window.
+#[cfg(not(windows))]
+pub fn fit_zoom(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window(TOAST) {
+        let _ = w.set_zoom(crate::webkit::undo_text_scale());
+    }
 }
 
 static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);

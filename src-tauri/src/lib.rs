@@ -273,11 +273,13 @@ fn fit_zoom_now(app: &AppHandle, force: bool) {
     }
     let chosen = *UI_SCALE.lock().unwrap();
     let z = zoom_for(chosen, lw, lh);
+    #[cfg(not(windows))]
+    let z = z * webkit::undo_text_scale();
     static LAST: std::sync::Mutex<f64> = std::sync::Mutex::new(0.0);
     let mut last = LAST.lock().unwrap();
     if (force || (*last - z).abs() > 0.001) && w.set_zoom(z).is_ok() {
         if (*last - z).abs() > 0.001 {
-            clog!("zoom {z} (chosen {chosen}; window {lw:.0}x{lh:.0} logical, display scale {scale})");
+            clog!("zoom {z:.3} (chosen {chosen}; window {lw:.0}x{lh:.0} logical, display scale {scale})");
         }
         *last = z;
     }
@@ -1422,7 +1424,7 @@ fn set_frame_color(app: AppHandle, color: String) -> bool {
     #[cfg(not(windows))]
     {
         let _ = (app, color);
-        false
+        true // the desktop draws the window's edge and rounds its corners: a line of ours would be cut off there
     }
 }
 
@@ -2856,7 +2858,14 @@ pub fn run() {
             }
             let _main = main.build()?;
             #[cfg(not(windows))]
-            webkit::follow_screen_rate(&_main);
+            {
+                webkit::follow_screen_rate(&_main);
+                let h = app.handle().clone();
+                webkit::follow_text_scale(move || {
+                    fit_zoom(&h);
+                    notify::fit_zoom(&h);
+                });
+            }
             installer::refresh_shortcuts(&data_dir);
             let user_clipping = user.clipping_enabled;
             *UI_SCALE.lock().unwrap() = user.ui_scale;

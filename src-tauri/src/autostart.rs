@@ -36,6 +36,10 @@ pub fn apply(on: bool, tray: bool) -> Result<(), String> {
 
 #[cfg(not(windows))]
 pub fn apply(on: bool, tray: bool) -> Result<(), String> {
+    // A copy with its own data folder (a test build next to the real one) leaves the real one's entry alone.
+    if std::env::var_os("CLIPPER_DATA_DIR").is_some() {
+        return Ok(());
+    }
     // XDG autostart: desktops, and Hyprland started through uwsm/systemd, run it.
     let write = || -> std::io::Result<()> {
         let dir = std::env::var_os("XDG_CONFIG_HOME").map(std::path::PathBuf::from).filter(|p| p.is_absolute())
