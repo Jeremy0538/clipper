@@ -123,7 +123,12 @@ pub async fn keyframe_thumbs(tools: &Tools, path: &Path, cache: &Path, start: f6
 pub async fn dense_thumbs(tools: &Tools, path: &Path, cache: &Path, start: f64, duration: f64, hdr: bool) -> Vec<(f64, String)> {
     let rate = (1200.0 / duration.max(1.0)).clamp(0.5, 4.0);
     let mut c = command(&tools.ffmpeg);
-    c.args(["-hide_banner", "-v", "info", "-hwaccel", "auto", "-i"])
+    c.args(["-hide_banner", "-v", "info"]);
+    // On the processor when it has the cores: twice as fast as a video card's one decoder for a
+    // big clip (3440x1440), and that decoder stays free to play the clip. Half the cores, for the rest.
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    if cores >= 8 { c.args(["-threads", &(cores / 2).min(12).to_string()]); } else { c.args(["-hwaccel", "auto"]); }
+    c.arg("-i")
         .arg(path)
         .args(["-map", "0:v:0", "-an", "-vf", &format!("fps={rate:.3},{}scale=480:-2,showinfo", to_sdr(hdr)), "-q:v", "8"])
         .arg(cache.join("d%05d.jpg"));
@@ -137,6 +142,35 @@ pub async fn dense_thumbs(tools: &Tools, path: &Path, cache: &Path, start: f64, 
         .map(|(i, t)| ((t - start).max(0.0), cache.join(format!("d{:05}.jpg", i + 1)).to_string_lossy().into_owned()))
         .filter(|(_, f)| Path::new(f).exists())
         .collect()
+}
+
+/// Filmstrips kept in `<data>/editor-strips/<clip version>`: a clip opened again has its timeline at once.
+const KEEP_STRIPS: usize = 20;
+
+/// The kept filmstrip of this version of the clip.
+pub fn kept_strip(root: &Path, key: &str) -> Option<Vec<(f64, String)>> {
+    let dir = root.join(key);
+    let list: Vec<(f64, String)> = serde_json::from_slice(&std::fs::read(dir.join("strip.json")).ok()?).ok()?;
+    // Used now: it goes last when old ones are removed.
+    let _ = std::fs::File::options().append(true).open(dir.join("strip.json")).and_then(|f| f.set_modified(std::time::SystemTime::now()));
+    Some(list.into_iter().map(|(t, f)| (t, dir.join(f).to_string_lossy().into_owned())).collect())
+}
+
+/// Moves a finished filmstrip out of its work folder `made` and removes the oldest ones.
+pub fn keep_strip(root: &Path, key: &str, made: &Path, list: &[(f64, String)]) -> Option<Vec<(f64, String)>> {
+    let names: Vec<(f64, String)> = list.iter().filter_map(|(t, f)| Some((*t, Path::new(f).file_name()?.to_string_lossy().into_owned()))).collect();
+    std::fs::write(made.join("strip.json"), serde_json::to_vec(&names).ok()?).ok()?;
+    let _ = std::fs::remove_dir_all(root.join(key));
+    std::fs::rename(made, root.join(key)).ok()?;
+    let mut all: Vec<_> = std::fs::read_dir(root).ok()?.flatten()
+        // Without a list: the work folder of a clip that was closed halfway.
+        .map(|e| (std::fs::metadata(e.path().join("strip.json")).and_then(|m| m.modified()).ok(), e.path()))
+        .collect();
+    all.sort_by(|a, b| b.0.cmp(&a.0));
+    for (i, (when, dir)) in all.iter().enumerate() {
+        if i >= KEEP_STRIPS || when.is_none() { let _ = std::fs::remove_dir_all(dir); }
+    }
+    kept_strip(root, key)
 }
 
 #[derive(Deserialize, Debug)]
@@ -280,9 +314,13 @@ async fn probe_into(tools: &Tools, cache: Option<&Path>, path: &Path) -> Result<
         let mut c = command(&tools.ffmpeg);
         c.args(["-v", "error", "-y", "-i"]).arg(path);
         for &i in &picks {
-            let f = cache.join(format!("track{i}.m4a"));
-            // m4a holds AAC (what Clipper records); Opus from another recorder is converted.
-            let codec = if audio[i]["codec_name"] == "aac" { "copy" } else { "aac" };
+            // As they are: AAC (what Clipper records) in m4a, Opus (other recorders) in ogg. Anything else is converted.
+            let (codec, ext) = match audio[i]["codec_name"].as_str() {
+                Some("aac") => ("copy", "m4a"),
+                Some("opus") => ("copy", "ogg"),
+                _ => ("aac", "m4a"),
+            };
+            let f = cache.join(format!("track{i}.{ext}"));
             c.args(["-map", &format!("0:a:{i}"), "-c", codec, "-vn"]).arg(&f);
             sources.push(Track {
                 index: i,
@@ -895,6 +933,28 @@ mod screenshot_place_tests {
 #[cfg(test)]
 mod tests {
     use super::base_name;
+
+    #[test]
+    fn filmstrips_are_kept_and_old_ones_go() {
+        let root = std::env::temp_dir().join(format!("clipper-strips-{}", std::process::id()));
+        let make = |key: &str| {
+            let work = root.join(format!("{key}.work"));
+            std::fs::create_dir_all(&work).unwrap();
+            let f = work.join("d00001.jpg");
+            std::fs::write(&f, "x").unwrap();
+            super::keep_strip(&root, key, &work, &[(0.5, f.to_string_lossy().into_owned())]).unwrap()
+        };
+        std::fs::create_dir_all(root.join("dead.work")).unwrap();
+        for i in 0..super::KEEP_STRIPS + 2 {
+            let s = make(&format!("k{i:02}"));
+            assert!(s[0].0 == 0.5 && std::path::Path::new(&s[0].1).is_file());
+            std::thread::sleep(std::time::Duration::from_millis(12));
+        }
+        assert!(super::kept_strip(&root, "k00").is_none() && super::kept_strip(&root, "k21").is_some());
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), super::KEEP_STRIPS);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     #[test]
     fn names() {
         assert_eq!(base_name("Rocket League 2026-11-01 14-17-58"), "Rocket League");

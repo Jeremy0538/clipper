@@ -6,6 +6,7 @@ them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
 ## 0.9.0-test.18
 - Linux: "Only the game" keeps your music out of clips now (Tonal, Spotify and other players), and your browser and Clipper's own sounds too. Before, everything except Discord was in the game's sound.
+- The editor opens faster: the video, the sound and the timeline load at the same time, and a clip you opened before has its whole timeline right away.
 - No more text pop-up when you rest the mouse on a clip.
 
 ## 0.9.0-test.17

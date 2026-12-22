@@ -2241,6 +2241,10 @@ async fn editor_thumbs(app: AppHandle) -> Result<Vec<(f64, String)>, String> {
     let tools = tools_for(&app).await?;
     let cache = std::path::PathBuf::from(&info.cache);
     let t0 = std::time::Instant::now();
+    if let Some(all) = thumbs::key(std::path::Path::new(&info.path)).and_then(|k| editor::kept_strip(&st.obs.data_dir.join("editor-strips"), &k)) {
+        clog!("editor: {} filmstrip images kept from before", all.len());
+        return Ok(all);
+    }
     let th = editor_job(&st, async move { editor::keyframe_thumbs(&tools, std::path::Path::new(&info.path), &cache, info.start, info.hdr).await })
         .await
         .unwrap_or_default();
@@ -2255,10 +2259,20 @@ async fn editor_thumbs_dense(app: AppHandle) -> Result<Vec<(f64, String)>, Strin
     let st = app.state::<AppState>();
     let info = st.editor.lock().await.clone().ok_or_else(|| i18n::t("No clip is open in the editor"))?;
     let tools = tools_for(&app).await?;
-    let cache = std::path::PathBuf::from(&info.cache);
+    let root = st.obs.data_dir.join("editor-strips");
+    let key = thumbs::key(std::path::Path::new(&info.path)).ok_or("the clip is gone")?;
+    if let Some(all) = editor::kept_strip(&root, &key) {
+        return Ok(all);
+    }
     let t0 = std::time::Instant::now();
     let th = editor_job(&st, async move {
-        editor::dense_thumbs(&tools, std::path::Path::new(&info.path), &cache, info.start, info.duration, info.hdr).await
+        // Its own work folder; it gets the clip's name when all pictures are there.
+        let work = root.join(format!("{key}.{}", std::path::Path::new(&info.cache).file_name().and_then(|n| n.to_str()).unwrap_or("0")));
+        let _ = std::fs::remove_dir_all(&work);
+        if std::fs::create_dir_all(&work).is_err() { return vec![]; }
+        let made = editor::dense_thumbs(&tools, std::path::Path::new(&info.path), &work, info.start, info.duration, info.hdr).await;
+        if made.is_empty() { let _ = std::fs::remove_dir_all(&work); return made; }
+        editor::keep_strip(&root, &key, &work, &made).unwrap_or(made)
     })
     .await
     .ok_or("stopped")?;

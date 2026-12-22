@@ -115,6 +115,13 @@ async function openEditor(c) {
   closeMixer();
   $("ed-audio").disabled = true;
   $("ed-export").disabled = true;
+  // Everything at once: the video, the sound and the timeline's pictures don't wait for each other.
+  stopAudio(); dropTracks();
+  $("ed-scrub").classList.remove("on");
+  edv.defaultPlaybackRate = ed.rate;   // a new source resets playbackRate to this one: set both
+  edv.src = videoSrc(c.path);
+  edv.playbackRate = ed.rate;
+  showPaused();   // a new source drops the "pause" event still waiting: the button said "playing"
   try {
     const info = await invoke("editor_open", { path: c.path });
     if (stale()) return;
@@ -122,21 +129,14 @@ async function openEditor(c) {
     ed.info = info; ed.start = 0; ed.end = info.duration;
     ed.view = { a: 0, b: info.duration }; ed.peaks = null; ed.drawKey = null;
     ed.segs = [{ a: 0, b: info.duration, keep: true }]; ed.undo = []; ed.redo = [];
-    $("ed-scrub").classList.remove("on");
-    // A new source resets playbackRate to defaultPlaybackRate: set both.
-    edv.defaultPlaybackRate = ed.rate;
-    edv.src = videoSrc(info.path);
-    edv.playbackRate = ed.rate;
+    renderTimeline();
+    loadStrip(info);
     ed.ctx = ed.ctx || new AudioContext();
-    dropTracks();
-    const tracks = [];
-    for (const s of info.sources) {
-      const bytes = await invoke("editor_track", { path: info.path, index: s.index });
-      if (stale()) return;
-      const buf = await ed.ctx.decodeAudioData(bytes);
-      if (stale()) return;
-      tracks.push({ s, buf, gain: ed.ctx.createGain(), node: null });
-    }
+    const tracks = await Promise.all(info.sources.map(async (s) => {
+      const buf = await ed.ctx.decodeAudioData(await invoke("editor_track", { path: info.path, index: s.index }));
+      return { s, buf, gain: ed.ctx.createGain(), node: null };
+    }));
+    if (stale()) return;
     // Connected only now: a stale open (newer clip took over) leaves nothing
     // attached to the speakers.
     if (ed.out?.context !== ed.ctx) { ed.out = ed.ctx.createGain(); ed.out.connect(ed.ctx.destination); }   // the fade's volume
@@ -145,19 +145,7 @@ async function openEditor(c) {
     makePeaks(); ed.drawKey = null;
     renderTracks();
     renderTimeline();
-    const forPath = info.path;
-    invoke("editor_thumbs").then((th) => {
-      if (ed.info?.path !== forPath) return;
-      ed.info.thumbs = th;
-      ed.drawKey = null;   // the filmstrip can show now
-      for (const [, f] of th.slice(0, 400)) thumbImg(f);   // load them all (the cache serves scrubbing too)
-      // Then up to 4 a second for a closer filmstrip (loaded when shown, not all at once).
-      return invoke("editor_thumbs_dense").then((dense) => {
-        if (ed.info?.path !== forPath || dense.length <= th.length) return;
-        ed.info.thumbs = dense;
-        ed.drawKey = null;
-      });
-    }).catch((e) => uiLog("scrub images: " + e));
+    if (!edv.paused && edv.readyState >= 3) startAudio();   // already playing: the sound joins in
     uiLog(`editor ready: ${ed.tracks.length} tracks decoded (${ed.tracks.map((t) => `${t.s.name} ${t.buf.duration.toFixed(1)}s`).join(", ")})`);
     $("ed-status").textContent = "";
     $("ed-export").disabled = false;
@@ -165,6 +153,22 @@ async function openEditor(c) {
     if (stale()) return;   // a newer clip took over; its own open reports its errors
     $("ed-status").textContent = String(err); uiLog("editor open failed: " + err);
   }
+}
+
+// The timeline's pictures: one a second first (or all of them, kept from an earlier time).
+function loadStrip(info) {
+  invoke("editor_thumbs").then((th) => {
+    if (ed.info !== info) return;
+    info.thumbs = th;
+    ed.drawKey = null;   // the filmstrip can show now
+    for (const [, f] of th.slice(0, 400)) thumbImg(f);   // load them all (the cache serves scrubbing too)
+    // Then up to 4 a second for a closer filmstrip (loaded when shown, not all at once).
+    return invoke("editor_thumbs_dense").then((dense) => {
+      if (ed.info !== info || dense.length <= th.length) return;
+      info.thumbs = dense;
+      ed.drawKey = null;
+    });
+  }).catch((e) => uiLog("scrub images: " + e));
 }
 
 // Clips from 0.5.7–0.6.4 named the "Everything except my music" track like this; it didn't fit.
