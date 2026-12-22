@@ -949,7 +949,7 @@ mod screenshot_place_tests {
 mod tests {
     use super::base_name;
 
-    /// Needs ffmpeg on the PATH (Linux has it); skipped without.
+    /// Needs ffmpeg on the PATH (CI installs it).
     #[cfg(not(windows))]
     #[tokio::test]
     async fn copies_keep_their_track_names() {

@@ -4,7 +4,12 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
-## 0.9.0-test.18
+## 0.9.0
+- A new look: a new library with search and filters, a new bottom bar, new pop-ups with a picture of your clip, simpler Settings, and a new setup guide.
+- Clipper speaks Dutch, has a theme of its own and lets you pick the accent colour.
+- Drag clips straight into Discord. Too big? Clipper makes them smaller first.
+- Extra clip keys with their own length, and settings per game.
+- Clipper runs on Linux too (Hyprland, with gpu-screen-recorder).
 - Linux: "Only the game" keeps your music out of clips now (Tonal, Spotify and other players), and your browser and Clipper's own sounds too. Before, everything except Discord was in the game's sound.
 - The editor opens faster: the video, the sound and the timeline load at the same time, and a clip you opened before has its whole timeline right away.
 - The picture of a clip you drag has an edge in your accent colour.
