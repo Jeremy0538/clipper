@@ -253,7 +253,7 @@ pub async fn probe(tools: &Tools, path: &Path) -> Result<ClipInfo> {
 async fn probe_into(tools: &Tools, cache: Option<&Path>, path: &Path) -> Result<ClipInfo> {
     let mut c = command(&tools.ffprobe);
     c.args(["-v", "error", "-show_entries",
-            "format=duration,start_time:format_tags=comment:stream=index,codec_type,width,height,avg_frame_rate,color_transfer:stream_tags=name,title,handler_name",
+            "format=duration,start_time:format_tags=comment:stream=index,codec_type,codec_name,width,height,avg_frame_rate,color_transfer:stream_tags=name,title,handler_name",
             "-of", "json"]).arg(path);
     let probe: serde_json::Value = serde_json::from_slice(&run(c).await?.stdout)?;
     let duration: f64 = probe["format"]["duration"].as_str().and_then(|d| d.parse().ok()).context("no duration")?;
@@ -281,7 +281,9 @@ async fn probe_into(tools: &Tools, cache: Option<&Path>, path: &Path) -> Result<
         c.args(["-v", "error", "-y", "-i"]).arg(path);
         for &i in &picks {
             let f = cache.join(format!("track{i}.m4a"));
-            c.args(["-map", &format!("0:a:{i}"), "-c", "copy", "-vn"]).arg(&f);
+            // m4a holds AAC (what Clipper records); Opus from another recorder is converted.
+            let codec = if audio[i]["codec_name"] == "aac" { "copy" } else { "aac" };
+            c.args(["-map", &format!("0:a:{i}"), "-c", codec, "-vn"]).arg(&f);
             sources.push(Track {
                 index: i,
                 name: track_name(i, &audio[i]["tags"], audio.len()),

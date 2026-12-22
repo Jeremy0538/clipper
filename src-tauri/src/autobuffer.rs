@@ -276,6 +276,10 @@ pub async fn run(app: AppHandle) {
         // Only retarget when we know a window; never point OBS at "" mid-game.
         if targeted.as_ref() != Some(&want) && !(cfg!(windows) && game.obs_window.is_empty()) {
             let mut ok = true;
+            #[cfg(not(windows))]
+            if !st.screen.load(Ordering::SeqCst) {
+                st.obs.set_target(crate::obs::linux::Target::Game(game.pid));
+            }
             if cfg!(windows) {
                 let audio = st.obs.settings.lock().unwrap().audio.clone();
                 let app_audio = audio.game_mode == crate::settings::GameAudioMode::Game;
@@ -359,6 +363,14 @@ pub async fn run(app: AppHandle) {
             && !st.buffer_changing.load(Ordering::SeqCst) {
             if !crate::modes::game_started(&app).await {
                 continue; // a screen recording is running: leave it alone
+            }
+            #[cfg(not(windows))]
+            {
+                st.obs.set_target(crate::obs::linux::Target::Game(game.pid));
+                if crate::modes::move_to_target(&app).await {
+                    auto_started = true;
+                    continue; // starts on the game's screen at a next scan
+                }
             }
             // A screen buffer that was running goes on with the game (same canvas).
             let running = crate::recorder::buffer_active(&st.obs).await.unwrap_or(false);

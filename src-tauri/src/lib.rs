@@ -20,6 +20,14 @@ mod changelog;
 mod obs;
 mod settings;
 mod recorder;
+#[cfg(not(windows))]
+mod gsr;
+#[cfg(not(windows))]
+mod levels;
+#[cfg(not(windows))]
+mod media;
+#[cfg(not(windows))]
+mod hypr;
 mod pergame;
 mod soundapps;
 mod updater;
@@ -157,6 +165,8 @@ pub(crate) async fn set_status(app: &AppHandle, f: impl FnOnce(&mut Status)) {
     let s = {
         let mut s = st.status.lock().await;
         f(&mut s);
+        #[cfg(not(windows))]
+        state_file(Some(&s)); // under the lock: the newest state is the last one written
         s.clone()
     };
     let _ = app.emit("status", s.clone());
@@ -1152,19 +1162,19 @@ async fn set_audio(app: AppHandle, state: tauri::State<'_, AppState>, audio: Aud
     clog!("audio settings: {audio:?}");
     let tracks_changed = {
         let mut s = state.obs.settings.lock().unwrap();
-        let changed = obs::setup::track_mask(&s.audio) != obs::setup::track_mask(&audio);
+        let changed = recorder::sources_differ(&s.audio, &audio);
         s.audio = audio;
         changed
     };
     // A different number of tracks needs an OBS restart (when nothing runs).
     // (Without OBS running, its next start reads the new settings anyway.)
-    if tracks_changed && state.obs.client.is_connected().await && restart_for_settings(&state, &app).await {
+    if tracks_changed && recorder::connected(&state.obs).await && restart_for_settings(&state, &app).await {
         return Ok(());
     }
-    if state.obs.client.is_connected().await {
+    if recorder::connected(&state.obs).await {
         state.obs.apply_audio().await.map_err(|e| format!("{e:#}"))?;
         let volume = state.obs.settings.lock().unwrap().audio.game_volume;
-        soundapps::set_volume(&state.obs.client, volume).await;
+        if cfg!(windows) { soundapps::set_volume(&state.obs.client, volume).await; }
         // Make the game detector point Game Audio at the game again.
         state.obs_session.fetch_add(1, Ordering::SeqCst);
     }
@@ -1440,7 +1450,10 @@ fn record_levels(list: &[(String, f64)]) {
     let mut l = LEVELS.lock().unwrap();
     for (name, db) in list {
         let (name, db) = (name.as_str(), *db);
-        notify::level(name, db);
+        // Linux only measures while someone looks: too little to call a source silent.
+        if cfg!(windows) {
+            notify::level(name, db);
+        }
         match l.iter_mut().find(|(n, _, _)| n == name) {
             // A new loudest level, or the old one is over 10 s old: take this one.
             Some(e) if db >= e.1 || e.2.elapsed() > std::time::Duration::from_secs(10) => { e.1 = db; e.2 = now; }
@@ -1453,6 +1466,19 @@ fn record_levels(list: &[(String, f64)]) {
 /// One line per audio source for a report: kind, active (in the shown scene), in the
 /// Screen scene, muted, its target program (exe only: titles are personal) and its
 /// loudest level. Answers "why does this level bar stay empty" without the log.
+#[cfg(not(windows))]
+async fn audio_check(state: &AppState) -> String {
+    let levels = LEVELS.lock().unwrap().clone();
+    let audio = state.obs.settings.lock().unwrap().audio.clone();
+    let mut lines = vec![format!("Audio check (gpu-screen-recorder, {}):", if state.obs.gsr.running().await.is_some() { "running" } else { "not running" })];
+    for (name, source) in gsr::sources(&audio) {
+        let level = levels.iter().find(|(n, _, _)| *n == name).map(|(_, db, t)| format!("{db:.0} dB {}s ago", t.elapsed().as_secs())).unwrap_or("no meter".into());
+        lines.push(format!("  {name}: {source} · {level}"));
+    }
+    lines.join("\n")
+}
+
+#[cfg(windows)]
 async fn audio_check(state: &AppState) -> String {
     let obs = &state.obs.client;
     let call = |r: &'static str, d: serde_json::Value| async move { obs.call(r, d).await.ok() };
@@ -1915,7 +1941,7 @@ async fn change_clips_dir(app: &AppHandle, path: &str, move_clips: bool) -> Resu
     }
     let incoming = incoming_dir(&new);
     st.obs.set_incoming(incoming.clone());
-    if st.obs.client.is_connected().await {
+    if recorder::connected(&st.obs).await {
         if let Err(e) = recorder::set_record_dir(&st.obs, &incoming).await {
             clog!("ERROR SetRecordDirectory: {e:#}");
         }
@@ -2371,7 +2397,7 @@ async fn watch_events(app: AppHandle) {
                     };
                     *st.rec_folder.lock().unwrap() = Some(name);
                     let key = st.user.lock().await.record_hotkey.clone();
-                    let detail = if key.is_none() { i18n::t("Stop it in Clipper or the tray") } else { i18n::tf("{key} stops it", &[("key", &key.label())]) };
+                    let detail = if cfg!(not(windows)) || key.is_none() { i18n::t("Stop it in Clipper or the tray") } else { i18n::tf("{key} stops it", &[("key", &key.label())]) };
                     notify::info(&app, i18n::k("Recording"), detail);
                 }
                 if state == Output::Stopped {
@@ -2651,14 +2677,66 @@ fn dir_from_env(var: &str) -> Option<PathBuf> {
     std::env::var_os(var).filter(|v| !v.is_empty()).map(PathBuf::from)
 }
 
+/// Linux: `$XDG_RUNTIME_DIR/clipper/state.json`, for a bar or a Stream Deck key that
+/// shows whether a buffer or recording runs. Gone when Clipper is (`pid` for a crash).
+#[cfg(not(windows))]
+fn state_file(s: Option<&Status>) {
+    let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR").map(|d| PathBuf::from(d).join("clipper")) else { return };
+    let file = dir.join("state.json");
+    let Some(s) = s else {
+        let _ = std::fs::remove_file(file);
+        return;
+    };
+    let v = json!({
+        "pid": std::process::id(), "ready": s.obs == "ready", "clipping_enabled": s.clipping_enabled,
+        "game": s.game, "buffer": s.buffer, "buffer_since": s.buffer_since,
+        "recording": s.recording, "recording_since": s.recording_since, "screen": s.screen,
+    });
+    let part = dir.join("state.json.part");
+    let _ = std::fs::create_dir_all(&dir)
+        .and_then(|_| std::fs::write(&part, v.to_string()))
+        .and_then(|_| std::fs::rename(&part, &file));
+}
+
+/// Linux: `clipper --save`, `--record`, `--screenshot` and `--toggle` (clipping on/off) act on the running
+/// Clipper, for a key bound in the desktop's own settings.
+fn remote_action(app: &AppHandle, args: &[String]) -> bool {
+    let Some(what) = args.iter().find(|a| matches!(a.as_str(), "--save" | "--record" | "--screenshot" | "--toggle")).cloned() else { return false };
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        match what.as_str() {
+            // These report their own errors.
+            "--save" => { let _ = save_clip_inner(&app, None).await; }
+            "--screenshot" => { let _ = take_screenshot(&app).await; }
+            "--toggle" => {
+                let on = !app.state::<AppState>().user.lock().await.clipping_enabled;
+                if let Err(e) = modes::set_clipping_enabled(&app, on).await {
+                    report_error_t(&app, "Clipping: {error}", &[("error", &e)]);
+                }
+                let _ = app.emit("settings-changed", ());
+            }
+            _ => if let Err(e) = modes::toggle_recording(&app).await {
+                report_error_t(&app, "Recording: {error}", &[("error", &e)]);
+            }
+        }
+    });
+    true
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // After an in-app update: let the old version (and its OBS) exit first.
+    #[cfg(not(windows))]
+    if std::env::args().any(|a| a == "--version") {
+        println!("clipper {}", env!("CARGO_PKG_VERSION")); // the updater reads this
+        return;
+    }
     updater::wait_for_previous();
     if let installer::Action::Exit = installer::handle_start() {
         return;
     }
-    let start_hidden = std::env::args().any(|a| a == "--hidden");
+    // Also when a key (`clipper --save`) starts a Clipper that wasn't running.
+    let start_hidden = std::env::args().any(|a| matches!(a.as_str(), "--hidden" | "--save" | "--record" | "--screenshot" | "--toggle"));
     let just_installed = std::env::args().any(|a| a == "--installed");
 
     let app = tauri::Builder::default()
@@ -2667,6 +2745,8 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             if args.iter().any(|a| a == "--replace") {
                 installer::replace_with_installed(app);
+            } else if cfg!(not(windows)) && remote_action(app, &args) {
+                // a key bound in the desktop's own settings
             } else {
                 show_main(app)
             }
@@ -2715,6 +2795,11 @@ pub fn run() {
             let main_cfg = app.config().app.windows.iter().find(|w| w.label == "main").cloned().ok_or("no main window in the config")?;
             // The page's Dutch texts and language, there before its own scripts run.
             let mut main = tauri::WebviewWindowBuilder::from_config(app.handle(), &main_cfg)?.initialization_script(i18n::init_script(&user.language));
+            #[cfg(not(windows))]
+            match media::start(app.handle()) {
+                Ok(base) => main = main.initialization_script(format!("window.CLIPPER_MEDIA = {};", json!(base))),
+                Err(e) => clog!("ERROR no video server: {e}"),
+            }
             if let Some(d) = &webview_dir {
                 main = main.data_directory(d.clone());
             }
@@ -2724,7 +2809,8 @@ pub fn run() {
             *UI_SCALE.lock().unwrap() = user.ui_scale;
             let default_clips_dir = match dir_from_env("CLIPPER_CLIPS_DIR") {
                 Some(d) => d,
-                None => app.path().video_dir()?.join("Clipper"),
+                // Linux without xdg-user-dirs doesn't name a videos folder.
+                None => app.path().video_dir().or_else(|_| app.path().home_dir().map(|h| h.join("Videos")))?.join("Clipper"),
             };
             // A chosen folder on a drive that is gone (USB disk unplugged): use
             // the default for now, but keep the choice for the next start.
@@ -2955,6 +3041,8 @@ pub fn run() {
             modes::spawn_follow(handle.clone());
             tauri::async_runtime::spawn(soundapps::run(handle.clone()));
             tauri::async_runtime::spawn(mixer::run(handle.clone()));
+            #[cfg(not(windows))]
+            tauri::async_runtime::spawn(levels::run(handle.clone()));
             tauri::async_runtime::spawn(mixer::watch_mic(handle.clone()));
             notify::setup(&handle, webview_dir.as_deref())?;
             if just_installed {
@@ -3072,6 +3160,8 @@ pub fn run() {
                 let _ = trash_clip(&state, &p);
             }
             state.obs.shutdown();
+            #[cfg(not(windows))]
+            state_file(None);
         }
     });
 }

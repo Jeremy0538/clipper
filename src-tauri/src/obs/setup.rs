@@ -202,75 +202,6 @@ pub async fn set_track_names(obs: &ObsClient, a: &AudioSettings) -> Result<()> {
     Ok(())
 }
 
-/// Linux development stand-ins: looping test files instead of real capture,
-/// so nothing on the developer's screen or microphone gets recorded. Device
-/// choices are ignored here; on/off, volume and noise suppression apply.
-#[cfg(not(windows))]
-pub fn specs(dev_dir: &Path, a: &AudioSettings) -> Vec<InputSpec> {
-    let file = |n: &str| dev_dir.join(n).to_string_lossy().into_owned();
-    let media = |f: String| json!({ "local_file": f, "is_local_file": true, "looping": true,
-                                    "restart_on_activate": false, "close_when_inactive": false });
-    let mut v = vec![InputSpec {
-        name: GAME_CAPTURE,
-        kind: "ffmpeg_source",
-        settings: media(file("dev-game.mp4")),
-        tracks: if a.game_mode == GameAudioMode::Off { &[] } else { &[1, 2] },
-        fit: true,
-        volume: a.game_volume,
-        filters: vec![],
-    }];
-    if a.discord_enabled {
-        v.push(InputSpec {
-            name: DISCORD,
-            kind: "ffmpeg_source",
-            settings: media(file("dev-discord.m4a")),
-            tracks: tracks(3),
-            fit: false,
-            volume: a.discord_volume,
-            filters: vec![],
-        });
-    }
-    if a.mic_enabled {
-        v.push(InputSpec {
-            name: MIC,
-            kind: "ffmpeg_source",
-            settings: { let mut m = media(file("dev-mic.m4a")); m[MONO_KEY] = a.mic_mono.into(); m },
-            tracks: &[1, 4],
-            fit: false,
-            volume: a.mic_volume,
-            filters: mic_filters(a),
-        });
-    }
-    v
-}
-
-/// Generate the Linux stand-in media once (needs ffmpeg).
-#[cfg(not(windows))]
-pub fn ensure_dev_media(dev_dir: &Path) -> Result<()> {
-    use std::process::Command;
-    let jobs: [(&str, &[&str]); 3] = [
-        ("dev-game.mp4", &["-f", "lavfi", "-i", "testsrc2=s=1920x1080:r=60:d=20",
-                           "-f", "lavfi", "-i", "sine=f=330:d=20", "-c:v", "libx264", "-g", "60",
-                           "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest"]),
-        ("dev-discord.m4a", &["-f", "lavfi", "-i", "sine=f=550:d=20:beep_factor=4", "-c:a", "aac"]),
-        ("dev-mic.m4a", &["-f", "lavfi", "-i", "anoisesrc=d=20:a=0.05", "-c:a", "aac"]),
-    ];
-    for (name, args) in jobs {
-        let out = dev_dir.join(name);
-        if out.exists() {
-            continue;
-        }
-        let ok = Command::new("ffmpeg")
-            .args(["-loglevel", "error", "-y"])
-            .args(args)
-            .arg(&out)
-            .status()?
-            .success();
-        anyhow::ensure!(ok, "ffmpeg failed for {name}");
-    }
-    Ok(())
-}
-
 /// OBS removes inputs asynchronously: creating one with the same name right
 /// after fails with "already exists". Wait (at most 3 s) until it is gone.
 async fn wait_removed(obs: &ObsClient, name: &str) {
@@ -423,7 +354,20 @@ pub async fn probe_items(obs: &ObsClient, kind: &str, property: &str) -> Result<
 }
 
 pub async fn list_devices(obs: &ObsClient, output: bool) -> Result<Vec<Device>> {
+    #[cfg(not(windows))]
+    {
+        // "id|name" lines; the two defaults are the page's own "default" choice.
+        let _ = obs;
+        let out = tokio::process::Command::new(crate::gsr::EXE).arg("--list-audio-devices").output().await?;
+        return Ok(String::from_utf8_lossy(&out.stdout).lines()
+            .filter_map(|l| l.split_once('|'))
+            .filter(|(id, _)| !id.starts_with("default_") && id.ends_with(".monitor") == output)
+            .map(|(id, name)| Device { id: id.into(), name: name.trim_start_matches("Monitor of ").into() })
+            .collect());
+    }
+    #[cfg(windows)]
     let kind = if output { output_device_kind() } else { input_device_kind() };
+    #[cfg(windows)]
     Ok(probe_items(obs, kind, "device_id")
         .await?
         .iter()

@@ -8,22 +8,22 @@ pub enum Action {
     /// Already the installed copy (or not Windows): run normally.
     Run,
     /// Installed (or uninstalled) and handed over: exit now.
-    #[cfg_attr(not(windows), allow(dead_code))]
     Exit,
 }
 
-/// The folder Clipper installs itself into (Windows only).
+/// The folder Clipper installs itself into.
 pub fn install_folder() -> Option<std::path::PathBuf> {
     #[cfg(windows)]
     return win::install_dir();
     #[cfg(not(windows))]
-    None
+    linux::install_dir()
 }
 
 #[cfg(not(windows))]
-pub fn handle_start() -> Action {
-    Action::Run
-}
+#[path = "installer_linux.rs"]
+mod linux;
+#[cfg(not(windows))]
+pub use linux::{desktop_entry, handle_start, version_of};
 
 #[cfg(windows)]
 pub fn handle_start() -> Action {
@@ -64,7 +64,10 @@ pub fn refresh_shortcuts(data_dir: &std::path::Path) {
 /// until this one is gone) and quit.
 pub fn replace_with_installed(app: &tauri::AppHandle) {
     #[cfg(windows)]
-    if let Some(exe) = win::installed_exe() {
+    let installed = win::installed_exe();
+    #[cfg(not(windows))]
+    let installed = linux::installed_exe();
+    if let Some(exe) = installed {
         crate::clog!("a newer version was installed: handing over to it");
         let ok = std::process::Command::new(&exe)
             .args(["--installed", "--wait-pid", &std::process::id().to_string()])
@@ -75,8 +78,6 @@ pub fn replace_with_installed(app: &tauri::AppHandle) {
             app.exit(0);
         }
     }
-    #[cfg(not(windows))]
-    let _ = app;
 }
 
 #[cfg(windows)]

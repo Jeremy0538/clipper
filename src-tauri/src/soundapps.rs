@@ -47,6 +47,9 @@ fn wanted(found: Vec<(String, String)>, a: &AudioSettings) -> Vec<(String, Strin
 }
 
 pub async fn run(app: AppHandle) {
+    if !cfg!(windows) {
+        return; // gsr picks the programs itself (gsr::sources)
+    }
     // Per "Sound:" input: scans in a row its program wasn't wanted.
     let mut missing = std::collections::HashMap::new();
     // 0.6.13-0.7.0 switched game sound to the output device when app sound seemed

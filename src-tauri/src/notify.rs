@@ -4,7 +4,9 @@
 //! clicks through. Both can be switched off in the settings.
 
 use serde_json::json;
-use tauri::{AppHandle, Emitter, Manager};
+#[cfg(windows)]
+use tauri::Emitter;
+use tauri::{AppHandle, Manager};
 
 pub const TOAST: &str = "toast";
 /// The window holds the 340 px card plus 10 px around it for its shadow.
@@ -246,7 +248,7 @@ pub fn saved(app: &AppHandle, what: &'static str, path: std::path::PathBuf, game
             _ => game.clone(),
         });
         let badge = if warn.is_some() { json!("warn") } else if count > 1 { json!(count) } else { json!("ok") };
-        let _ = app.emit_to(TOAST, "toast", json!({
+        send(&app, json!({
             "kind": if warn.is_some() { "error" } else { "saved" }, "title": title, "detail": detail,
             "pic": pic, "dur": dur, "icon": icon, "badge": badge, "stack": count > 1, "flash": what == "screenshot",
             "theme": theme.0, "accent": theme.1, "accent_color": theme.2,
@@ -270,12 +272,46 @@ pub fn game_detected(app: &AppHandle, game: &str) {
         };
         // Says that clipping starts: the buffer's own toast is not needed after it.
         mark_lead();
-        let _ = app.emit_to(TOAST, "toast", json!({
+        send(&app, json!({
             "kind": "info", "title": crate::i18n::tf("Clipping {game}", &[("game", &game)]), "detail": key, "theme": theme.0, "accent": theme.1, "accent_color": theme.2,
             "icon": game_icon(&app, &game),
             "context": game, "actions": [["not_now", crate::i18n::t("Not now")], ["never", crate::i18n::t("Never for this game")]],
         }));
         present(&app, ASK_H, ASK_MS, true).await;
+    });
+}
+
+/// Fill the pop-up; `present` shows it.
+#[cfg(windows)]
+fn send(app: &AppHandle, toast: serde_json::Value) {
+    let _ = app.emit_to(TOAST, "toast", toast);
+}
+
+/// Linux: the desktop's own notifications (they know where to show and never take focus).
+#[cfg(not(windows))]
+fn send(app: &AppHandle, toast: serde_json::Value) {
+    let s = |k: &str| toast[k].as_str().unwrap_or_default().to_string();
+    let problem = s("kind") == "error";
+    let mut c = tokio::process::Command::new("notify-send");
+    c.args(["-a", "Clipper", "-u", if problem { "critical" } else { "normal" }]);
+    let asks = toast["actions"].as_array().is_some_and(|a| !a.is_empty());
+    c.args(["-t", &if asks { ASK_MS } else if problem { PROBLEM_MS } else { SHOW_MS }.to_string()]);
+    c.args(["-i", &["pic", "icon"].map(s).into_iter().find(|p| !p.is_empty()).unwrap_or("clipper".into())]);
+    for a in toast["actions"].as_array().into_iter().flatten() {
+        c.args(["-A", &format!("{}={}", a[0].as_str().unwrap_or_default(), a[1].as_str().unwrap_or_default())]);
+    }
+    c.arg("--").arg(s("title")).arg(s("detail"));
+    let (app, game) = (app.clone(), s("context"));
+    tauri::async_runtime::spawn(async move {
+        match c.output().await {
+            Ok(o) => {
+                let action = String::from_utf8_lossy(&o.stdout).trim().to_string();
+                if !action.is_empty() {
+                    let _ = crate::toast_action(app, action, game, Some(false)).await;
+                }
+            }
+            Err(e) => crate::log::once("notify", &format!("no pop-ups: notify-send: {e}")),
+        }
     });
 }
 
@@ -342,7 +378,7 @@ async fn show(app: &AppHandle, ok: bool, title: &str, detail: &str, with_sound: 
     // error = red edge (problems stay 6 s), else the accent; same theme as the app.
     let problem = !ok || kind_of(title) == "problems";
     let kind = if problem { "error" } else if with_sound { "saved" } else { "info" };
-    let _ = app.emit_to(TOAST, "toast", json!({ "kind": kind, "title": display_title(title), "detail": detail, "theme": theme.0, "accent": theme.1, "accent_color": theme.2 }));
+    send(app, json!({ "kind": kind, "title": display_title(title), "detail": detail, "theme": theme.0, "accent": theme.1, "accent_color": theme.2 }));
     present(app, TOAST_H, if problem { PROBLEM_MS } else { SHOW_MS }, false).await;
 }
 
@@ -411,10 +447,17 @@ fn chime() {
 }
 
 #[cfg(not(windows))]
-fn chime() {}
+fn chime() {
+    let run = std::env::var_os("XDG_RUNTIME_DIR").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    let wav = run.join("clipper-chime.wav");
+    if std::fs::write(&wav, chime_wav()).is_ok() {
+        std::thread::spawn(move || {
+            let _ = std::process::Command::new("pw-play").arg(&wav).stderr(std::process::Stdio::null()).status();
+        });
+    }
+}
 
 /// Two soft rising notes as a 16-bit mono WAV.
-#[cfg_attr(not(windows), allow(dead_code))]
 fn chime_wav() -> Vec<u8> {
     const RATE: u32 = 44_100;
     let notes = [(880.0f32, 0.09f32), (1318.5, 0.16)];

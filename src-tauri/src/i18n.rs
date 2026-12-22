@@ -86,7 +86,9 @@ pub const fn k(en: &'static str) -> &'static str {
 
 /// Script run in the page before its own: the Dutch texts and the language.
 pub fn init_script(lang: &str) -> String {
-    format!("window.CLIPPER_I18N = {{ lang: {}, nl: {} }};", serde_json::Value::from(resolve(lang)), NL_JSON)
+    // Texts that name Windows have another wording on Linux.
+    let system = if cfg!(windows) { "null" } else { include_str!("../../ui/lang/linux.json") };
+    format!("window.CLIPPER_I18N = {{ lang: {}, nl: {}, linux: {system} }};", serde_json::Value::from(resolve(lang)), NL_JSON)
 }
 
 #[cfg(test)]

@@ -35,8 +35,26 @@ pub fn apply(on: bool, tray: bool) -> Result<(), String> {
 }
 
 #[cfg(not(windows))]
-pub fn apply(_on: bool, _tray: bool) -> Result<(), String> {
-    Ok(())
+pub fn apply(on: bool, tray: bool) -> Result<(), String> {
+    // XDG autostart: desktops, and Hyprland started through uwsm/systemd, run it.
+    let write = || -> std::io::Result<()> {
+        let dir = std::env::var_os("XDG_CONFIG_HOME").map(std::path::PathBuf::from).filter(|p| p.is_absolute())
+            .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config")))
+            .ok_or_else(|| std::io::Error::other("no HOME"))?.join("autostart");
+        let file = dir.join("clipper.desktop");
+        if !on {
+            return match std::fs::remove_file(&file) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+                _ => Ok(()),
+            };
+        }
+        std::fs::create_dir_all(&dir)?;
+        std::fs::write(&file, crate::installer::desktop_entry(&std::env::current_exe()?, if tray { "--hidden" } else { "" }))
+    };
+    write().map_err(|e| {
+        crate::clog!("ERROR autostart: {e}");
+        crate::i18n::tf("Could not change the startup setting: {error}", &[("error", &e)])
+    })
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]

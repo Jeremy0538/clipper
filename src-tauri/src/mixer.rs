@@ -8,6 +8,7 @@
 //! at (almost) 0 %, with a pop-up saying so.
 //! The same check names those sessions "Clipper" with Clipper's icon, so the
 //! mixer tells Clipper's recorder apart from a normal OBS ("OBS Studio").
+#![cfg_attr(not(windows), allow(dead_code))] // OBS and Windows only
 
 use crate::clog;
 use tauri::{AppHandle, Manager};
@@ -164,9 +165,24 @@ pub fn input_present(id: &str) -> bool {
 }
 
 #[cfg(not(windows))]
-pub fn input_present(_id: &str) -> bool {
+pub fn input_present(id: &str) -> bool {
     // Development: CLIPPER_DEV_MIC_MISSING=1 plays a missing microphone.
-    std::env::var_os("CLIPPER_DEV_MIC_MISSING").is_none()
+    if std::env::var_os("CLIPPER_DEV_MIC_MISSING").is_some() {
+        return false;
+    }
+    if id.is_empty() || id == "default" {
+        return true;
+    }
+    match std::process::Command::new("pactl").args(["list", "short", "sources"]).output() {
+        Ok(o) if o.status.success() => listed(&String::from_utf8_lossy(&o.stdout), id),
+        _ => true, // can't tell: no reason to warn
+    }
+}
+
+/// `pactl list short`: "<number>\t<name>\t…" per line.
+#[cfg(not(windows))]
+fn listed(list: &str, name: &str) -> bool {
+    list.lines().any(|l| l.split('\t').nth(1) == Some(name))
 }
 
 /// Every 3 s: is the chosen microphone plugged in? The page and the bottom bar show
@@ -196,6 +212,9 @@ pub async fn watch_mic(app: AppHandle) {
 
 /// Checks every 20 s while OBS runs (the first check 20 s after Clipper starts).
 pub async fn run(app: AppHandle) {
+    if !cfg!(windows) {
+        return;
+    }
     let mut last_line = String::new();
     // Something that keeps muting OBS (a Stream Deck button) mustn't bring a pop-up every 20 s:
     // the sound is always turned back on, the pop-up shows at most every 10 minutes.
@@ -223,6 +242,14 @@ pub async fn run(app: AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(windows))]
+    #[test]
+    fn finds_a_source() {
+        let l = "52\talsa_input.usb-mic\tPipeWire\ts32le\tRUNNING\n53\tout.monitor\tPipeWire\n";
+        assert!(super::listed(l, "alsa_input.usb-mic") && super::listed(l, "out.monitor"));
+        assert!(!super::listed(l, "alsa_input.usb"));
+    }
 
     #[test]
     fn silenced_when_muted_or_near_zero() {

@@ -842,7 +842,7 @@ function clipCard(c) {
     el.querySelector("img").src = convertFileSrc(c.path);
   } else {
     const thumb = el.querySelector(".thumb"), key = cardKey(c), memo = thumbMemo.get(c.path);
-    thumb.dataset.src = convertFileSrc(c.path);
+    thumb.dataset.src = videoSrc(c.path);
     thumb.dataset.path = c.path; thumb.dataset.key = key;
     if (c.duration > 0) thumb.querySelector(".dur").textContent = fmtClock(c.duration);
     if (memo?.key === key) showThumb(thumb, memo);   // made before: no wait, no new request
