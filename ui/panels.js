@@ -230,6 +230,26 @@ function swatches(label, now, set, none) {
   row.append(c);
   return row;
 }
+// The fonts on this PC. The export uses the picture of the text, so any of them works.
+let pcList = null;
+function pcFonts(i) {
+  const d = mk("details", "st-more"), list = mk("div", "st-fonts mine"), mine = !TEXT_FONTS.includes(i.font);
+  d.append(mk("summary", "", T("Fonts of this PC")), list);
+  const fill = async () => {
+    if (list.childElementCount) return;
+    pcList = pcList || invoke("project_fonts").catch(() => []);
+    const names = (await pcList).filter((f) => !TEXT_FONTS.includes(f));
+    if (list.childElementCount) return;
+    list.append(...names.map((f) => { const b = mk("button", i.font === f ? "on" : "", f); b.style.fontFamily = `"${f}"`; b.setAttribute("aria-pressed", String(i.font === f)); b.onclick = () => stEdit(() => { i.font = f; }); return b; }));
+    list.scrollTop = pcFonts.at || 0;
+    const on = list.querySelector(".on");
+    if (on && !pcFonts.at) on.scrollIntoView({ block: "nearest" });
+  };
+  list.addEventListener("scroll", () => { pcFonts.at = list.scrollTop; }, { passive: true });
+  d.addEventListener("toggle", () => { pcFonts.open = d.open; if (d.open) fill(); });
+  d.open = pcFonts.open ?? mine;
+  return d;
+}
 function textPanel(i) {
   const a = mk("textarea"), fonts = mk("div", "st-fonts");
   a.value = i.text; a.rows = 3; a.setAttribute("aria-label", T("Text")); a.spellcheck = false;
@@ -237,10 +257,11 @@ function textPanel(i) {
   $("st-inspect").addEventListener("st-sync", () => { if (document.activeElement !== a) a.value = i.text; });
   fonts.append(...TEXT_FONTS.map((f) => { const b = mk("button", i.font === f ? "on" : "", f); b.style.fontFamily = `"${f}"`; b.setAttribute("aria-pressed", String(i.font === f)); b.onclick = () => stEdit(() => { i.font = f; }); return b; }));
   const set = (k) => (v) => stEdit(() => { i[k] = v; });
+  const own = pcFonts(i);
   return [mk("h2", "", T("Text")), a,
     block(T("Look"), slider(T("Size"), { min: 2, max: 40, step: .5, get: () => i.size * 100, set: (x) => { i.size = x / 100; }, fmt: (x) => String(Math.round(x * 2)), key: "size" + i.id }),
       swatches(T("Color"), i.color, set("color")), swatches(T("Edge"), i.line, set("line"), true), swatches(T("Box behind it"), i.box, set("box"), true)),
-    block(T("Font"), fonts), block(T("Place"), placeGrid(i), slider(T("Turn"), { min: -45, max: 45, get: () => val(i, "rot"), set: (x) => { i.rot = x; }, fmt: (x) => x + "°", key: "rot" + i.id, tick: 0 }),
+    block(T("Font"), fonts, own), block(T("Place"), placeGrid(i), slider(T("Turn"), { min: -45, max: 45, get: () => val(i, "rot"), set: (x) => { i.rot = x; }, fmt: (x) => x + "°", key: "rot" + i.id, tick: 0 }),
       chips(T("Lines"), [["left", T("Left")], ["center", T("Middle")], ["right", T("Right")]], i.align, set("align"))), fadeBlock(i)];
 }
 function cutPanel() {
@@ -273,6 +294,9 @@ function pickBox() {
   $("st-frame").classList.toggle("aim", !!z);
   if (!q) return;
   b.style.cssText = `left:${q.x * scale}px;top:${q.y * scale}px;width:${q.w * scale}px;height:${q.h * scale}px;rotate:${i.m ? val(i, "rot") : 0}deg`;
+  // The grip stays in the picture, also when the clip is bigger than the video.
+  const turned = i.m && val(i, "rot"), out = (end, of) => (turned ? -9 : Math.max(-9, (end - of) * scale + 5));
+  $("st-size").style.right = out(q.x + q.w, st.doc.w) + "px"; $("st-size").style.bottom = out(q.y + q.h, st.doc.h) + "px";
 }
 $("st-frame").addEventListener("pointerdown", (e) => {
   if (e.button !== 0 || !st.doc) return;
@@ -324,6 +348,13 @@ const HELP = [
   { q: K("A smooth change between clips"), w: "transition fade overgang vervagen", a: K("Click the + between two clips and pick one."), tab: "trans", at: "#st-panel" },
   { q: K("Put the clips in the right order"), w: "order sort volgorde sorteren", a: K("Click In order: all clips go to the moment they were made. Or drag a clip to another place."), at: "#st-sort" },
   { q: K("I did something wrong"), w: "undo mistake back ongedaan fout terug kwijt", a: K("Click Undo, as often as you like. Older versions are behind the three dots."), at: "#st-undo" },
+  { q: K("Make a clip slower or faster"), w: "speed slow motion fast snelheid slowmotion langzaam vertragen versnellen", a: K("Click the clip and pick a Speed on the right. The sound goes along."), at: "#st-right" },
+  { q: K("Record yourself with the camera"), w: "camera webcam record face opnemen gezicht opname", a: K("Click Turn the camera on and then Record. Choose if it comes between two clips or over the clip."), tab: "camera", at: "#st-panel" },
+  { q: K("Put the camera next to the game"), w: "camera corner side place hoek naast plek kant", a: K("Click the camera video on the timeline. On the right you choose In the corner, Side by side or Only this."), at: "#st-right" },
+  { q: K("Let a clip fade in or out"), w: "fade black vervagen zwart begin einde", a: K("Click the clip and drag In or Out under Fade on the right."), at: "#st-right" },
+  { q: K("Get rid of the black bars"), w: "black bars fill crop zwarte balken randen vullen bijsnijden", a: K("Click the clip and pick Fill the screen on the right. A bit of the top and bottom falls off."), at: "#st-right" },
+  { q: K("Send the finished video to a friend"), w: "send friend youtube versturen sturen vriend", a: K("Click Export. When the video is ready, click your friend's name."), at: "#st-export" },
+  { q: K("Take the project to another PC"), w: "project file backup copy pc bestand kopie bewaren back-up", a: K("Click the three dots and Save as one file. On the other PC: Open a project file, under the months."), at: "#st-more" },
   { q: K("The video is finished"), w: "export finish save youtube klaar opslaan exporteren uploaden", a: K("Click Export. Clipper makes one video file of it, and you can watch it first."), at: "#st-export" },
 ];
 function helpPanel() {

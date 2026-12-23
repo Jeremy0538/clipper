@@ -2971,7 +2971,7 @@ pub fn run() {
             report_github, share_clip, pick_folder, set_clips_dir, whats_new, changelog_all,
             set_clipping_enabled, set_clip_mode, set_hdr, toast_action, set_toast_kind, page_ready, set_ui_scale, set_share_mb, shared_sizes, set_language, prepare_share, start_clip_drag, set_simple_settings, setting_defaults,
             editor_mode::set_editor_mode, editor_mode::editor_firewall, editor_mode::inbox_state, editor_mode::inbox_friend, editor_mode::inbox_seen,
-            editor_mode::inbox_open, editor_mode::outbox_state, project::project_list, project::project_load, project::project_save, project::project_delete, project::project_copy,
+            editor_mode::inbox_open, editor_mode::outbox_state, project::project_list, project::project_load, project::project_save, project::project_delete, project::project_copy, project::project_pack, project::project_unpack, project::project_fonts,
             project::project_versions, project::project_version, project::project_import, project::project_cam, project::project_cam_done, project::project_cam_left, project::project_probe, project::project_strip,
             project::project_wave, project::project_track, project::project_text, project::project_export, project::project_export_stop, project::project_reveal,
             editor_mode::editor_pair, editor_mode::editor_name, editor_mode::editor_unpair,

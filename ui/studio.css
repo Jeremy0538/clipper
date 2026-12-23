@@ -95,10 +95,10 @@
 .lifted { opacity:.35; transition:opacity .15s; }
 
 /* The video */
-#st-stage { position:relative; flex:1; min-height:80px; display:grid; place-items:center; background:var(--bg); }
+#st-stage { overflow:clip; position:relative; flex:1; min-height:80px; display:grid; place-items:center; background:var(--bg); }
 #st-stage:fullscreen { background:#000; }
 #st-frame { position:relative; background:#000; }
-#st-view { position:absolute; inset:0; overflow:hidden; }
+#st-view { position:absolute; inset:0; overflow:hidden; isolation:isolate; }
 #st-frame.aim { cursor:crosshair; }
 .st-w, .st-veil { position:absolute; inset:0; }
 .st-w { overflow:hidden; visibility:hidden; pointer-events:none; }
@@ -149,6 +149,8 @@
 .st-colors button.on { box-shadow:0 0 0 2px var(--surface-2), 0 0 0 4px var(--accent); }
 .st-colors .none { background:linear-gradient(135deg, var(--ctl) 46%, var(--danger) 46% 54%, var(--ctl) 54%); }
 .st-fonts { display:grid; gap:5px; }
+.st-fonts.mine { max-height:320px; overflow-y:auto; margin-top:8px; }
+.st-fonts.mine button { flex:none; overflow:hidden; white-space:nowrap; }
 .st-fonts button { height:var(--h); justify-content:flex-start; font-size:16px; font-weight:400; }
 #st-inspect textarea { font-size:15px; user-select:text; }
 .st-help { display:grid; gap:4px; }

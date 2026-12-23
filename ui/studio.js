@@ -389,6 +389,9 @@ $("st-more").onclick = (e) => { e.stopPropagation(); const a = e.currentTarget; 
   { label: T("Make a copy"), sub: T("Try something without changing this one."), click: async () => {
     try { await stSaveNow(); const id = await invoke("project_copy", { id: st.id, name: TF("{name} (copy)", { name: st.doc.name }) }); stClosePlayer(); st.doc = null; await studioOpen(id, ""); moSay(T("This is the copy.")); } catch (err) { say(err); }
   } },
+  { label: T("Save as one file"), sub: T("With all clips in it, for another PC or to keep."), click: async () => {
+    try { await stSaveNow(); if (await invoke("project_pack", { id: st.id })) moSay(T("The project file is ready.")); } catch (err) { say(err); }
+  } },
   { label: T("Delete this video"), sub: T("Your clips stay. Only the timeline goes."), danger: true, click: () => stMenu(a, [
     { label: T("Yes, delete this video"), danger: true, click: async () => { const id = st.id; clearTimeout(saveTimer); st.saveState = ""; if (saving) await saving; stClosePlayer(); st.doc = null; await invoke("project_delete", { id }).catch(say); showView("months"); moLoad(); } },
     { label: T("No, keep it"), click: () => {} }]) },
@@ -434,11 +437,20 @@ $("ex-go").onclick = async () => {
     await stSaveNow();
     exFile = await invoke("project_export", { data, height: +document.querySelector("input[name=ex-size]:checked").value });
     exShow("done");
-    const v = $("st-ex-v"); v.src = videoSrc(exFile);
+    const v = $("st-ex-v"); v.removeAttribute("poster"); v.src = videoSrc(exFile);
+    // A video that fades in starts black: show a picture from a second in until it plays.
+    const file = exFile;
+    invoke("clip_thumb", { path: file }).then(([jpg]) => { if (exFile === file) v.poster = convertFileSrc(jpg); }, () => {});
     exFriends();
   } catch (err) { exHide(); if (err) say(err); else moSay(T("Exporting stopped.")); }
 };
 const exPct = (p) => { $("ex-bar").style.width = p + "%"; $("ex-pct").textContent = p + "%"; };
+listen("project-packing", () => moSay(T("Busy with the project file. With many clips this takes a while.")));
+$("mo-open").onclick = async (e) => {
+  const b = e.currentTarget; b.disabled = true;
+  try { const id = await invoke("project_unpack"); if (id) await studioOpen(id, ""); } catch (err) { say(err); }
+  b.disabled = false;
+};
 listen("project-progress", (e) => exPct(e.payload));
 $("ex-stop").onclick = () => invoke("project_export_stop");
 $("ex-show").onclick = () => invoke("project_reveal", { path: exFile }).catch(say);

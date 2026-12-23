@@ -437,13 +437,16 @@ pub fn project_text(state: State<'_, AppState>, id: String, layer: String, png: 
 static EXPORT: Mutex<Option<tokio::task::AbortHandle>> = Mutex::new(None);
 /// Closing or updating Clipper would cut the video off.
 pub fn exporting() -> bool {
+    rendering() || PACKING.load(std::sync::atomic::Ordering::SeqCst)
+}
+fn rendering() -> bool {
     EXPORT.lock().unwrap().as_ref().is_some_and(|h| !h.is_finished())
 }
 
 /// `data` is the project as it is on screen, texts already drawn. Gives the finished file.
 #[tauri::command]
 pub async fn project_export(app: AppHandle, state: State<'_, AppState>, data: Value, height: u32) -> Result<String, String> {
-    if exporting() { return Err(i18n::t("A video is being exported already")) }
+    if rendering() { return Err(i18n::t("A video is being exported already")) }
     let p = render::parse(&data).map_err(|e| format!("{e:#}"))?;
     for m in p.media_used() { checked(&state, m)?; }
     let tools = tools_of(&state).await?;
@@ -473,6 +476,164 @@ pub fn project_export_stop() {
 #[tauri::command(async)]
 pub fn project_reveal(state: State<'_, AppState>, path: String) -> Result<(), String> {
     crate::clips::reveal(&checked(&state, &path)?)
+}
+
+// ---------- a project as one file ----------
+
+/// Project files are zips: `project.json` and `media/`. Nothing is squeezed: video doesn't get smaller.
+const PACK_EXT: &str = "clipperproject";
+static PACKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+struct Packing;
+impl Packing {
+    fn start() -> Result<Self, String> {
+        if PACKING.swap(true, std::sync::atomic::Ordering::SeqCst) { return Err(i18n::t("Clipper is still busy with another project file")) }
+        Ok(Packing)
+    }
+}
+impl Drop for Packing {
+    fn drop(&mut self) { PACKING.store(false, std::sync::atomic::Ordering::SeqCst) }
+}
+
+fn pack(v: &Value, out: &Path) -> anyhow::Result<()> {
+    use std::io::Write;
+    let used: HashSet<&str> = ["items", "layers"].iter().flat_map(|k| v[*k].as_array().into_iter().flatten()).filter_map(|i| i["m"].as_str()).collect();
+    let part = out.with_extension("part");
+    let r = (|| {
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&part)?);
+        let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored).large_file(true);
+        let mut doc = v.clone();
+        let mut keep = serde_json::Map::new();
+        for (n, (k, m)) in v["media"].as_object().into_iter().flatten().enumerate() {
+            if !used.contains(k.as_str()) && m["added"] != true { continue }
+            let (mut m, from) = (m.clone(), PathBuf::from(m["path"].as_str().unwrap_or("")));
+            // A file that is gone already stays gone; the rest still goes along.
+            m["path"] = if from.is_file() {
+                let name = format!("{n}-{}", from.file_name().unwrap_or_default().to_string_lossy());
+                zip.start_file(format!("media/{name}"), opts)?;
+                std::io::copy(&mut std::fs::File::open(&from)?, &mut zip)?;
+                name.into()
+            } else { "".into() };
+            keep.insert(k.clone(), m);
+        }
+        doc["media"] = keep.into();
+        zip.start_file("project.json", opts)?;
+        zip.write_all(&serde_json::to_vec(&doc)?)?;
+        zip.finish()?.sync_all()?;
+        std::fs::rename(&part, out)?;
+        Ok(())
+    })();
+    if r.is_err() { let _ = std::fs::remove_file(&part); }
+    r
+}
+
+/// The file can come from anyone: names are made safe, only pictures, sounds and videos
+/// come out, and the project can't point at anything outside its own folder.
+fn unpack(file: &Path, dir: &Path) -> anyhow::Result<()> {
+    use std::io::Read;
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(file)?)?;
+    let mut text = vec![];
+    zip.by_name("project.json")?.take(50 << 20).read_to_end(&mut text)?;
+    let mut v: Value = serde_json::from_slice(&text)?;
+    render::parse(&v)?;
+    let media = dir.join("media");
+    std::fs::create_dir_all(&media)?;
+    let mut there = HashMap::new();
+    for n in 0..zip.len() {
+        let mut f = zip.by_index(n)?;
+        let Some(name) = f.name().strip_prefix("media/").map(String::from) else { continue };
+        let safe = PathBuf::from(crate::clips::sanitize(&name));
+        if kind_of(&safe).is_none() { continue }
+        let to = crate::clips::free_name(&media, &safe.file_stem().unwrap_or_default().to_string_lossy(), safe.extension().and_then(|e| e.to_str()));
+        std::io::copy(&mut f, &mut std::fs::File::create(&to)?)?;
+        there.insert(name, to.to_string_lossy().into_owned());
+    }
+    for m in v["media"].as_object_mut().into_iter().flat_map(|o| o.values_mut()) {
+        m["path"] = m["path"].as_str().and_then(|p| there.get(p)).cloned().unwrap_or_default().into();
+    }
+    for l in v["layers"].as_array_mut().into_iter().flatten() {
+        if let Some(o) = l.as_object_mut() { o.remove("png"); }
+    }
+    v["month"] = "".into(); // friends' new clips go to this PC's own video
+    save(dir, &v, inbox::now()).map_err(anyhow::Error::msg)
+}
+
+/// False: the user picked no place.
+#[tauri::command]
+pub async fn project_pack(app: AppHandle, state: State<'_, AppState>, id: String) -> Result<bool, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let v = project_load(state.clone(), id)?.ok_or("no project")?;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog().file().set_title(i18n::t("Save the project as one file")).add_filter(i18n::t("Clipper project"), &[PACK_EXT])
+        .set_file_name(format!("{}.{PACK_EXT}", crate::clips::sanitize(v["name"].as_str().unwrap_or("Video"))))
+        .save_file(move |f| { let _ = tx.send(f); });
+    let Some(out) = rx.await.ok().flatten().and_then(|f| f.into_path().ok()) else { return Ok(false) };
+    let busy = Packing::start()?;
+    let _ = app.emit("project-packing", ());
+    let to = out.clone();
+    let r = tokio::task::spawn_blocking(move || { let _busy = busy; pack(&v, &to) }).await.map_err(anyhow::Error::from).and_then(|r| r);
+    r.map_err(|e| { crate::clog!("ERROR project file: {e:#}"); i18n::tf("The project file couldn't be made: {error}", &[("error", &format!("{e:#}"))]) })?;
+    let _ = crate::clips::reveal(&out);
+    Ok(true)
+}
+
+/// The new project's id; None: nothing picked.
+#[tauri::command]
+pub async fn project_unpack(app: AppHandle, state: State<'_, AppState>) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog().file().set_title(i18n::t("Open a project file")).add_filter(i18n::t("Clipper project"), &[PACK_EXT])
+        .pick_file(move |f| { let _ = tx.send(f); });
+    let Some(file) = rx.await.ok().flatten().and_then(|f| f.into_path().ok()) else { return Ok(None) };
+    let busy = Packing::start()?;
+    let _ = app.emit("project-packing", ());
+    let id = format!("p-{}", inbox::now());
+    let dir = dir_of(&state.obs.data_dir, &id)?;
+    if dir.exists() { return Err("busy".into()) }
+    let to = dir.clone();
+    let r = tokio::task::spawn_blocking(move || { let _busy = busy; unpack(&file, &to) }).await.map_err(anyhow::Error::from).and_then(|r| r);
+    if let Err(e) = r {
+        crate::clog!("ERROR opening a project file: {e:#}");
+        let _ = std::fs::remove_dir_all(&dir);
+        return Err(i18n::t("This project file can't be opened"));
+    }
+    changed(&app);
+    Ok(Some(id))
+}
+
+// ---------- the PC's own fonts ----------
+
+#[cfg(windows)]
+fn font_names() -> Vec<String> {
+    use windows::Win32::{Foundation::LPARAM, Graphics::Gdi::{EnumFontFamiliesExW, GetDC, ReleaseDC, DEFAULT_CHARSET, LOGFONTW, TEXTMETRICW}};
+    unsafe extern "system" fn each(f: *const LOGFONTW, _: *const TEXTMETRICW, _: u32, out: LPARAM) -> i32 {
+        unsafe {
+            let name = &(*f).lfFaceName;
+            let end = name.iter().position(|c| *c == 0).unwrap_or(name.len());
+            (*(out.0 as *mut Vec<String>)).push(String::from_utf16_lossy(&name[..end]));
+        }
+        1
+    }
+    let mut v: Vec<String> = vec![];
+    unsafe {
+        let dc = GetDC(None);
+        let all = LOGFONTW { lfCharSet: DEFAULT_CHARSET, ..Default::default() };
+        EnumFontFamiliesExW(dc, &all, Some(each), LPARAM(&mut v as *mut _ as isize), 0);
+        ReleaseDC(None, dc);
+    }
+    v
+}
+#[cfg(not(windows))]
+fn font_names() -> Vec<String> {
+    std::process::Command::new("fc-list").args(["--format", "%{family[0]}\n"]).output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).lines().map(String::from).collect()).unwrap_or_default()
+}
+/// "@" is a font turned on its side, "." a hidden one.
+#[tauri::command(async)]
+pub fn project_fonts() -> Vec<String> {
+    let mut v: Vec<String> = font_names().into_iter().filter(|n| !n.is_empty() && !n.starts_with(['@', '.']) && !n.contains(['"', '\\'])).collect();
+    v.sort_by_key(|n| n.to_lowercase());
+    v.dedup();
+    v
 }
 
 /// Left over from an export that was cut off by a crash.
@@ -510,6 +671,43 @@ mod tests {
         // Something that can't be exported never replaces something that can.
         assert!(save(&dir, &serde_json::json!({ "items": [{ "m": "zz" }] }), 9001).is_err());
         assert_eq!(load(&dir).unwrap()["name"], "five");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+    #[test]
+    fn a_project_file_comes_back_whole() {
+        let d = std::env::temp_dir().join(format!("clipper-pack-{}", rand::random::<u32>()));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("clip.mp4"), b"video").unwrap();
+        let mut v = doc("mine");
+        v["media"]["a"]["path"] = d.join("clip.mp4").to_string_lossy().into_owned().into();
+        v["media"]["b"] = v["media"]["a"].clone(); // not on the timeline: stays home
+        let (file, to) = (d.join("x.clipperproject"), d.join("projects/p-1"));
+        pack(&v, &file).unwrap();
+        unpack(&file, &to).unwrap();
+        let got = load(&to).unwrap();
+        let p = PathBuf::from(got["media"]["a"]["path"].as_str().unwrap());
+        assert!(p.starts_with(to.join("media")) && std::fs::read(&p).unwrap() == b"video", "{p:?}");
+        assert_eq!((got["name"].as_str(), got["month"].as_str(), got["media"].get("b")), (Some("mine"), Some(""), None));
+        assert!(!d.join("x.part").exists());
+
+        // Made by someone who means harm: nothing lands outside, nothing outside is read.
+        use std::io::Write;
+        let bad = d.join("bad.clipperproject");
+        let mut z = zip::ZipWriter::new(std::fs::File::create(&bad).unwrap());
+        let o = zip::write::SimpleFileOptions::default();
+        v["media"]["a"]["path"] = "/etc/passwd".into();
+        v["layers"] = serde_json::json!([{ "at": 0, "len": 10, "png": ["/etc/passwd", 0, 0] }]);
+        for (n, b) in [("project.json", serde_json::to_vec(&v).unwrap()), ("media/../../../evil.mp4", b"x".to_vec()), ("media/run.exe", b"x".to_vec())] {
+            z.start_file(n, o).unwrap(); z.write_all(&b).unwrap();
+        }
+        z.finish().unwrap();
+        let to = d.join("projects/p-2");
+        unpack(&bad, &to).unwrap();
+        let got = load(&to).unwrap();
+        assert_eq!(got["media"]["a"]["path"], "");
+        assert!(got["layers"][0].get("png").is_none());
+        assert!(!d.join("evil.mp4").exists() && !d.join("projects/evil.mp4").exists());
+        assert!(std::fs::read_dir(to.join("media")).unwrap().flatten().all(|e| e.path().extension().is_some_and(|x| x == "mp4")));
         std::fs::remove_dir_all(&d).unwrap();
     }
     #[test]
