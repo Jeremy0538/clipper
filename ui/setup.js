@@ -1,12 +1,18 @@
 // First-start setup guide: keys, game sound, microphone, quality, extras.
 // Every choice is saved right away through the same commands Settings uses,
 // so skipping halfway keeps what was already chosen.
-const su = { step: 0, steps: [...document.querySelectorAll("#view-setup .step")], busy: false, test: "untested" };
+const suAll = [...document.querySelectorAll("#view-setup .step")];
+const su = { step: 0, steps: suAll, busy: false, test: "untested" };
 
-function setupOpen() {
+async function setupOpen() {
+  // Known before the steps are drawn: without a camera that step isn't there.
+  await Promise.race([loadCameras(), new Promise((r) => setTimeout(r, 1500))]);
   // Opened from Settings: the choices count once Save is pressed there (Cancel undoes them),
   // so the guide goes back to Settings at the end. On the first start every click counts at once.
   su.fromSettings = settingsOpen();
+  const cam = camList.length > 0 || settings.camera_possible;
+  su.steps = suAll.filter((s) => s.dataset.title !== "Camera" || cam);
+  for (const s of suAll) s.classList.add("hidden");
   su.step = 0;
   su.shown = 0;
   su.test = "untested";
@@ -34,6 +40,8 @@ function setupOpen() {
 async function setupClose() {
   meters(false, "setup");
   document.body.classList.remove("in-setup");
+  // The guide asked it already.
+  if (settings.camera_possible && !settings.camera_asked) await setOption("camera_asked", true).catch(say);
   await invoke("finish_setup").catch(say);
   await loadSettings();
   document.querySelector(".tab.home").click();

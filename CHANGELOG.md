@@ -6,6 +6,8 @@ them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
 ## 0.10.0-test.8
 
+- Choose and test your camera in Settings → Clipping → Your camera, and in the setup guide.
+- Cancel in Settings also puts your camera settings back.
 - Editors: the picture no longer flickers or turns black while you drag through a clip or a video.
 
 ## 0.10.0-test.7

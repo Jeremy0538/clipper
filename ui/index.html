@@ -357,6 +357,18 @@
         </div>
       </section>
 
+      <section class="step" data-title="Camera">
+        <h2>Your camera</h2>
+        <p class="lead" id="su-cam-lead">Want your face with your clips? Clipper records your camera along as a loose video, so you choose for each clip whether it stays.</p>
+        <div class="callout cam-later">Clipper can't record your camera with your clips on Windows yet: that comes later. You can already choose your camera and test it.</div>
+        <div class="group">
+        <div class="set" id="su-cam-on-row"><label class="set-text" for="su-cam-on"><b>Your camera with your clips</b><small>Only while your camera is on in Discord. Clipper never turns it on by itself.</small></label><input type="checkbox" class="switch" id="su-cam-on"></div>
+        <div data-find="webcam camera kiezen choose which welke" class="set"><label class="set-text" for="su-cam-pick"><b>Which camera</b><small>Choose the one you use in Discord. Clipper leaves the others alone.</small></label><select id="su-cam-pick"></select></div>
+        <div data-find="webcam camera test discord" class="set"><div class="set-text"><b>Test your camera</b><small id="su-cam-test-text">Turn your camera on in a Discord call first. Clipper looks along for a few seconds; nothing is saved or sent.</small></div><button id="su-cam-test-go">Test camera</button></div>
+        <div class="set" id="su-cam-where"><div class="set-text"><b>Where it sits</b><small>Drag the camera to its place, or its corner to make it bigger. You can still move it for each clip in the editor.</small></div><div id="su-cam-place" class="cam-place"><div id="su-cam-box" class="cam-box" tabindex="0" role="group" aria-label="Where it sits"><svg class="ico" viewBox="0 0 24 24"><rect x="3" y="6.5" width="12.5" height="11" rx="2.5"/><path d="m15.5 11 5.5-3v8l-5.5-3"/></svg><i class="cam-size"></i></div></div></div>
+        </div>
+      </section>
+
       <section class="step" data-title="Saving and sharing">
         <h2>Saving and sharing</h2>
         <div class="callout" id="su-encoder"></div>
@@ -549,8 +561,11 @@
       </div>
       <div id="clip-cam" class="hidden">
       <h3>Your camera</h3>
+      <p class="hint cam-later">Clipper can't record your camera with your clips on Windows yet: that comes later. You can already choose your camera and test it.</p>
       <div class="group">
-        <div data-find="webcam camera discord cam gezicht face" class="set"><label class="set-text" for="opt-clip_camera"><b>Your camera with your clips</b><small id="clip-cam-state"></small></label><input type="checkbox" class="switch" id="opt-clip_camera"></div>
+        <div data-find="webcam camera discord cam gezicht face" class="set" id="clip-cam-on"><label class="set-text" for="opt-clip_camera"><b>Your camera with your clips</b><small id="clip-cam-state"></small></label><input type="checkbox" class="switch" id="opt-clip_camera"></div>
+        <div data-find="webcam camera kiezen choose which welke" class="set"><label class="set-text" for="cam-pick"><b>Which camera</b><small>Choose the one you use in Discord. Clipper leaves the others alone.</small></label><select id="cam-pick"></select></div>
+        <div data-find="webcam camera test discord" class="set"><div class="set-text"><b>Test your camera</b><small id="cam-test-text">Turn your camera on in a Discord call first. Clipper looks along for a few seconds; nothing is saved or sent.</small></div><button id="cam-test-go">Test camera</button></div>
         <div data-find="webcam camera plek positie hoek corner place position" class="set" id="clip-cam-where"><div class="set-text"><b>Where it sits</b><small>Drag the camera to its place, or its corner to make it bigger. You can still move it for each clip in the editor.</small></div><div id="cam-place" class="cam-place"><div id="cam-place-box" class="cam-box" tabindex="0" role="group" aria-label="Where it sits"><svg class="ico" viewBox="0 0 24 24"><rect x="3" y="6.5" width="12.5" height="11" rx="2.5"/><path d="m15.5 11 5.5-3v8l-5.5-3"/></svg><i class="cam-size"></i></div></div></div>
         <div data-find="webcam camera kopieren copy versturen sturen slepen discord editor" class="set" id="clip-cam-share"><label class="set-text" for="opt-camera_share"><b>Camera along when you copy or send</b><small>Copied and dragged clips have your camera in the picture. The first time that takes a moment. Your editor gets it as a loose video, without a question.</small></label><input type="checkbox" class="switch" id="opt-camera_share"></div>
       </div>
@@ -704,13 +719,6 @@
         <div class="report-pics" id="report-pics"></div>
         <div class="set-tools"><button id="report-add-pics"><svg class="ico" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="m21 16-5-5-8 8"/></svg>Add pictures</button><span id="report-status"></span><span class="spacer"></span><button id="report-send" class="primary">Report on GitHub</button></div>
         <p class="hint">Opens a report on GitHub (free account) with the details filled in. Your name, window titles and IP address are left out.</p>
-      </div>
-      <div id="cam-test">
-        <h3>Camera next to Discord</h3>
-        <div class="group">
-          <div class="set hidden" id="cam-pick-row"><label class="set-text" for="cam-pick"><b>Which camera</b><small>Choose the one you use in Discord. Clipper leaves the others alone.</small></label><select id="cam-pick"></select></div>
-          <div class="set"><div class="set-text"><b>Test your camera</b><small id="cam-test-text">Turn your camera on in a Discord call first. Clipper looks along for a few seconds; nothing is saved or sent.</small></div><button id="cam-test-go">Test camera</button></div>
-        </div>
       </div>
       <h3>Setup</h3>
       <div class="group">
