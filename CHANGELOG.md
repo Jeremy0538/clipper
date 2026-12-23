@@ -7,6 +7,7 @@ them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 ## 0.10.0-test.1
 - Dragging clips into Discord: the clips lift up and fly to your mouse. Drag several and they gather in a small pile, with how many there are on top.
 - Send clips straight to the one in your group who makes the videos: paste their code once in Settings → Editor, then press the paper plane on a clip. It goes from PC to PC in full quality, waits while the editor's PC is off, and pauses while you play.
+- Windows: the new Discord (Early Access) is recorded on the Discord track too.
 - Windows: editor mode. Clips of your friends come in by themselves and are sorted by month. Turn it on in Settings → Editor, and off again whenever you like.
 - Windows: the video editor. A month's clips are on the timeline already, in the order they were made. Cut, zoom in, add text, photos, music and transitions, record yourself with your camera, and make one video of it. Everything is saved as you go.
 - Windows: the video editor can use every font on your PC, and saves a project with all its clips as one file, to keep or to open on another PC.
