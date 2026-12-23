@@ -32,8 +32,8 @@ fn same_exe(listed: &str, exe: &str) -> bool {
 }
 
 // ---------- which program is Discord ----------
-// Discord's new client (Rust, "Phoenix", Early Access since December 2026) runs next to the
-// old one and what its exe is called isn't documented: so any program made by Discord counts,
+// Only one Discord runs at a time (owner, 2026-12-23): the old client or the new one (Rust,
+// "Phoenix", Early Access since December 2026). What the new one's exe is called isn't documented: so any program made by Discord counts,
 // and the Discord source follows the one that is running.
 
 /// Exe names (lower case) that turned out to be Discord.
@@ -51,8 +51,8 @@ fn made_by_discord(path: &str, company: Option<&str>) -> bool {
         || path.to_lowercase().split(['\\', '/']).rev().skip(1).any(|d| ["discord", "discordptb", "discordcanary"].contains(&d) || d.starts_with("discordinc."))
 }
 
-/// The window the Discord source should move to; None = it is fine as it is. One that
-/// still runs is kept: with the old and the new client both open it would flip.
+/// The window the Discord source should move to; None = it is fine as it is: the Discord
+/// it listens to still runs, or there is none.
 fn discord_move(now: &str, found: &[(String, String)], a: &AudioSettings) -> Option<(String, String)> {
     let exe = now.rsplit(':').next().unwrap_or("");
     let own = |e: &str| a.apps.iter().any(|x| x.exe.eq_ignore_ascii_case(e)); // has a track of its own already
@@ -416,8 +416,8 @@ mod tests {
         let (old, new) = ("Discord:Chrome_WidgetWin_1:Discord.exe", ("Phoenix-Test.exe".to_string(), "D:c:Phoenix-Test.exe".to_string()));
         let both = [("Discord.exe".to_string(), "w".to_string()), new.clone()];
         assert_eq!(discord_move(old, &[("game.exe".into(), "w".into()), new.clone()], &a), Some(new.clone()));
-        assert_eq!(discord_move(old, &both, &a), None);          // the old one still runs
-        assert_eq!(discord_move(&new.1, &both, &a), None);       // and no flipping back
+        assert_eq!(discord_move(old, &both[..1], &a), None);     // the old one runs
+        assert_eq!(discord_move(&new.1, &both[1..], &a), None);  // the new one runs
         assert_eq!(discord_move(&new.1, &both[..1], &a), Some(both[0].clone()));
         assert!(wanted(vec![new.clone()], &a).is_empty());       // never game sound
         a.apps.push(crate::games::AppRef { name: "D".into(), exe: "phoenix-test.exe".into(), window: "".into() });
