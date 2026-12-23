@@ -1035,7 +1035,7 @@ button.trash.armed, button.danger.armed { animation:arm .18s ease-out; }
 .cam-place .cam-box .ico { width:min(20px, 45%); height:auto; pointer-events:none; }
 #cam-ask, #cam-send { position:fixed; inset:0; z-index:30; display:grid; place-items:center; background:rgb(0 0 0 / .55); }
 #cam-ask.hidden, #cam-send.hidden { display:none; }
-.cam-ask-body { padding:4px 0 0; display:flex; flex-direction:column; gap:14px; overflow-y:auto; }
+.cam-ask-body { padding:4px 0 18px; display:flex; flex-direction:column; gap:14px; overflow-y:auto; }
 .cam-ask-body p { margin:0; line-height:1.5; }
 .cam-ask-body .cam-place { width:min(380px, 100%); align-self:center; }
 .cam-ask-go { display:flex; justify-content:flex-end; gap:8px; }

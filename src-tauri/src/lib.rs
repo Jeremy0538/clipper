@@ -3340,7 +3340,11 @@ pub fn run() {
             #[cfg(not(windows))]
             tauri::async_runtime::spawn(levels::run(handle.clone()));
             #[cfg(not(windows))]
-            tauri::async_runtime::spawn(camera::run(handle.clone()));
+            {
+                // A thread of its own that never ends: its ffmpeg stops when the thread that started it does.
+                let h = handle.clone();
+                std::thread::spawn(move || tauri::async_runtime::block_on(camera::run(h)));
+            }
             {
                 let st = handle.state::<AppState>();
                 let (cams, keep) = (camera::Cams::new(&st.obs.data_dir), st.sharing.outbox.cameras());
@@ -3492,6 +3496,7 @@ pub fn run() {
             #[cfg(not(windows))]
             {
                 hotkey::unbind();
+                camera::forget_all();
                 state_file(None);
             }
         }

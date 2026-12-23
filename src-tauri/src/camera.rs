@@ -142,7 +142,7 @@ static STATE: Mutex<&'static str> = Mutex::new("off");
 pub fn state() -> &'static str { *STATE.lock().unwrap() }
 
 #[cfg(not(windows))]
-pub use linux::{attach, run};
+pub use linux::{attach, forget_all, run};
 
 #[cfg(not(windows))]
 mod linux {
@@ -281,6 +281,9 @@ mod linux {
             else if state() != "busy" || look == Look::Nothing { set_state(&app, "idle") }
         }
     }
+
+    /// Clipper quits: nothing of the camera stays in memory.
+    pub fn forget_all() { let _ = std::fs::remove_dir_all(ring_dir()); }
 
     /// The buffer is off: what it held is gone, after clips being stored had their time.
     async fn forget() {
