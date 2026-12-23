@@ -214,7 +214,12 @@ pub fn keep_ranges(req: &ExportRequest, duration: f64) -> Vec<(f64, f64)> {
     out
 }
 
-async fn run(mut c: tokio::process::Command) -> Result<std::process::Output> {
+/// Players and Discord play only the track marked "default". ffmpeg copies that mark from a
+/// source track (Linux: Game, the first one gsr records) and a filtered Mix has none, so
+/// 0.9.0's clips were sent without Discord and the microphone. The Mix is always the one.
+pub const MIX_FIRST: [&str; 4] = ["-disposition:a", "0", "-disposition:a:0", "default"];
+
+pub async fn run(mut c: tokio::process::Command) -> Result<std::process::Output> {
     let out = c.stdin(Stdio::null()).output().await?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
@@ -788,6 +793,7 @@ pub async fn export(
             c.args(["-pix_fmt", "yuv420p"]);
         }
         if !keep.is_empty() {
+            c.args(MIX_FIRST);
             let ab = if fit_kbps.is_some() { "128k" } else { "160k" }; // same as OBS
             c.args(["-c:a:0", "aac", "-b:a:0", ab, "-metadata:s:a:0", "title=Mix", "-metadata:s:a:0", "handler_name=Mix"]);
             if sources_mapped {
