@@ -89,6 +89,7 @@ const zoomFit = () => { if (ed.info) { setView(0, ed.info.duration); renderTimel
 const tlPct = (t) => (100 * (t - ed.view.a) / span()) + "%";
 
 function showView(name) {
+  if (name === "clips") name = homeView();
   document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.dataset.view === name));
   document.querySelectorAll(".view").forEach((v) => v.classList.toggle("hidden", v.id !== "view-" + name));
 }
@@ -105,6 +106,7 @@ async function openEditor(c) {
   ed.clip = c;   // the library entry (its star moves to the edited copy when the original goes)
   const stale = () => gen !== ed.opening;
   showView("editor");
+  sendPaint($("view-editor"), c.path);
   $("ed-title").textContent = shortName(c.name);
   $("ed-title").title = c.name;
   syncNav();

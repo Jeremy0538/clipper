@@ -108,6 +108,21 @@ pub fn show(app: &AppHandle, w: i32, h: i32, pad: i32, clickable: bool) {
     }));
 }
 
+/// Whether the mouse is on the card. Asked of GDK: the page never hears the mouse leave.
+pub async fn hovered(app: &AppHandle) -> bool {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let _ = app.run_on_main_thread(move || {
+        let on = CARD.with(|k| {
+            let k = k.borrow();
+            let card = k.as_ref()?.0.window()?;
+            let under = gdk::Display::default()?.default_seat()?.pointer()?.window_at_position().0?;
+            Some(under.toplevel() == card)
+        });
+        let _ = tx.send(on.unwrap_or(false));
+    });
+    rx.await.unwrap_or(false)
+}
+
 pub fn hide(app: &AppHandle) {
     let _ = app.run_on_main_thread(|| CARD.with(|k| if let Some((win, _)) = k.borrow().as_ref() { win.hide() }));
 }

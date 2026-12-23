@@ -35,6 +35,7 @@ pub async fn run(app: AppHandle) {
             let u = u.user.lock().await;
             (u.disabled_games.clone(), u.custom_games.clone())
         };
+        let custom_names: Vec<String> = custom.iter().map(|c| c.name.clone()).collect();
         let Ok((d, found)) = tokio::task::spawn_blocking(move || {
             let mut d = d;
             let g = d.detect(&disabled, &custom);
@@ -46,6 +47,8 @@ pub async fn run(app: AppHandle) {
             continue;
         };
         det = Some(d);
+        // An editor who plays a game isn't asked anything.
+        let found = found.filter(|_| !crate::editor_mode::on());
         // A program with no visible window (Discord closed to the tray, a tray
         // tool from a library folder) never becomes a *new* game: it can't be
         // captured, and it blocked the screen modes and the "game closed" path.
@@ -56,6 +59,9 @@ pub async fn run(app: AppHandle) {
         });
 
         let st = app.state::<AppState>();
+        // Sending clips waits for a real game to end, not for an added app (Discord).
+        let app_only = |n: &str| custom_names.iter().any(|c| c == n);
+        st.sharing.outbox.set_gaming(found.as_ref().or(current.as_ref()).is_some_and(|g| !app_only(&g.name)));
         match found {
             Some(g) => {
                 misses = 0;
@@ -68,7 +74,7 @@ pub async fn run(app: AppHandle) {
                     current = Some(g);
                 } else if current.as_ref().map(|c| c.pid) != Some(g.pid) {
                     clog!("game detected: {} (pid {}, window \"{}\")", g.name, g.pid, g.obs_window);
-                    let (enabled, mode) = { let u = st.user.lock().await; (u.clipping_enabled, u.mode()) };
+                    let (enabled, mode) = { let u = st.user.lock().await; (u.clipping_on(), u.mode()) };
                     // A new game undoes Stop clipping only in the game modes: in
                     // "Always the screen" or Manual a stop stays a stop.
                     st.game_skipped.store(false, Ordering::SeqCst);
@@ -185,7 +191,7 @@ pub async fn run(app: AppHandle) {
             }
         }
 
-        let (enabled, mode) = { let u = st.user.lock().await; (u.clipping_enabled, u.mode()) };
+        let (enabled, mode) = { let u = st.user.lock().await; (u.clipping_on(), u.mode()) };
         // Clipping off but a buffer runs (a start that was on its way when the
         // switch went off): stop it. Same for Stop clipping by hand.
         {

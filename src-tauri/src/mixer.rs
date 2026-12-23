@@ -194,7 +194,7 @@ pub async fn watch_mic(app: AppHandle) {
         let (on, id) = {
             let st = app.state::<crate::AppState>();
             let u = st.user.lock().await;
-            (u.audio.mic_enabled, u.audio.mic_device.clone())
+            (u.audio.mic_enabled && !crate::editor_mode::on(), u.audio.mic_device.clone())
         };
         let dev = id.clone();
         let gone = on && !tokio::task::spawn_blocking(move || input_present(&dev)).await.unwrap_or(true);

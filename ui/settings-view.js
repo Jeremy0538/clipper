@@ -10,6 +10,11 @@
 let setDefaults = null;
 let setViewNow = "advanced";
 const SET_LAST = "clipper-set-sec";
+// Editor mode hides the pages about clipping (months.css).
+const lastSection = () => {
+  const s = localStorage.getItem(SET_LAST) || "clipping";
+  return settings?.editor_mode && ["clipping", "keys", "audio", "games", "sharing"].includes(s) ? "editor" : s;
+};
 const setNarrow = matchMedia("(max-width: 740px)");
 
 // ---------- Simple / Advanced ----------
@@ -37,7 +42,7 @@ function showSetView(v) {
   pillSync();
   findClear();
   placeRows(simple);
-  showSection(simple ? "simple" : localStorage.getItem(SET_LAST) || "clipping");
+  showSection(simple ? "simple" : lastSection());
 }
 
 // The selection slides to the other button (220 ms; the CSS skips it with reduced motion).
@@ -63,7 +68,7 @@ I18N.onLang(() => { requestAnimationFrame(pillSync); if (setDefaults) syncResets
 
 // Called by openSettings: the view the user had, Advanced on its last page.
 function settingsViewOnOpen() {
-  showSetView(settings?.simple_settings ? "simple" : "advanced");
+  showSetView(settings?.simple_settings && !settings.editor_mode ? "simple" : "advanced");
   requestAnimationFrame(pillSync);
   if (!setDefaults) invoke("setting_defaults").then((d) => { setDefaults = d; settingsSync(settings); }).catch(() => {});
 }
@@ -198,7 +203,7 @@ function findClear(keepText) {
   $("view-settings").classList.remove("finding");
   for (const el of document.querySelectorAll("#view-settings .miss")) el.classList.remove("miss");
   $("set-none").classList.add("hidden");
-  if (setViewNow === "advanced") showSection(localStorage.getItem(SET_LAST) || "clipping");
+  if (setViewNow === "advanced") showSection(lastSection());
 }
 $("set-find").addEventListener("input", findRun);
 $("set-find").addEventListener("keydown", (e) => {

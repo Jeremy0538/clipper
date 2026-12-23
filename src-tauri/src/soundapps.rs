@@ -31,6 +31,45 @@ fn same_exe(listed: &str, exe: &str) -> bool {
     n(listed) == n(exe)
 }
 
+// ---------- which program is Discord ----------
+// Only one Discord runs at a time (owner, 2026-12-23): the old client or the new one (Rust,
+// "Phoenix", Early Access since December 2026). What the new one's exe is called isn't documented: so any program made by Discord counts,
+// and the Discord source follows the one that is running.
+
+/// Exe names (lower case) that turned out to be Discord.
+static DISCORD_EXES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+fn is_discord(exe: &str) -> bool {
+    let exe = exe.to_lowercase();
+    ["discord.exe", "discordptb.exe", "discordcanary.exe"].contains(&exe.as_str()) || DISCORD_EXES.lock().unwrap().contains(&exe)
+}
+
+/// By who made it, or else by the folder Discord installs itself in.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn made_by_discord(path: &str, company: Option<&str>) -> bool {
+    company.is_some_and(|c| c.trim().to_lowercase().starts_with("discord inc"))
+        || path.to_lowercase().split(['\\', '/']).rev().skip(1).any(|d| ["discord", "discordptb", "discordcanary"].contains(&d) || d.starts_with("discordinc."))
+}
+
+/// The window the Discord source should move to; None = it is fine as it is: the Discord
+/// it listens to still runs, or there is none.
+fn discord_move(now: &str, found: &[(String, String)], a: &AudioSettings) -> Option<(String, String)> {
+    let exe = now.rsplit(':').next().unwrap_or("");
+    let own = |e: &str| a.apps.iter().any(|x| x.exe.eq_ignore_ascii_case(e)); // has a track of its own already
+    if !a.discord_enabled || found.iter().any(|(e, _)| e.eq_ignore_ascii_case(exe)) { return None }
+    found.iter().find(|(e, _)| is_discord(e) && !own(e)).cloned()
+}
+
+async fn follow_discord(obs: &crate::obs::ws::ObsClient, found: &[(String, String)], a: &AudioSettings) -> anyhow::Result<()> {
+    use crate::obs::setup::DISCORD;
+    if !a.discord_enabled || !found.iter().any(|(e, _)| is_discord(e)) { return Ok(()) }
+    let v = obs.call("GetInputSettings", json!({ "inputName": DISCORD })).await?;
+    let Some((exe, window)) = discord_move(v["inputSettings"]["window"].as_str().unwrap_or(""), found, a) else { return Ok(()) };
+    obs.call("SetInputSettings", json!({ "inputName": DISCORD, "inputSettings": { "window": window, "priority": 2 }, "overlay": true })).await?;
+    clog!("Discord's sound comes from {exe} now");
+    Ok(())
+}
+
 /// Programs to give a source: (exe, OBS window string). Left out: Clipper,
 /// music players, Discord and the extra apps (they have their own track).
 fn wanted(found: Vec<(String, String)>, a: &AudioSettings) -> Vec<(String, String)> {
@@ -38,7 +77,7 @@ fn wanted(found: Vec<(String, String)>, a: &AudioSettings) -> Vec<(String, Strin
         let exe = exe.to_lowercase();
         // After an update the running Clipper is "clipper.exe.old" (updater.rs): its chime
         // must not be recorded either.
-        exe == "discord.exe" || exe.starts_with("clipper.exe") || exe == "obs64.exe" || exe == crate::obs::RECORDER
+        is_discord(&exe) || exe.starts_with("clipper.exe") || exe == "obs64.exe" || exe == crate::obs::RECORDER
             || a.music_apps.iter().any(|m| same_exe(m, &exe))
             || a.apps.iter().any(|app| app.exe.to_lowercase() == exe)
     };
@@ -94,9 +133,16 @@ async fn sync(app: &AppHandle, a: &AudioSettings, missing: &mut std::collections
         for n in &have {
             if !is_stuck(n) { remove_input(obs, n).await; }
         }
+        // Only for Discord: a look now and then is enough.
+        static TURN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        if a.discord_enabled && TURN.fetch_add(1, Ordering::Relaxed) % 4 == 0 {
+            let found = tokio::task::spawn_blocking(sessions).await.unwrap_or_default();
+            follow_discord(obs, &found, a).await?;
+        }
         return Ok(());
     }
     let found = tokio::task::spawn_blocking(sessions).await.unwrap_or_default();
+    follow_discord(obs, &found, a).await?;
     let want = wanted(found, a);
     let mut have = have;
     for (n, gone) in stale(&have, &want, a, missing) {
@@ -143,7 +189,7 @@ fn stale(have: &[String], want: &[(String, String)], a: &AudioSettings, missing:
             missing.remove(n);
             continue;
         }
-        let own_source = exe == "discord.exe"
+        let own_source = is_discord(&exe)
             || a.music_apps.iter().any(|m| same_exe(m, &exe))
             || a.apps.iter().any(|app| app.exe.to_lowercase() == exe);
         let k = missing.entry(n.clone()).or_insert(0);
@@ -203,6 +249,46 @@ async fn remove_input(obs: &crate::obs::ws::ObsClient, name: &str) -> bool {
 }
 
 
+/// Looks once per exe file who made it; true for Discord.
+#[cfg(windows)]
+fn learn_discord(pid: u32) -> bool {
+    static SEEN: std::sync::Mutex<Vec<(String, bool)>> = std::sync::Mutex::new(Vec::new());
+    let Some(path) = crate::games::path_of(pid) else { return false };
+    if let Some((_, yes)) = SEEN.lock().unwrap().iter().find(|(p, _)| *p == path) { return *yes }
+    let company = company_of(&path);
+    let yes = made_by_discord(&path, company.as_deref());
+    SEEN.lock().unwrap().push((path.clone(), yes));
+    let exe = path.rsplit('\\').next().unwrap_or("").to_lowercase();
+    if yes && !is_discord(&exe) {
+        clog!("Discord runs as {exe} (made by {})", company.as_deref().unwrap_or("?"));
+        DISCORD_EXES.lock().unwrap().push(exe);
+    }
+    yes
+}
+
+/// "CompanyName" in an exe's version info.
+#[cfg(windows)]
+fn company_of(path: &str) -> Option<String> {
+    use windows::core::{HSTRING, PCWSTR};
+    use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
+    let file = HSTRING::from(path);
+    unsafe {
+        let size = GetFileVersionInfoSizeW(PCWSTR(file.as_ptr()), None);
+        if size == 0 { return None }
+        let mut buf = vec![0u8; size as usize];
+        GetFileVersionInfoW(PCWSTR(file.as_ptr()), None, size, buf.as_mut_ptr().cast()).ok()?;
+        let get = |what: &str| {
+            let (mut at, mut len) = (std::ptr::null_mut::<std::ffi::c_void>(), 0u32);
+            let what = HSTRING::from(what);
+            (VerQueryValueW(buf.as_ptr().cast(), PCWSTR(what.as_ptr()), &mut at, &mut len).as_bool() && !at.is_null() && len > 0).then_some((at as *const u16, len as usize))
+        };
+        let (lang, bytes) = get("\\VarFileInfo\\Translation")?;
+        if bytes < 4 { return None }
+        let (text, len) = get(&format!("\\StringFileInfo\\{:04x}{:04x}\\CompanyName", *lang, *lang.add(1)))?;
+        Some(String::from_utf16_lossy(std::slice::from_raw_parts(text, len)).trim_end_matches('\0').to_string())
+    }
+}
+
 #[cfg(windows)]
 fn sessions() -> Vec<(String, String)> {
     use windows::core::Interface;
@@ -250,6 +336,7 @@ fn sessions() -> Vec<(String, String)> {
     let mut sys = None;
     let mut out: Vec<(String, String)> = vec![];
     for pid in pids {
+        learn_discord(pid);
         let w = crate::games::window_of(pid).or_else(|| {
             let sys = sys.get_or_insert_with(|| {
                 let mut s = sysinfo::System::new();
@@ -260,7 +347,7 @@ fn sessions() -> Vec<(String, String)> {
             let own = sys.process(p)?.name().to_string_lossy().to_lowercase();
             for _ in 0..3 {
                 p = sys.process(p)?.parent()?;
-                if sys.process(p)?.name().to_string_lossy().to_lowercase() != own { return None; }
+                if sys.process(p)?.name().to_string_lossy().to_lowercase() != own && !(is_discord(&own) && learn_discord(p.as_u32())) { return None; }
                 if let Some(w) = crate::games::window_of(p.as_u32()) { return Some(w); }
             }
             None
@@ -315,6 +402,33 @@ mod tests {
         stale(&have, &[("old.exe".into(), "w".into())], &a, &mut missing);
         stale(&have, &want, &a, &mut missing);
         assert!(stale(&have, &want, &a, &mut missing).is_empty());
+    }
+
+    #[test]
+    fn discord_is_found_whatever_its_exe_is_called() {
+        let p = r"C:\Users\x\AppData\Local\Discord\app-2.0.1\Phoenix.exe";
+        assert!(made_by_discord(p, None) && made_by_discord(r"D:\x\new.exe", Some("Discord Inc.")));
+        assert!(made_by_discord(r"C:\Program Files\WindowsApps\DiscordInc.Discord_1_x64\a.exe", None));
+        assert!(!made_by_discord(r"C:\Games\DiscordGames\Game\game.exe", Some("Someone")) && !made_by_discord(r"C:\x\discord", None));
+
+        DISCORD_EXES.lock().unwrap().push("phoenix-test.exe".into());
+        let mut a = AudioSettings { discord_enabled: true, ..Default::default() };
+        let (old, new) = ("Discord:Chrome_WidgetWin_1:Discord.exe", ("Phoenix-Test.exe".to_string(), "D:c:Phoenix-Test.exe".to_string()));
+        let both = [("Discord.exe".to_string(), "w".to_string()), new.clone()];
+        assert_eq!(discord_move(old, &[("game.exe".into(), "w".into()), new.clone()], &a), Some(new.clone()));
+        assert_eq!(discord_move(old, &both[..1], &a), None);     // the old one runs
+        assert_eq!(discord_move(&new.1, &both[1..], &a), None);  // the new one runs
+        assert_eq!(discord_move(&new.1, &both[..1], &a), Some(both[0].clone()));
+        assert!(wanted(vec![new.clone()], &a).is_empty());       // never game sound
+        a.apps.push(crate::games::AppRef { name: "D".into(), exe: "phoenix-test.exe".into(), window: "".into() });
+        assert_eq!(discord_move(old, &[new], &a), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn reads_who_made_a_program() {
+        assert_eq!(company_of(r"C:\Windows\explorer.exe").as_deref(), Some("Microsoft Corporation"));
+        assert_eq!(company_of(r"C:\Windows\no-such.exe"), None);
     }
 
     #[test]

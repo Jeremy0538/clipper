@@ -1,0 +1,458 @@
+// The editor (0.10): a month's clips become one video. Laid out like CapCut, with less on it:
+// tabs left, the video in the middle, settings right, the timeline below. The document and the
+// preview are in player.js; every change is saved at once (project.rs keeps older versions).
+const I = {
+  split: '<path d="M12 3v18"/><path d="M8.5 7H4v10h4.5M15.5 7H20v10h-4.5"/>', copy: '<rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 5.5v-1h-11v11h1"/>',
+  order: '<path d="M4 7h10M4 12h7M4 17h4"/><path d="M17.5 6v12m0 0-3-3m3 3 3-3"/>', plus: '<path d="M12 5v14M5 12h14"/>', minus: '<path d="M5 12h14"/>',
+  text: '<path d="M5 6.5V5h14v1.5M12 5v14M9 19h6"/>', photo: '<rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="m4 16 4.5-4.5 4 4 2.5-2.5 5 5"/><circle cx="15.5" cy="9.5" r="1.3"/>',
+  sound: '<path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/>', trans: '<path d="M4 6l8 6-8 6V6ZM20 6l-8 6 8 6V6Z"/>',
+  clips: '<rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M10 9.5v5l4.5-2.5L10 9.5Z"/>', help: '<circle cx="12" cy="12" r="8.5"/><path d="M9.7 9.6a2.4 2.4 0 1 1 3.4 2.3c-.8.4-1.1.9-1.1 1.7M12 16.6v.1"/>',
+  zoom: '<circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5M10.5 8v5M8 10.5h5"/>', camera: '<rect x="3.5" y="7" width="12" height="10" rx="2"/><path d="m15.5 11 5-3v8l-5-3"/>',
+};
+const ico = (k) => `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${I[k]}</svg>`;
+const EASE = "cubic-bezier(.2,.8,.2,1)";
+const stTime = (f) => { const s = Math.max(0, f) / FPS; return `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`; };
+const stTimeF = (f) => `${stTime(f)}.${String(Math.floor((Math.max(0, f) % FPS) / FPS * 100)).padStart(2, "0")}`;
+const secsText = (f) => TF("{n} s", { n: (f / FPS).toLocaleString(LOC(), { maximumFractionDigits: 1 }) });
+const stOpen = () => !!st.doc;
+
+// ---------- opening, saving ----------
+const blank = (name, month) => ({ v: 1, name, month, w: 3440, h: 1440, media: {}, items: [], layers: [], known: [] });
+const clipMedia = (c) => ({ path: c.path, kind: "video", dur: c.duration, w: 0, h: 0, tracks: [], clip: c.id, made: c.made, who: c.who, name: c.game });
+async function studioOpen(id, month) {
+  if (st.opening) return;
+  st.opening = true;
+  try {
+    let doc = await invoke("project_load", { id });
+    const isNew = !doc;
+    if (isNew) doc = blank(TF("Compilation of {month}", { month: monthName(month) }), month);
+    Object.assign(st, { id, doc, t: 0, undo: [], redo: [], cut: null, zoom: null, tab: "clips", fresh: new Set(), saveState: "" });
+    doc.layers ||= []; doc.known ||= [];
+    st.sel.clear(); tlEls.clear(); $("st-lanes").replaceChildren();
+    $("st-name").value = doc.name;
+    showView("studio");
+    loadFonts().then(() => { textCache.clear(); if (st.doc === doc) stDraw(); });
+    const n = await takeNew();
+    st.undo = [];
+    stFit(); tlFit(); stRefresh(false); stTab("clips");
+    camLeft(id, doc);
+    localStorage.setItem("st-last", id);
+    if (!isNew && n) moSay(TP(n, "{n} new clip was put in its place on the timeline", "{n} new clips were put in their place on the timeline"));
+    const gone = doc.items.concat(doc.layers).filter((i) => stMedia(i)?.gone).length;
+    if (gone) moSay(TP(gone, "{n} clip can't be found any more. It is marked red on the timeline.", "{n} clips can't be found any more. They are marked red on the timeline."));
+  } catch (err) { say(err); uiLog("editor: " + err); }
+  st.opening = false;
+}
+// Friends' clips of this month that were never on this timeline go in by the moment they were made.
+async function takeNew() {
+  const { doc } = st;
+  if (!doc.month || !mo.data) return 0;
+  const add = moClips().filter((c) => monthOf(c) === doc.month && !doc.known.includes(c.id)).sort((a, b) => a.made - b.made);
+  if (!add.length) return 0;
+  const had = doc.items.length > 0, probes = await Promise.all(add.map((c) => probeClip(c).catch(() => null)));
+  if (st.doc !== doc) return 0;
+  let n = 0;
+  stEdit(() => add.forEach((c, k) => {
+    if (!probes[k]) return;
+    const m = stUid(), item = { id: stUid(), m, in: 0, len: Math.max(6, Math.floor(probes[k].dur * FPS)) };
+    doc.media[m] = probes[k]; doc.known.push(c.id);
+    const before = doc.items.findIndex((i) => (stMedia(i).made || 0) > c.made);
+    doc.items.splice(before < 0 ? doc.items.length : before, 0, item);
+    if (had) st.fresh.add(item.id);
+    n++;
+  }), { ripple: true });
+  return n;
+}
+async function probeClip(c) {
+  const p = await invoke("project_probe", { path: c.path });
+  return { ...clipMedia(c), ...p };
+}
+async function studioClose() {
+  if (!st.doc) return;
+  stPause();
+  await camClose();
+  const v = $("view-studio");
+  if (motionOk() && !v.classList.contains("hidden")) { v.classList.add("leaving"); await new Promise((r) => setTimeout(r, 150)); v.classList.remove("leaving"); }
+  await stSaveNow();
+  stClosePlayer();
+  st.doc = st.id = null;
+  showView("months");
+  moLoad();
+}
+
+let saveTimer = 0, saving = null;
+function stSave() {
+  st.saveState = "busy"; savedText();
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(stSaveNow, 350);
+}
+async function stSaveNow() {
+  clearTimeout(saveTimer);
+  if (saving) await saving;
+  if (st.saveState !== "busy" || !st.doc) return;
+  st.saveState = "";
+  const data = JSON.parse(JSON.stringify(st.doc));
+  for (const m of Object.values(data.media)) delete m.gone;
+  saving = invoke("project_save", { id: st.id, data }).then(() => { if (!st.saveState) st.saveState = "ok"; }, (err) => { st.saveState = "bad"; say(err); });
+  await saving; saving = null;
+  savedText();
+}
+function savedText() {
+  const e = $("st-saved");
+  e.textContent = st.saveState === "bad" ? T("Not saved") : st.saveState === "ok" ? T("Saved") : st.saveState === "busy" ? T("Saving…") : "";
+  e.classList.toggle("alert", st.saveState === "bad");
+}
+addEventListener("pagehide", stSaveNow);
+document.addEventListener("visibilitychange", () => { if (document.hidden) { stPause(); stSaveNow(); } });
+
+// ---------- changing ----------
+const shot = () => JSON.stringify([st.doc.items, st.doc.layers]);
+let lastKey = "", lastAt = 0;
+// Every change goes through here. `key`: a slider that is still moving is one step of Undo.
+// `ripple`: the main track moved, and what was put on a clip goes along with it.
+function stEdit(fn, { ripple = false, key = "", anim = true } = {}) {
+  const same = key && key === lastKey && Date.now() - lastAt < 900;
+  if (!same) { st.undo.push(shot()); if (st.undo.length > 200) st.undo.shift(); st.redo = []; }
+  lastKey = key; lastAt = Date.now();
+  let hold = [];
+  if (ripple) {
+    const s = starts();
+    for (const l of st.doc.layers) {
+      if (isSound(l) && l.len > 15 * FPS) continue;   // music stays where it is
+      const k = st.doc.items.findIndex((i, n) => l.at >= s[n] && l.at < s[n + 1]);
+      if (k >= 0) hold.push({ l, id: st.doc.items[k].id, off: l.at - s[k], inside: l.at + l.len <= s[k + 1] });
+    }
+  }
+  fn();
+  if (ripple) {
+    const s = starts(), gone = new Set();
+    for (const { l, id, off, inside } of hold) {
+      const k = st.doc.items.findIndex((i) => i.id === id);
+      if (k >= 0) l.at = s[k] + off; else if (inside) gone.add(l.id);
+    }
+    if (gone.size) st.doc.layers = st.doc.layers.filter((l) => !gone.has(l.id));
+  }
+  stTidy();
+  stSave();
+  stRefresh(anim);
+}
+function stTidy() {
+  for (const i of st.doc.items) if (i.zooms) i.zooms = i.zooms.filter((z) => z.at < i.len - 6).map((z) => ({ ...z, len: Math.min(z.len, i.len - z.at) }));
+  // Two things on one lane never overlap: the later one moves up.
+  const done = [];
+  for (const l of [...st.doc.layers].sort((a, b) => a.lane - b.lane || a.at - b.at)) {
+    l.at = Math.max(0, Math.round(l.at)); l.len = Math.max(6, Math.round(l.len));
+    while (done.some((d) => isSound(d) === isSound(l) && d.lane === l.lane && d.at < l.at + l.len && l.at < d.at + d.len)) l.lane++;
+    done.push(l);
+  }
+  // No empty lanes.
+  for (const snd of [true, false]) {
+    const mine = st.doc.layers.filter((l) => isSound(l) === snd), used = [...new Set(mine.map((l) => l.lane))].sort((a, b) => a - b);
+    for (const l of mine) l.lane = used.indexOf(l.lane);
+  }
+  for (const id of [...st.sel]) if (!findItem(id)) st.sel.delete(id);
+  if (st.cut && !transPlace(st.cut)) st.cut = null;
+  st.t = clamp(st.t, 0, Math.max(0, total() - 1));
+}
+function stStep(from, to) {
+  if (!from.length) return;
+  to.push(shot());
+  [st.doc.items, st.doc.layers] = JSON.parse(from.pop());
+  lastKey = ""; st.zoom = null;
+  stTidy(); stSave(); stRefresh(true);
+}
+const stUndo = () => stStep(st.undo, st.redo), stRedo = () => stStep(st.redo, st.undo);
+function stRefresh(anim) {
+  tlDraw(anim); stDraw(); stButtons(); inspect();
+  if (st.tab === "clips") panelMarks();
+}
+function stButtons() {
+  $("st-undo").disabled = !st.undo.length; $("st-redo").disabled = !st.redo.length;
+  $("st-del").disabled = $("st-copy").disabled = !st.sel.size && !st.cut;
+  $("st-split").disabled = !splitAt().length;
+  $("st-export").disabled = !total();
+  $("st-sort").disabled = inOrder();
+  $("st-empty").classList.toggle("hidden", total() > 0);
+}
+function select(id, more = false) {
+  if (!more) st.sel.clear();
+  if (id) { if (more && st.sel.has(id)) st.sel.delete(id); else st.sel.add(id); }
+  st.cut = null; st.zoom = null;
+  st.fresh.delete(id);
+  tlMarks(); stButtons(); inspect(); stTick();
+}
+const only = () => (st.sel.size === 1 ? findItem([...st.sel][0]) : null);
+
+// ---------- doing things ----------
+const itemAt = (t) => { const s = starts(), k = st.doc.items.findIndex((i, n) => t >= s[n] && t < s[n + 1]); return k < 0 ? null : { k, i: st.doc.items[k], at: s[k] }; };
+// What Split cuts: the selected things under the playhead, else the clip there.
+function splitAt() {
+  if (!st.doc) return [];
+  const t = Math.round(st.t), inside = (at, len) => t - at >= 6 && at + len - t >= 6, m = itemAt(t);
+  const v = st.doc.layers.filter((l) => st.sel.has(l.id) && inside(l.at, l.len));
+  if (m && inside(m.at, m.i.len) && (st.sel.has(m.i.id) || !v.length)) v.push(m.i);
+  return v;
+}
+// Item `i` ends after `n` frames; the rest is a new item behind it.
+function cutItem(i, n) {
+  const main = inMain(i.id), b = JSON.parse(JSON.stringify(i));
+  b.id = stUid(); b.len = i.len - n;
+  if (i.m && stMedia(i).kind !== "image") b.in = val(i, "in") + n / FPS * val(i, "speed");
+  b.fin = 0; i.fout = 0;
+  if (i.zooms) { b.zooms = i.zooms.filter((z) => z.at + z.len > n).map((z) => ({ ...z, at: Math.max(0, z.at - n), len: z.at < n ? z.at + z.len - n : z.len })); i.zooms = i.zooms.filter((z) => z.at < n); }
+  delete b.trans;
+  i.len = n;
+  if (main) st.doc.items.splice(st.doc.items.indexOf(i) + 1, 0, b); else { b.at = i.at + n; st.doc.layers.push(b); }
+  return b;
+}
+function stSplit() {
+  const v = splitAt(), t = Math.round(st.t);
+  if (!v.length) return;
+  stEdit(() => {
+    for (const i of v) {
+      const b = cutItem(i, t - (inMain(i.id) ? starts()[st.doc.items.indexOf(i)] : i.at));
+      st.sel.clear(); st.sel.add(b.id);
+    }
+  }, { ripple: true });
+}
+function stDelete() {
+  if (st.cut) { const i = findItem(st.cut); return stEdit(() => { delete i.trans; st.cut = null; }); }
+  if (!st.sel.size) return;
+  const gone = new Set(st.sel), before = st.doc.layers.length, layers = st.doc.layers.filter((l) => gone.has(l.id)).length;
+  // Stay at the spot where it was.
+  const s = starts(), k = st.doc.items.findIndex((i) => gone.has(i.id));
+  stEdit(() => {
+    st.doc.items = st.doc.items.filter((i) => !gone.has(i.id));
+    st.doc.layers = st.doc.layers.filter((l) => !gone.has(l.id));
+    st.sel.clear();
+    if (k >= 0) st.t = s[k];
+  }, { ripple: true });
+  if (before - layers > st.doc.layers.length) moSay(T("What was on this clip went with it. Ctrl+Z brings everything back."));
+}
+// Q and W: throw away the part before or after the playhead.
+function stTrimTo(left) {
+  const m = itemAt(Math.round(st.t));
+  if (!m) return;
+  const n = Math.round(st.t) - m.at;
+  if (left ? n < 1 || m.i.len - n < 6 : n < 6) return;
+  stEdit(() => trimItem(m.i, left ? n : 0, left ? 0 : m.i.len - n), { ripple: true });
+  if (left) stSeek(m.at);
+}
+// Takes frames off the front and the end (negative: gives them back).
+function trimItem(i, a, b) {
+  const img = !i.m || stMedia(i).kind === "image", sp = val(i, "speed");
+  if (!img) a = Math.max(a, -Math.floor(val(i, "in") / sp * FPS));
+  a = Math.min(a, i.len - 6);
+  if (!img && a) i.in = Math.max(0, val(i, "in") + a / FPS * sp);
+  for (const z of i.zooms || []) z.at = Math.max(0, z.at - a);
+  i.len = clamp(i.len - a - b, 6, room(i));
+  return a;
+}
+let board = [];
+function stCopy(cut) {
+  const s = starts();
+  board = st.doc.items.filter((i) => st.sel.has(i.id)).map((i) => ({ i: JSON.parse(JSON.stringify(i)), main: true }));
+  const from = Math.min(...st.doc.layers.filter((l) => st.sel.has(l.id)).map((l) => l.at), ...st.doc.items.map((i, k) => (st.sel.has(i.id) ? s[k] : 1e9)));
+  board.push(...st.doc.layers.filter((l) => st.sel.has(l.id)).map((l) => ({ i: JSON.parse(JSON.stringify(l)), off: l.at - from })));
+  if (!board.length) return;
+  if (cut) stDelete(); else moSay(TP(board.length, "Copied. Ctrl+V puts it at the line.", "{n} things copied. Ctrl+V puts them at the line."));
+}
+// The nearest place between two clips.
+function cutNear(t) {
+  let best = 0;
+  starts().forEach((s, k, all) => { if (Math.abs(s - t) < Math.abs(all[best] - t)) best = k; });
+  return best;
+}
+function stPaste() {
+  if (!board.length) return;
+  const t = Math.round(st.t), k = cutNear(t), fresh = board.map((b) => ({ ...b, i: { ...JSON.parse(JSON.stringify(b.i)), id: stUid() } }));
+  stEdit(() => {
+    st.doc.items.splice(k, 0, ...fresh.filter((b) => b.main).map((b) => b.i));
+    const at0 = fresh.some((b) => b.main) ? starts()[k] : t;
+    st.sel.clear();
+    for (const b of fresh) { if (!b.main) { b.i.at = at0 + b.off; st.doc.layers.push(b.i); } st.sel.add(b.i.id); }
+  }, { ripple: true });
+}
+// By the moment a clip was made; what has no moment stays behind the clip before it.
+const madeOf = (i) => stMedia(i)?.made;
+function sorted() {
+  let m = 0;
+  return st.doc.items.map((i, n) => ({ i, n, m: (m = madeOf(i) ?? m), in: madeOf(i) ? val(i, "in") : 1e9 }))
+    .sort((a, b) => a.m - b.m || a.in - b.in || a.n - b.n).map((x) => x.i);
+}
+const inOrder = () => { const v = sorted(); return v.every((i, k) => i === st.doc.items[k]); };
+function stSort() {
+  stEdit(() => { st.doc.items = sorted(); }, { ripple: true });
+  moSay(T("All clips are in the order they were made."));
+}
+function addMain(m, t = st.t, len) {
+  const md = st.doc.media[m], i = { id: stUid(), m, in: 0, len: len || (md.kind === "image" ? 4 * FPS : Math.max(6, Math.floor(md.dur * FPS))) }, k = cutNear(t);
+  stEdit(() => { st.doc.items.splice(k, 0, i); st.sel.clear(); st.sel.add(i.id); st.cut = null; }, { ripple: true });
+  stSeek(starts()[k]); tlShow(st.t);
+  return i;
+}
+function addLayer(l, t = st.t, lane = 0) {
+  const n = { id: stUid(), at: Math.round(t), lane, ...l };
+  stEdit(() => { st.doc.layers.push(n); st.sel.clear(); st.sel.add(n.id); st.cut = null; });
+  tlShow(n.at);
+  return n;
+}
+function mediaLayer(m, t, lane) {
+  const md = st.doc.media[m];
+  if (md.kind === "audio") return addLayer({ m, in: 0, len: Math.floor(md.dur * FPS), fout: 60 }, t, lane);
+  return addLayer({ m, in: 0, len: md.kind === "image" ? 3 * FPS : Math.floor(md.dur * FPS), s: .4, fin: 10, fout: 10 }, t, lane);
+}
+async function addClip(c, t = st.t) {
+  let m = Object.keys(st.doc.media).find((k) => st.doc.media[k].clip === c.id);
+  if (!m) { const p = await probeClip(c).catch((e) => (say(e), null)); if (!p || !st.doc) return; m = stUid(); st.doc.media[m] = p; }
+  if (!st.doc.known.includes(c.id)) st.doc.known.push(c.id);
+  // Not twice by accident: the same clip again is only shown.
+  const had = st.doc.items.find((i) => i.m === m);
+  if (had) { select(had.id); stSeek(starts()[st.doc.items.indexOf(had)]); tlShow(st.t); return moSay(T("This clip is in your video already. Here it is.")); }
+  addMain(m, t);
+}
+async function importFiles(sound) {
+  try {
+    const v = await invoke("project_import", { id: st.id, sound });
+    if (!v?.length || !st.doc) return;
+    for (const m of v) { const k = stUid(); st.doc.media[k] = { ...m, added: true }; mediaLayer(k, st.t, 0); }
+    stTab(st.tab, true);
+  } catch (err) { say(err); }
+}
+const transPlace = (id) => { const k = st.doc.items.findIndex((i) => i.id === id); return k > 0 ? k : 0; };
+function setTrans(kind, everywhere) {
+  let k = st.cut ? transPlace(st.cut) : clamp(cutNear(st.t), 1, st.doc.items.length - 1);
+  if (st.doc.items.length < 2) return moSay(T("A transition goes between two clips. Put a second clip on the timeline first."));
+  const len = st.doc.items[k].trans?.len || 30, v = everywhere ? st.doc.items.slice(1) : [st.doc.items[k]];
+  stEdit(() => { for (const i of v) if (kind) i.trans = { kind, len }; else delete i.trans; });
+  st.sel.clear(); st.cut = st.doc.items[k].id;
+  tlMarks(); stButtons(); inspect();
+  if (kind && !everywhere) { stSeek(starts()[k] - len / 2 - 20); st.stopAt = starts()[k] + len / 2 + 20; stPlay(); }
+}
+
+// ---------- keys ----------
+addEventListener("keydown", (e) => {
+  if (!stOpen() || $("view-studio").classList.contains("hidden") || settingsOpen() || !$("st-ex").classList.contains("hidden")) return;
+  const typing = e.target.closest?.("input:not([type=range]), textarea, [contenteditable]"), c = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
+  if (typing) { if (e.key === "Escape") { e.target.blur(); e.stopImmediatePropagation(); } return; }
+  const go = (f) => { e.preventDefault(); e.stopImmediatePropagation(); f(); };
+  if (e.key === "Escape") return go(() => (document.querySelector(".share-menu:not(.closing)") ? closeShare() : st.sel.size || st.cut ? select(null) : studioClose()));
+  if (c && k === "z") return go(e.shiftKey ? stRedo : stUndo);
+  if (c && k === "y") return go(stRedo);
+  if (c && k === "c") return go(() => stCopy(false));
+  if (c && k === "x") return go(() => stCopy(true));
+  if (c && k === "v") return go(stPaste);
+  if (c && k === "b") return go(stSplit);
+  if (c && k === "a") return go(() => { st.doc.items.forEach((i) => st.sel.add(i.id)); st.cut = null; tlMarks(); stButtons(); inspect(); });
+  if (c || e.altKey) return;
+  if (e.key === " ") return go(() => (st.playing ? stPause() : stPlay()));
+  if (e.key === "Delete" || e.key === "Backspace") return go(stDelete);
+  if (k === "s") return go(stSplit);
+  if (k === "q") return go(() => stTrimTo(true));
+  if (k === "w") return go(() => stTrimTo(false));
+  if (e.key === "ArrowLeft" || e.key === "ArrowRight") return go(() => { stPause(); stSeek(st.t + (e.key === "ArrowLeft" ? -1 : 1) * (e.shiftKey ? FPS : 1)); tlShow(st.t); });
+  if (e.key === "Home") return go(() => { stSeek(0); tlShow(0); });
+  if (e.key === "End") return go(() => { stSeek(total()); tlShow(st.t); });
+  if (k === "+" || k === "=") return go(() => tlZoom(1.4));
+  if (k === "-") return go(() => tlZoom(1 / 1.4));
+}, true);
+
+// ---------- the buttons around it ----------
+for (const [id, k] of [["st-split", "split"], ["st-copy", "copy"], ["st-sort", "order"], ["st-out", "minus"], ["st-in", "plus"]]) $(id).innerHTML = ico(k) + $(id).innerHTML;
+$("st-del").innerHTML = TRASH;
+$("st-back").onclick = studioClose;
+$("st-undo").onclick = stUndo; $("st-redo").onclick = stRedo;
+$("st-split").onclick = stSplit; $("st-del").onclick = stDelete; $("st-copy").onclick = () => { stCopy(false); stPaste(); };
+$("st-sort").onclick = stSort;
+$("st-play").onclick = () => { st.stopAt = null; st.playing ? stPause() : stPlay(); };
+$("st-prev-f").onclick = () => { stPause(); stSeek(st.t - 1); }; $("st-next-f").onclick = () => { stPause(); stSeek(st.t + 1); };
+$("st-full").onclick = () => (document.fullscreenElement ? document.exitFullscreen() : $("st-stage").requestFullscreen()).catch(() => {});
+$("st-in").onclick = () => tlZoom(1.4); $("st-out").onclick = () => tlZoom(1 / 1.4); $("st-fit").onclick = () => tlFit(true);
+$("st-name").onchange = () => { st.doc.name = $("st-name").value.trim() || st.doc.name; $("st-name").value = st.doc.name; stSave(); };
+$("st-name").onkeydown = (e) => { if (e.key === "Enter") e.target.blur(); };
+function stMenu(anchor, opts) {
+  closeShare();
+  const menu = mk("div", "share-menu mo-menu");
+  for (const o of opts) {
+    const b = mk("button", "share-opt" + (o.danger ? " danger-opt" : "")), s = mk("span");
+    s.append(mk("b", "", o.label)); if (o.sub) s.append(mk("small", "", o.sub));
+    b.append(s);
+    b.onclick = (e) => { e.stopPropagation(); closeShare(); o.click(); };
+    menu.append(b);
+  }
+  document.body.append(menu);
+  const r = anchor.getBoundingClientRect(), m = menu.getBoundingClientRect();
+  menu.style.top = `${clamp(r.bottom + 4, 4, innerHeight - m.height - 4)}px`; menu.style.left = `${Math.max(4, r.right - m.width)}px`;
+}
+$("st-more").onclick = (e) => { e.stopPropagation(); const a = e.currentTarget; stMenu(a, [
+  { label: T("Older versions"), sub: T("Go back to how the video was before."), click: () => versionsMenu(a) },
+  { label: T("Make a copy"), sub: T("Try something without changing this one."), click: async () => {
+    try { await stSaveNow(); const id = await invoke("project_copy", { id: st.id, name: TF("{name} (copy)", { name: st.doc.name }) }); stClosePlayer(); st.doc = null; await studioOpen(id, ""); moSay(T("This is the copy.")); } catch (err) { say(err); }
+  } },
+  { label: T("Save as one file"), sub: T("With all clips in it, for another PC or to keep."), click: async () => {
+    try { await stSaveNow(); if (await invoke("project_pack", { id: st.id })) moSay(T("The project file is ready.")); } catch (err) { say(err); }
+  } },
+  { label: T("Delete this video"), sub: T("Your clips stay. Only the timeline goes."), danger: true, click: () => stMenu(a, [
+    { label: T("Yes, delete this video"), danger: true, click: async () => { const id = st.id; clearTimeout(saveTimer); st.saveState = ""; if (saving) await saving; stClosePlayer(); st.doc = null; await invoke("project_delete", { id }).catch(say); showView("months"); moLoad(); } },
+    { label: T("No, keep it"), click: () => {} }]) },
+]); };
+async function versionsMenu(anchor) {
+  const v = await invoke("project_versions", { id: st.id }).catch(() => []);
+  if (!v?.length) return moSay(T("There are no older versions yet. Clipper keeps one every few minutes while you work."));
+  stMenu(anchor, v.slice(0, 10).map((at) => ({ label: fmtWhen(at), click: async () => {
+    try {
+      const old = await invoke("project_version", { id: st.id, at });
+      stEdit(() => { st.doc.items = old.items; st.doc.layers = old.layers || []; Object.assign(st.doc.media, { ...old.media, ...st.doc.media }); st.sel.clear(); });
+      moSay(TF("This is how it was on {when}. Ctrl+Z goes back.", { when: fmtWhen(at) }));
+    } catch (err) { say(err); }
+  } })));
+}
+
+// ---------- exporting ----------
+let exFile = null;
+function exShow(step) {
+  $("st-ex").classList.remove("hidden");
+  for (const e of document.querySelectorAll("#st-ex [data-step]")) e.classList.toggle("hidden", e.dataset.step !== step);
+}
+function exHide() {
+  const v = $("st-ex"), d = $("st-ex-v");
+  dropMedia(d); d.dropped = false;
+  if (!motionOk()) return v.classList.add("hidden");
+  v.classList.add("closing");
+  setTimeout(() => { v.classList.add("hidden"); v.classList.remove("closing"); }, 160);
+}
+$("st-export").onclick = () => {
+  stPause();
+  $("ex-len").textContent = stTime(total()); $("ex-name").textContent = st.doc.name;
+  exShow("ask");
+  $("ex-go").focus();
+};
+$("ex-cancel").onclick = $("ex-again").onclick = exHide;
+$("ex-go").onclick = async () => {
+  exShow("busy"); exPct(0);
+  try {
+    await loadFonts();
+    const data = JSON.parse(JSON.stringify(st.doc));
+    for (const l of data.layers) if (!l.m) { const t = drawText(l); l.png = [await invoke("project_text", { id: st.id, layer: l.id, png: t.canvas.toDataURL("image/png") }), t.x, t.y]; }
+    await stSaveNow();
+    exFile = await invoke("project_export", { data, height: +document.querySelector("input[name=ex-size]:checked").value });
+    exShow("done");
+    const v = $("st-ex-v"); v.removeAttribute("poster"); v.src = videoSrc(exFile);
+    // A video that fades in starts black: show a picture from a second in until it plays.
+    const file = exFile;
+    invoke("clip_thumb", { path: file }).then(([jpg]) => { if (exFile === file) v.poster = convertFileSrc(jpg); }, () => {});
+    exFriends();
+  } catch (err) { exHide(); if (err) say(err); else moSay(T("Exporting stopped.")); }
+};
+const exPct = (p) => { $("ex-bar").style.width = p + "%"; $("ex-pct").textContent = p + "%"; };
+listen("project-packing", () => moSay(T("Busy with the project file. With many clips this takes a while.")));
+$("mo-open").onclick = async (e) => {
+  const b = e.currentTarget; b.disabled = true;
+  try { const id = await invoke("project_unpack"); if (id) await studioOpen(id, ""); } catch (err) { say(err); }
+  b.disabled = false;
+};
+listen("project-progress", (e) => exPct(e.payload));
+$("ex-stop").onclick = () => invoke("project_export_stop");
+$("ex-show").onclick = () => invoke("project_reveal", { path: exFile }).catch(say);
+
+I18N.onLang(() => { if (st.doc) { stTab(st.tab, true); stRefresh(false); savedText(); } });

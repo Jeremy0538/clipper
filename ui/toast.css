@@ -107,3 +107,4 @@ html, body { margin:0; background:transparent; overflow:hidden;
 .card.ask.media .t { align-self:end; }
 .card.ask.media .acts { grid-column:1 / -1; }
 .card.ask.media .acts button { flex:1; }
+.card.opens { cursor:pointer; }

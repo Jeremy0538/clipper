@@ -286,7 +286,7 @@ fn tag_name(tags: &serde_json::Value) -> Option<String> {
     })
 }
 
-fn track_name(pos: usize, tags: &serde_json::Value, total: usize) -> String {
+pub fn track_name(pos: usize, tags: &serde_json::Value, total: usize) -> String {
     if let Some(t) = tag_name(tags) {
         return t;
     }
@@ -491,13 +491,13 @@ async fn pix_fmt(tools: &Tools, src: &Path) -> Option<String> {
 }
 
 /// How the video bitrate is chosen: a target (export) or a constant quality (combine).
-enum Rate<'a> {
+pub enum Rate<'a> {
     Vbr { b: &'a str, max: &'a str, buf: &'a str, gop: &'a str },
     Quality,
 }
 
 /// ffmpeg video codec arguments for one encoder. The one place encoder settings live.
-fn video_args(encoder: &str, rate: Rate) -> Vec<String> {
+pub fn video_args(encoder: &str, rate: Rate) -> Vec<String> {
     let mut a: Vec<&str> = match encoder {
         "h264_nvenc" => vec!["-c:v", "h264_nvenc", "-preset", "p4", "-rc", "vbr"],
         "h264_amf" => vec!["-c:v", "h264_amf", "-quality", "quality"],
@@ -533,7 +533,7 @@ fn video_args(encoder: &str, rate: Rate) -> Vec<String> {
 /// against `total` seconds. stderr is read at the same time: a full stderr pipe
 /// (~4 KB on Windows, e.g. many decode errors) would otherwise stall ffmpeg.
 /// `None` = success, `Some(last error lines)` = failed.
-async fn run_with_progress(mut c: tokio::process::Command, total: f64, progress: &impl Fn(u32)) -> Result<Option<String>> {
+pub async fn run_with_progress(mut c: tokio::process::Command, total: f64, progress: &impl Fn(u32)) -> Result<Option<String>> {
     let mut child = c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
     let stderr = child.stderr.take().context("no stderr")?;
     let errors = tokio::spawn(async move {

@@ -691,6 +691,7 @@ function syncSelection() {
   $("sel-combine").title = canCombine ? T("Join the selected videos into one, in the order of their numbers")
     : selected.some(isImage) ? T("Screenshots can't be combined: select only videos") : T("Select two or more videos to join them into one");
   $("sel-delete").disabled = !selected.length;
+  $("sel-send").disabled = !selected.length || selected.every(isImage);
   for (const el of document.querySelectorAll("#clips > .clip")) {
     const i = selected.indexOf(el.dataset.path);
     const was = el.classList.contains("selected");
@@ -798,6 +799,7 @@ const UNDO = (() => {
     held = [];
     bar.classList.remove("open"); bar.inert = true;
     refilter();
+    if (editorOn()) moDraw();
   };
   bar.addEventListener("mouseenter", stay); bar.addEventListener("mouseleave", wait);
   bar.addEventListener("focusin", stay); bar.addEventListener("focusout", wait);
@@ -922,6 +924,7 @@ function clipCard(c) {
   }, true);
   dragHooks(thumb, el, c);
   prepPaint(c.path, el);
+  if (!isImg) { el.querySelector('[data-a="reveal"]').before(sendButton(c)); sendPaint(el); }
   // Reachable with Tab, opened with Enter or Space, like a button.
   thumb.tabIndex = 0;
   thumb.setAttribute("role", "button");
@@ -955,23 +958,24 @@ function dragHooks(thumb, el, c) {
   for (const img of thumb.querySelectorAll("img")) img.draggable = false;
   thumb.addEventListener("pointerdown", (e) => {
     if (e.button !== 0 || e.ctrlKey || dragBusy) return;
-    const x0 = e.clientX, y0 = e.clientY;
+    const x0 = e.clientX, y0 = e.clientY, zoom = pageZoom();
     const off = () => { removeEventListener("pointermove", move); removeEventListener("pointerup", off); removeEventListener("pointercancel", off); };
     const move = (m) => {
       if (Math.hypot(m.clientX - x0, m.clientY - y0) < 5) return;
       off(); stopHover(); dragEnded = Date.now();
-      dragClips(c);
+      dragClips(c, m, zoom);
     };
     addEventListener("pointermove", move); addEventListener("pointerup", off); addEventListener("pointercancel", off);
   });
 }
 
-async function dragClips(c) {
+async function dragClips(c, at, zoom) {
   if (dragBusy) return;
   dragBusy = true;
+  // The grabbed clip in front, the others behind it in the order they were picked.
   const list = selecting && selected.includes(c.path)
-    ? selected.map((p) => shownClips.find((x) => x.path === p)).filter(Boolean) : [c];
-  const mb = shareDefault();
+    ? [c, ...selected.filter((p) => p !== c.path).map((p) => shownClips.find((x) => x.path === p)).filter(Boolean)] : [c];
+  const mb = c.original ? null : shareDefault();   // a friend's clip goes to the video editor whole
   try {
     // Which big ones already have their Discord copy (made earlier, also by Copy).
     const big = list.filter((x) => needsFit(x, mb) && PREP.get(x.path)?.state !== "ready");
@@ -983,11 +987,17 @@ async function dragClips(c) {
         "These clips are made smaller first. Drag again when they say “Ready to drag”."));
       return;
     }
-    const cards = list.map((x) => prepCard(x.path)).filter(Boolean);
-    for (const el of cards) el.classList.add("dragging");
+    const cards = list.map((x) => prepCard(x.path));
+    for (const el of cards) el?.classList.add("dragging");
     const accent = ACCENT.rgb(getComputedStyle(document.documentElement).getPropertyValue("--accent").trim());
-    const how = await invoke("start_clip_drag", { paths: list.map((x) => x.path), maxMb: mb, accent: accent ? accent.map(Math.round) : null });
-    for (const el of cards) el.classList.remove("dragging");
+    // The cards fly to the mouse first; the system's drag takes over when they are there.
+    const pile = flyPile(cards, at, await zoom, list.length);
+    if (!(await pile.landed)) { pile.back(); return; }   // let go before that: nothing is dragged
+    const started = await listen("clip-drag-started", () => pile.handOver());
+    let how;
+    try { how = await invoke("start_clip_drag", { paths: list.map((x) => x.path), maxMb: mb, accent: accent ? accent.map(Math.round) : null, badge: list.length > 1 ? badgePng(list.length) : null }); }
+    finally { started(); pile.handOver(); }
+    for (const el of cards) el?.classList.remove("dragging");
     if (how === "dropped") {
       say(TP(list.length, "1 file is ready to send", "{n} files are ready to send"));
       for (const x of list) if (PREP.get(x.path)?.state === "ready") { PREP.delete(x.path); prepPaint(x.path); }
@@ -999,6 +1009,87 @@ async function dragClips(c) {
     dragBusy = false;
     dragEnded = Date.now();   // the button came up during the drag: no click afterwards
   }
+}
+
+// ---------- the cards fly to the mouse ----------
+// Picked up, the clips lift out of the list and gather under the mouse, the grabbed one in front
+// and up to two behind it, with how many on the front card's corner (like moving several apps on
+// a phone). That is the same pile the system then shows while dragging (drag_pic.rs: a card of
+// 224×126 screen px, 7 px behind each other, the mouse at the middle, 82 % down).
+const PILE = { w: 224, h: 126, step: 7, badge: 24, badgeIn: 3 };
+// CSS px per screen px of the window (the page's zoom).
+async function pageZoom() {
+  try { const w = window.__TAURI__.window.getCurrentWindow(), [s, f] = await Promise.all([w.innerSize(), w.scaleFactor()]); return s.width / f / innerWidth || 1; } catch { return 1; }
+}
+function flyPile(cards, at, zoom, count) {
+  const W = PILE.w / zoom, H = PILE.h / zoom, step = PILE.step / zoom, motion = motionOk();
+  let mx = at.clientX, my = at.clientY, raf = 0, gone = false, settle = null;
+  const fly = cards.slice(0, 6).map((el, i) => {
+    const r = el?.getBoundingClientRect(), d = mk("div", "drag-fly"), img = el?.querySelector(".thumb img");
+    if (img?.src) d.style.backgroundImage = `url("${img.src}")`;
+    if (i > 0) d.classList.add("behind");
+    d.style.width = W + "px"; d.style.height = H + "px"; d.style.zIndex = 900 - i;
+    const seen = r && r.width && r.bottom > 0 && r.top < innerHeight;
+    // From the card's place; a clip that isn't in view comes from under the pile.
+    const p = seen ? { x: r.left, y: r.top, s: r.width / W } : null;
+    document.body.append(d);
+    return { d, p, from: p && { ...p }, i, start: performance.now() + i * 35 };
+  });
+  const aim = (f) => { const k = Math.min(f.i, 2); return { x: mx - W / 2 - step * k, y: my - H * .82 - step * k, s: 1 }; };
+  for (const f of fly) if (!f.p) { f.p = aim(f); f.d.style.opacity = 0; f.d.animate([{ opacity: 0 }, { opacity: f.i > 2 ? 0 : .92 }], { duration: 200, delay: 80, fill: "forwards" }); }
+  let badge = null;
+  if (count > 1) {
+    badge = mk("b", "drag-count", String(count));
+    Object.assign(badge.style, { width: PILE.badge / zoom + "px", height: PILE.badge / zoom + "px", fontSize: 13 / zoom + "px", right: PILE.badgeIn / zoom - PILE.badge / zoom / 2 + "px", top: PILE.badgeIn / zoom - PILE.badge / zoom / 2 + "px" });
+    fly[0].d.append(badge);
+  }
+  const paint = (f) => { f.d.style.transform = `translate(${f.p.x}px,${f.p.y}px) scale(${f.p.s})`; };
+  const landed = new Promise((done) => {
+    settle = done;
+    const t0 = performance.now();
+    const frame = (now) => {
+      let still = true;
+      for (const f of fly) {
+        const to = aim(f), k = !motion ? 1 : now < f.start ? 0 : f.i ? .2 : .32;
+        f.p.x += (to.x - f.p.x) * k; f.p.y += (to.y - f.p.y) * k; f.p.s += (to.s - f.p.s) * k;
+        if (Math.abs(to.x - f.p.x) + Math.abs(to.y - f.p.y) > 2 || Math.abs(1 - f.p.s) > .02) still = false;
+        paint(f);
+      }
+      if ((still && now - t0 > 120) || now - t0 > 420) return done(true);
+      raf = requestAnimationFrame(frame);
+    };
+    raf = requestAnimationFrame(frame);
+  });
+  const move = (e) => { mx = e.clientX; my = e.clientY; };
+  const up = () => { cancelAnimationFrame(raf); settle(false); };
+  addEventListener("pointermove", move); addEventListener("pointerup", up); addEventListener("pointercancel", up);
+  landed.then(() => { removeEventListener("pointermove", move); removeEventListener("pointerup", up); removeEventListener("pointercancel", up); });
+  const remove = () => { gone = true; for (const f of fly) f.d.remove(); };
+  return {
+    landed,
+    // The system's picture is under the mouse now: the page's cards go.
+    handOver() { if (gone) return; gone = true; for (const f of fly) { if (motion) f.d.animate([{ opacity: getComputedStyle(f.d).opacity }, { opacity: 0 }], { duration: 90, fill: "forwards" }).onfinish = () => f.d.remove(); else f.d.remove(); } },
+    // Let go too soon: every card goes back to its place.
+    back() {
+      if (gone) return; gone = true;
+      if (!motion) return remove();
+      for (const f of fly) {
+        const to = f.from || { ...f.p, s: f.p.s * .6 };
+        f.d.animate([{ transform: f.d.style.transform }, { transform: `translate(${to.x}px,${to.y}px) scale(${to.s})`, opacity: f.from ? 1 : 0 }], { duration: 260, easing: "cubic-bezier(.2,.8,.2,1)", fill: "forwards" }).onfinish = () => f.d.remove();
+      }
+    },
+  };
+}
+// The count for the system's picture, drawn like the page's.
+function badgePng(n) {
+  const c = document.createElement("canvas"), x = c.getContext("2d"), css = getComputedStyle(document.documentElement);
+  c.width = c.height = 96;
+  x.fillStyle = css.getPropertyValue("--accent").trim() || "#4dabf7";
+  x.beginPath(); x.arc(48, 48, 46, 0, Math.PI * 2); x.fill();
+  x.fillStyle = css.getPropertyValue("--on-accent").trim() || "#fff";
+  x.font = `700 ${n > 9 ? 44 : 52}px ${getComputedStyle(document.body).fontFamily}`; x.textAlign = "center"; x.textBaseline = "middle";
+  x.fillText(String(n), 48, 51);
+  return c.toDataURL("image/png");
 }
 
 function prepAdd(list, mb) {

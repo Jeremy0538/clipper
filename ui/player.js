@@ -1,0 +1,325 @@
+// The editor's document and its preview (0.10). Every place and length on the timeline is in
+// frames, 60 a second. src-tauri/src/render.rs makes the video with the same sums: change the
+// two together (fit, zoom, transitions, fades).
+//   doc.items   the main track: clips one after another, never a gap
+//   doc.layers  texts, photos, videos and sounds on top (`at`, `lane`)
+const FPS = 60;
+const TEXT_FONTS = ["Poppins", "Archivo Black", "Anton", "Bebas Neue", "Bangers", "Luckiest Guy", "Permanent Marker", "Press Start 2P"];
+const OVERLAPS = ["fade", "slide", "wipe"];
+const st = { id: null, doc: null, t: 0, playing: false, sel: new Set(), cut: null, pps: 1.2, undo: [], redo: [], tab: "clips", fresh: new Set() };
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const stUid = () => Math.random().toString(36).slice(2, 10);
+
+// ---------- the document ----------
+const stMedia = (i) => (i?.m ? st.doc.media[i.m] : null);
+const isSound = (l) => stMedia(l)?.kind === "audio";
+const ITEM = { in: 0, speed: 1, vol: 1, x: .5, y: .5, s: 1, rot: 0, crop: [0, 0, 0, 0], op: 1, fin: 0, fout: 0 };
+const val = (i, k) => i[k] ?? ITEM[k];
+function starts() {
+  const v = []; let at = 0;
+  for (const i of st.doc.items) { v.push(at); at += i.len; }
+  v.push(at);
+  return v;
+}
+const mainLen = () => st.doc.items.reduce((a, i) => a + i.len, 0);
+const total = () => Math.max(mainLen(), ...st.doc.layers.map((l) => l.at + l.len));
+const findItem = (id) => st.doc.items.find((i) => i.id === id) || st.doc.layers.find((l) => l.id === id);
+const inMain = (id) => st.doc.items.some((i) => i.id === id);
+// The transition into item k, as render.rs `trans`: an even length both clips can carry.
+function transOf(k) {
+  const a = st.doc.items[k - 1], b = st.doc.items[k];
+  if (!a || !b?.trans) return null;
+  const len = Math.floor(Math.min(b.trans.len, a.len, b.len) / 2) * 2;
+  return len >= 2 ? { kind: b.trans.kind, len } : null;
+}
+const overlapOf = (k) => { const t = transOf(k); return t && OVERLAPS.includes(t.kind) ? t.len : 0; };
+// How long an item can be with what is left in its file.
+function room(i) {
+  const m = stMedia(i);
+  if (!m || m.kind === "image") return 1e7;
+  return Math.max(6, Math.floor((m.dur - val(i, "in")) / val(i, "speed") * FPS + .001));
+}
+
+// ---------- text ----------
+// Drawn on a canvas in the video's own size; the export uses this very picture.
+const textCache = new Map();
+function drawText(l) {
+  const key = JSON.stringify([l.text, l.font, l.size, l.color, l.line, l.box, l.align, l.x, l.y, l.rot, st.doc.w, st.doc.h, document.fonts.check(`40px "${l.font}"`)]);
+  const had = textCache.get(l.id);
+  if (had?.key === key) return had;
+  const c = document.createElement("canvas"), g = c.getContext("2d"), H = st.doc.h;
+  const px = Math.max(8, l.size * H), font = `${px}px "${l.font}", "Segoe UI", sans-serif`, lh = px * 1.18, edge = l.line ? px * .16 : 0, pad = l.box ? px * .32 : px * .14;
+  g.font = font;
+  const lines = (l.text || " ").split("\n"), ws = lines.map((x) => g.measureText(x).width);
+  const w = Math.max(4, ...ws) + 2 * (edge + pad), h = lines.length * lh + 2 * (edge + pad) - px * .1;
+  const a = val(l, "rot") * Math.PI / 180, cw = Math.abs(w * Math.cos(a)) + Math.abs(h * Math.sin(a)), ch = Math.abs(w * Math.sin(a)) + Math.abs(h * Math.cos(a));
+  c.width = Math.ceil(cw / 2) * 2; c.height = Math.ceil(ch / 2) * 2;
+  g.translate(c.width / 2, c.height / 2); g.rotate(a);
+  if (l.box) { g.fillStyle = l.box; g.beginPath(); g.roundRect(-w / 2, -h / 2, w, h, px * .22); g.fill(); }
+  g.font = font; g.textBaseline = "middle"; g.lineJoin = "round";
+  lines.forEach((x, k) => {
+    const lx = l.align === "left" ? -w / 2 + edge + pad : l.align === "right" ? w / 2 - edge - pad - ws[k] : -ws[k] / 2, ly = -h / 2 + edge + pad + lh * (k + .46);
+    if (l.line) { g.strokeStyle = l.line; g.lineWidth = edge * 2; g.strokeText(x, lx, ly); }
+    g.fillStyle = l.color; g.fillText(x, lx, ly);
+  });
+  const r = { key, canvas: c, x: Math.round(l.x * st.doc.w - c.width / 2), y: Math.round(l.y * H - c.height / 2), w: c.width, h: c.height };
+  textCache.set(l.id, r);
+  return r;
+}
+const loadFonts = () => Promise.all(TEXT_FONTS.map((f) => document.fonts.load(`40px "${f}"`).catch(() => {})));
+
+// ---------- the picture ----------
+// One record per thing on screen: wrap (the whole video, zoomed) > el (its place) + veil (fades).
+const recs = new Map();
+let actx = null;
+function recFor(i) {
+  let r = recs.get(i.id);
+  const m = stMedia(i), kind = m ? m.kind : "text", src = m ? m.path : "";
+  if (r && r.src === src && r.kind === kind) return r;
+  if (r) dropRec(i.id);
+  const wrap = mk("div", "st-w"), veil = mk("div", "st-veil");
+  let el = null;
+  if (kind === "video" || kind === "audio") { el = document.createElement(kind); loadInto(el, videoSrc(src)); }
+  else if (kind === "image") { el = document.createElement("img"); el.src = convertFileSrc(src); el.alt = ""; el.draggable = false; }
+  if (el && kind !== "audio") wrap.append(el);
+  wrap.append(veil);
+  if (kind !== "audio") $("st-view").append(wrap);
+  r = { id: i.id, wrap, veil, el, kind, src, tracks: null, gain: null };
+  recs.set(i.id, r);
+  return r;
+}
+// With CORS the sound can be made louder than 100 %; without it, it still plays.
+function loadInto(el, url) {
+  el.preload = "auto"; el.playsInline = true; el.crossOrigin = "anonymous";
+  el.addEventListener("error", () => { if (el.crossOrigin && !el.dropped) { el.removeAttribute("crossorigin"); el.src = url; } }, { once: true });
+  el.addEventListener("seeked", () => { if (!st.playing) requestAnimationFrame(stDraw); });
+  el.addEventListener("loadeddata", () => { if (!st.playing) requestAnimationFrame(stDraw); });
+  el.src = url;
+}
+function dropMedia(el) { if (el && el.pause) { el.dropped = true; el.pause(); el.removeAttribute("src"); el.load(); } }
+function dropRec(id) {
+  const r = recs.get(id);
+  if (!r) return;
+  recs.delete(id);
+  dropMedia(r.el);
+  for (const t of r.tracks?.values() || []) dropMedia(t.el);
+  r.wrap.remove();
+}
+function setVol(v, x) {
+  x = clamp(x, 0, 4);
+  if (x > 1.001 && !v.gain && v.el.crossOrigin) {
+    try {
+      actx = actx || new AudioContext();
+      v.gain = actx.createGain();
+      actx.createMediaElementSource(v.el).connect(v.gain).connect(actx.destination);
+    } catch (e) { v.gain = null; uiLog("editor: louder than 100% isn't possible here: " + e); }
+  }
+  if (v.gain) { v.el.volume = 1; v.gain.gain.value = x; } else v.el.volume = Math.min(1, x);
+}
+
+// Where an item is in its own time, and where its file should be.
+const srcTime = (i, local) => val(i, "in") + local / FPS * val(i, "speed");
+function follow(el, i, local, run) {
+  const m = stMedia(i), want = srcTime(i, local), t = clamp(want, 0, Math.max(0, m.dur - .05)), inside = Math.abs(t - want) < .001;
+  if (el.playbackRate !== val(i, "speed")) el.playbackRate = el.defaultPlaybackRate = val(i, "speed");
+  if (run && inside) {
+    if (el.paused) { if (Math.abs(el.currentTime - t) > .05 && !el.seeking) el.currentTime = t; el.play().catch(() => {}); }
+  } else {
+    if (!el.paused) el.pause();
+    // One jump at a time: "seeked" draws again and goes on to the newest spot.
+    if (!el.seeking && Math.abs(el.currentTime - t) > .007) el.currentTime = t + .0005;
+  }
+  return inside;
+}
+// An item's sound: the clip's own mix, or every source with its own volume.
+function sound(r, i, local, run, gain) {
+  const m = stMedia(i), vol = val(i, "vol") * gain;
+  if (!i.tv) { if (r.tracks) { for (const t of r.tracks.values()) dropMedia(t.el); r.tracks = null; } r.el.muted = vol <= 0; setVol(r, vol); return; }
+  r.el.muted = true;
+  r.tracks = r.tracks || new Map();
+  for (const k of Object.keys(i.tv)) {
+    let t = r.tracks.get(k);
+    if (!t) {
+      t = { el: null, gain: null };
+      r.tracks.set(k, t);
+      invoke("project_track", { path: m.path, index: +k }).then((f) => { if (recs.get(r.id) === r && r.tracks?.get(k) === t) { t.el = document.createElement("audio"); loadInto(t.el, videoSrc(f)); } }, (e) => uiLog("track: " + e));
+    }
+    if (!t.el) continue;
+    setVol(t, i.tv[k] * vol);
+    follow(t.el, i, local, run);
+    if (run && Math.abs(t.el.currentTime - r.el.currentTime) > .12 && !t.el.seeking && r.el.readyState > 2) t.el.currentTime = r.el.currentTime;
+  }
+}
+
+// The cropped picture's rectangle in the video (render.rs `place`), in px of the video.
+function rectOf(i, m = stMedia(i)) {
+  const [l, t, r, b] = val(i, "crop"), W = st.doc.w, H = st.doc.h, sw = m.w * Math.max(.02, 1 - l - r), sh = m.h * Math.max(.02, 1 - t - b);
+  const f = Math.min(W / sw, H / sh) * val(i, "s"), w = sw * f, h = sh * f;
+  return { f, w, h, x: val(i, "x") * W - w / 2, y: val(i, "y") * H - h / 2 };
+}
+function zoomAt(i, local) {
+  for (const z of i.zooms || []) {
+    if (local < z.at || local >= z.at + z.len) continue;
+    const e = clamp(z.ease, 1, Math.max(1, Math.floor(z.len / 2))), p = clamp(Math.min((local - z.at) / e, (z.at + z.len - local) / e), 0, 1);
+    return { s: 1 + (z.s - 1) * p * p * (3 - 2 * p), x: z.x, y: z.y };
+  }
+  return null;
+}
+const fadeAt = (len, fin, fout, local) => Math.min(fin > 0 ? clamp(local / fin, 0, 1) : 1, fout > 0 ? clamp((len - local) / fout, 0, 1) : 1);
+
+let scale = 1;   // px on screen per px of the video
+const pct = (v, of) => (100 * v / of) + "%";
+function lay(r, i, local) {
+  const W = st.doc.w, H = st.doc.h;
+  if (r.kind === "text") {
+    const t = drawText(i);
+    if (r.el !== t.canvas) { r.el?.remove(); r.el = t.canvas; r.wrap.prepend(r.el); }
+    r.el.style.cssText = `left:${pct(t.x, W)};top:${pct(t.y, H)};width:${pct(t.w, W)};height:${pct(t.h, H)}`;
+  } else {
+    const m = stMedia(i), [l, t, rr, b] = val(i, "crop"), q = rectOf(i, m), w = m.w * q.f, h = m.h * q.f;
+    const css = `left:${pct(q.x - l * w, W)};top:${pct(q.y - t * h, H)};width:${pct(w, W)};height:${pct(h, H)};clip-path:inset(${t * 100}% ${rr * 100}% ${b * 100}% ${l * 100}%);`
+      + (val(i, "rot") ? `transform-origin:${pct(l * w + q.w / 2, w)} ${pct(t * h + q.h / 2, h)};rotate:${val(i, "rot")}deg` : "");
+    if (r.css !== css) r.el.style.cssText = r.css = css;
+  }
+}
+
+// What there is to see and hear at frame t.
+function at(t) {
+  const s = starts(), v = [], items = st.doc.items;
+  items.forEach((i, k) => {
+    const a = overlapOf(k) / 2, b = overlapOf(k + 1) / 2, from = s[k] - a, to = s[k + 1] + b;
+    if (t < from || t >= to) return;
+    const e = { i, local: t - s[k], main: true, p: 1, kind: null, vol: 1 };
+    if (a && t < s[k] + a) { e.kind = items[k].trans.kind; e.p = (t - from) / (2 * a); e.vol = e.p; }
+    else if (b && t >= s[k + 1] - b) { e.out = items[k + 1].trans.kind; e.q = (t - s[k + 1] + b) / (2 * b); e.vol = 1 - e.q; }
+    v.push(e);
+  });
+  for (const l of [...st.doc.layers].sort((a, b) => a.lane - b.lane)) if (t >= l.at && t < l.at + l.len) v.push({ i: l, local: t - l.at, p: 1, vol: 1 });
+  return v;
+}
+// "Through black" and "flash": half before the cut, half after it.
+function veilOf(i, local) {
+  const k = st.doc.items.indexOf(i), a = transOf(k), b = transOf(k + 1);
+  let c = "#000", p = fadeAt(i.len, val(i, "fin"), val(i, "fout"), local), v = p;
+  const half = (x) => (x && !OVERLAPS.includes(x.kind) ? x.len / 2 : 0);
+  if (half(a)) { const q = clamp(local / half(a), 0, 1); v *= q; if (q < p) { p = q; c = a.kind === "white" ? "#fff" : "#000"; } }
+  if (half(b)) { const q = clamp((i.len - local) / half(b), 0, 1); v *= q; if (q < p) { p = q; c = b.kind === "white" ? "#fff" : "#000"; } }
+  return { c, p, v };
+}
+
+function stDraw() {
+  if (!st.doc) return;
+  const t = st.t, now = at(Math.floor(t + 1e-6)), run = st.playing, need = new Set(), items = st.doc.items;
+  now.forEach((e, z) => {
+    const { i } = e, k = e.main ? items.indexOf(i) : -1;
+    // A clip that was only split plays on: the same video, no hiccup.
+    if (e.main && !recs.has(i.id)) {
+      const p = items[k - 1], r = p && recs.get(p.id);
+      if (r && r.kind === "video" && p.m === i.m && !overlapOf(k) && val(p, "speed") === val(i, "speed") && Math.abs(srcTime(p, p.len) - val(i, "in")) < .02) {
+        recs.delete(p.id); r.id = i.id; recs.set(i.id, r);
+      }
+    }
+    if (stMedia(i)?.gone) return;
+    const r = recFor(i);
+    need.add(i.id);
+    // Selected and not playing: always in full, or a text you just added would still be faded out.
+    const fade = e.main ? null : !run && st.sel.has(i.id) ? 1 : fadeAt(i.len, val(i, "fin"), val(i, "fout"), e.local), veil = e.main ? veilOf(i, e.local) : null;
+    if (r.kind !== "audio") {
+      lay(r, i, e.local);
+      const zm = e.main ? zoomAt(i, e.local) : null, w = r.wrap.style;
+      w.zIndex = z + 1;
+      w.visibility = "visible";
+      w.transformOrigin = zm ? `${zm.x * 100}% ${zm.y * 100}%` : "";
+      const slide = e.kind === "slide" ? (1 - e.p) * 100 : e.out === "slide" ? -e.q * 100 : 0;
+      w.translate = slide ? `${slide}% 0` : "";
+      w.scale = zm ? zm.s : "";
+      w.opacity = e.main ? (e.kind === "fade" ? e.p : 1) : val(i, "op") * fade;
+      w.clipPath = e.kind === "wipe" ? `inset(0 0 0 ${(1 - e.p) * 100}%)` : "";
+      r.wrap.classList.toggle("base", !!e.main);
+      r.veil.style.background = veil ? veil.c : ""; r.veil.style.opacity = veil ? 1 - veil.p : 0;
+    }
+    if (r.kind === "video" || r.kind === "audio") {
+      e.rec = r;
+      follow(r.el, i, e.local, run);
+      const has = stMedia(i).tracks?.length;
+      if (has) sound(r, i, e.local, run, e.vol * (veil ? veil.v : fade)); else r.el.muted = true;
+    }
+  });
+  // What comes next is loaded and waits on its first picture.
+  const s = starts(), soon = 2.5 * FPS;
+  const next = items.filter((i, k) => s[k] > t && s[k] - t < soon && !(items[k - 1]?.m === i.m && Math.abs(srcTime(items[k - 1], items[k - 1].len) - val(i, "in")) < .02))
+    .map((i) => [i, -overlapOf(items.indexOf(i)) / 2]).concat(st.doc.layers.filter((l) => l.at > t && l.at - t < soon).map((l) => [l, 0]));
+  for (const [i, local] of next) {
+    if (need.has(i.id) || stMedia(i)?.gone || need.size > 7) continue;
+    const r = recFor(i);
+    need.add(i.id);
+    r.wrap.style.visibility = "hidden";
+    if (r.kind === "video" || r.kind === "audio") follow(r.el, i, local, false);
+  }
+  for (const id of [...recs.keys()]) if (!need.has(id)) dropRec(id);
+  st.now = now;
+  stTick();
+}
+
+// ---------- playing ----------
+// The clock follows the main clip's video, so picture and sound can't drift apart.
+let last = 0, stuck = 0;
+function stFrame(ts) {
+  if (!st.playing) return;
+  const dt = Math.min(100, ts - last) / 1000; last = ts;
+  const main = st.now?.find((e) => e.main && e.rec && !e.kind), el = main?.rec.el;
+  if (el && (el.seeking || el.readyState < 3) && stuck < 3) { stuck += dt; $("st-play").classList.toggle("waiting", stuck > .3); }
+  else {
+    stuck = 0; $("st-play").classList.remove("waiting");
+    st.t += dt * FPS;
+    if (el && !el.paused) {
+      const err = (el.currentTime - val(main.i, "in")) / val(main.i, "speed") * FPS - (st.t - starts()[st.doc.items.indexOf(main.i)]);
+      if (Math.abs(err) > 45) el.currentTime = srcTime(main.i, st.t - starts()[st.doc.items.indexOf(main.i)]);
+      else if (Math.abs(err) > 1.5) st.t += err * .25;
+    }
+    for (const e of st.now || []) {
+      if (e.main || !e.rec || e.rec.el.seeking || e.rec.el.paused) continue;
+      const want = srcTime(e.i, st.t - e.i.at);
+      if (Math.abs(e.rec.el.currentTime - want) > .15) e.rec.el.currentTime = want;
+    }
+  }
+  if (st.t >= total()) { st.t = Math.max(0, total() - 1); return stPause(); }
+  stDraw();
+  requestAnimationFrame(stFrame);
+}
+function stPlay() {
+  if (!st.doc || !total()) return;
+  if (st.t >= total() - 2) st.t = 0;
+  st.playing = true; last = performance.now(); stuck = 0;
+  actx?.resume();
+  $("st-play").classList.add("playing"); $("st-play").title = T("Pause (Space)");
+  stDraw();
+  requestAnimationFrame(stFrame);
+}
+function stPause() {
+  if (!st.playing) return;
+  st.playing = false;
+  st.t = Math.round(st.t);
+  $("st-play").classList.remove("playing", "waiting"); $("st-play").title = T("Play (Space)");
+  stDraw();
+}
+function stSeek(t) {
+  st.t = clamp(Math.round(t), 0, Math.max(0, total() - 1));
+  stDraw();
+}
+function stClosePlayer() {
+  st.playing = false;
+  for (const id of [...recs.keys()]) dropRec(id);
+  textCache.clear(); st.now = null;
+}
+// The stage keeps the video's shape in whatever room there is.
+function stFit() {
+  if (!st.doc) return;
+  const box = $("st-stage"), w = box.clientWidth, h = box.clientHeight;
+  if (!w || !h) return;
+  const k = Math.min(w / st.doc.w, h / st.doc.h);
+  scale = k;
+  $("st-frame").style.width = Math.floor(st.doc.w * k) + "px"; $("st-frame").style.height = Math.floor(st.doc.h * k) + "px";
+  stTick();
+}
+new ResizeObserver(stFit).observe($("st-stage"));

@@ -36,8 +36,11 @@ window.__TAURI__.event.listen("toast", ({ payload }) => {
     };
     return b;
   }));
+  // The picture and the text of a saved clip open it too, not only the buttons.
+  const opens = actions[0]?.[0] === "play";
+  card.onclick = opens ? (e) => { if (!e.target.closest("button")) document.querySelector("#acts button").click(); } : null;
   card.dataset.acted = "";
-  card.className = "card " + (payload.kind || "info") + (actions.length ? " ask" : "") + (payload.pic ? " media" : "")
+  card.className = "card " + (payload.kind || "info") + (actions.length ? " ask" : "") + (payload.pic ? " media" : "") + (opens ? " opens" : "")
     + (b ? " has-badge" : "") + (payload.stack ? " stack" : "") + (payload.flash ? " flash" : "");
   void card.offsetWidth; // restart the animation
   card.classList.add("enter");

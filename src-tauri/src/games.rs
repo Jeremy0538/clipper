@@ -597,6 +597,12 @@ pub fn window_of(pid: u32) -> Option<(String, String)> {
     win::main_window(pid).map(|w| (w.obs_string(), w.exe))
 }
 
+/// The full path of a running program.
+#[cfg(windows)]
+pub fn path_of(pid: u32) -> Option<String> {
+    win::exe_path(pid)
+}
+
 /// The program's icon as PNG (None if it has none).
 #[cfg(windows)]
 pub fn icon_png(pid: u32) -> Option<Vec<u8>> {
@@ -683,7 +689,7 @@ mod win {
         full.rsplit(['\\', '/']).next().map(String::from)
     }
 
-    fn exe_path(pid: u32) -> Option<String> {
+    pub fn exe_path(pid: u32) -> Option<String> {
         use windows::Win32::System::Threading::{
             OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
         };

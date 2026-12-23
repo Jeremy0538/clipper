@@ -439,6 +439,11 @@ async fn present(app: &AppHandle, height: f64, ms: u64, clickable: bool) {
         crate::layer::show(app, TOAST_W as i32, height as i32, PAD as i32, clickable);
         let gen = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
         tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+        // It stays while the mouse is on it (at most a minute more).
+        for _ in 0..200 {
+            if !clickable || GENERATION.load(Ordering::SeqCst) != gen || !crate::layer::hovered(app).await { break }
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        }
         if GENERATION.load(Ordering::SeqCst) == gen {
             let _ = app.emit_to(TOAST, "toast-leave", ());
             tokio::time::sleep(std::time::Duration::from_millis(LEAVE_MS)).await;

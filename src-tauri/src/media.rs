@@ -55,7 +55,7 @@ async fn serve(app: AppHandle, prefix: String, stream: TcpStream) -> std::io::Re
     };
     let mut file = tokio::fs::File::open(&path).await?;
     let len = file.metadata().await?.len();
-    let kind = match path.extension().and_then(|e| e.to_str()) { Some("mkv") => "video/x-matroska", _ => "video/mp4" };
+    let kind = match path.extension().and_then(|e| e.to_str()) { Some("mkv") => "video/x-matroska", Some("mp3") => "audio/mpeg", Some("wav") => "audio/wav", Some("ogg" | "opus") => "audio/ogg", Some("flac") => "audio/flac", _ => "video/mp4" };
     let part = match range.as_deref().map(|r| parse_range(r, len)) {
         Some(None) => {
             return write.write_all(format!("HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{len}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes()).await;
@@ -66,7 +66,7 @@ async fn serve(app: AppHandle, prefix: String, stream: TcpStream) -> std::io::Re
     let (start, end) = part.unwrap_or((0, len.saturating_sub(1)));
     let size = if len == 0 { 0 } else { end - start + 1 };
     let status = if part.is_some() { format!("206 Partial Content\r\nContent-Range: bytes {start}-{end}/{len}") } else { "200 OK".into() };
-    write.write_all(format!("HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {size}\r\nAccept-Ranges: bytes\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n").as_bytes()).await?;
+    write.write_all(format!("HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {size}\r\nAccept-Ranges: bytes\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n").as_bytes()).await?;
     if method == "GET" {
         file.seek(SeekFrom::Start(start)).await?;
         tokio::io::copy(&mut file.take(size), &mut write).await?;
