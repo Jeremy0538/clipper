@@ -17,10 +17,15 @@ use std::{collections::HashMap, path::Path, sync::{Arc, Mutex}, time::Duration};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 
 const ALPN: &[u8] = b"clipper/clips/1";
-/// iroh's server in Frankfurt for everyone. By default every PC picks one of four by itself; a
-/// Dutch editor once sat on the American one, which his friend's PC could not reach (2026-12-23).
+/// iroh's free servers, without the one in the east of America. A server does two things:
+/// it passes on data, and it tells a PC its own internet address (UDP 7842), without which
+/// there is no direct connection. Measured 2026-12-23: us-east could not be reached at all
+/// (a Dutch editor sat on it: requests never arrived), and Frankfurt and Asia passed on data
+/// but told no address, so with Frankfurt alone (test.5) every clip went the slow way. More
+/// than one, so one that is half broken doesn't matter; iroh takes the nearest that answers.
 fn relay() -> RelayMode {
-    RelayMode::Custom(RelayMap::from_iter([iroh::defaults::prod::default_eu_relay()]))
+    use iroh::defaults::prod::{default_ap_relay, default_eu_relay, default_na_west_relay};
+    RelayMode::Custom(RelayMap::from_iter([default_eu_relay(), default_na_west_relay(), default_ap_relay()]))
 }
 const CHUNK: usize = 256 * 1024;
 /// Biggest message (an offer with the game's picture in it).
@@ -221,13 +226,13 @@ impl Node {
             tokio::spawn(async move {
                 let ok = tokio::time::timeout(Duration::from_secs(20), ep.online()).await.is_ok();
                 crate::clog!("clips from PC to PC: {}", if ok { "connected to the server" } else { "ERROR the server can't be reached" });
-                // Why a direct connection may fail, without addresses: a VPN or a strict
-                // network blocks UDP.
+                // Why a direct connection may fail, without addresses. The first report comes
+                // before the answers are in.
                 use iroh::Watcher;
-                if let Ok(r) = tokio::time::timeout(Duration::from_secs(20), ep.net_report().initialized()).await {
-                    crate::clog!("clips from PC to PC: UDP {}, public address {}", if r.has_udp() { "works" } else { "ERROR blocked (VPN or firewall?)" },
-                        if r.global_v4.is_some() || r.global_v6.is_some() { "known" } else { "unknown" });
-                }
+                tokio::time::sleep(Duration::from_secs(10)).await;
+                let known = ep.net_report().get().is_some_and(|r| r.global_v4.is_some() || r.global_v6.is_some());
+                crate::clog!("clips from PC to PC: {}", if known { "this PC's internet address is known, direct connections are possible" }
+                    else { "ERROR no server told this PC's internet address (UDP blocked by a VPN or firewall, or the servers fail)" });
             });
         }
         let (me, server) = (self.clone(), ep.clone());
@@ -416,10 +421,10 @@ pub mod testing {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn everyone_uses_the_same_server() {
+    fn more_than_one_server_but_not_the_broken_one() {
         let iroh::RelayMode::Custom(m) = super::relay() else { panic!("not our own choice") };
         let urls: Vec<iroh::RelayUrl> = m.urls();
-        assert!(urls.len() == 1 && urls[0].to_string().contains("euc1-1.relay"), "{urls:?}");
+        assert!(urls.len() == 3 && !urls.iter().any(|u| u.to_string().contains("use1-1")), "{urls:?}");
     }
 
     use super::*;
