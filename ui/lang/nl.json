@@ -798,6 +798,7 @@
  "Turn on…": "Aanzetten…",
  "Used": "Gebruikt",
  "Waiting for the editor": "Wacht op de editor",
+ "Your editor hasn't got your request yet: their PC can't be reached. Their Clipper must be open. Yours keeps trying.": "Je editor heeft je aanvraag nog niet: zijn of haar pc is niet te bereiken. Clipper moet daar openstaan. Die van jou blijft het proberen.",
  "Waiting until the editor allows you. That is only needed once.": "Wachten tot de editor je toestaat. Dat hoeft maar één keer.",
  "Waiting, {size}": "Wacht, {size}",
  "Wants to send you clips": "Wil je clips sturen",

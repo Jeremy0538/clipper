@@ -10,13 +10,18 @@ use crate::inbox::{Inbox, Taken};
 use anyhow::{bail, Context, Result};
 use iroh::{
     endpoint::{presets, Connection, QuicTransportConfig, RecvStream, SendStream},
-    Endpoint, EndpointAddr, EndpointId, SecretKey,
+    Endpoint, EndpointAddr, EndpointId, RelayMap, RelayMode, SecretKey,
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::{collections::HashMap, path::Path, sync::{Arc, Mutex}, time::Duration};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 
 const ALPN: &[u8] = b"clipper/clips/1";
+/// iroh's server in Frankfurt for everyone. By default every PC picks one of four by itself; a
+/// Dutch editor once sat on the American one, which his friend's PC could not reach (2026-12-23).
+fn relay() -> RelayMode {
+    RelayMode::Custom(RelayMap::from_iter([iroh::defaults::prod::default_eu_relay()]))
+}
 const CHUNK: usize = 256 * 1024;
 /// Biggest message (an offer with the game's picture in it).
 const MAX_MSG: usize = 1024 * 1024;
@@ -198,9 +203,16 @@ impl Node {
             .keep_alive_interval(Duration::from_secs(5))
             .max_idle_timeout(Some(Duration::from_secs(20).try_into()?))
             .build();
-        let b = if self.local { Endpoint::builder(presets::Minimal) } else { Endpoint::builder(presets::N0) };
+        let b = if self.local { Endpoint::builder(presets::Minimal) } else { Endpoint::builder(presets::N0).relay_mode(relay()) };
         let ep = b.transport_config(t).alpns(vec![ALPN.to_vec()]).secret_key(self.key.clone()).bind().await?;
         *slot = Some(ep.clone());
+        if !self.local {
+            let ep = ep.clone();
+            tokio::spawn(async move {
+                let ok = tokio::time::timeout(Duration::from_secs(20), ep.online()).await.is_ok();
+                crate::clog!("clips from PC to PC: {}", if ok { "connected to the server" } else { "ERROR the server can't be reached" });
+            });
+        }
         let (me, server) = (self.clone(), ep.clone());
         tokio::spawn(async move {
             // Strangers can connect too: only so many at once.
@@ -379,6 +391,13 @@ pub mod testing {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn everyone_uses_the_same_server() {
+        let iroh::RelayMode::Custom(m) = super::relay() else { panic!("not our own choice") };
+        let urls: Vec<iroh::RelayUrl> = m.urls();
+        assert!(urls.len() == 1 && urls[0].to_string().contains("euc1-1.relay"), "{urls:?}");
+    }
+
     use super::*;
 
     #[test]

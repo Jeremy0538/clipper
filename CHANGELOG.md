@@ -4,6 +4,12 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.10.0-test.5
+
+- Connecting to an editor: both PCs now always use the same server in Europe to find each other. Before, a request could never arrive. You and the editor both need this version.
+- While the editor's PC can't be reached, Clipper says so instead of waiting for their permission.
+- Windows: the camera test has a second way to see that Discord uses your camera.
+
 ## 0.10.0-test.4
 
 - New switch in Settings → Clipping: "Camera along when you copy or send". Copied and dragged clips then have your camera in the picture, and your editor gets it without a question. It is off unless you turn it on.
