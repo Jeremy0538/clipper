@@ -18,7 +18,12 @@ body.editor-mode #set-view, body.editor-mode .set-head .head-switch { display:no
 .mo-ask { display:flex; align-items:center; gap:10px; padding:12px 14px; margin-bottom:12px; border-radius:var(--r-lg); background:color-mix(in srgb, var(--accent) 12%, var(--surface)); }
 .mo-ask > div { flex:1; min-width:0; }
 .mo-ask b { display:block; font-size:15px; }
-.mo-ask small { color:var(--dim); font-size:12.5px; }
+.check-in { width:104px; flex:none; text-align:center; font-size:16px; font-variant-numeric:tabular-nums; letter-spacing:.06em; }
+.check-in[hidden] { display:none; }
+small.wrong { color:var(--danger); }
+.check-out { flex:none; font-size:26px; font-weight:700; font-variant-numeric:tabular-nums; letter-spacing:.06em; user-select:text; -webkit-user-select:text; }
+.mo-ask small.wrong { color:var(--danger); }
+.mo-ask small:not(.wrong) { color:var(--dim); font-size:12.5px; }
 #mo-full { margin-bottom:12px; }
 
 #mo-months { display:grid; gap:14px; }

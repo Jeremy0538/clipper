@@ -235,9 +235,13 @@ pub fn inbox_state(state: State<'_, AppState>) -> InboxView {
 }
 
 #[tauri::command(async)]
-pub fn inbox_friend(state: State<'_, AppState>, id: String, allow: bool) {
-    let ok = state.sharing.inbox.set_friend(&id, allow);
-    crate::clog!("editor: a friend {}{}", if allow { "allowed" } else { "not allowed" }, if ok { "" } else { " (unknown)" });
+pub fn inbox_friend(state: State<'_, AppState>, id: String, allow: bool, code: Option<String>) -> Result<(), String> {
+    let r = state.sharing.inbox.set_friend(&id, allow, code.as_deref().unwrap_or(""));
+    crate::clog!("editor: a friend {}: {r:?}", if allow { "allowed" } else { "not allowed" });
+    if r == inbox::Answer::WrongCode {
+        return Err(i18n::t("That isn't the right code. Ask your friend to read it out again."));
+    }
+    Ok(())
 }
 
 #[tauri::command(async)]

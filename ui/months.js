@@ -71,16 +71,35 @@ function moDraw() {
 
 // Friends who want to send: calm, at the top, until answered.
 function moAsk() {
-  const asking = mo.data.friends.filter((f) => f.state === "asking");
+  const asking = mo.data.friends.filter((f) => f.state === "asking"), is = JSON.stringify([asking.map((f) => [f.id, f.name, f.needs]), I18N.lang()]);
+  if (is === moAsk.is) return;   // the editor may be typing in it
+  moAsk.is = is;
   $("mo-ask").replaceChildren(...asking.map((f) => {
-    const row = mk("div", "mo-ask"), no = mk("button", "", T("Don't allow")), yes = mk("button", "primary", T("Allow"));
+    const row = mk("div", "mo-ask"), no = mk("button", "", T("Don't allow")), c = checkField(f);
     const text = mk("div");
-    text.append(mk("b", "", TF("{name} wants to send you clips", { name: f.name })), mk("small", "", T("You only answer this once. After that, clips come in by themselves.")));
-    const answer = (allow) => async () => { yes.disabled = no.disabled = true; await invoke("inbox_friend", { id: f.id, allow }).catch(say); moLoad(); };
-    yes.onclick = answer(true); no.onclick = answer(false);
-    row.append(text, no, yes);
+    text.append(mk("b", "", TF("{name} wants to send you clips", { name: f.name })), c.hint);
+    no.onclick = async () => { no.disabled = true; await invoke("inbox_friend", { id: f.id, allow: false }).catch(say); moLoad(); };
+    row.append(text, c.box, no, c.yes);
     return row;
   }));
+}
+// The second step: the friend's Clipper shows six digits, and the editor types them in here.
+function checkField(f) {
+  const box = mk("input", "check-in"), yes = mk("button", "primary", T("Allow")), old = f.needs === "old";
+  const hint = mk("small", "", old ? TF("{name} has an older Clipper. They have to update it first.", { name: f.name })
+    : TF("Ask {name} for the 6 digits in their Clipper, for example while you are calling. Type them here.", { name: f.name }));
+  Object.assign(box, { type: "text", inputMode: "numeric", maxLength: 7, autocomplete: "off", placeholder: "000 000", hidden: old });
+  box.setAttribute("aria-label", T("The 6 digits"));
+  const digits = () => box.value.replace(/\D/g, "").slice(0, 6), sync = () => { yes.disabled = old || digits().length < 6; };
+  box.oninput = () => { const d = digits(); box.value = d.length > 3 ? d.slice(0, 3) + " " + d.slice(3) : d; sync(); };
+  box.onkeydown = (e) => { if (e.key === "Enter" && !yes.disabled) yes.click(); };
+  yes.onclick = async () => {
+    yes.disabled = true;
+    try { await invoke("inbox_friend", { id: f.id, allow: true, code: digits() }); moLoad(); }
+    catch (err) { hint.textContent = String(err); hint.classList.add("wrong"); box.value = ""; box.focus(); }
+  };
+  sync();
+  return { box, yes, hint };
 }
 function moComing() {
   const c = mo.data?.coming || [], line = $("mo-coming");

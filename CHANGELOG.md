@@ -6,6 +6,7 @@ them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
 ## 0.10.0-test.4
 
+- Connecting to an editor has a safety check: your Clipper shows 6 digits, you tell them to the editor yourself, and only with those can they allow you.
 - Your camera fits neatly into a corner when you choose where it sits.
 
 ## 0.10.0-test.3

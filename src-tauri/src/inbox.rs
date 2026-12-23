@@ -33,7 +33,27 @@ pub struct Friend {
     pub state: Friendship,
     /// Last seen (seconds since epoch).
     pub seen: u64,
+    /// The digits on this friend's screen. Never for the page: the editor hears them from the friend.
+    #[serde(default)]
+    check: String,
+    /// The digits were right once (or it was allowed before there were any).
+    #[serde(default)]
+    verified: bool,
 }
+
+/// A friend for the page.
+#[derive(Serialize)]
+pub struct FriendView {
+    pub id: String,
+    pub name: String,
+    pub state: Friendship,
+    pub seen: u64,
+    /// To allow: "" = just a click, "code" = the friend's digits, "old" = their Clipper has none yet.
+    pub needs: &'static str,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Answer { Done, WrongCode, Unknown }
 
 /// The friend's camera with a clip: a loose video beside it.
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -85,7 +105,7 @@ pub struct Coming {
 /// For the page.
 #[derive(Serialize)]
 pub struct View {
-    pub friends: Vec<Friend>,
+    pub friends: Vec<FriendView>,
     pub clips: Vec<ClipView>,
     pub coming: Vec<Coming>,
     pub dir: String,
@@ -246,11 +266,12 @@ impl Inbox {
     // ---------- friends ----------
 
     /// Someone connected with the code.
-    pub fn greet(&self, id: &str, name: &str) -> Gate {
+    pub fn greet(&self, id: &str, name: &str, check: &str) -> Gate {
         if !self.open.load(Ordering::SeqCst) {
             return Gate::Closed;
         }
         let name = plain_name(name, "Friend");
+        let check = if check.len() == 6 && check.bytes().all(|b| b.is_ascii_digit()) { check } else { "" };
         let mut d = self.data();
         if let Some(f) = d.friends.iter_mut().find(|f| f.id == id) {
             let gate = match f.state {
@@ -264,7 +285,12 @@ impl Inbox {
             if renamed {
                 f.name = name;
             }
-            if due || renamed {
+            // Connected again: other digits on their screen.
+            let anew = f.state != Friendship::Allowed && !check.is_empty() && f.check != check;
+            if anew {
+                f.check = check.into();
+            }
+            if due || renamed || anew {
                 f.seen = now();
                 self.save(d);
             }
@@ -274,7 +300,7 @@ impl Inbox {
             return Gate::Waiting;
         }
         crate::clog!("editor: {} asks to send clips", &id[..8.min(id.len())]);
-        d.friends.push(Friend { id: id.into(), name, state: Friendship::Asking, seen: now() });
+        d.friends.push(Friend { id: id.into(), name, state: Friendship::Asking, seen: now(), check: check.into(), verified: false });
         self.save(d);
         Gate::Waiting
     }
@@ -282,7 +308,7 @@ impl Inbox {
     /// The one who may send, without asking: the editor this clipper chose.
     pub fn trust(&self, id: &str) {
         let mut d = self.data();
-        d.friends = vec![Friend { id: id.into(), name: "Editor".into(), state: Friendship::Allowed, seen: now() }];
+        d.friends = vec![Friend { id: id.into(), name: "Editor".into(), state: Friendship::Allowed, seen: now(), check: String::new(), verified: true }];
         self.save(d);
         self.set_open(true);
     }
@@ -291,13 +317,24 @@ impl Inbox {
         self.open.load(Ordering::SeqCst) && self.data().friends.iter().any(|f| f.id == id && f.state == Friendship::Allowed)
     }
 
-    /// Allow, or stop, a friend. False when there is no such friend.
-    pub fn set_friend(&self, id: &str, allowed: bool) -> bool {
+    /// Allow a friend (the first time only with the digits on their screen), or stop one.
+    pub fn set_friend(&self, id: &str, allowed: bool, code: &str) -> Answer {
         let mut d = self.data();
-        let Some(f) = d.friends.iter_mut().find(|f| f.id == id) else { return false };
+        let Some(f) = d.friends.iter_mut().find(|f| f.id == id) else { return Answer::Unknown };
+        if f.state == Friendship::Allowed {
+            f.verified = true;
+        }
+        if allowed && !f.verified {
+            let code: String = code.chars().filter(|c| c.is_ascii_digit()).collect();
+            if f.check.is_empty() || f.check != code {
+                return Answer::WrongCode;
+            }
+            f.verified = true;
+            f.check.clear();
+        }
         f.state = if allowed { Friendship::Allowed } else { Friendship::Refused };
         self.save(d);
-        true
+        Answer::Done
     }
 
     // ---------- clips ----------
@@ -409,6 +446,10 @@ impl Inbox {
     pub fn view(&self) -> View {
         let dir = self.dir();
         let (friends, clips) = { let d = self.data(); (d.friends.clone(), d.clips.clone()) };
+        let friends = friends.into_iter().map(|f| FriendView {
+            needs: if f.verified || f.state == Friendship::Allowed { "" } else if f.check.is_empty() { "old" } else { "code" },
+            id: f.id, name: f.name, state: f.state, seen: f.seen,
+        }).collect();
         let clips: Vec<ClipView> = clips.into_iter()
             .map(|c| ClipView {
                 path: dir.join(&c.file).to_string_lossy().into_owned(),
@@ -537,10 +578,22 @@ mod tests {
     fn only_allowed_friends_and_each_clip_once() {
         let d = TempDir::new("inbox-friends");
         let i = Inbox::new(&d, d.join("in"), true, |_| {});
-        assert_eq!(i.greet("abc", "Sem\n/../x"), Gate::Waiting);
+        assert_eq!(i.greet("abc", "Sem\n/../x", "048213"), Gate::Waiting);
         assert!(i.offer("abc", &offer(b"one", 5)).is_err());
-        assert!(i.set_friend("abc", true) && !i.set_friend("nobody", true));
-        assert_eq!(i.greet("abc", "Sem"), Gate::Allowed);
+        // Only with the digits on the friend's screen, and the page never gets to see them.
+        assert_eq!(i.view().friends[0].needs, "code");
+        assert!(!serde_json::to_string(&i.view()).unwrap().contains("048213"));
+        for bad in ["", "048214", "48213"] { assert_eq!(i.set_friend("abc", true, bad), Answer::WrongCode, "{bad}"); }
+        assert!(!i.may_send("abc"));
+        // Connected again: the digits of before are worth nothing.
+        i.greet("abc", "Sem", "771002");
+        assert_eq!(i.set_friend("abc", true, "048213"), Answer::WrongCode);
+        assert_eq!(i.set_friend("nobody", true, "771002"), Answer::Unknown);
+        assert_eq!(i.set_friend("abc", true, " 771 002 "), Answer::Done);
+        // A Clipper without digits can't be allowed at all.
+        i.greet("old", "Noor", "");
+        assert_eq!((i.view().friends[1].needs, i.set_friend("old", true, "")), ("old", Answer::WrongCode));
+        assert_eq!(i.greet("abc", "Sem", ""), Gate::Allowed);
         // 3 November 2026, noon UTC: November in every time zone.
         let made = 1_793_707_200;
         bring(&i, "abc", b"one", made);
@@ -557,18 +610,22 @@ mod tests {
         i.mark_seen(&[c.id.clone()]);
         let j = Inbox::new(&d, d.join("in"), true, |_| {});
         assert_eq!(j.view().clips.iter().filter(|c| c.clip.seen).count(), 1);
-        j.set_friend("abc", false);
-        assert_eq!(j.greet("abc", "Sem"), Gate::Refused);
+        // Stopped and allowed again: the PC is known, so no digits.
+        j.set_friend("abc", false, "");
+        assert_eq!(j.view().friends[0].needs, "");
+        assert_eq!(j.set_friend("abc", true, ""), Answer::Done);
+        j.set_friend("abc", false, "");
+        assert_eq!(j.greet("abc", "Sem", ""), Gate::Refused);
         assert!(j.offer("abc", &offer(b"three", 5)).is_err());
         j.set_open(false);
-        assert_eq!(j.greet("abc", "Sem"), Gate::Closed);
+        assert_eq!(j.greet("abc", "Sem", ""), Gate::Closed);
     }
 
     #[test]
     fn a_camera_goes_with_its_clip() {
         let d = TempDir::new("inbox-camera");
         let i = Inbox::new(&d, d.join("in"), true, |_| {});
-        for f in ["abc", "def"] { i.greet(f, "Sem"); i.set_friend(f, true); }
+        for f in ["abc", "def"] { i.greet(f, "Sem", "123456"); i.set_friend(f, true, "123456"); }
         bring(&i, "abc", b"clip", 1_793_707_200);
         let cam = |clip: &str, offset| Offer { camera: Some(crate::share_p2p::CameraOf { clip: clip.into(), offset }), ..offer(b"cam", 5) };
         let clip = i.view().clips[0].clip.id.clone();
@@ -591,8 +648,8 @@ mod tests {
     fn a_wrong_or_double_transfer() {
         let d = TempDir::new("inbox-wrong");
         let i = Inbox::new(&d, d.join("in"), true, |_| {});
-        i.greet("abc", "Sem");
-        i.set_friend("abc", true);
+        i.greet("abc", "Sem", "123456");
+        i.set_friend("abc", true, "123456");
         let o = offer(b"right", 5);
         {
             let Taken::Take(mut p) = i.offer("abc", &o).unwrap() else { panic!() };
@@ -614,7 +671,7 @@ mod tests {
         let d = TempDir::new("inbox-strangers");
         let i = Inbox::new(&d, d.join("in"), true, |_| {});
         for n in 0..50 {
-            assert_eq!(i.greet(&format!("id{n}-long-enough"), "x"), Gate::Waiting);
+            assert_eq!(i.greet(&format!("id{n}-long-enough"), "x", "123456"), Gate::Waiting);
         }
         assert_eq!(i.view().friends.len(), MAX_ASKING);
     }
