@@ -1,8 +1,10 @@
-//! Settings → Help → "Test camera" (Windows): can Clipper read the camera while Discord has it?
+//! Settings → Help → "Test camera": can Clipper read the camera while Discord has it?
 //! Needed before clips can record the camera too. The camera is opened "shared, read only":
 //! Windows hands out copies of the frames another program asked for, its settings stay as they
 //! are. Only runs while a program uses a camera, and keeps nothing: it counts frames and
 //! measures their brightness. The result also goes in the log.
+//! Linux: a camera serves one program at a time, so besides the one in use the test tries the
+//! virtual cameras (v4l2loopback) that something is feeding right now: a copy of the picture.
 
 use serde::Serialize;
 
@@ -21,7 +23,6 @@ pub struct Outcome {
     cameras: Vec<Camera>,
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
 fn state_of(cameras: &[Camera], denied: bool, still_used: bool) -> &'static str {
     if !still_used { "lost" }
     else if cameras.iter().any(|c| c.works) { "works" }
@@ -30,21 +31,19 @@ fn state_of(cameras: &[Camera], denied: bool, still_used: bool) -> &'static str 
 }
 
 /// A covered or black camera still counts frames: only a real picture works.
-#[cfg_attr(not(windows), allow(dead_code))]
 fn has_picture(fps: f64, brightness: u32) -> bool {
     fps >= 3.0 && brightness > 3
 }
 
 #[tauri::command]
 pub async fn test_camera() -> Result<Outcome, String> {
-    #[cfg(windows)]
     {
         static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         use std::sync::atomic::Ordering::SeqCst;
         if BUSY.swap(true, SeqCst) { return Err("the test is still running".into()) }
         // A camera driver can hang: the page gets its answer anyway, the thread frees BUSY.
         let job = tauri::async_runtime::spawn_blocking(|| {
-            let r = win::test().map_err(|e| format!("{e:#}"));
+            let r = sys::test().map_err(|e| format!("{e:#}"));
             BUSY.store(false, SeqCst);
             r
         });
@@ -59,12 +58,115 @@ pub async fn test_camera() -> Result<Outcome, String> {
         }
         r
     }
-    #[cfg(not(windows))]
-    Err("only on Windows".into())
+}
+
+#[cfg(not(windows))]
+mod sys {
+    use super::{has_picture, state_of, Camera, Outcome};
+    use crate::clog;
+    use anyhow::{bail, Result};
+    use std::{collections::{BTreeMap, BTreeSet}, io::Read, path::Path, process::{Command, Stdio}};
+
+    /// The small grey picture ffmpeg makes of every frame.
+    const FRAME: usize = 64 * 36;
+    const SECS: f64 = 4.0;
+
+    fn is_virtual(dev: &str) -> bool {
+        std::fs::canonicalize(format!("/sys/class/video4linux/{dev}")).is_ok_and(|p| p.starts_with("/sys/devices/virtual"))
+    }
+
+    /// Which programs have which cameras open ("video0" → pids), Clipper itself left out.
+    fn open() -> BTreeMap<String, BTreeSet<u32>> {
+        let mut out: BTreeMap<String, BTreeSet<u32>> = BTreeMap::new();
+        for p in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
+            let Some(pid) = p.file_name().to_str().and_then(|n| n.parse::<u32>().ok()) else { continue };
+            if pid == std::process::id() { continue }
+            for fd in std::fs::read_dir(p.path().join("fd")).into_iter().flatten().flatten() {
+                let Ok(to) = std::fs::read_link(fd.path()) else { continue };
+                if let Some(dev) = to.to_str().and_then(|t| t.strip_prefix("/dev/")).filter(|d| d.starts_with("video")) {
+                    out.entry(dev.into()).or_default().insert(pid);
+                }
+            }
+        }
+        out
+    }
+
+    /// The cameras a program looks at. ffmpeg, OBS and scripts that feed a virtual camera
+    /// aren't that: a real camera they hold only counts when nobody uses a virtual one.
+    pub(super) fn watched(open: &BTreeMap<String, BTreeSet<u32>>, name: impl Fn(u32) -> String, is_virtual: impl Fn(&str) -> bool) -> BTreeSet<String> {
+        let feeds = |pid: u32| matches!(name(pid).as_str(), "ffmpeg" | "obs" | "gst-launch-1.0");
+        let seen: BTreeSet<String> = open.iter().filter(|(_, p)| p.iter().any(|p| !feeds(*p))).map(|(d, _)| d.clone()).collect();
+        let copies: BTreeSet<String> = seen.iter().filter(|d| is_virtual(d)).cloned().collect();
+        if copies.is_empty() { seen } else { copies }
+    }
+
+    fn comm(pid: u32) -> String {
+        std::fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default().trim().to_string()
+    }
+
+    pub fn test() -> Result<Outcome> {
+        let mut all: Vec<String> = std::fs::read_dir("/sys/class/video4linux").into_iter().flatten().flatten()
+            .filter_map(|e| e.file_name().into_string().ok()).filter(|n| n.starts_with("video")).collect();
+        all.sort();
+        if all.is_empty() { return Ok(Outcome { state: "none", cameras: vec![] }) }
+        let now = open();
+        let used = watched(&now, comm, is_virtual);
+        clog!("camera test: {} camera(s), open: {:?}, in use: {used:?}", all.len(),
+            now.iter().map(|(d, p)| (d, p.iter().map(|p| comm(*p)).collect::<Vec<_>>())).collect::<Vec<_>>());
+        if used.is_empty() { return Ok(Outcome { state: "idle", cameras: vec![] }) }
+        // Never turns a camera on: only the one in use, and copies something is feeding.
+        let tries: Vec<String> = all.into_iter().filter(|d| used.contains(d) || (is_virtual(d) && now.contains_key(d))).take(4).collect();
+        let mut out = vec![];
+        for dev in tries {
+            let name = std::fs::read_to_string(format!("/sys/class/video4linux/{dev}/name")).unwrap_or_default().trim().to_string();
+            let path = format!("/dev/{dev}");
+            let (fps, light) = read(Path::new("ffmpeg"), &["-f", "v4l2", "-i", &path]).unwrap_or_else(|e| {
+                clog!("camera test: {dev} {name}: {e:#}");
+                (0.0, 0)
+            });
+            clog!("camera test: {dev} {name}: {fps:.1} frames a second, brightness {light} of 255");
+            out.push(Camera { name, works: has_picture(fps, light), fps });
+        }
+        let after = watched(&open(), comm, is_virtual);
+        clog!("camera test: afterwards in use: {after:?}");
+        Ok(Outcome { state: state_of(&out, false, used.iter().any(|d| after.contains(d))), cameras: out })
+    }
+
+    /// Frames per second and the brightest frame's average, over a few seconds. The frames
+    /// only go through a pipe.
+    pub(super) fn read(ffmpeg: &Path, input: &[&str]) -> Result<(f64, u32)> {
+        let mut c = Command::new(ffmpeg).args(["-hide_banner", "-nostdin", "-v", "error"]).args(input)
+            .args(["-an", "-vf", "scale=64:36,format=gray", "-fps_mode", "passthrough", "-f", "rawvideo", "-"])
+            .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+        let (mut pipe, mut err) = (c.stdout.take().unwrap(), c.stderr.take().unwrap());
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut f = vec![0u8; FRAME];
+            while pipe.read_exact(&mut f).is_ok() {
+                if tx.send((f.iter().map(|x| *x as u64).sum::<u64>() / FRAME as u64) as u32).is_err() { break }
+            }
+        });
+        let errors = std::thread::spawn(move || { let mut s = String::new(); let _ = err.read_to_string(&mut s); s });
+        // Up to 5 s for the first frame, then count for a few seconds.
+        let (mut n, mut light, mut first) = (0u32, 0u32, None);
+        let begin = std::time::Instant::now();
+        loop {
+            let left = first.map_or(5.0 - begin.elapsed().as_secs_f64(), |t: std::time::Instant| SECS - t.elapsed().as_secs_f64());
+            if left <= 0.0 { break }
+            let Ok(l) = rx.recv_timeout(std::time::Duration::from_secs_f64(left)) else { break };
+            first.get_or_insert_with(std::time::Instant::now);
+            n += 1;
+            light = light.max(l);
+        }
+        let _ = c.kill();
+        let _ = c.wait();
+        if n == 0 { bail!("no picture: {}", errors.join().unwrap_or_default().lines().last().unwrap_or("nothing came")) }
+        Ok((n as f64 / SECS, light))
+    }
 }
 
 #[cfg(windows)]
-mod win {
+mod sys {
     use super::{has_picture, state_of, Camera, Outcome};
     use crate::clog;
     use anyhow::{bail, Result};
@@ -178,6 +280,33 @@ mod win {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(windows))]
+    #[test]
+    fn finds_the_camera_in_use() {
+        use std::collections::{BTreeMap, BTreeSet};
+        let name = |p: u32| ["", "Discord", "ffmpeg", "webcamd.py"][p as usize].to_string();
+        let virt = |d: &str| d.len() == 7; // video10, video11
+        let open = |l: &[(&str, &[u32])]| l.iter().map(|(d, p)| (d.to_string(), p.iter().copied().collect::<BTreeSet<u32>>())).collect::<BTreeMap<_, _>>();
+        let used = |l: &[(&str, &[u32])]| sys::watched(&open(l), name, virt).into_iter().collect::<Vec<_>>();
+        assert_eq!(used(&[("video0", &[1])]), ["video0"]);
+        assert_eq!(used(&[("video0", &[3]), ("video10", &[1, 2]), ("video11", &[2])]), ["video10"]);
+        assert!(used(&[("video10", &[2])]).is_empty());
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn counts_a_picture_but_not_a_black_one() {
+        let run = |src: &str| sys::read(std::path::Path::new("ffmpeg"), &["-re", "-f", "lavfi", "-i", src]);
+        let (a, b) = std::thread::scope(|s| {
+            let a = s.spawn(|| run("testsrc=s=320x180:r=30").unwrap());
+            let b = s.spawn(|| run("color=black:s=320x180:r=30").unwrap());
+            (a.join().unwrap(), b.join().unwrap())
+        });
+        assert!((20.0..40.0).contains(&a.0) && has_picture(a.0, a.1), "{a:?}");
+        assert!(!has_picture(b.0, b.1), "{b:?}");
+        assert!(run("nosuchsource").is_err());
+    }
 
     #[test]
     fn the_answer_is_honest() {

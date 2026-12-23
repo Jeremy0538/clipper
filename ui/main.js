@@ -1204,8 +1204,7 @@ function renderReportPics() {
   }));
   $("report-add-pics").disabled = reportPics.length >= 6;
 }
-// Can Clipper see the camera while Discord uses it? (Windows; camera_test.rs)
-$("cam-test").classList.toggle("hidden", !!window.CLIPPER_I18N?.linux);
+// Can Clipper see the camera while Discord uses it? (camera_test.rs)
 $("cam-test-go").onclick = async () => {
   const out = $("cam-test-text"), go = $("cam-test-go");
   go.disabled = true;
