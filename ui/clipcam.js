@@ -147,11 +147,14 @@ function clipCamSettings() {
   $("clip-cam").classList.toggle("hidden", !settings.camera_possible && !settings.clip_camera);
   $("opt-clip_camera").checked = settings.clip_camera;
   $("clip-cam-where").classList.toggle("hidden", !settings.clip_camera);
+  $("clip-cam-share").classList.toggle("hidden", !settings.clip_camera);
+  $("opt-camera_share").checked = settings.camera_share;
   setPlace.v = settings.camera_place;
   drawSet();
   invoke("camera_state").then(camState).catch(() => {});
 }
 $("opt-clip_camera").onchange = (e) => setOption("clip_camera", e.target.checked).then(clipCamSettings, say);
+$("opt-camera_share").onchange = (e) => setOption("camera_share", e.target.checked).catch(say);
 function clipCamAsk() {
   if (!settings?.camera_possible || settings.camera_asked || !settings.setup_done || settings.clip_camera || editorOn()) return;
   askPlace.v = settings.camera_place;
@@ -173,6 +176,7 @@ $("cam-ask-yes").onclick = async () => {
 function camSendAsk(paths) {
   const n = paths.filter(camHas).length;
   if (!n) return Promise.resolve(false);
+  if (settings?.camera_share) return Promise.resolve(true);   // chosen once, in Settings
   return new Promise((done) => {
     $("cam-send-text").textContent = TP(n, "Your camera is with this clip. The editor gets it as a loose video and can put it anywhere.", "Your camera is with {n} of these clips. The editor gets it as loose videos and can put them anywhere.");
     const end = (v) => { $("cam-send").classList.add("hidden"); removeEventListener("keydown", key, true); done(v); };

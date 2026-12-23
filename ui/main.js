@@ -858,7 +858,7 @@ function openShare(anchor, btn, c) {
     b.firstChild.textContent = o.mb === null ? T(o.label) : `${T(o.label)} (${o.mb >= 1000 ? "1 GB" : `${o.mb} MB`})`;
     b.title = [o.mb === def ? T("Default (Settings → General)") : "", o.mb && !fits ? T("made smaller") : ""].filter(Boolean).join(" · ");
     b.onclick = (e) => { e.stopPropagation(); closeShare(); shareClip(btn, c, o.mb); };
-    b.dataset.mb = String(o.mb);
+    b.dataset.mb = String(o.mb ?? 0);
     return b;
   }));
   // Sizes made before: copied again right away, no waiting.
@@ -885,9 +885,9 @@ async function shareClip(btn, c, mb) {
   shareBusy = true;
   const html = btn.innerHTML;   // icon + "Copy", put back afterwards
   btn.disabled = true;
-  const needsFit = mb !== null && c.size > mb * 1e6 * 0.97;
-  btn.textContent = needsFit ? T("Preparing…") : T("Copying…");
-  if (needsFit) say(T("Getting it ready for Discord… you can keep using Clipper."));
+  const wait = needsFit(c, mb);
+  btn.textContent = wait ? T("Preparing…") : T("Copying…");
+  if (wait) say(T("Getting it ready for Discord… you can keep using Clipper."));
   const un = await listen("share-progress", (e) => { btn.textContent = TF("Preparing {pct}%", { pct: e.payload }); });
   try {
     const how = await invoke("share_clip", { path: c.path, maxMb: mb });

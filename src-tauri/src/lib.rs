@@ -826,6 +826,7 @@ struct SettingsView {
     hide_titlebar: bool,
     clip_camera: bool,
     camera_place: camera::Place,
+    camera_share: bool,
     camera_asked: bool,
     /// Whether this PC can (Linux for now).
     camera_possible: bool,
@@ -944,6 +945,7 @@ async fn get_settings(state: tauri::State<'_, AppState>) -> Result<SettingsView,
         hide_titlebar: u.hide_titlebar,
         clip_camera: u.clip_camera,
         camera_place: u.camera_place,
+        camera_share: u.camera_share,
         camera_asked: u.camera_asked,
         #[cfg(windows)]
         camera_possible: false,
@@ -1233,6 +1235,7 @@ async fn set_option(state: tauri::State<'_, AppState>, name: String, value: bool
         "test_builds" => u.test_builds = value,
         "hide_titlebar" => u.hide_titlebar = value,
         "clip_camera" => { u.clip_camera = value; u.camera_asked = true }
+        "camera_share" => u.camera_share = value,
         "camera_asked" => u.camera_asked = value,
         // Windows first: a refused Run entry must not leave a stored setting
         // that says otherwise.
@@ -1730,27 +1733,30 @@ async fn share_clip(app: AppHandle, path: String, max_mb: Option<f64>) -> Result
 /// Makes the Discord copy of a clip without touching the clipboard, so it can be
 /// dragged afterwards (0.9.0). Progress: `prepare-progress` {path, pct}.
 #[tauri::command]
-async fn prepare_share(app: AppHandle, path: String, max_mb: f64) -> Result<String, String> {
+async fn prepare_share(app: AppHandle, path: String, max_mb: Option<f64>) -> Result<String, String> {
     let (h, p) = (app.clone(), path.clone());
-    let (_, kind) = fit_for_share(&app, &path, Some(max_mb), move |pc| {
+    let (_, kind) = fit_for_share(&app, &path, max_mb, move |pc| {
         let _ = h.emit("prepare-progress", serde_json::json!({ "path": p, "pct": pc }));
     }).await?;
     Ok(kind.into())
 }
 
 /// The file to share for `path` at `max_mb`: the clip itself when it fits (or is a
-/// picture), else its fitted copy in `<data>/share`, made now when needed.
-async fn fit_for_share(app: &AppHandle, path: &str, max_mb: Option<f64>, progress: impl Fn(u32) + Send + 'static)
+/// picture), else its copy in `<data>/share`, made now when needed: smaller, or with the camera
+/// in the picture (`shared_camera`).
+async fn fit_for_share(app: &AppHandle, path: &str, max_mb: Option<f64>, progress: impl Fn(u32) + Send + Sync + 'static)
     -> Result<(std::path::PathBuf, &'static str), String> {
     let st = app.state::<AppState>();
     // Off the runtime: checked_in canonicalizes every clips folder (slow on a sleeping drive).
     let (dirs, path) = (st.clip_dirs(), path.to_string());
     let p = tauri::async_runtime::spawn_blocking(move || clips::checked_in(&dirs, &path)).await.map_err(|e| e.to_string())??;
-    let Some(mb) = max_mb.filter(|mb| needs_fit(&p, *mb)) else { return Ok((p, "original")) };
+    let cam = shared_camera(st.user.lock().await.clone(), &st.obs.data_dir, &p);
+    let fit = max_mb.filter(|mb| needs_fit(&p, *mb));
+    if fit.is_none() && cam.is_none() { return Ok((p, "original")) }
     // Same clip (path, size, time) + same limit = the copy made before.
     let data = st.obs.data_dir.clone();
     let out_dir = data.join("share");
-    let cached = out_dir.join(share_name(&p, mb));
+    let cached = out_dir.join(share_name(&p, max_mb, cam.as_ref()));
     if cached.is_file() {
         clog!("share: reusing {}", cached.display());
         let _ = std::fs::File::options().append(true).open(&cached)
@@ -1758,21 +1764,36 @@ async fn fit_for_share(app: &AppHandle, path: &str, max_mb: Option<f64>, progres
         return Ok((cached, "reused"));
     }
     let tools = tools_for(app).await?;
-    clog!("share: fitting {} into {mb} MB", p.display());
+    clog!("share: making a copy of {} (limit {max_mb:?} MB, camera {})", p.display(), cam.is_some());
     let info = editor::probe(&tools, &p)
         .await
         .map_err(|e| i18n::tf("Could not read the clip: {error}", &[("error", &format!("{e:#}"))]))?;
     std::fs::create_dir_all(&out_dir).map_err(|e| e.to_string())?;
-    let req = editor::ExportRequest {
-        path: info.path.clone(), start: 0.0, end: info.duration, volumes: vec![], target_mb: Some(mb), keep: vec![], fade: 0.0, ..Default::default()
+    let req = |target_mb| editor::ExportRequest {
+        path: info.path.clone(), start: 0.0, end: info.duration, target_mb,
+        camera: cam.as_ref().map(|c| c.0), cam: cam.as_ref().map(|c| c.1.clone()), ..Default::default()
     };
-    let out = editor::export(&tools, &out_dir, &info, &req, progress)
-        .await
-        .map_err(|e| { clog!("ERROR share export: {e:#}"); format!("Could not make it smaller: {e:#}") })?;
+    let failed = |e: anyhow::Error| { clog!("ERROR share export: {e:#}"); format!("Could not make the copy: {e:#}") };
+    let progress: std::sync::Arc<dyn Fn(u32) + Send + Sync> = std::sync::Arc::new(progress);
+    let tell = || { let p = progress.clone(); move |pc| p(pc) };
+    let mut out = editor::export(&tools, &out_dir, &info, &req(fit), tell()).await.map_err(failed)?;
+    // It fitted by itself, but not with the camera in it.
+    if let Some(mb) = max_mb.filter(|mb| fit.is_none() && needs_fit(&out, *mb)) {
+        let _ = std::fs::remove_file(&out);
+        out = editor::export(&tools, &out_dir, &info, &req(Some(mb)), tell()).await.map_err(failed)?;
+    }
     let _ = std::fs::remove_dir_all(data.join("share-cache")); // left by older versions
     std::fs::rename(&out, &cached).map_err(|e| e.to_string())?;
-    clog!("share: fitted to {:.1} MB", std::fs::metadata(&cached).map(|m| m.len() as f64 / 1e6).unwrap_or(0.0));
+    clog!("share: the copy is {:.1} MB", std::fs::metadata(&cached).map(|m| m.len() as f64 / 1e6).unwrap_or(0.0));
     Ok((cached, "fitted"))
+}
+
+/// The camera that goes into the picture of a copied or dragged clip, and where: only when the
+/// user wants that (`camera_share`) and the clip has a loose camera.
+fn shared_camera(u: settings::UserSettings, data_dir: &std::path::Path, clip: &std::path::Path) -> Option<(camera::Place, camera::Cam)> {
+    if !u.camera_share { return None }
+    let cam = camera::Cams::new(data_dir).of(clip)?;
+    Some((cam.place.unwrap_or(u.camera_place).checked(), cam))
 }
 
 /// A video bigger than the limit (with 3 % room) has to be made smaller first.
@@ -1811,7 +1832,7 @@ async fn drag_picture(app: &AppHandle, clips: Vec<std::path::PathBuf>, count: us
 }
 
 /// Drags clips out of Clipper (into Discord, Explorer …). Each clip goes as
-/// itself, or as its Discord copy when `max_mb` is set and it doesn't fit; that
+/// itself, or as its copy when `max_mb` is set and it doesn't fit, or its camera goes along; that
 /// copy must have been made before (`prepare_share`): a too-big original never
 /// goes along unnoticed. `accent`: the page's accent colour, for the picture's edge; `badge`: the page's
 /// count for several (a PNG data URL). "clip-drag-started" tells the page the system's picture is there.
@@ -1820,7 +1841,8 @@ async fn drag_picture(app: &AppHandle, clips: Vec<std::path::PathBuf>, count: us
 async fn start_clip_drag(app: AppHandle, paths: Vec<String>, max_mb: Option<f64>, accent: Option<[u8; 3]>, badge: Option<String>) -> Result<String, String> {
     let st = app.state::<AppState>();
     let dirs = st.page_dirs();
-    let data = st.obs.data_dir.join("share");
+    let (user, root) = (st.user.lock().await.clone(), st.obs.data_dir.clone());
+    let data = root.join("share");
     // Off the runtime: checked_in canonicalizes every clips folder (slow on a sleeping drive).
     let (files, first) = tauri::async_runtime::spawn_blocking(move || -> Result<_, String> {
         let mut files: Vec<std::path::PathBuf> = Vec::with_capacity(paths.len());
@@ -1828,12 +1850,13 @@ async fn start_clip_drag(app: AppHandle, paths: Vec<String>, max_mb: Option<f64>
         for path in &paths {
             let p = clips::checked_in(&dirs, path)?;
             if first.len() < 3 { first.push(p.clone()); }
-            match max_mb.filter(|mb| needs_fit(&p, *mb)) {
-                None => files.push(p),
-                Some(mb) => {
-                    let cached = data.join(share_name(&p, mb));
+            let cam = shared_camera(user.clone(), &root, &p);
+            match cam.is_some() || max_mb.is_some_and(|mb| needs_fit(&p, mb)) {
+                false => files.push(p),
+                true => {
+                    let cached = data.join(share_name(&p, max_mb, cam.as_ref()));
                     if !cached.is_file() {
-                        return Err(i18n::t("This clip is made smaller first. Drag again when it says “Ready to drag”."));
+                        return Err(i18n::t("This clip is made ready first. Drag again when it says “Ready to drag”."));
                     }
                     let _ = std::fs::File::options().append(true).open(&cached)
                         .and_then(|f| f.set_modified(std::time::SystemTime::now()));
@@ -1896,26 +1919,32 @@ fn allow_camera(w: &tauri::WebviewWindow) {
     });
 }
 
-/// File name of the fitted copy of `clip` for `mb`: readable (it is what Discord
-/// shows) plus a short hash of path, size, modified time and limit.
-fn share_name(clip: &std::path::Path, mb: f64) -> String {
+/// File name of the copy of `clip` for `mb` (None = no limit): readable (it is what Discord
+/// shows) plus a short hash of path, size, modified time, limit and the camera with its place.
+fn share_name(clip: &std::path::Path, mb: Option<f64>, cam: Option<&(camera::Place, camera::Cam)>) -> String {
     use sha2::{Digest, Sha256};
     let md = std::fs::metadata(clip).ok();
     let stamp = md.as_ref().and_then(|m| m.modified().ok())
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0);
-    let key = format!("{}|{}|{stamp}|{mb}", clip.display(), md.map(|m| m.len()).unwrap_or(0));
+    let limit = mb.map(|mb| mb.to_string()).unwrap_or_default();
+    let mut key = format!("{}|{}|{stamp}|{limit}", clip.display(), md.map(|m| m.len()).unwrap_or(0));
+    if let Some((p, c)) = cam { key += &format!("|{}|{}|{:.4}|{:.4}|{:.4}", c.file.display(), c.offset, p.x, p.y, p.w); }
     let hash: String = Sha256::digest(key.as_bytes()).iter().take(4).map(|b| format!("{b:02x}")).collect();
     let stem = clip.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "clip".into());
-    format!("{stem} (Discord {mb} MB) {hash}.mp4")
+    match mb {
+        Some(mb) => format!("{stem} (Discord {mb} MB) {hash}.mp4"),
+        None => format!("{stem} (camera) {hash}.mp4"),
+    }
 }
 
 /// Which Discord sizes of this clip were made before and can be copied again
-/// without waiting (the Copy menu marks them "Ready").
+/// without waiting (the Copy menu marks them "Ready"). 0 = the original with its camera.
 #[tauri::command]
 async fn shared_sizes(state: tauri::State<'_, AppState>, path: String) -> Result<Vec<u32>, String> {
     let p = clips::checked_in(&state.clip_dirs(), &path)?;
     let dir = state.obs.data_dir.join("share");
-    Ok([20u32, 50, 1000].into_iter().filter(|mb| dir.join(share_name(&p, *mb as f64)).is_file()).collect())
+    let cam = shared_camera(state.user.lock().await.clone(), &state.obs.data_dir, &p);
+    Ok([0u32, 20, 50, 1000].into_iter().filter(|mb| dir.join(share_name(&p, Some(*mb as f64).filter(|m| *m > 0.0), cam.as_ref())).is_file()).collect())
 }
 
 /// Fitted share copies not used for a week (each copy renews the date).
@@ -3519,6 +3548,19 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Another place, limit or no camera is another copy; the same is found again.
+    #[test]
+    fn a_copy_belongs_to_its_camera_and_place() {
+        use super::{camera, share_name};
+        let clip = std::path::Path::new("/clips/Rocket League.mp4");
+        let cam = |x| (camera::Place { x, y: 0.0, w: 0.25 }, camera::Cam { file: "/cam.mp4".into(), offset: 0.5, place: None });
+        let names = [share_name(clip, None, Some(&cam(0.75))), share_name(clip, None, Some(&cam(0.0))),
+            share_name(clip, Some(20.0), Some(&cam(0.75))), share_name(clip, Some(20.0), None)];
+        assert_eq!(names.iter().collect::<std::collections::HashSet<_>>().len(), 4);
+        assert_eq!(names[0], share_name(clip, None, Some(&cam(0.75))));
+        assert!(names[0].starts_with("Rocket League (camera) ") && names[3].starts_with("Rocket League (Discord 20 MB) "));
     }
 
     #[test]
