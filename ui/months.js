@@ -299,7 +299,7 @@ async function setEditorMode(on, receive) {
     await loadSettings();
     if (on) {
       const ok = await invoke("editor_firewall", { ask: true });
-      if (!ok) say(T("Windows Firewall wasn't changed. If clips don't come in, allow it in Settings → Editor."));
+      wallShow(ok);   // not allowed: the notice above the months stays
     }
     return true;
   } catch (err) { say(err); return false; }

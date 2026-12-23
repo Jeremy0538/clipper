@@ -139,6 +139,16 @@ pub fn parse_code(s: &str) -> Option<EndpointId> {
     (s.len() == 64).then(|| s.to_ascii_lowercase().parse().ok()).flatten()
 }
 
+/// For the log: how a clip travels, and how many direct ways were tried.
+pub fn ways(c: &Connection) -> String {
+    let direct = c.paths().iter().filter(|p| !p.is_relay()).count();
+    match route(c) {
+        "direct" => "directly".into(),
+        "relay" => format!("through the slow server, {direct} direct way(s) known"),
+        _ => "no way yet".into(),
+    }
+}
+
 /// "direct", "relay" (iroh's slow free server) or "" (not known yet).
 pub fn route(c: &Connection) -> &'static str {
     let paths = c.paths();
@@ -211,6 +221,13 @@ impl Node {
             tokio::spawn(async move {
                 let ok = tokio::time::timeout(Duration::from_secs(20), ep.online()).await.is_ok();
                 crate::clog!("clips from PC to PC: {}", if ok { "connected to the server" } else { "ERROR the server can't be reached" });
+                // Why a direct connection may fail, without addresses: a VPN or a strict
+                // network blocks UDP.
+                use iroh::Watcher;
+                if let Ok(r) = tokio::time::timeout(Duration::from_secs(20), ep.net_report().initialized()).await {
+                    crate::clog!("clips from PC to PC: UDP {}, public address {}", if r.has_udp() { "works" } else { "ERROR blocked (VPN or firewall?)" },
+                        if r.global_v4.is_some() || r.global_v6.is_some() { "known" } else { "unknown" });
+                }
             });
         }
         let (me, server) = (self.clone(), ep.clone());
@@ -268,6 +285,13 @@ impl Node {
             let _ = tokio::time::timeout(ANSWER, c.closed()).await; // until the answer has arrived
             return Ok(());
         }
+        let conn = c.clone();
+        tokio::spawn(async move {
+            tokio::select! {
+                _ = conn.closed() => {}
+                _ = tokio::time::sleep(Duration::from_secs(10)) => crate::log::once("route in", &format!("clips come in {}", ways(&conn))),
+            }
+        });
         // Until the friend has nothing more to send.
         while let Ok((tx, rx)) = c.accept_bi().await {
             self.take(inbox, &from, tx, rx).await?;

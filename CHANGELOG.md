@@ -4,6 +4,10 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.10.0-test.6
+
+- Editor mode on Windows: when Windows Firewall isn't set up for Clipper, a notice above the months says so, with a button to fix it at once.
+
 ## 0.10.0-test.5
 
 - Connecting to an editor: both PCs now always use the same server in Europe to find each other. Before, a request could never arrive. You and the editor both need this version.
