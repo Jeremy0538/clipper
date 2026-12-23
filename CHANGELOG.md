@@ -13,6 +13,8 @@ them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 - Windows: the video editor. A month's clips are on the timeline already, in the order they were made. Cut, zoom in, add text, photos, music and transitions, record yourself with your camera, and make one video of it. Everything is saved as you go.
 - Windows: the video editor can use every font on your PC, and saves a project with all its clips as one file, to keep or to open on another PC.
 - The finished video goes back to a friend with one click. They find it above their clips, ready for YouTube.
+## 0.9.1
+- Linux: clips you send to Discord have your friends and your own voice again. Discord only played the game sound of them, also after editing. A clip from 0.9.0 is put right when you edit it once and save it.
 
 ## 0.9.0
 - A new look: a new library with search and filters, a new bottom bar, new pop-ups with a picture of your clip, simpler Settings, and a new setup guide.
