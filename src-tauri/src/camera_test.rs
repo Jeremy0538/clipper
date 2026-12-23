@@ -1,7 +1,8 @@
 //! Settings → Help → "Test camera": can Clipper read the camera while Discord has it?
 //! Needed before clips can record the camera too. The camera is opened "shared, read only":
 //! Windows hands out copies of the frames another program asked for, its settings stay as they
-//! are. Only runs while a program uses a camera, and keeps nothing: it counts frames and
+//! are. Only runs while a program uses a camera, or when the user says so (Windows doesn't
+//! report every program: Discord in Early Access, 2026-12-23), and keeps nothing: it counts frames and
 //! measures their brightness. The result also goes in the log.
 //! Linux: a camera serves one program at a time, so besides the one in use the test tries the
 //! virtual cameras (v4l2loopback) that something is feeding right now: a copy of the picture.
@@ -15,7 +16,7 @@ pub struct Camera {
     fps: f64,
 }
 
-/// `state`: works, fails, lost (the other program's camera stopped), idle (nobody uses a
+/// `state`: ask (Windows: no program seen, the user may test anyway), works, fails, lost (the other program's camera stopped), idle (nobody uses a
 /// camera), none (no camera), denied (Windows' privacy setting).
 #[derive(Serialize, Clone, Debug)]
 pub struct Outcome {
@@ -36,14 +37,14 @@ fn has_picture(fps: f64, brightness: u32) -> bool {
 }
 
 #[tauri::command]
-pub async fn test_camera() -> Result<Outcome, String> {
+pub async fn test_camera(anyway: bool) -> Result<Outcome, String> {
     {
         static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         use std::sync::atomic::Ordering::SeqCst;
         if BUSY.swap(true, SeqCst) { return Err("the test is still running".into()) }
         // A camera driver can hang: the page gets its answer anyway, the thread frees BUSY.
-        let job = tauri::async_runtime::spawn_blocking(|| {
-            let r = sys::test().map_err(|e| format!("{e:#}"));
+        let job = tauri::async_runtime::spawn_blocking(move || {
+            let r = sys::test(anyway).map_err(|e| format!("{e:#}"));
             BUSY.store(false, SeqCst);
             r
         });
@@ -114,7 +115,7 @@ mod sys {
         std::fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default().trim().to_string()
     }
 
-    pub fn test() -> Result<Outcome> {
+    pub fn test(_anyway: bool) -> Result<Outcome> {
         let mut all: Vec<String> = std::fs::read_dir("/sys/class/video4linux").into_iter().flatten().flatten()
             .filter_map(|e| e.file_name().into_string().ok()).filter(|n| n.starts_with("video")).collect();
         all.sort();
@@ -289,14 +290,15 @@ mod sys {
         out
     }
 
-    pub fn test() -> Result<Outcome> {
+    pub fn test(anyway: bool) -> Result<Outcome> {
         let cams = DeviceInformation::FindAllAsyncDeviceClass(DeviceClass::VideoCapture)?.get()?;
         let n = cams.Size()?;
         if n == 0 { return Ok(Outcome { state: "none", cameras: vec![] }) }
         let before = users();
-        clog!("camera test: {n} camera(s), in use by {before:?}");
+        let names: Vec<String> = (0..n).filter_map(|i| Some(cams.GetAt(i).ok()?.Name().ok()?.to_string())).collect();
+        clog!("camera test: {n} camera(s) {names:?}, in use by {before:?}{}", if anyway { ", testing anyway" } else { "" });
         // Never turns a camera on by itself.
-        if before.is_empty() { return Ok(Outcome { state: "idle", cameras: vec![] }) }
+        if before.is_empty() && !anyway { return Ok(Outcome { state: "ask", cameras: vec![] }) }
         let (mut out, mut denied) = (vec![], false);
         let start = Instant::now();
         for i in 0..n {
@@ -313,7 +315,7 @@ mod sys {
         }
         let after = users();
         clog!("camera test: afterwards in use by {after:?}");
-        Ok(Outcome { state: state_of(&out, denied, before.iter().any(|b| after.contains(b))), cameras: out })
+        Ok(Outcome { state: state_of(&out, denied, before.is_empty() || before.iter().any(|b| after.contains(b))), cameras: out })
     }
 
     fn brightness(b: &SoftwareBitmap) -> Result<u32> {

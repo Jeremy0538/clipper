@@ -147,6 +147,7 @@ fn github_issue_with(text: &str, summary: &str, log: Option<String>, zip_name: O
     let first = text.lines().next().unwrap_or("").chars().take(80).collect::<String>();
     let title = url_encode(&format!("{}: {}", env!("CARGO_PKG_VERSION"), if first.is_empty() { "problem report" } else { &first }));
     let summary = redact(summary);
+    // Above the details: a file dropped between their ``` marks can't be opened (issue 56).
     // The step people skip: say it plainly, and give the file as the easy way.
     let paste = match zip_name {
         Some(_) if pictures > 0 => format!("**Logs and pictures: please attach**\nClipper opened a folder with the logs and your {}. Select everything in it (Ctrl+A) and drag it into this box, then press Create.\n", if pictures == 1 { "picture".to_string() } else { format!("{pictures} pictures") }),
@@ -169,7 +170,7 @@ fn github_issue_with(text: &str, summary: &str, log: Option<String>, zip_name: O
             let kept: String = errors.chars().skip(n - errors_len.min(n)).collect();
             format!("**Recent errors**\n```\n{}{kept}\n```\n\n", if errors_len < n { "…" } else { "" })
         };
-        let body = format!("**What happened**\n{}\n\n{errs}**Details**\n```\n{}\n```\n\n{paste}", cut(&text, text_len), cut(&summary, summary_len));
+        let body = format!("**What happened**\n{}\n\n{paste}\n{errs}**Details**\n```\n{}\n```\n", cut(&text, text_len), cut(&summary, summary_len));
         let url = format!("{ISSUES}?title={title}&body={}", url_encode(&body));
         if url.len() <= URL_MAX || (text_len == 0 && summary_len == 0 && errors_len == 0) {
             break url;

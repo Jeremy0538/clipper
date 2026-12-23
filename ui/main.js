@@ -1206,21 +1206,28 @@ function renderReportPics() {
   $("report-add-pics").disabled = reportPics.length >= 6;
 }
 // Can Clipper see the camera while Discord uses it? (camera_test.rs)
+let camAnyway = false;   // Windows saw no program; the next click tests all the same
 $("cam-test-go").onclick = async () => {
   const out = $("cam-test-text"), go = $("cam-test-go");
   go.disabled = true;
   out.textContent = T("Looking along… Keep your camera on in Discord.");
   try {
-    const r = await invoke("test_camera");
+    const anyway = camAnyway;
+    camAnyway = false;
+    const r = await invoke("test_camera", { anyway });
+    camAnyway = r.state === "ask";
     const list = r.cameras.map((c) => c.works ? TF("{name}: picture, {fps} frames per second", { name: c.name, fps: Math.round(c.fps) })
       : TF("{name}: no picture", { name: c.name })).join(" · ");
-    out.textContent = r.state === "works" ? TF("It works. {list}", { list })
+    out.textContent = r.state === "ask" ? T("Windows doesn't say that a program uses your camera. Is it on in Discord? Click Test anyway. If it is off, its light may go on for a moment.")
+      : r.state === "works" && anyway ? TF("Clipper sees a picture. Is your camera still on in Discord too? Then it works. {list}", { list })
+      : r.state === "works" ? TF("It works. {list}", { list })
       : r.state === "idle" ? T("No program is using your camera now. Turn it on in a Discord call and try again.")
       : r.state === "none" ? T("Windows finds no camera on this PC.")
       : r.state === "denied" ? T("Windows blocks the camera for apps. Allow it in Windows Settings → Privacy & security → Camera.")
       : r.state === "lost" ? T("It does not work: the other program's camera stopped during the test.")
       : TF("It does not work. {list}", { list });
   } catch (err) { out.textContent = TF("The camera test failed: {error}", { error: err }); }
+  go.textContent = camAnyway ? T("Test anyway") : T("Test camera");
   go.disabled = false;
 };
 $("report-add-pics").onclick = async () => {
