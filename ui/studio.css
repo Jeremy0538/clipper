@@ -8,7 +8,7 @@
 @font-face { font-family:"Permanent Marker"; src:url(fonts/PermanentMarker-Regular.ttf); font-weight:100 900; }
 @font-face { font-family:"Press Start 2P"; src:url(fonts/PressStart2P-Regular.ttf); font-weight:100 900; }
 
-#view-studio { scrollbar-gutter:auto; display:flex; flex-direction:column; padding:0; overflow:hidden; user-select:none; }
+#view-studio { scrollbar-gutter:auto; display:flex; flex-direction:column; padding:0; overflow:hidden; -webkit-user-select:none; user-select:none; }
 #view-studio.view:not(.hidden):not(.leaving) { animation:editor-in .28s cubic-bezier(.2,.8,.2,1); }
 #view-studio:not(.hidden) .st-mid { animation:view-in .3s .05s cubic-bezier(.2,.8,.2,1) backwards; }
 #view-studio:not(.hidden) .st-right { animation:ed-side-in .32s .09s cubic-bezier(.2,.8,.2,1) backwards; }
@@ -16,7 +16,7 @@
 #view-studio.view.leaving:not(.hidden) { animation:editor-out .15s ease-in forwards; pointer-events:none; }
 
 .st-head { flex:none; display:flex; align-items:center; gap:8px; padding:8px 12px; border-bottom:1px solid var(--line); }
-.st-head #st-name { width:min(300px, 34vw); background:transparent; border-color:transparent; font-weight:600; --bc:transparent; user-select:text; }
+.st-head #st-name { width:min(300px, 34vw); background:transparent; border-color:transparent; font-weight:600; --bc:transparent; -webkit-user-select:text; user-select:text; }
 .st-head #st-name:is(:hover, :focus) { background:var(--ctl); border-color:var(--ctl-border); --bc:var(--ctl-border); }
 @supports (field-sizing:content) { .st-head #st-name { field-sizing:content; width:auto; min-width:120px; max-width:34vw; } }
 #st-saved { width:84px; color:var(--dim); font-size:12.5px; }
@@ -33,7 +33,7 @@
 .st-tabs button.on svg { color:var(--accent); }
 .st-panel { grid-area:panel; min-height:0; overflow:hidden auto; padding:12px; }
 .st-panel > :first-child { margin-top:0; }
-.st-panel > input { width:100%; margin-bottom:10px; user-select:text; }
+.st-panel > input { width:100%; margin-bottom:10px; -webkit-user-select:text; user-select:text; }
 .st-panel .wide { height:var(--h); }
 .st-right { grid-area:right; min-height:0; overflow:hidden; border-left:1px solid var(--line); background:var(--surface-2); }
 #st-inspect { height:100%; overflow:hidden auto; padding:14px; display:flex; flex-direction:column; gap:14px; }
@@ -152,7 +152,7 @@
 .st-fonts.mine { max-height:320px; overflow-y:auto; margin-top:8px; }
 .st-fonts.mine button { flex:none; overflow:hidden; white-space:nowrap; }
 .st-fonts button { height:var(--h); justify-content:flex-start; font-size:16px; font-weight:400; }
-#st-inspect textarea { font-size:15px; user-select:text; }
+#st-inspect textarea { font-size:15px; -webkit-user-select:text; user-select:text; }
 .st-help { display:grid; gap:4px; }
 .st-help details { border-radius:var(--r); background:var(--surface); }
 .st-help summary { cursor:pointer; list-style:none; padding:9px 12px; font-size:13px; font-weight:600; line-height:1.35; }

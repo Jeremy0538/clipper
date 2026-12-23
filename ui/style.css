@@ -83,6 +83,9 @@
 /* ---------- base ---------- */
 * { box-sizing:border-box; }
 html, body { height:100%; }
+/* Dragging a clip never selects text on the way. WebKitGTK only knows the -webkit- name. */
+#view-clips { -webkit-user-select:none; user-select:none; }
+input, textarea { -webkit-user-select:text; user-select:text; }
 html { border:1px solid var(--frame); overflow:hidden; }
 html.native-frame { border:0; --bc:transparent; }
 body { display:flex; flex-direction:column; margin:0; background:var(--bg); color:var(--fg);
@@ -176,7 +179,7 @@ input.switch:disabled { opacity:.4; cursor:default; }
   background-size:var(--w, 100%) 100%; transition:width .08s linear; }
 
 /* ---------- title bar (window chrome) ---------- */
-.titlebar { flex:none; display:flex; align-items:center; height:34px; padding-left:14px; background:var(--chrome); border-bottom:1px solid var(--line); user-select:none; }
+.titlebar { flex:none; display:flex; align-items:center; height:34px; padding-left:14px; background:var(--chrome); border-bottom:1px solid var(--line); -webkit-user-select:none; user-select:none; }
 .titlebar { overflow:hidden; transition:height .2s ease, visibility .2s; }
 :root { --tb:35px; }   /* the title bar with its line */
 .no-titlebar { --tb:0px; }
@@ -719,7 +722,7 @@ body.in-setup #tab-settings, body.in-setup .dock .mid, body.in-setup .dock .mid 
 /* Timeline: a time ruler, then the lane (filmstrip over the sound wave). Positions
    follow the zoomed view (editor.js tlX); everything outside the trim is dimmed. */
 #ed-timeline { --ruler:20px; flex:none; position:relative; height:calc(var(--ruler) + 64px); cursor:pointer; touch-action:none;
-  overflow:clip; overflow-clip-margin:8px; user-select:none; }
+  overflow:clip; overflow-clip-margin:8px; -webkit-user-select:none; user-select:none; }
 #ed-ruler { position:absolute; left:0; top:0; width:100%; height:var(--ruler); display:block; }
 #ed-lane { position:absolute; left:0; right:0; top:var(--ruler); bottom:0;
   background:var(--surface); border-radius:var(--r); overflow:hidden; }

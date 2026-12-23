@@ -4,6 +4,10 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.10.0-test.2
+- Dragging a clip no longer selects the text and pictures you pass.
+- Linux: the camera test in Settings → Help works here too. It also tries virtual cameras that are showing a picture.
+
 ## 0.10.0-test.1
 - Dragging clips into Discord: the clips lift up and fly to your mouse. Drag several and they gather in a small pile, with how many there are on top.
 - Send clips straight to the one in your group who makes the videos: paste their code once in Settings → Editor, then press the paper plane on a clip. It goes from PC to PC in full quality, waits while the editor's PC is off, and pauses while you play.

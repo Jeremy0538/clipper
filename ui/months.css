@@ -51,7 +51,7 @@ body.editor-mode #set-view, body.editor-mode .set-head .head-switch { display:no
 
 .mo-empty { max-width:560px; margin:40px auto; text-align:center; }
 .mo-empty h2 { margin:0 0 6px; font-size:22px; }
-.mo-code { display:block; margin:14px 0; padding:12px 14px; border-radius:var(--r); background:var(--surface-2); font:600 13px/1.5 ui-monospace, Consolas, monospace; word-break:break-all; user-select:text; }
+.mo-code { display:block; margin:14px 0; padding:12px 14px; border-radius:var(--r); background:var(--surface-2); font:600 13px/1.5 ui-monospace, Consolas, monospace; word-break:break-all; -webkit-user-select:text; user-select:text; }
 
 #mo-player { position:fixed; inset:0; z-index:30; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:12px; padding:20px; background:rgba(0,0,0,.86); }
 #mo-video { min-height:0; max-width:100%; flex:0 1 auto; max-height:calc(100% - 52px); border-radius:var(--r); background:#000; outline:none; }
