@@ -4,6 +4,9 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.9.1
+- Linux: clips you send to Discord have your friends and your own voice again. Discord only played the game sound of them, also after editing. A clip from 0.9.0 is put right when you edit it once and save it.
+
 ## 0.9.0
 - A new look: a new library with search and filters, a new bottom bar, new pop-ups with a picture of your clip, simpler Settings, and a new setup guide.
 - Clipper speaks Dutch, has a theme of its own and lets you pick the accent colour.
