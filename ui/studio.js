@@ -49,18 +49,20 @@ async function takeNew() {
   if (!doc.month || !mo.data) return 0;
   const add = moClips().filter((c) => monthOf(c) === doc.month && !doc.known.includes(c.id)).sort((a, b) => a.made - b.made);
   if (!add.length) return 0;
-  const had = doc.items.length > 0, probes = await Promise.all(add.map((c) => probeClip(c).catch(() => null)));
+  const had = doc.items.length > 0, [probes, cams] = await Promise.all([Promise.all(add.map((c) => probeClip(c).catch(() => null))), Promise.all(add.map(probeCam))]);
   if (st.doc !== doc) return 0;
   let n = 0;
-  stEdit(() => add.forEach((c, k) => {
+  const put = [];
+  stEdit(() => { add.forEach((c, k) => {
     if (!probes[k]) return;
     const m = stUid(), item = { id: stUid(), m, in: 0, len: Math.max(6, Math.floor(probes[k].dur * FPS)) };
     doc.media[m] = probes[k]; doc.known.push(c.id);
     const before = doc.items.findIndex((i) => (stMedia(i).made || 0) > c.made);
     doc.items.splice(before < 0 ? doc.items.length : before, 0, item);
     if (had) st.fresh.add(item.id);
+    put.push([c, item, cams[k]]);
     n++;
-  }), { ripple: true });
+  }); for (const x of put) putCamera(...x); }, { ripple: true });
   return n;
 }
 async function probeClip(c) {
@@ -285,9 +287,9 @@ function stSort() {
   stEdit(() => { st.doc.items = sorted(); }, { ripple: true });
   moSay(T("All clips are in the order they were made."));
 }
-function addMain(m, t = st.t, len) {
+function addMain(m, t = st.t, len, also) {
   const md = st.doc.media[m], i = { id: stUid(), m, in: 0, len: len || (md.kind === "image" ? 4 * FPS : Math.max(6, Math.floor(md.dur * FPS))) }, k = cutNear(t);
-  stEdit(() => { st.doc.items.splice(k, 0, i); st.sel.clear(); st.sel.add(i.id); st.cut = null; }, { ripple: true });
+  stEdit(() => { st.doc.items.splice(k, 0, i); st.sel.clear(); st.sel.add(i.id); st.cut = null; also?.(i); }, { ripple: true });
   stSeek(starts()[k]); tlShow(st.t);
   return i;
 }
@@ -309,7 +311,20 @@ async function addClip(c, t = st.t) {
   // Not twice by accident: the same clip again is only shown.
   const had = st.doc.items.find((i) => i.m === m);
   if (had) { select(had.id); stSeek(starts()[st.doc.items.indexOf(had)]); tlShow(st.t); return moSay(T("This clip is in your video already. Here it is.")); }
-  addMain(m, t);
+  const cam = await probeCam(c);
+  if (st.doc) addMain(m, t, undefined, (i) => putCamera(c, i, cam));
+}
+// The friend's camera with the clip: a layer of its own over it, in the corner, to move freely.
+const probeCam = (c) => (c.camera_path ? invoke("project_probe", { path: c.camera_path }).catch((e) => (uiLog("camera: " + e), null)) : null);
+function putCamera(c, i, p) {   // inside the edit that puts the clip there, so Undo takes both away
+  if (!p) return;
+  const off = Math.round(c.camera.offset * FPS), skip = Math.max(0, -off), wait = Math.max(0, off);
+  const len = Math.min(Math.floor(p.dur * FPS) - skip, i.len - wait);
+  if (len < 6) return;
+  const m = stUid(), l = { id: stUid(), at: starts()[st.doc.items.indexOf(i)] + wait, lane: 0, m, in: skip, len };
+  st.doc.media[m] = { path: c.camera_path, kind: "video", ...p, camera_of: c.id, name: TF("Camera of {name}", { name: c.who }) };
+  st.doc.layers.push(l);
+  camCorner(l);
 }
 async function importFiles(sound) {
   try {

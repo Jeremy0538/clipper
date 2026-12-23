@@ -96,7 +96,7 @@ function advChanged(s, d) {
   const a = s.audio || {}, da = d.audio || {}, J = JSON.stringify;
   return [
     ["clipping", s.clip_mode !== (d.clip_mode || "games")], ["clipping", s.quality !== d.quality],
-    ["clipping", !!s.hdr !== !!d.hdr], ["clipping", s.screen_monitor !== d.screen_monitor],
+    ["clipping", !!s.hdr !== !!d.hdr], ["clipping", !!s.clip_camera !== !!d.clip_camera], ["clipping", s.screen_monitor !== d.screen_monitor],
     ["keys", J(s.master_hotkey) !== J(d.master_hotkey)], ["keys", J(s.buffer_hotkey) !== J(d.buffer_hotkey)],
     ["general", s.autostart !== d.autostart], ["general", s.autostart_tray !== d.autostart_tray], ["general", s.close_to_tray !== d.close_to_tray],
     ["appearance", uiScale(s) !== uiScale(d)], ["appearance", !!s.hide_titlebar !== !!d.hide_titlebar],

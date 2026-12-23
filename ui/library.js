@@ -28,6 +28,7 @@ const LB_EDIT = [["edited", K("Edited")], ["plain", K("Not edited")]];
 const lbSavedSort = (() => { try { const s = localStorage.getItem("clipper-sort"); return LB_SORTS.some(([k]) => k === s) ? s : "newest"; } catch { return "newest"; } })();
 const lb = { kind: "", src: "", date: "", edit: "", star: false, q: "", sort: lbSavedSort };
 let libAll = [];          // the library minus what waits for Undo
+const CAM_ICON = `<svg class="ico" viewBox="0 0 24 24"><rect x="3" y="6.5" width="12.5" height="11" rx="2.5"/><path d="m15.5 11 5.5-3v8l-5.5-3"/></svg>`;
 let shownClips = [];      // the clips shown (the editor's ◀ ▶ and the viewer walk these)
 let selecting = false, selected = [];
 const lbMeta = new Map(); // path → { kind, src, text }
@@ -86,7 +87,7 @@ function shortName(name) {
 // Cards are reused while their clip is unchanged: rebuilding every card (and
 // its picture) on each star, rename or saved clip was slow with many clips.
 const cardCache = new Map();
-const cardKey = (c) => [c.path, c.name, c.modified, c.recorded, c.edited, c.size, !!c.favorite, c.folder].join("\u0001");
+const cardKey = (c) => [c.path, c.name, c.modified, c.recorded, c.edited, c.size, !!c.favorite, !!c.camera, c.folder].join("\u0001");
 
 // ---- dates ----
 const clipDate = (c) => new Date((c.recorded ?? c.modified) * 1000);
@@ -848,6 +849,7 @@ function clipCard(c) {
     thumb.dataset.src = videoSrc(c.path);
     thumb.dataset.path = c.path; thumb.dataset.key = key;
     if (c.duration > 0) thumb.querySelector(".dur").textContent = fmtClock(c.duration);
+    if (c.camera) { const m = document.createElement("span"); m.className = "with-cam"; m.title = T("With your camera"); m.innerHTML = CAM_ICON; thumb.append(m); }
     if (memo?.key === key) showThumb(thumb, memo);   // made before: no wait, no new request
     else lazy.observe(thumb);
     thumb.addEventListener("mouseenter", () => startHover(thumb));

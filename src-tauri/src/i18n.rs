@@ -246,7 +246,7 @@ mod tests {
     fn all_keys() -> BTreeSet<String> {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         let mut keys = BTreeSet::new();
-        for f in ["main.js", "library.js", "settings-view.js", "months.js", "player.js", "timeline.js", "studio.js", "panels.js", "camera.js", "videos.js", "send.js", "editor.js", "setup.js", "select.js", "toast.js"] {
+        for f in ["main.js", "library.js", "settings-view.js", "months.js", "player.js", "timeline.js", "studio.js", "panels.js", "camera.js", "videos.js", "send.js", "editor.js", "clipcam.js", "setup.js", "select.js", "toast.js"] {
             js_keys(&std::fs::read_to_string(root.join("ui").join(f)).unwrap(), &mut keys);
         }
         html_keys(&std::fs::read_to_string(root.join("ui/index.html")).unwrap(), &mut keys);

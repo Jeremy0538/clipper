@@ -45,8 +45,10 @@ async function sendToggle(path) {
   await sendPaths([path]);
 }
 async function sendPaths(paths) {
+  const camera = await camSendAsk(paths);
+  if (camera == null) return;
   try {
-    const n = await invoke("send_to_editor", { paths });
+    const n = await invoke("send_to_editor", { paths, camera });
     await outLoad();
     say(!n ? T("These clips are on their way already.") : out.editor?.gate === "waiting" ? T("Added. It goes as soon as the editor has allowed you.")
       : TP(n, "{n} clip goes to the editor.", "{n} clips go to the editor."));

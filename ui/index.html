@@ -150,7 +150,7 @@
     </div>
     <div class="ed-body">
       <div class="ed-main">
-        <div id="ed-stage"><video id="ed-video" muted playsinline preload="auto"></video><img id="ed-scrub" alt=""></div>
+        <div id="ed-stage"><video id="ed-video" muted playsinline preload="auto"></video><img id="ed-scrub" alt=""><div id="ed-cam-area" class="hidden"><div id="ed-cam" class="cam-box" tabindex="0" role="group" aria-label="Your camera" title="Drag to move it, the corner makes it bigger"><video id="ed-cam-video" muted playsinline preload="auto"></video><i class="cam-size"></i></div></div></div>
         <div class="ed-transport">
           <button id="ed-frame-back" class="icon-btn" title="One frame back (,)"><svg class="ico" viewBox="0 0 24 24"><path d="M17 6l-7 6 7 6V6Z"/><path d="M7 6v12"/></svg></button>
           <button id="ed-play" class="primary play" title="Play (Space)"><svg class="ico" viewBox="0 0 24 24"><path class="i-play" d="M8 5.5v13l10.5-6.5L8 5.5Z"/><path class="i-pause" d="M8 5v14M16 5v14"/></svg></button>
@@ -189,6 +189,13 @@
         </div>
       </div>
       <aside class="ed-side"><div class="ed-scroll">
+        <div id="ed-cam-box" class="hidden">
+        <h3>Your camera</h3>
+        <div class="group">
+          <div class="set"><label class="set-text" for="ed-cam-on"><b>Camera in the clip</b><small>Drag it in the picture to where you want it. Off: the new clip keeps it as a loose video.</small></label><input type="checkbox" class="switch" id="ed-cam-on"></div>
+          <div class="set"><div class="set-text"><b>Not needed?</b><small>Deletes only the camera of this clip.</small></div><button id="ed-cam-drop">Delete</button></div>
+        </div>
+        </div>
         <h3>Save</h3>
         <div class="group">
           <div class="set"><label class="set-text" for="ed-fade"><b>Fade in and out</b><small id="ed-fade-note" class="hidden"></small></label><input type="checkbox" class="switch" id="ed-fade"></div>
@@ -226,6 +233,27 @@
       <div class="picker-scroll">
         <p class="hint">Only apps with an open window are listed. Start the app first if it's missing.</p>
         <div id="picker-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="cam-ask" class="hidden" role="dialog" aria-labelledby="cam-ask-title">
+    <div class="picker-box">
+      <div class="player-head"><b id="cam-ask-title">New: your camera with your clips</b></div>
+      <div class="cam-ask-body">
+        <p>Is your camera on in Discord? Clipper can keep it with every clip, as a loose video. In the editor you choose whether it stays, and when you send a clip whether it goes along.</p>
+        <div id="cam-ask-place" class="cam-place"><div id="cam-ask-box" class="cam-box" tabindex="0" role="group" aria-label="Where it sits"><svg class="ico" viewBox="0 0 24 24"><rect x="3" y="6.5" width="12.5" height="11" rx="2.5"/><path d="m15.5 11 5.5-3v8l-5.5-3"/></svg><i class="cam-size"></i></div></div>
+        <p class="hint">Drag the camera to where it should sit. You can change this later in Settings → Clipping.</p>
+        <div class="cam-ask-go"><button id="cam-ask-no">Not now</button><button id="cam-ask-yes" class="primary">Turn on</button></div>
+      </div>
+    </div>
+  </div>
+  <div id="cam-send" class="hidden" role="dialog" aria-labelledby="cam-send-title">
+    <div class="picker-box">
+      <div class="player-head"><b id="cam-send-title">Send your camera too?</b></div>
+      <div class="cam-ask-body">
+        <p id="cam-send-text"></p>
+        <div class="cam-ask-go"><button id="cam-send-without">Only the clip</button><button id="cam-send-with" class="primary">With my camera</button></div>
       </div>
     </div>
   </div>
@@ -518,6 +546,13 @@
         </select></div>
         <div data-find="bright colours kleuren helder monitor scherm av1" class="set"><label class="set-text" for="opt-hdr"><b>HDR clips</b><small id="hdr-hint"></small></label><input type="checkbox" class="switch" id="opt-hdr"></div>
       </div>
+      <div id="clip-cam" class="hidden">
+      <h3>Your camera</h3>
+      <div class="group">
+        <div data-find="webcam camera discord cam gezicht face" class="set"><label class="set-text" for="opt-clip_camera"><b>Your camera with your clips</b><small id="clip-cam-state"></small></label><input type="checkbox" class="switch" id="opt-clip_camera"></div>
+        <div data-find="webcam camera plek positie hoek corner place position" class="set" id="clip-cam-where"><div class="set-text"><b>Where it sits</b><small>Drag the camera to its place, or its corner to make it bigger. You can still move it for each clip in the editor.</small></div><div id="cam-place" class="cam-place"><div id="cam-place-box" class="cam-box" tabindex="0" role="group" aria-label="Where it sits"><svg class="ico" viewBox="0 0 24 24"><rect x="3" y="6.5" width="12.5" height="11" rx="2.5"/><path d="m15.5 11 5.5-3v8l-5.5-3"/></svg><i class="cam-size"></i></div></div></div>
+      </div>
+      </div>
     </section>
 
     <section class="sec hidden" data-sec="keys">
@@ -752,6 +787,7 @@
   <script src="send.js"></script>
   <script src="library.js"></script>
   <script src="editor.js"></script>
+  <script src="clipcam.js"></script>
   <script src="setup.js"></script>
   <script src="player.js"></script>
   <script src="months.js"></script>

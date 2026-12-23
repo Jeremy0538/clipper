@@ -154,9 +154,12 @@ pub fn project_load(state: State<'_, AppState>, id: String) -> Result<Option<Val
     let dir = dir_of(&state.obs.data_dir, &id)?;
     let Some(mut v) = load(&dir) else { return Ok(None) };
     // Clips are known by their content: the inbox knows where the file is now.
-    let inbox: HashMap<String, String> = state.sharing.inbox.view().clips.into_iter().map(|c| (c.clip.id, c.path)).collect();
+    let view = state.sharing.inbox.view().clips;
+    let cams: HashMap<String, String> = view.iter().filter(|c| !c.camera_path.is_empty()).map(|c| (c.clip.id.clone(), c.camera_path.clone())).collect();
+    let inbox: HashMap<String, String> = view.into_iter().map(|c| (c.clip.id, c.path)).collect();
     for m in v["media"].as_object_mut().into_iter().flat_map(|o| o.values_mut()) {
         if let Some(p) = m["clip"].as_str().and_then(|c| inbox.get(c)) { m["path"] = p.clone().into() }
+        if let Some(p) = m["camera_of"].as_str().and_then(|c| cams.get(c)) { m["path"] = p.clone().into() }
         m["gone"] = (!Path::new(m["path"].as_str().unwrap_or("")).is_file()).into();
     }
     Ok(Some(v))

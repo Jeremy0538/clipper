@@ -61,6 +61,9 @@ pub async fn test_camera() -> Result<Outcome, String> {
 }
 
 #[cfg(not(windows))]
+pub use sys::{has_copy, open_cameras};
+
+#[cfg(not(windows))]
 mod sys {
     use super::{has_picture, state_of, Camera, Outcome};
     use crate::clog;
@@ -74,6 +77,13 @@ mod sys {
     fn is_virtual(dev: &str) -> bool {
         std::fs::canonicalize(format!("/sys/class/video4linux/{dev}")).is_ok_and(|p| p.starts_with("/sys/devices/virtual"))
     }
+
+    /// Two virtual cameras: one for Discord and a copy Clipper can read.
+    pub fn has_copy() -> bool {
+        std::fs::read_dir("/sys/class/video4linux").into_iter().flatten().flatten().filter(|d| is_virtual(&d.file_name().to_string_lossy())).count() > 1
+    }
+
+    pub fn open_cameras() -> BTreeMap<String, BTreeSet<u32>> { open() }
 
     /// Which programs have which cameras open ("video0" → pids), Clipper itself left out.
     fn open() -> BTreeMap<String, BTreeSet<u32>> {

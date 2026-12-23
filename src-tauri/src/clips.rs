@@ -30,6 +30,8 @@ pub struct ClipInfo {
     /// Length in seconds (0 = unknown, or a picture). Read from the MP4 header
     /// (`mp4_duration`), so the library can sort by length without ffmpeg.
     pub duration: f64,
+    /// Your camera was on with it (`camera.rs`).
+    pub camera: bool,
 }
 
 /// Characters Windows forbids in file names.
@@ -420,6 +422,7 @@ fn videos_in(dir: &Path, folder: &str) -> Vec<ClipInfo> {
                 folder: folder.to_string(),
                 kind: kind.to_string(),
                 favorite: false,
+                camera: false,
                 recorded: 0,
                 edited: false,
                 duration,
@@ -825,8 +828,9 @@ impl Recorded {
         m.insert(fav_key(&path.to_string_lossy()), when);
         self.save(&m);
     }
-    /// After moving files: (fav_key of the old path, new path).
+    /// After moving files: (fav_key of the old path, new path). Their cameras come along.
     pub fn moved_many(&self, moves: &[(String, PathBuf)]) {
+        if let Some(d) = self.0.parent() { crate::camera::Cams::new(d).moved_many(moves); }
         let _g = REC_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let mut m = self.load();
         let mut changed = false;
