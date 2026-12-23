@@ -827,7 +827,7 @@ struct SettingsView {
     clip_camera: bool,
     camera_place: camera::Place,
     camera_asked: bool,
-    /// Whether this system can (Linux for now).
+    /// Whether this PC can (Linux for now).
     camera_possible: bool,
     test_builds: bool,
     theme: String,
@@ -945,7 +945,10 @@ async fn get_settings(state: tauri::State<'_, AppState>) -> Result<SettingsView,
         clip_camera: u.clip_camera,
         camera_place: u.camera_place,
         camera_asked: u.camera_asked,
-        camera_possible: cfg!(not(windows)),
+        #[cfg(windows)]
+        camera_possible: false,
+        #[cfg(not(windows))]
+        camera_possible: camera_test::has_copy(),
         test_builds: u.test_builds,
         theme: u.theme.clone(),
         accent: u.accent.clone(),
@@ -3339,8 +3342,9 @@ pub fn run() {
             #[cfg(not(windows))]
             tauri::async_runtime::spawn(camera::run(handle.clone()));
             {
-                let cams = camera::Cams::new(&handle.state::<AppState>().obs.data_dir);
-                tauri::async_runtime::spawn_blocking(move || cams.clean());
+                let st = handle.state::<AppState>();
+                let (cams, keep) = (camera::Cams::new(&st.obs.data_dir), st.sharing.outbox.cameras());
+                tauri::async_runtime::spawn_blocking(move || cams.clean(&keep));
             }
             #[cfg(not(windows))]
             tauri::async_runtime::spawn(modes::follow_devices(handle.clone()));

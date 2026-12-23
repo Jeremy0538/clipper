@@ -80,7 +80,8 @@ impl Cams {
     }
     /// At start: the camera of a clip that is gone goes too (a clip on an unplugged drive keeps
     /// it), and files that belong to no clip. Not sooner: a deleted clip can be undone.
-    pub fn clean(&self) {
+    /// `keep`: files that still go to the editor.
+    pub fn clean(&self, keep: &[PathBuf]) {
         let gone = self.change(|m| {
             let gone: Vec<String> = m.keys().filter(|k| { let p = Path::new(k); !p.exists() && p.parent().is_some_and(|d| d.is_dir()) }).cloned().collect();
             for k in &gone { m.remove(k); }
@@ -88,18 +89,20 @@ impl Cams {
         });
         let used: Vec<PathBuf> = self.load().into_values().map(|c| c.file).collect();
         for f in std::fs::read_dir(self.dir()).into_iter().flatten().flatten().map(|f| f.path()) {
-            if !used.contains(&f) { let _ = std::fs::remove_file(f); }
+            if !used.contains(&f) && !keep.contains(&f) { let _ = std::fs::remove_file(f); }
         }
         if gone > 0 { crate::clog!("camera: {gone} files of deleted clips removed") }
     }
 }
 
 /// One finished stretch of camera, in clock time (seconds since 1970).
+#[cfg_attr(windows, allow(dead_code))]
 #[derive(Clone, Debug, PartialEq)]
 pub struct Piece { pub file: PathBuf, pub start: f64, pub end: f64 }
 
 /// The pieces that lie in `from..to` and follow each other without a gap; with a gap (the
 /// camera was off for a moment) the longest stretch.
+#[cfg_attr(windows, allow(dead_code))]
 pub fn pick(ring: &[Piece], from: f64, to: f64) -> Vec<Piece> {
     let mut best: Vec<Piece> = vec![];
     let mut run: Vec<Piece> = vec![];
@@ -426,10 +429,10 @@ mod tests {
         c.place(&b, Place { x: 9.0, y: f64::NAN, w: 0.3 });
         assert!(c.of(&a).is_none());
         assert_eq!(c.of(&b).unwrap().place, Some(Place { x: 0.7, y: 0.70, w: 0.3 }));
-        c.clean();
+        c.clean(&[]);
         assert!(file.exists() && !c.dir().join("stray.mp4").exists());
         std::fs::remove_file(&b).unwrap();
-        c.clean();
+        c.clean(&[]);
         assert!(!file.exists() && c.all().is_empty());
     }
 }

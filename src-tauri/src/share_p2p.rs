@@ -58,6 +58,17 @@ pub struct Offer {
     pub made: u64,
     /// The game's picture, a small PNG (base64), so the editor needs no games.
     pub icon: Option<String>,
+    /// This file is the camera of a clip that went before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub camera: Option<CameraOf>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct CameraOf {
+    /// The clip's sha256.
+    pub clip: String,
+    /// Its first frame, in seconds from the clip's start.
+    pub offset: f64,
 }
 
 #[derive(Serialize, Deserialize, Debug)]

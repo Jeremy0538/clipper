@@ -35,6 +35,15 @@ pub struct Friend {
     pub seen: u64,
 }
 
+/// The friend's camera with a clip: a loose video beside it.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Camera {
+    pub id: String,
+    pub file: String,
+    /// Its first frame, in seconds from the clip's start.
+    pub offset: f64,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Clip {
     /// The content's sha256: the same clip under another name is the same clip.
@@ -49,6 +58,8 @@ pub struct Clip {
     pub arrived: u64,
     pub size: u64,
     pub duration: f64,
+    #[serde(default)]
+    pub camera: Option<Camera>,
     #[serde(default)]
     pub seen: bool,
     /// In a compilation already (step 3).
@@ -88,6 +99,8 @@ pub struct ClipView {
     #[serde(flatten)]
     pub clip: Clip,
     pub path: String,
+    /// "" = no camera.
+    pub camera_path: String,
 }
 
 pub struct Inbox {
@@ -296,12 +309,20 @@ impl Inbox {
         if !["mp4", "mkv", "mov"].contains(&o.ext.as_str()) {
             bail!("not a video");
         }
+        if o.camera.as_ref().is_some_and(|c| !c.offset.is_finite() || c.offset.abs() > 3600.0) {
+            bail!("a camera offered wrong");
+        }
         let dir = self.dir();
         let who = {
             let d = self.data();
             let Some(f) = d.friends.iter().find(|f| f.id == from && f.state == Friendship::Allowed) else { bail!("not a friend") };
-            if d.clips.iter().any(|c| c.id == o.sha && dir.join(&c.file).is_file()) {
-                return Ok(Taken::Have);
+            match &o.camera {
+                None => if d.clips.iter().any(|c| c.id == o.sha && dir.join(&c.file).is_file()) { return Ok(Taken::Have) },
+                // Have it, or the clip is gone here: nothing to do with it.
+                Some(cam) => match d.clips.iter().find(|c| c.id == cam.clip && c.from == from) {
+                    Some(c) if !c.camera.as_ref().is_some_and(|x| dir.join(&x.file).is_file()) => {}
+                    _ => return Ok(Taken::Have),
+                },
             }
             f.name.clone()
         };
@@ -330,7 +351,25 @@ impl Inbox {
         Ok(Taken::Take(Part { inbox: self.clone(), offer: o.clone(), from: from.into(), who, file }))
     }
 
+    /// A camera goes beside its clip.
+    fn adopt_camera(&self, p: &Part, of: &crate::share_p2p::CameraOf) -> Result<()> {
+        let dir = self.dir();
+        let mut d = self.data();
+        let Some(c) = d.clips.iter_mut().find(|c| c.id == of.clip && c.from == p.from) else {
+            return Ok(std::fs::remove_file(&p.file)?); // deleted meanwhile
+        };
+        let clip = dir.join(&c.file);
+        let to = clips::free_name(clip.parent().unwrap_or(&dir), &format!("{} camera", clip.file_stem().unwrap_or_default().to_string_lossy()), Some("mp4"));
+        std::fs::rename(&p.file, &to)?;
+        let month = c.file.split('/').next().unwrap_or_default().to_string();
+        c.camera = Some(Camera { id: p.offer.sha.clone(), file: format!("{month}/{}", to.file_name().unwrap_or_default().to_string_lossy()), offset: of.offset });
+        self.save(d);
+        crate::clog!("editor: the camera of a clip came in");
+        Ok(())
+    }
+
     fn adopt(&self, p: &Part) -> Result<()> {
+        if let Some(of) = &p.offer.camera { return self.adopt_camera(p, of) }
         let (o, now) = (&p.offer, now());
         // A PC with a wrong clock: then the moment it came in.
         let made = if o.made == 0 || o.made > now + 86400 { now } else { o.made };
@@ -349,7 +388,7 @@ impl Inbox {
         d.clips.retain(|c| c.id != o.sha); // deleted before, sent again
         d.clips.push(Clip {
             id: o.sha.clone(), file: format!("{month}/{name}"), from: p.from.clone(), who: p.who.clone(), game: game.clone(), made, arrived: now,
-            size: o.size, duration: clips::mp4_duration(&dst).unwrap_or(0.0), seen: false, used: false,
+            size: o.size, duration: clips::mp4_duration(&dst).unwrap_or(0.0), camera: None, seen: false, used: false,
         });
         self.save(d);
         self.keep_icon(&game, o.icon.as_deref());
@@ -371,7 +410,11 @@ impl Inbox {
         let dir = self.dir();
         let (friends, clips) = { let d = self.data(); (d.friends.clone(), d.clips.clone()) };
         let clips: Vec<ClipView> = clips.into_iter()
-            .map(|c| ClipView { path: dir.join(&c.file).to_string_lossy().into_owned(), clip: c })
+            .map(|c| ClipView {
+                path: dir.join(&c.file).to_string_lossy().into_owned(),
+                camera_path: c.camera.as_ref().map(|x| dir.join(&x.file)).filter(|f| f.is_file()).map(|f| f.to_string_lossy().into_owned()).unwrap_or_default(),
+                clip: c,
+            })
             .filter(|c| Path::new(&c.path).is_file()) // deleted in Explorer
             .collect();
         let mut icons = HashMap::new();
@@ -407,6 +450,9 @@ impl Inbox {
             if let Err(e) = clips::trash(path) {
                 return Some(Err(e));
             }
+        }
+        if let Some(f) = c.camera.as_ref().map(|x| dir.join(&x.file)).filter(|f| f.is_file()) {
+            if let Err(e) = clips::trash(&f) { crate::clog!("ERROR the camera of a deleted clip: {e}"); }
         }
         self.full.store(false, Ordering::SeqCst); // the next offer looks again
         let mut d = self.data();
@@ -477,7 +523,7 @@ mod tests {
     fn offer(b: &[u8], made: u64) -> Offer {
         use sha2::{Digest, Sha256};
         let sha = Sha256::digest(b).iter().map(|b| format!("{b:02x}")).collect();
-        Offer { sha, size: b.len() as u64, ext: "mp4".into(), game: "Rocket: League".into(), made, icon: None }
+        Offer { sha, size: b.len() as u64, ext: "mp4".into(), game: "Rocket: League".into(), made, icon: None, camera: None }
     }
 
     fn bring(i: &Arc<Inbox>, from: &str, b: &[u8], made: u64) {
@@ -516,6 +562,29 @@ mod tests {
         assert!(j.offer("abc", &offer(b"three", 5)).is_err());
         j.set_open(false);
         assert_eq!(j.greet("abc", "Sem"), Gate::Closed);
+    }
+
+    #[test]
+    fn a_camera_goes_with_its_clip() {
+        let d = TempDir::new("inbox-camera");
+        let i = Inbox::new(&d, d.join("in"), true, |_| {});
+        for f in ["abc", "def"] { i.greet(f, "Sem"); i.set_friend(f, true); }
+        bring(&i, "abc", b"clip", 1_793_707_200);
+        let cam = |clip: &str, offset| Offer { camera: Some(crate::share_p2p::CameraOf { clip: clip.into(), offset }), ..offer(b"cam", 5) };
+        let clip = i.view().clips[0].clip.id.clone();
+        assert!(i.offer("abc", &cam(&clip, f64::NAN)).is_err());
+        assert!(matches!(i.offer("abc", &cam(&"0".repeat(64), 0.5)).unwrap(), Taken::Have)); // no such clip
+        assert!(matches!(i.offer("def", &cam(&clip, 0.5)).unwrap(), Taken::Have)); // somebody else's
+        {
+            let Taken::Take(mut p) = i.offer("abc", &cam(&clip, -0.5)).unwrap() else { panic!() };
+            std::fs::write(&p.file, b"cam").unwrap();
+            assert!(p.finish().unwrap());
+        }
+        let v = i.view();
+        assert_eq!((v.clips.len(), v.clips[0].clip.camera.as_ref().unwrap().offset), (1, -0.5));
+        assert!(v.clips[0].camera_path.ends_with("Rocket League (Sem) camera.mp4"), "{}", v.clips[0].camera_path);
+        assert_eq!(std::fs::read(&v.clips[0].camera_path).unwrap(), b"cam");
+        assert!(matches!(i.offer("abc", &cam(&clip, -0.5)).unwrap(), Taken::Have));
     }
 
     #[test]

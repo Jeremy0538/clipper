@@ -47,6 +47,9 @@ pub struct Item {
     /// Deleted from the library: goes to the recycle bin once it has arrived.
     #[serde(default)]
     pub leaving: bool,
+    /// The clip's camera, when it goes along.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub camera: Option<crate::camera::Cam>,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -191,7 +194,9 @@ impl Outbox {
     }
 
     /// False when it was in the queue already.
-    pub fn add(&self, path: &Path, game: String, made: u64) -> Result<bool> {
+    pub fn add(&self, path: &Path, game: String, made: u64) -> Result<bool> { self.add_with(path, game, made, None) }
+
+    pub fn add_with(&self, path: &Path, game: String, made: u64, camera: Option<crate::camera::Cam>) -> Result<bool> {
         let size = std::fs::metadata(path)?.len();
         let p = path.to_string_lossy().into_owned();
         let mut d = self.data();
@@ -201,7 +206,7 @@ impl Outbox {
         d.items.retain(|i| i.path != p); // sent or failed before: once more (the editor keeps it once)
         d.next += 1;
         let id = d.next;
-        d.items.push(Item { id, path: p, game, made, size, sha: String::new(), state: State::Waiting, why: String::new(), leaving: false });
+        d.items.push(Item { id, path: p, game, made, size, sha: String::new(), state: State::Waiting, why: String::new(), leaving: false, camera });
         self.save(d);
         self.wake.notify_one();
         Ok(true)
@@ -249,6 +254,11 @@ impl Outbox {
         (i.path, i.leaving) = (to.to_string_lossy().into_owned(), true);
         self.save(d);
         true
+    }
+
+    /// Camera files that still have to go.
+    pub fn cameras(&self) -> Vec<PathBuf> {
+        self.data().items.iter().filter(|i| i.state == State::Waiting).filter_map(|i| Some(i.camera.as_ref()?.file.clone())).collect()
     }
 
     /// The storage limit leaves these alone.
@@ -384,7 +394,7 @@ impl Outbox {
                 base64::engine::general_purpose::STANDARD.encode(b)
             });
             let ext = file.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-            let offer = Offer { sha: item.sha.clone(), size: item.size, ext, game: item.game.clone(), made: item.made, icon };
+            let offer = Offer { sha: item.sha.clone(), size: item.size, ext, game: item.game.clone(), made: item.made, icon, camera: None };
             let last = Mutex::new((std::time::Instant::now(), None::<u64>));
             let go_on = || !self.gaming.load(Ordering::SeqCst) && self.data().items.iter().any(|i| i.id == item.id);
             let given = share_p2p::give(c, &offer, &file, go_on, |at| {
@@ -403,7 +413,15 @@ impl Outbox {
                 }
             }).await?;
             match given {
-                Given::Arrived => self.arrived(item.id),
+                Given::Arrived => match self.give_camera(c, &item).await? {
+                    Given::Stopped => {}
+                    Given::Wait(why) if why == "busy" => { busy.insert(item.id); }
+                    Given::Wait(_) => {
+                        self.waiting("disk");
+                        return Ok(300);
+                    }
+                    _ => self.arrived(item.id),
+                },
                 Given::Stopped => {}
                 Given::Wait(why) if why == "busy" => { busy.insert(item.id); }
                 Given::Wait(_) => {
@@ -425,6 +443,22 @@ impl Outbox {
                 }
             }
         }
+    }
+
+    /// The camera follows its clip. Cut off in between: next time the editor has the clip, and only this goes.
+    async fn give_camera(&self, c: &iroh::endpoint::Connection, item: &Item) -> Result<Given> {
+        let Some(cam) = item.camera.as_ref().filter(|c| c.file.is_file()) else { return Ok(Given::Arrived) };
+        let f = cam.file.clone();
+        let Ok((sha, size)) = tokio::task::spawn_blocking(move || Ok::<_, std::io::Error>((share_p2p::sha_of(&f)?, std::fs::metadata(&f)?.len()))).await? else {
+            crate::clog!("ERROR a camera for the editor can't be read; the clip went without");
+            return Ok(Given::Arrived);
+        };
+        let offer = Offer { sha, size, ext: "mp4".into(), game: item.game.clone(), made: item.made, icon: None,
+            camera: Some(share_p2p::CameraOf { clip: item.sha.clone(), offset: cam.offset }) };
+        let go_on = || !self.gaming.load(Ordering::SeqCst) && self.data().items.iter().any(|i| i.id == item.id);
+        let given = share_p2p::give(c, &offer, &cam.file, go_on, |_| {}).await?;
+        if given == Given::Broken { crate::clog!("ERROR a camera for the editor arrived damaged; the clip went without"); }
+        Ok(given)
     }
 
     /// The clip with its content measured, and where it is now. None: it can't be sent (any more).
@@ -560,12 +594,19 @@ mod tests {
         // No sending during a game.
         a.out.set_gaming(true);
         let three = clip("three.mp4", 3, 1_000);
-        a.out.add(&three, "Portal".into(), 1_793_707_400).unwrap();
+        let cam = clip("cam.mp4", 9, 5_000);
+        a.out.add_with(&three, "Portal".into(), 1_793_707_400, Some(crate::camera::Cam { file: cam.clone(), offset: 0.25, place: None })).unwrap();
+        assert_eq!(a.out.cameras(), [cam.clone()]);
         until("waits for the game", || a.out.view().live.wait == "game").await;
         assert_eq!(e.inbox.view().clips.len(), 2);
         // Deleted while it waits: it still goes, and then to the recycle bin (not in this test).
         a.out.set_gaming(false);
         until("after the game", || sent(&a.out) == 2).await;
+        // Its camera came right behind it, and isn't a clip of its own.
+        let v = e.inbox.view().clips;
+        let with: Vec<_> = v.iter().filter(|c| c.clip.camera.is_some()).collect();
+        assert_eq!((v.len(), with.len(), with[0].clip.camera.as_ref().unwrap().offset), (3, 1, 0.25));
+        assert_eq!(std::fs::read(&with[0].camera_path).unwrap(), std::fs::read(&cam).unwrap());
         // Another name, without a clip to send.
         a.out.rename("Sem 2");
         until("new name", || e.inbox.view().friends.iter().any(|f| f.name == "Sem 2")).await;

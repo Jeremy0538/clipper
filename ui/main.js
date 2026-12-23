@@ -969,6 +969,7 @@ async function loadSettings() {
   $("opt-autostart_tray").checked = settings.autostart_tray;
   $("opt-close_to_tray").checked = settings.close_to_tray;
   $("opt-hide_titlebar").checked = !!settings.hide_titlebar;
+  window.clipCamSettings?.();
   $("row-titlebar").classList.toggle("hidden", !window.CLIPPER_MEDIA);
   showTitlebar(!settings.hide_titlebar);
   syncStartup();
@@ -1891,7 +1892,7 @@ function whatsNewSlides(entries) {
 // After an update: the versions since the last one seen. From Settings: every version.
 async function showWhatsNew(all = false) {
   const entries = await invoke(all ? "changelog_all" : "whats_new").catch(() => []);
-  if (!entries.length) return;
+  if (!entries.length) return void (all || clipCamAsk());
   whatsNewSlides(all ? [] : entries);
   // The entries themselves stay English (CHANGELOG.md).
   $("whatsnew-title").textContent = all ? T("Changes in Clipper") : T("What's new in Clipper");
@@ -1910,6 +1911,7 @@ $("show-changelog").onclick = () => showWhatsNew(true);
 $("whatsnew-close").onclick = () => {
   $("whatsnew").classList.add("hidden");
   $("wn-slides").querySelectorAll("video").forEach((v) => v.pause());
+  clipCamAsk();
 };
 
 loadSettings().then(() => invoke("get_status")).then((s) => { status = s; render(); }).then(() => showWhatsNew());

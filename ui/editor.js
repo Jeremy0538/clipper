@@ -124,6 +124,7 @@ async function openEditor(c) {
   edv.src = videoSrc(c.path);
   edv.playbackRate = ed.rate;
   showPaused();   // a new source drops the "pause" event still waiting: the button said "playing"
+  clipCamOpen(c.path, stale);
   try {
     const info = await invoke("editor_open", { path: c.path });
     if (stale()) return;
@@ -649,6 +650,7 @@ async function releaseEditor() {
   ed.opening++;   // a clip that is still loading stops
   edv.pause(); stopAudio();
   edv.removeAttribute("src"); edv.load();
+  clipCamClose();
   showPaused();   // load() drops the "pause" event still waiting: the next clip's button said "playing"
   ed.info = null; dropTracks();
   await invoke("editor_close").catch(() => {});
@@ -762,7 +764,7 @@ $("ed-export").onclick = async () => {
     const out = await invoke("editor_export", { request: {
       path: original, start: ed.start, end: ed.end,
       volumes: ed.tracks.map((t) => t.gain.gain.value),
-      keep: keptParts(), fade: $("ed-fade").checked ? 0.5 : 0,
+      keep: keptParts(), fade: $("ed-fade").checked ? 0.5 : 0, camera: clipCamPlace(),
     } });
     // The editor stays open, so the next clip is one ← / → away. Only touch
     // it if it still shows the clip that was saved (not one opened since).

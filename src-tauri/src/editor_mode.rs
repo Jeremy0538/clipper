@@ -361,7 +361,7 @@ pub fn video_uploaded(state: State<'_, AppState>, id: String) -> Result<(), Stri
 
 /// How many of `paths` were added (the others wait already).
 #[tauri::command(async)]
-pub fn send_to_editor(state: State<'_, AppState>, paths: Vec<String>) -> Result<usize, String> {
+pub fn send_to_editor(state: State<'_, AppState>, paths: Vec<String>, camera: bool) -> Result<usize, String> {
     let (dirs, rec) = (state.clip_dirs(), clips::Recorded::new(&state.obs.data_dir));
     let mut n = 0;
     for p in &paths {
@@ -369,7 +369,8 @@ pub fn send_to_editor(state: State<'_, AppState>, paths: Vec<String>) -> Result<
         if !p.extension().is_some_and(|e| ["mp4", "mkv", "mov"].iter().any(|x| e.eq_ignore_ascii_case(x))) {
             continue; // pictures stay here
         }
-        n += state.sharing.outbox.add(&p, outbox::game_of(&p), rec.of(&p)).map_err(|e| e.to_string())? as usize;
+        let cam = if camera { crate::camera::Cams::new(&state.obs.data_dir).of(&p) } else { None };
+        n += state.sharing.outbox.add_with(&p, outbox::game_of(&p), rec.of(&p), cam).map_err(|e| e.to_string())? as usize;
     }
     crate::clog!("to the editor: {n} clip(s) added to the queue");
     Ok(n)

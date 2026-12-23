@@ -309,7 +309,22 @@ async function addClip(c, t = st.t) {
   // Not twice by accident: the same clip again is only shown.
   const had = st.doc.items.find((i) => i.m === m);
   if (had) { select(had.id); stSeek(starts()[st.doc.items.indexOf(had)]); tlShow(st.t); return moSay(T("This clip is in your video already. Here it is.")); }
-  addMain(m, t);
+  const i = addMain(m, t);
+  if (c.camera_path) await addCamera(c, i);
+}
+// The friend's camera with the clip: a layer of its own over it, in the corner, to move freely.
+async function addCamera(c, i) {
+  const p = await invoke("project_probe", { path: c.camera_path }).catch((e) => (uiLog("camera: " + e), null));
+  const n = st.doc ? st.doc.items.indexOf(i) : -1;
+  if (!p || n < 0) return;
+  const off = Math.round(c.camera.offset * FPS), skip = Math.max(0, -off), wait = Math.max(0, off);
+  const len = Math.min(Math.floor(p.dur * FPS) - skip, i.len - wait);
+  if (len < 6) return;
+  const m = stUid(), l = { id: stUid(), at: starts()[n] + wait, lane: 0, m, in: skip, len };
+  st.doc.media[m] = { path: c.camera_path, kind: "video", ...p, camera_of: c.id, name: TF("Camera of {name}", { name: c.who }) };
+  st.undo.pop();   // one step with the clip: Undo takes both away
+  const before = st.doc.items; st.doc.items = before.filter((x) => x !== i);
+  stEdit(() => { st.doc.items = before; st.doc.layers.push(l); camCorner(l); });
 }
 async function importFiles(sound) {
   try {

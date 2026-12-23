@@ -4,6 +4,12 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.10.0-test.3
+
+- Linux: your camera with your clips. While your camera is on in Discord, Clipper keeps it with every clip as a loose video. Clipper asks once whether you want it and where it sits; later it is in Settings → Clipping.
+- In the editor, drag your camera to its place and make it bigger or smaller, leave it out, or delete it.
+- Sending a clip to the editor asks whether your camera goes along. The editor gets it as a separate piece over the clip, to move freely.
+
 ## 0.10.0-test.2
 - Dragging a clip no longer selects the text and pictures you pass.
 - Linux: the camera test in Settings → Help works here too. It also tries virtual cameras that are showing a picture.
