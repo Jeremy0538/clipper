@@ -4,6 +4,12 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.10.0-test.7
+
+- Windows: choose which camera you use, in Settings → Help.
+- Windows: the camera test has a "Test anyway" button for when Windows doesn't say that Discord uses your camera.
+- Report a problem: the place for the logs is now above the technical details, so the file is always attached.
+
 ## 0.10.0-test.6
 
 - Sending clips to an editor: they can go straight from PC to PC again. With test 5 they often went through a slow server and hardly moved. You and the editor both need this version.
