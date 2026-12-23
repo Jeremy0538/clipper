@@ -1766,43 +1766,52 @@ fn needs_fit(p: &std::path::Path, mb: f64) -> bool {
     !is_image && size_mb > mb * 0.97
 }
 
-/// The picture for dragging `clip` (the first of `count` files). Quick or not at all: the mouse button
+/// The picture for dragging `clips` (the first three of `count` files). Quick or not at all: the mouse button
 /// is held, and without it the system shows its own.
-async fn drag_picture(app: &AppHandle, clip: Option<std::path::PathBuf>, count: usize, edge: [u8; 3]) -> Option<drag_pic::Pic> {
-    let clip = clip?;
+async fn drag_picture(app: &AppHandle, clips: Vec<std::path::PathBuf>, count: usize, edge: [u8; 3], badge: Option<image::RgbaImage>) -> Option<drag_pic::Pic> {
+    let first = clips.first()?.clone();
     let scale = app.get_webview_window("main").and_then(|w| w.scale_factor().ok()).unwrap_or(1.0);
-    let image = clip.extension().is_some_and(|e| e.eq_ignore_ascii_case("png") || e.eq_ignore_ascii_case("jpg"));
-    let h = app.clone();
-    // Its own task: a still that takes too long is still made, for the next drag.
-    let still = tauri::async_runtime::spawn(async move {
-        if image { return Some(clip) }
-        let st = h.state::<AppState>();
-        let tools = tools::installed(&st.obs.data_dir)?;
-        thumbs::thumb(&tools, &st.obs.data_dir.join("thumbs"), &clip).await.ok().map(|t| t.0.into())
-    });
-    // The drag waits for this: without a still in time it's a plain card.
-    let still: Option<std::path::PathBuf> = tokio::time::timeout(std::time::Duration::from_millis(250), still).await.ok().and_then(|r| r.ok()).flatten();
-    if still.is_none() { clog!("drag: no still for the picture"); }
-    tauri::async_runtime::spawn_blocking(move || drag_pic::draw(still.as_deref(), count, !image, scale, edge)).await.ok()
+    let is_image = |p: &std::path::Path| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("png") || e.eq_ignore_ascii_case("jpg"));
+    // Each its own task: a still that takes too long is still made, for the next drag.
+    let tasks: Vec<_> = clips.into_iter().take(3).map(|clip| {
+        let h = app.clone();
+        tauri::async_runtime::spawn(async move {
+            if is_image(&clip) { return Some(clip) }
+            let st = h.state::<AppState>();
+            let tools = tools::installed(&st.obs.data_dir)?;
+            thumbs::thumb(&tools, &st.obs.data_dir.join("thumbs"), &clip).await.ok().map(|t| t.0.into())
+        })
+    }).collect();
+    // The drag waits for these: without a still in time it's a plain card.
+    let until = tokio::time::Instant::now() + std::time::Duration::from_millis(250);
+    let mut stills: Vec<Option<std::path::PathBuf>> = vec![];
+    for t in tasks { stills.push(tokio::time::timeout_at(until, t).await.ok().and_then(|r| r.ok()).flatten()); }
+    if stills.first().is_some_and(|s| s.is_none()) { clog!("drag: no still for the picture"); }
+    let video = !is_image(&first);
+    tauri::async_runtime::spawn_blocking(move || {
+        let refs: Vec<Option<&std::path::Path>> = stills.iter().map(|s| s.as_deref()).collect();
+        drag_pic::draw(&refs, count, video, scale, edge, badge.as_ref())
+    }).await.ok()
 }
 
 /// Drags clips out of Clipper (into Discord, Explorer …). Each clip goes as
 /// itself, or as its Discord copy when `max_mb` is set and it doesn't fit; that
 /// copy must have been made before (`prepare_share`): a too-big original never
-/// goes along unnoticed. `accent`: the page's accent colour, for the picture's edge.
+/// goes along unnoticed. `accent`: the page's accent colour, for the picture's edge; `badge`: the page's
+/// count for several (a PNG data URL). "clip-drag-started" tells the page the system's picture is there.
 /// Returns "dropped" or "cancelled".
 #[tauri::command]
-async fn start_clip_drag(app: AppHandle, paths: Vec<String>, max_mb: Option<f64>, accent: Option<[u8; 3]>) -> Result<String, String> {
+async fn start_clip_drag(app: AppHandle, paths: Vec<String>, max_mb: Option<f64>, accent: Option<[u8; 3]>, badge: Option<String>) -> Result<String, String> {
     let st = app.state::<AppState>();
     let dirs = st.page_dirs();
     let data = st.obs.data_dir.join("share");
     // Off the runtime: checked_in canonicalizes every clips folder (slow on a sleeping drive).
     let (files, first) = tauri::async_runtime::spawn_blocking(move || -> Result<_, String> {
         let mut files: Vec<std::path::PathBuf> = Vec::with_capacity(paths.len());
-        let mut first = None;
+        let mut first = vec![];
         for path in &paths {
             let p = clips::checked_in(&dirs, path)?;
-            first.get_or_insert_with(|| p.clone());
+            if first.len() < 3 { first.push(p.clone()); }
             match max_mb.filter(|mb| needs_fit(&p, *mb)) {
                 None => files.push(p),
                 Some(mb) => {
@@ -1819,7 +1828,13 @@ async fn start_clip_drag(app: AppHandle, paths: Vec<String>, max_mb: Option<f64>
         Ok((files, first))
     }).await.map_err(|e| e.to_string())??;
     let t = std::time::Instant::now();
-    let pic = drag_picture(&app, first, files.len(), accent.unwrap_or([245; 3])).await;
+    let badge = badge.and_then(|b| {
+        use base64::Engine;
+        let png = base64::engine::general_purpose::STANDARD.decode(b.strip_prefix("data:image/png;base64,")?).ok()?;
+        image::load_from_memory_with_format(&png, image::ImageFormat::Png).ok().map(|i| i.into_rgba8()).filter(|i| i.width() <= 512 && i.height() <= 512)
+    });
+    let pic = drag_picture(&app, first, files.len(), accent.unwrap_or([245; 3]), badge).await;
+    let _ = app.emit("clip-drag-started", ());
     clog!("drag: {} in {} ms", if pic.is_some() { "own picture" } else { "no own picture" }, t.elapsed().as_millis());
     #[cfg(windows)]
     let hwnd = app.get_webview_window("main").and_then(|w| w.hwnd().ok()).map(|h| h.0 as isize).unwrap_or(0);

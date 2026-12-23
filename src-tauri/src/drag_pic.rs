@@ -1,5 +1,7 @@
 //! The picture under the mouse while clips are dragged out of Clipper: the clip itself as a
-//! rounded card with a play button (a small pile for several), instead of a file icon.
+//! rounded card with a play button (a small pile of the clips themselves for several, with how
+//! many on top), instead of a file icon. The page flies the cards to the mouse first and then
+//! hands over to this picture, so both have the same sizes (`CARD`, `STEP`, `hot`).
 //! Drawn here for both systems, as premultiplied BGRA (cairo's ARGB32 and a Windows DIB).
 
 use std::path::Path;
@@ -17,6 +19,9 @@ const CARD: (f64, f64) = (224.0, 126.0);
 const PAD: f64 = 12.0;
 const STEP: f64 = 7.0;
 const RADIUS: f64 = 12.0;
+/// The count's circle, and how far its middle sits inside the card's corner.
+const BADGE: f64 = 24.0;
+const BADGE_IN: f64 = 3.0;
 
 struct Canvas { w: i32, px: Vec<[f64; 4]> }
 
@@ -36,24 +41,28 @@ fn rounded(x: f64, y: f64, half: (f64, f64), r: f64) -> f64 {
     dx.max(dy).min(0.0) + dx.max(0.0).hypot(dy.max(0.0)) - r
 }
 
-/// `still`: a clip's still or a screenshot (a dark card without one, e.g. before ffmpeg is there); `count`: how many files are dragged; `video`: show the
-/// play button; `scale`: the screen's scaling; `edge`: the line around the card, the app's accent colour.
-pub fn draw(still: Option<&Path>, count: usize, video: bool, scale: f64, edge: [u8; 3]) -> Pic {
-    let scale = scale.clamp(1.0, 3.0);
-    let edge = edge.map(|v| v as f64 / 255.0);
+/// The middle of a still, filling a card of `cw`×`ch` (a dark card without one).
+fn card_picture(still: Option<&Path>, cw: f64, ch: f64) -> image::RgbImage {
     let img = still
         .and_then(|f| image::ImageReader::open(f).ok()?.with_guessed_format().ok()?.decode().ok())
         .map(|i| i.into_rgb8())
         .unwrap_or_else(|| image::RgbImage::from_pixel(16, 9, image::Rgb([44, 46, 54])));
-    let (cw, ch) = ((CARD.0 * scale).round(), (CARD.1 * scale).round());
-    // The middle of the picture, filling the card.
     let (iw, ih) = (img.width() as f64, img.height() as f64);
     let k = (iw / cw).min(ih / ch);
     let (vw, vh) = ((cw * k).max(1.0) as u32, (ch * k).max(1.0) as u32);
     let part = image::imageops::crop_imm(&img, (img.width().saturating_sub(vw)) / 2, (img.height().saturating_sub(vh)) / 2, vw, vh);
-    let small = image::imageops::thumbnail(&*part, cw as u32, ch as u32);
+    image::imageops::thumbnail(&*part, cw as u32, ch as u32)
+}
 
+/// `stills`: the stills of the first clips, front card first (a clip's still or a screenshot; `None` = a dark card, e.g. before ffmpeg is there);
+/// `count`: how many files are dragged; `video`: show the play button; `scale`: the screen's scaling; `edge`: the line around the card,
+/// the app's accent colour; `badge`: the page's picture of how many, for several (square, any size), on the front card's corner.
+pub fn draw(stills: &[Option<&Path>], count: usize, video: bool, scale: f64, edge: [u8; 3], badge: Option<&image::RgbaImage>) -> Pic {
+    let scale = scale.clamp(1.0, 3.0);
+    let edge = edge.map(|v| v as f64 / 255.0);
+    let (cw, ch) = ((CARD.0 * scale).round(), (CARD.1 * scale).round());
     let behind = count.saturating_sub(1).min(2);
+    let pics: Vec<image::RgbImage> = (0..=behind).map(|i| card_picture(stills.get(i).copied().flatten(), cw, ch)).collect();
     let (pad, step) = (PAD * scale, (STEP * scale).round());
     let more = step * behind as f64;
     let (w, h) = ((cw + 2.0 * pad + more).ceil() as i32, (ch + 2.0 * pad + more).ceil() as i32);
@@ -75,20 +84,30 @@ pub fn draw(still: Option<&Path>, count: usize, video: bool, scale: f64, edge: [
                 c.over(x, y, edge, inside(d));
                 let fill = inside(d + line);
                 if fill <= 0.0 { continue; }
-                if i > 0 {
-                    c.over(x, y, [0.24 + 0.08 * i as f64; 3], fill);
-                    continue;
-                }
                 let at = |v: f64, max: f64| v.clamp(0.0, max - 1.0) as u32;
-                let p = small.get_pixel(at(x as f64 - left, cw), at(y as f64 - top, ch)).0;
-                c.over(x, y, p.map(|v| v as f64 / 255.0), fill);
-                if video {
+                let p = pics[i].get_pixel(at(x as f64 - left, cw), at(y as f64 - top, ch)).0;
+                // The cards behind are a little darker, as on the page.
+                let dim = if i > 0 { 0.72 } else { 1.0 };
+                c.over(x, y, p.map(|v| v as f64 / 255.0 * dim), fill);
+                if video && i == 0 {
                     c.over(x, y, [0.05; 3], 0.62 * inside(dx.hypot(dy) - 21.0 * scale));
                     // A triangle pointing right, a bit right of the middle, softly rounded.
                     let (tx, ty) = (dx / scale + 5.0, dy.abs() / scale);
                     let tri = (-tx).max((tx - 15.0) * 0.5 + ty * 0.866) - 1.2;
                     c.over(x, y, [1.0; 3], inside(tri * scale));
                 }
+            }
+        }
+    }
+    // How many, on the front card's top right corner.
+    if let Some(b) = badge.filter(|_| count > 1) {
+        let size = (BADGE * scale).round() as u32;
+        let b = image::imageops::resize(b, size, size, image::imageops::FilterType::Triangle);
+        let (bx, by) = ((pad + more + cw - size as f64 / 2.0 - BADGE_IN * scale).round() as i32, (pad + more - size as f64 / 2.0 + BADGE_IN * scale).round() as i32);
+        for (x, y, p) in b.enumerate_pixels() {
+            let (x, y) = (bx + x as i32, by + y as i32);
+            if x >= 0 && y >= 0 && x < w && y < h && p.0[3] > 0 {
+                c.over(x, y, [p.0[0], p.0[1], p.0[2]].map(|v| v as f64 / 255.0), p.0[3] as f64 / 255.0);
             }
         }
     }
@@ -108,7 +127,8 @@ mod tests {
         let f = dir.join("still.png");
         image::RgbImage::from_fn(640, 360, |x, _| image::Rgb([(x / 3) as u8, 120, 40])).save(&f).unwrap();
         for (n, scale) in [(1, 1.0), (3, 1.5)] {
-            let p = draw(Some(&f), n, true, scale, [0x60, 0xcd, 0xff]);
+            let badge = image::RgbaImage::from_pixel(8, 8, image::Rgba([255, 0, 0, 255]));
+            let p = draw(&[Some(&f), Some(&f)], n, true, scale, [0x60, 0xcd, 0xff], Some(&badge));
             assert_eq!(p.px.len(), (p.w * p.h * 4) as usize);
             assert!(p.hot.0 < p.w && p.hot.1 < p.h);
             assert_eq!(p.px[3], 0, "the corner is empty");
@@ -124,7 +144,7 @@ mod tests {
             }
         }
         // No still, or a broken one: a plain card, never a file icon.
-        let (plain, gone) = (draw(None, 1, true, 1.0, [255; 3]), draw(Some(&dir.join("none.jpg")), 1, true, 1.0, [255; 3]));
+        let (plain, gone) = (draw(&[None], 1, true, 1.0, [255; 3], None), draw(&[Some(&dir.join("none.jpg"))], 1, true, 1.0, [255; 3], None));
         assert_eq!((plain.w, plain.px.len()), (gone.w, gone.px.len()));
         let _ = std::fs::remove_dir_all(dir);
     }
