@@ -551,6 +551,7 @@
       <div class="group">
         <div data-find="webcam camera discord cam gezicht face" class="set"><label class="set-text" for="opt-clip_camera"><b>Your camera with your clips</b><small id="clip-cam-state"></small></label><input type="checkbox" class="switch" id="opt-clip_camera"></div>
         <div data-find="webcam camera plek positie hoek corner place position" class="set" id="clip-cam-where"><div class="set-text"><b>Where it sits</b><small>Drag the camera to its place, or its corner to make it bigger. You can still move it for each clip in the editor.</small></div><div id="cam-place" class="cam-place"><div id="cam-place-box" class="cam-box" tabindex="0" role="group" aria-label="Where it sits"><svg class="ico" viewBox="0 0 24 24"><rect x="3" y="6.5" width="12.5" height="11" rx="2.5"/><path d="m15.5 11 5.5-3v8l-5.5-3"/></svg><i class="cam-size"></i></div></div></div>
+        <div data-find="webcam camera kopieren copy versturen sturen slepen discord editor" class="set" id="clip-cam-share"><label class="set-text" for="opt-camera_share"><b>Camera along when you copy or send</b><small>Copied and dragged clips have your camera in the picture. The first time that takes a moment. Your editor gets it as a loose video, without a question.</small></label><input type="checkbox" class="switch" id="opt-camera_share"></div>
       </div>
       </div>
     </section>
@@ -656,6 +657,7 @@
           <h3 id="send-title">Send clips to your editor</h3>
           <div class="group">
             <div class="set"><div class="set-text"><b id="pair-state" role="status"></b></div><button id="pair-retry">Try now</button></div>
+            <div class="set hidden" id="pair-check-row"><div class="set-text"><b>Safety check</b><small>Tell the editor these 6 digits yourself, for example while you are calling. They type them in to allow you.</small></div><output id="pair-check" class="check-out" data-no-t></output></div>
             <div class="set"><label class="set-text" for="pair-name"><b>Your name</b><small>This is how the editor sees you. Clips already sent keep the old name.</small></label><input type="text" id="pair-name" maxlength="40" autocomplete="off" spellcheck="false"></div>
             <div class="set"><div class="set-text"><b>Link with the editor</b><small>Clips that still wait are not sent then.</small></div><button id="pair-off">Remove</button></div>
           </div>

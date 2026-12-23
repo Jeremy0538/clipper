@@ -20,6 +20,9 @@ const REMEMBER: usize = 3000;
 pub struct Editor {
     pub id: String,
     pub gate: Gate,
+    /// The digits to tell the editor, until they allow this PC ("" = none needed).
+    #[serde(default)]
+    pub check: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -151,7 +154,7 @@ impl Outbox {
     pub fn pair(&self, id: String, name: &str) {
         let mut d = self.data();
         d.name = name.trim().chars().take(40).collect();
-        d.editor = Some(Editor { id, gate: Gate::Waiting });
+        d.editor = Some(Editor { id, gate: Gate::Waiting, check: if self.videos { String::new() } else { share_p2p::new_check() } });
         self.save(d);
         self.wake.notify_one();
     }
@@ -335,6 +338,12 @@ impl Outbox {
         let mut d = self.data();
         let Some(e) = d.editor.as_mut().filter(|e| e.id == id && e.gate != gate) else { return };
         e.gate = gate;
+        match gate {
+            Gate::Allowed => e.check.clear(),
+            // The editor doesn't know this PC any more: from the start.
+            Gate::Waiting if e.check.is_empty() && !self.videos => e.check = share_p2p::new_check(),
+            _ => {}
+        }
         crate::clog!("editor: {gate:?}");
         self.save(d);
     }
@@ -345,7 +354,15 @@ impl Outbox {
         self.live(|l| if l.wait != "offline" && l.wait != "network" { l.wait = "connecting".into() });
         let c = node.connect(id).await?;
         let uploaded = self.data().uploaded.clone();
-        let gate = share_p2p::greet(&c, name, self.videos, uploaded.clone()).await?;
+        // (Connected by a version without the digits, and still waiting.)
+        let check = if editor.check.is_empty() && editor.gate == Gate::Waiting && !self.videos {
+            let mut d = self.data();
+            let new = share_p2p::new_check();
+            if let Some(e) = d.editor.as_mut().filter(|e| e.id == editor.id) { e.check = new.clone() }
+            self.save(d);
+            new
+        } else { editor.check.clone() };
+        let gate = share_p2p::greet(&c, name, &check, self.videos, uploaded.clone()).await?;
         crate::log::clear("clips to the editor");
         self.set_gate(&editor.id, gate);
         {
@@ -582,11 +599,15 @@ mod tests {
         b.out.add(&two, "Portal".into(), 1_793_707_300).unwrap();
         until("both ask", || e.inbox.view().friends.len() == 2).await;
         assert!(e.inbox.view().clips.is_empty());
-        for f in e.inbox.view().friends { e.inbox.set_friend(&f.id, true); }
+        // Each with the digits on their own screen; the other's don't work.
+        let digits = |p: &Pc| p.out.view().editor.unwrap().check;
+        assert_eq!(e.inbox.set_friend(&a.node.code(), true, &digits(&b)), crate::inbox::Answer::WrongCode);
+        for p in [&a, &b] { assert_eq!(e.inbox.set_friend(&p.node.code(), true, &digits(p)), crate::inbox::Answer::Done); }
         a.out.poke();
         b.out.poke();
         until("both arrived", || sent(&a.out) == 1 && sent(&b.out) == 1).await;
         assert_eq!(e.inbox.view().clips.len(), 2);
+        assert_eq!((digits(&a), digits(&b)), (String::new(), String::new())); // not needed any more
         // The same content under another name isn't kept twice.
         b.out.add(&twin, "Rocket League".into(), 1_793_707_200).unwrap();
         until("twin", || sent(&b.out) == 2).await;
@@ -614,7 +635,7 @@ mod tests {
         until("old name", || e.inbox.view().friends.iter().any(|f| f.name == "Sem")).await;
         // Refused in the end.
         let id = e.inbox.view().friends.iter().find(|f| f.name == "Sem").unwrap().id.clone();
-        e.inbox.set_friend(&id, false);
+        e.inbox.set_friend(&id, false, "");
         let four = clip("four.mp4", 4, 1_000);
         a.out.add(&four, "Portal".into(), 0).unwrap();
         until("refused", || a.out.view().editor.unwrap().gate == Gate::Refused).await;
@@ -627,8 +648,8 @@ mod tests {
         let d = TempDir::new("p2p-video");
         let (e, a, x) = (pc(&d, "editor", true), pc(&d, "a", false), pc(&d, "stranger", true));
         for (from, to) in [(&a, &e), (&e, &a), (&x, &a)] { meet(&from.node, &to.node).await; }
-        e.inbox.greet(&a.node.code(), "Sem");
-        e.inbox.set_friend(&a.node.code(), true);
+        e.inbox.greet(&a.node.code(), "Sem", "123456");
+        e.inbox.set_friend(&a.node.code(), true, "123456");
         a.out.pair(e.node.code(), "Sem");
         a.vin.trust(&e.node.code());
         let out = e.vout.clone();
@@ -657,8 +678,8 @@ mod tests {
         let d = TempDir::new("p2p-cut");
         let (e, a) = (pc(&d, "editor", true), pc(&d, "a", false));
         meet(&a.node, &e.node).await;
-        e.inbox.greet(&a.node.code(), "Sem");
-        e.inbox.set_friend(&a.node.code(), true);
+        e.inbox.greet(&a.node.code(), "Sem", "123456");
+        e.inbox.set_friend(&a.node.code(), true, "123456");
         let big = d.join("big.mp4");
         std::fs::write(&big, (0..40_000_000u32).map(|i| (i / 7) as u8).collect::<Vec<_>>()).unwrap();
         a.out.pair(e.node.code(), "Sem");

@@ -33,6 +33,17 @@ struct Hello {
     /// Finished videos (their sha) this friend has put on YouTube.
     #[serde(default)]
     uploaded: Vec<String>,
+    /// The six digits this friend sees while the editor hasn't allowed them (`new_check`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    check: String,
+}
+
+/// The second step of connecting: six digits on the friend's screen, which the friend tells the
+/// editor outside Clipper and the editor types in. So the editor knows that the PC asking is
+/// that friend's, and not someone who found the editor's code and uses the friend's name.
+pub fn new_check() -> String {
+    let b = SecretKey::generate().to_bytes();
+    format!("{:06}", u64::from_le_bytes(b[..8].try_into().unwrap()) % 1_000_000)
 }
 
 /// What the editor says to a friend who connects.
@@ -231,7 +242,7 @@ impl Node {
             let hello: Hello = get(&mut rx).await?;
             // A video only comes from the editor this clipper chose: nobody can ask.
             let inbox = if hello.video { &self.videos } else { &self.inbox };
-            let gate = if hello.video && !inbox.may_send(&from) { Gate::Closed } else { inbox.greet(&from, &hello.name) };
+            let gate = if hello.video && !inbox.may_send(&from) { Gate::Closed } else { inbox.greet(&from, &hello.name, &hello.check) };
             put(&mut tx, &gate).await?;
             tx.finish()?;
             if gate == Gate::Allowed && !hello.uploaded.is_empty() {
@@ -296,10 +307,10 @@ impl Node {
 
 // ---------- the clipper's side ----------
 
-pub async fn greet(c: &Connection, name: &str, video: bool, uploaded: Vec<String>) -> Result<Gate> {
+pub async fn greet(c: &Connection, name: &str, check: &str, video: bool, uploaded: Vec<String>) -> Result<Gate> {
     tokio::time::timeout(ANSWER, async {
         let (mut tx, mut rx) = c.open_bi().await?;
-        put(&mut tx, &Hello { name: name.into(), video, uploaded }).await?;
+        put(&mut tx, &Hello { name: name.into(), video, uploaded, check: check.into() }).await?;
         tx.finish()?;
         get(&mut rx).await
     })

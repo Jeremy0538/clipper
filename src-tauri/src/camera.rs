@@ -2,7 +2,7 @@
 //! it. The camera runs along in a short ring of its own; a saved clip gets the same seconds as a
 //! loose file, `<data>/camera/<id>.mp4`, tied to the clip in `<data>/camera.json`. It is never
 //! part of the clip itself: a clip dragged into Discord has no camera in it unless the user put
-//! it in the picture with the editor.
+//! it in the picture with the editor, or wants it in every copy (`camera_share`).
 //!
 //! Linux: a camera serves one program at a time, so Clipper reads a copy: another virtual
 //! camera (v4l2loopback) that is fed by the same program as the one Discord has open.

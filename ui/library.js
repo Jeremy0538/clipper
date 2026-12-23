@@ -948,12 +948,12 @@ function clipCard(c) {
 // The system does the drag itself (`start_clip_drag`: the shell's own drag, GTK's on Linux). The page notices
 // the start (5 px with the button held on a picture), picks the files (the selected clips
 // when this one is selected, else this one) and the size of the Copy button (Settings →
-// General). A clip bigger than that is made smaller first: dragging it starts that, and the
+// General). A clip bigger than that, or with a camera that goes along, gets a copy first: dragging it starts that, and the
 // card says "Preparing 42%", then "Ready to drag"; the too-big original never goes along.
 const PREP = new Map();   // path → { state: "wait" | "busy" | "ready", pct, mb }
 let prepQueue = [], prepRunning = false, dragBusy = false, dragEnded = 0;
 const dragJustEnded = () => Date.now() - dragEnded < 400;
-const needsFit = (c, mb) => mb !== null && c.kind !== "image" && c.size > mb * 1e6 * 0.97;
+const needsFit = (c, mb) => c.kind !== "image" && ((mb !== null && c.size > mb * 1e6 * 0.97) || (!!c.camera && !c.original && !!settings?.camera_share));
 
 function dragHooks(thumb, el, c) {
   el.addEventListener("dragstart", (e) => e.preventDefault());   // no in-page picture drag
@@ -980,13 +980,13 @@ async function dragClips(c, at, zoom) {
   const mb = c.original ? null : shareDefault();   // a friend's clip goes to the video editor whole
   try {
     // Which big ones already have their Discord copy (made earlier, also by Copy).
-    const big = list.filter((x) => needsFit(x, mb) && PREP.get(x.path)?.state !== "ready");
-    const made = await Promise.all(big.map((x) => invoke("shared_sizes", { path: x.path }).then((r) => r.includes(mb), () => false)));
+    const big = list.filter((x) => needsFit(x, mb));   // asked each time: the camera may have moved since
+    const made = await Promise.all(big.map((x) => invoke("shared_sizes", { path: x.path }).then((r) => r.includes(mb ?? 0), () => false)));
     const todo = big.filter((_, i) => !made[i]);
     if (todo.length) {
       prepAdd(todo, mb);
-      say(TP(todo.length, "This clip is made smaller first. Drag again when it says “Ready to drag”.",
-        "These clips are made smaller first. Drag again when they say “Ready to drag”."));
+      say(TP(todo.length, "This clip is made ready first. Drag again when it says “Ready to drag”.",
+        "These clips are made ready first. Drag again when they say “Ready to drag”."));
       return;
     }
     const cards = list.map((x) => prepCard(x.path));
@@ -1144,7 +1144,7 @@ function prepPaint(path, el = prepCard(path)) {
   if (!bar) { bar = document.createElement("span"); bar.className = "prep-bar"; bar.append(document.createElement("i")); thumb.append(bar); }
   el.classList.add("prepping");
   st.className = "prep " + s.state;
-  st.textContent = s.state === "ready" ? T("Ready to drag") : s.state === "busy" ? TF("Preparing {pct}%", { pct: s.pct }) : T("Made smaller first");
+  st.textContent = s.state === "ready" ? T("Ready to drag") : s.state === "busy" ? TF("Preparing {pct}%", { pct: s.pct }) : T("Made ready first");
   bar.hidden = s.state !== "busy";
   bar.firstChild.style.width = `${s.pct}%`;
 }

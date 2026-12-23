@@ -88,6 +88,9 @@ function outDraw() {
   $("pair-on").classList.toggle("hidden", !out.editor);
   if (!out.editor) return;
   $("pair-state").textContent = sendLine();
+  const digits = out.editor.gate === "waiting" ? out.editor.check || "" : "";
+  $("pair-check-row").classList.toggle("hidden", !digits);
+  $("pair-check").textContent = digits.slice(0, 3) + " " + digits.slice(3);
   if (document.activeElement !== $("pair-name")) $("pair-name").value = out.name;
   const list = [...waiting, ...failed];
   $("queue-title").classList.toggle("hidden", !list.length);
@@ -143,12 +146,21 @@ $("pair-retry").onclick = () => invoke("outbox_retry").catch(say);
 function friendsDraw() {
   $("in-code").textContent = mo.data.code;
   $("in-dir").textContent = mo.data.dir;
+  const is = JSON.stringify([mo.data.friends.map((f) => [f.id, f.name, f.state, f.needs]), I18N.lang()]);
+  if (is === friendsDraw.is) return;   // the editor may be typing in it
+  friendsDraw.is = is;
   const order = { asking: 0, allowed: 1, refused: 2 };
   const list = [...mo.data.friends].sort((a, b) => order[a.state] - order[b.state] || a.name.localeCompare(b.name));
   $("friends-none").classList.toggle("hidden", list.length > 0);
   $("friends").replaceChildren(...list.map((f) => {
     const row = mk("div", "set"), text = mk("div", "set-text"), ok = f.state === "allowed";
     text.append(mk("b", "", f.name), mk("small", "", ok ? T("Sends you clips") : f.state === "asking" ? T("Wants to send you clips") : T("Can't send you clips")));
+    if (f.needs) {
+      const c = checkField(f);
+      text.lastChild.replaceWith(c.hint);
+      row.append(text, c.box, c.yes);
+      return row;
+    }
     const b = mk("button", f.state === "asking" ? "primary" : "", ok ? T("Stop") : T("Allow"));
     b.onclick = async () => { b.disabled = true; await invoke("inbox_friend", { id: f.id, allow: !ok }).catch(say); moLoad(); };
     row.append(text, b);

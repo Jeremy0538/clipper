@@ -7,16 +7,22 @@ const camHas = (path) => !!(lastAll || []).find((c) => c.path === path)?.camera;
 // Makes `box` movable inside `area`, its corner makes it bigger. `get`/`set` = the place,
 // `ratio` = the camera's width / height, `done` = after letting go.
 function camBox(area, box, { get, set, ratio, done }) {
+  // Not clientWidth: that is rounded, and the box would end a hair before the edge.
+  const size = () => { const c = getComputedStyle(area); return [parseFloat(c.width) || 0, parseFloat(c.height) || 0, parseFloat(c.borderTopLeftRadius) || 0]; };
   const draw = () => {
-    const p = get(), W = area.clientWidth, H = area.clientHeight;
+    const p = get(), [W, H, R] = area.clientWidth ? size() : [0, 0, 0];
     if (!p || !W || !H) return;
     const w = p.w * W, h = w / ratio();
     box.style.width = `${w}px`; box.style.height = `${h}px`;
     box.style.left = `${p.x * W}px`;
-    box.style.top = `${camClamp(p.y * H, 0, Math.max(0, H - h))}px`;
+    const y = camClamp(p.y * H, 0, Math.max(0, H - h));
+    box.style.top = `${y}px`;
+    // In a rounded corner the box is round there too, else the corner cuts through its line.
+    const l = p.x * W < 1, t = y < 1, r = W - p.x * W - w < 1, b = H - y - h < 1;
+    box.style.borderRadius = [t && l, t && r, b && r, b && l].map((on) => (on ? `${R}px` : "0")).join(" ");
   };
   const move = (x, y, w) => {
-    const W = area.clientWidth, H = area.clientHeight;
+    const [W, H] = size();
     w = camClamp(w, .08, Math.min(1, H * ratio() / W));   // never higher than the picture
     const h = w * W / ratio() / H;
     set({ x: camClamp(x, 0, 1 - w), y: camClamp(y, 0, Math.min(.95, 1 - h)), w });
@@ -27,12 +33,12 @@ function camBox(area, box, { get, set, ratio, done }) {
     e.preventDefault(); e.stopPropagation();
     box.focus({ preventScroll: true });
     box.setPointerCapture(e.pointerId);
-    const p = { ...get() }, r = area.getBoundingClientRect(), size = !!e.target.closest(".cam-size");
-    p.y = parseFloat(box.style.top) / area.clientHeight;
+    const p = { ...get() }, r = area.getBoundingClientRect(), bigger = !!e.target.closest(".cam-size");
+    p.y = parseFloat(box.style.top) / size()[1];
     box.classList.add("drag");
     box.onpointermove = (m) => {
       const dx = (m.clientX - e.clientX) / r.width, dy = (m.clientY - e.clientY) / r.height;
-      if (size) { const w = camClamp(p.w + Math.max(dx, dy * r.height * ratio() / r.width), .08, 1 - p.x); move(p.x, p.y, w); }
+      if (bigger) { const w = camClamp(p.w + Math.max(dx, dy * r.height * ratio() / r.width), .08, 1 - p.x); move(p.x, p.y, w); }
       else move(p.x + dx, p.y + dy, p.w);
     };
     box.onpointerup = box.onpointercancel = () => { box.onpointermove = box.onpointerup = box.onpointercancel = null; box.classList.remove("drag"); done(); };
@@ -141,11 +147,14 @@ function clipCamSettings() {
   $("clip-cam").classList.toggle("hidden", !settings.camera_possible && !settings.clip_camera);
   $("opt-clip_camera").checked = settings.clip_camera;
   $("clip-cam-where").classList.toggle("hidden", !settings.clip_camera);
+  $("clip-cam-share").classList.toggle("hidden", !settings.clip_camera);
+  $("opt-camera_share").checked = settings.camera_share;
   setPlace.v = settings.camera_place;
   drawSet();
   invoke("camera_state").then(camState).catch(() => {});
 }
 $("opt-clip_camera").onchange = (e) => setOption("clip_camera", e.target.checked).then(clipCamSettings, say);
+$("opt-camera_share").onchange = (e) => setOption("camera_share", e.target.checked).catch(say);
 function clipCamAsk() {
   if (!settings?.camera_possible || settings.camera_asked || !settings.setup_done || settings.clip_camera || editorOn()) return;
   askPlace.v = settings.camera_place;
@@ -167,6 +176,7 @@ $("cam-ask-yes").onclick = async () => {
 function camSendAsk(paths) {
   const n = paths.filter(camHas).length;
   if (!n) return Promise.resolve(false);
+  if (settings?.camera_share) return Promise.resolve(true);   // chosen once, in Settings
   return new Promise((done) => {
     $("cam-send-text").textContent = TP(n, "Your camera is with this clip. The editor gets it as a loose video and can put it anywhere.", "Your camera is with {n} of these clips. The editor gets it as loose videos and can put them anywhere.");
     const end = (v) => { $("cam-send").classList.add("hidden"); removeEventListener("keydown", key, true); done(v); };

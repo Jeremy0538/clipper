@@ -4,6 +4,12 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.10.0-test.4
+
+- New switch in Settings → Clipping: "Camera along when you copy or send". Copied and dragged clips then have your camera in the picture, and your editor gets it without a question. It is off unless you turn it on.
+- Connecting to an editor has a safety check: your Clipper shows 6 digits, you tell them to the editor yourself, and only with those can they allow you.
+- Your camera fits neatly into a corner when you choose where it sits.
+
 ## 0.10.0-test.3
 
 - Linux: your camera with your clips. While your camera is on in Discord, Clipper keeps it with every clip as a loose video. Clipper asks once whether you want it and where it sits; later it is in Settings → Clipping.
