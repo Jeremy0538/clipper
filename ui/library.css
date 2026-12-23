@@ -222,7 +222,7 @@ body.selecting #clips .clip { cursor:pointer; }
 }
 
 /* Dragging out (0.9.0): the dragged cards fade; a Discord copy being made shows on the date line and the picture's edge. */
-.clip.dragging { opacity:.45; transition:opacity .15s ease-out; }
+.clip:is(.dragging, .homing) { opacity:.45; transition:opacity .15s ease-out; }
 .drag-fly { position:fixed; left:0; top:0; transform-origin:0 0; border-radius:12px; background:#2c2e36 center / cover no-repeat; box-shadow:0 0 0 2px var(--accent), 0 8px 22px rgb(0 0 0 / .4); opacity:.92; pointer-events:none; will-change:transform; }
 .drag-fly.behind { filter:brightness(.72); }
 .drag-count { position:absolute; display:grid; place-items:center; border-radius:50%; background:var(--accent); color:var(--on-accent); font-weight:700; line-height:1; animation:drag-pop .24s cubic-bezier(.2,.8,.2,1.4) .08s backwards; }

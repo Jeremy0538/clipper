@@ -137,7 +137,7 @@ pub fn take_end(file: &Path) -> Option<f64> {
 }
 
 /// What the page shows: off, idle (waits for Discord's camera), on, nocopy (Linux: Discord has
-/// the camera and there is no copy to read), busy (the copy is taken by another program).
+/// the camera and there is no copy to read), busy (the copy is taken by another program), gone (the chosen camera isn't connected).
 static STATE: Mutex<&'static str> = Mutex::new("off");
 pub fn state() -> &'static str { *STATE.lock().unwrap() }
 
@@ -158,7 +158,7 @@ mod linux {
     const SPARE: f64 = 30.0;
 
     #[derive(Debug, PartialEq)]
-    pub(super) enum Look { Nothing, NoCopy, Copy(String) }
+    pub(super) enum Look { Nothing, NoCopy, Gone, Copy(String) }
 
     /// The copy of the camera Discord has open: another virtual camera with the same feeder.
     pub(super) fn copy_of(open: &BTreeMap<String, BTreeSet<u32>>, discord: impl Fn(u32) -> bool) -> Look {
@@ -179,8 +179,20 @@ mod linux {
         ["discord", "vesktop", "equibop", "legcord", "webcord"].iter().any(|n| exe.contains(n))
     }
 
-    fn look() -> Look {
-        copy_of(&crate::camera_test::open_cameras(), is_discord)
+    /// The camera the user chose ("" = find the copy). Still only while Discord shows one; and
+    /// the one Discord itself has open can't be read, so then its copy.
+    pub(super) fn chosen_of(open: &BTreeMap<String, BTreeSet<u32>>, devices: &[(String, String)], chosen: &str, discord: impl Fn(u32) -> bool) -> Look {
+        let auto = copy_of(open, &discord);
+        if chosen.is_empty() || auto == Look::Nothing { return auto }
+        match devices.iter().find(|(_, n)| n == chosen) {
+            None => Look::Gone,
+            Some((d, _)) if open.get(d).is_some_and(|p| p.iter().any(|p| discord(*p))) => auto,
+            Some((d, _)) => Look::Copy(d.clone()),
+        }
+    }
+
+    fn look(chosen: &str) -> Look {
+        chosen_of(&crate::camera_test::open_cameras(), &crate::camera_test::devices(), chosen, is_discord)
     }
 
     fn ring_dir() -> PathBuf {
@@ -249,7 +261,8 @@ mod linux {
         loop {
             tokio::time::sleep(Duration::from_secs(2)).await;
             let want = { st.user.lock().await.clip_camera } && { st.status.lock().await.buffer };
-            let look = if want { tauri::async_runtime::spawn_blocking(look).await.unwrap_or(Look::Nothing) } else { Look::Nothing };
+            let chosen = { st.user.lock().await.camera_id.clone() };
+            let look = if want { tauri::async_runtime::spawn_blocking(move || look(&chosen)).await.unwrap_or(Look::Nothing) } else { Look::Nothing };
             // It stopped by itself: the camera went away, or the encoder doesn't work.
             if let Some(r) = on.as_mut() {
                 if let Ok(Some(_)) = r.child.try_wait() {
@@ -278,6 +291,7 @@ mod linux {
             if on.is_some() { set_state(&app, "on") }
             else if !want { set_state(&app, "off"); if RING.lock().unwrap().is_empty() { continue } if !st.status.lock().await.buffer { forget().await } }
             else if look == Look::NoCopy { set_state(&app, "nocopy") }
+            else if look == Look::Gone { set_state(&app, "gone") }
             else if state() != "busy" || look == Look::Nothing { set_state(&app, "idle") }
         }
     }
@@ -359,6 +373,18 @@ mod linux {
             assert_eq!(copy_of(&open(&[("video0", &[3]), ("video10", &[1, 2]), ("video11", &[2]), ("video12", &[4])]), d), Look::Copy("video11".into()));
             assert_eq!(copy_of(&open(&[("video0", &[1]), ("video12", &[4])]), d), Look::NoCopy); // a plain webcam
             assert_eq!(copy_of(&open(&[("video10", &[2]), ("video11", &[2])]), d), Look::Nothing);
+        }
+
+        #[test]
+        fn the_chosen_camera_is_used() {
+            let open: BTreeMap<String, BTreeSet<u32>> = [("video10", vec![1, 2]), ("video11", vec![2])].into_iter().map(|(d, p)| (d.to_string(), p.into_iter().collect())).collect();
+            let devs: Vec<_> = [("video0", "Real"), ("video10", "Virtual"), ("video11", "Copy")].map(|(d, n)| (d.to_string(), n.to_string())).to_vec();
+            let of = |c: &str| chosen_of(&open, &devs, c, |p| p == 1);
+            assert_eq!(of(""), Look::Copy("video11".into()));
+            assert_eq!(of("Real"), Look::Copy("video0".into()));
+            assert_eq!(of("Virtual"), Look::Copy("video11".into())); // Discord has it: its copy
+            assert_eq!(of("Unplugged"), Look::Gone);
+            assert_eq!(chosen_of(&BTreeMap::new(), &devs, "Real", |p| p == 1), Look::Nothing); // never on by itself
         }
 
         /// The whole way with a made-up camera: ring, clip, and the right seconds in the file.

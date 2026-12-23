@@ -129,8 +129,9 @@ listen("clip-camera", () => loadClips());
 
 // ---------- Settings → Clipping, and the question ----------
 const camPick = (area, box, place, done) => camBox(area, box, { get: () => place.v, set: (p) => { place.v = p; }, ratio: () => 16 / 9, done });
-const setPlace = { v: null }, askPlace = { v: null };
+const setPlace = { v: null }, askPlace = { v: null }, suPlace = { v: null };
 const drawSet = camPick($("cam-place"), $("cam-place-box"), setPlace, () => saveCamPlace(setPlace.v));
+const drawSu = camPick($("su-cam-place"), $("su-cam-box"), suPlace, () => saveCamPlace(suPlace.v).then(clipCamSettings));
 const drawAsk = camPick($("cam-ask-place"), $("cam-ask-box"), askPlace, () => {});
 async function saveCamPlace(place) {
   try { await invoke("set_camera_place", { place }); settings.camera_place = place; } catch (err) { say(err); }
@@ -140,11 +141,22 @@ function camState(s) {
   camNow = s;
   $("clip-cam-state").textContent = !settings?.clip_camera ? T("Only while your camera is on in Discord. It is a loose video with your clip: you choose later whether it stays.")
     : { on: T("Your camera is coming along right now."), nocopy: T("Discord has your camera, but there is no second virtual camera Clipper can look at."),
+      gone: T("The camera you chose isn't connected. Connect it or choose another one."),
       busy: T("Another program is looking at your camera. Close it and Clipper tries again.") }[s] || T("Waits until you clip and your camera is on in Discord.");
 }
 listen("camera-state", (e) => camState(e.payload));
 function clipCamSettings() {
-  $("clip-cam").classList.toggle("hidden", !settings.camera_possible && !settings.clip_camera);
+  const can = settings.camera_possible || settings.clip_camera;
+  $("clip-cam").classList.toggle("hidden", !can && !camList.length && !settings.camera_id);
+  for (const e of document.querySelectorAll(".cam-later")) e.classList.toggle("hidden", can);
+  $("clip-cam-on").classList.toggle("hidden", !can);
+  $("su-cam-on-row").classList.toggle("hidden", !can);
+  $("su-cam-lead").classList.toggle("hidden", !can);
+  $("su-cam-on").checked = settings.clip_camera;
+  $("su-cam-where").classList.toggle("hidden", !settings.clip_camera);
+  suPlace.v = settings.camera_place;
+  drawSu();
+  camPicks();
   $("opt-clip_camera").checked = settings.clip_camera;
   $("clip-cam-where").classList.toggle("hidden", !settings.clip_camera);
   $("clip-cam-share").classList.toggle("hidden", !settings.clip_camera);
@@ -154,7 +166,57 @@ function clipCamSettings() {
   invoke("camera_state").then(camState).catch(() => {});
 }
 $("opt-clip_camera").onchange = (e) => setOption("clip_camera", e.target.checked).then(clipCamSettings, say);
+$("su-cam-on").onchange = (e) => setOption("clip_camera", e.target.checked).then(clipCamSettings, say);
 $("opt-camera_share").onchange = (e) => setOption("camera_share", e.target.checked).catch(say);
+// Which camera, and can Clipper see it while Discord uses it (camera_test.rs)? In Settings and in the guide.
+let camList = [];
+async function loadCameras() {
+  camList = await invoke("list_cameras").catch(() => null) || [];
+  if (settings) clipCamSettings();
+}
+function camPicks() {
+  const id = settings.camera_id || "";
+  for (const p of ["", "su-"]) {
+    const sel = $(p + "cam-pick");
+    sel.replaceChildren(new Option(T("Automatic"), ""), ...camList.map((c) => new Option(c.name, c.id)));
+    if (id && !camList.some((c) => c.id === id)) sel.append(new Option(TF("{name} (not connected)", { name: settings.camera_name }), id));
+    sel.value = id;
+  }
+}
+let camAnyway = false;   // Windows saw no program; the next click tests all the same
+function camAgain(on) {
+  camAnyway = on;
+  for (const p of ["", "su-"]) $(p + "cam-test-go").textContent = on ? T("Test anyway") : T("Test camera");
+}
+async function camTest(out) {
+  const busy = (on) => { for (const p of ["", "su-"]) $(p + "cam-test-go").disabled = on; };
+  busy(true);
+  out.textContent = T("Looking along… Keep your camera on in Discord.");
+  try {
+    const anyway = camAnyway, r = await invoke("test_camera", { anyway });
+    camAgain(r.state === "ask");
+    const list = r.cameras.map((c) => c.works ? TF("{name}: picture, {fps} frames per second", { name: c.name, fps: Math.round(c.fps) })
+      : TF("{name}: no picture", { name: c.name })).join(" · ");
+    out.textContent = r.state === "ask" ? T("Windows doesn't say that a program uses your camera. Is it on in Discord? Click Test anyway. If it is off, its light may go on for a moment.")
+      : r.state === "works" && anyway ? TF("Clipper sees a picture. Is your camera still on in Discord too? Then it works. {list}", { list })
+      : r.state === "works" ? TF("It works. {list}", { list })
+      : r.state === "gone" ? T("The camera you chose isn't connected. Connect it or choose another one.")
+      : r.state === "idle" ? T("No program is using your camera now. Turn it on in a Discord call and try again.")
+      : r.state === "none" ? T("Windows finds no camera on this PC.")
+      : r.state === "denied" ? T("Windows blocks the camera for apps. Allow it in Windows Settings → Privacy & security → Camera.")
+      : r.state === "lost" ? T("It does not work: the other program's camera stopped during the test.")
+      : TF("It does not work. {list}", { list });
+  } catch (err) { camAgain(false); out.textContent = TF("The camera test failed: {error}", { error: err }); }
+  busy(false);
+}
+for (const p of ["", "su-"]) {
+  $(p + "cam-test-go").onclick = () => camTest($(p + "cam-test-text"));
+  $(p + "cam-pick").onchange = async (e) => {
+    const id = e.target.value, name = id ? e.target.selectedOptions[0].text : "";
+    try { await invoke("set_camera", { id, name }); settings.camera_id = id; settings.camera_name = name; camAgain(false); } catch (err) { say(err); }
+    clipCamSettings();
+  };
+}
 function clipCamAsk() {
   if (!settings?.camera_possible || settings.camera_asked || !settings.setup_done || settings.clip_camera || editorOn()) return;
   askPlace.v = settings.camera_place;

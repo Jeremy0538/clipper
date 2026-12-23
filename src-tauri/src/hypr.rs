@@ -52,6 +52,20 @@ pub fn windows() -> Option<Vec<Window>> {
     })).collect())
 }
 
+/// Where the mouse is over one of Clipper's own windows, as parts of its width and height.
+pub fn cursor_in_own() -> Option<(f64, f64)> {
+    in_own(&ask("cursorpos")?, &ask("clients")?, std::process::id())
+}
+
+fn in_own(cursor: &Value, clients: &Value, pid: u32) -> Option<(f64, f64)> {
+    let (x, y) = (cursor["x"].as_f64()?, cursor["y"].as_f64()?);
+    clients.as_array()?.iter().filter(|c| c["pid"].as_u64() == Some(pid as u64)).find_map(|c| {
+        let n = |k: &str, i: usize| c[k][i].as_f64();
+        let at = ((x - n("at", 0)?) / n("size", 0)?, (y - n("at", 1)?) / n("size", 1)?);
+        ((0.0..1.0).contains(&at.0) && (0.0..1.0).contains(&at.1)).then_some(at)
+    })
+}
+
 /// Go to Clipper's window, also on another workspace.
 pub fn focus_own() {
     let _ = std::process::Command::new("hyprctl").args(["dispatch", &format!("hl.dsp.focus({{ window = \"pid:{}\" }})", std::process::id())]).output();
@@ -82,6 +96,15 @@ pub fn pick(screens: &[Screen], choice: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_the_mouse_in_clippers_window() {
+        let c = serde_json::json!([{ "pid": 7, "at": [0, 0], "size": [500, 500] }, { "pid": 9, "at": [100, 200], "size": [800, 400] }]);
+        let at = |x: f64, y: f64| in_own(&serde_json::json!({ "x": x, "y": y }), &c, 9);
+        assert_eq!(at(300.0, 300.0), Some((0.25, 0.25)));
+        assert_eq!(at(50.0, 50.0), None);
+        assert_eq!(at(900.0, 300.0), None);
+    }
 
     #[test]
     fn picks_the_screen() {

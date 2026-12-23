@@ -46,6 +46,25 @@ pub fn drag_files(hwnd: isize, paths: &[std::path::PathBuf], pic: Option<&crate:
     }
 }
 
+/// Where the mouse is over window `hwnd` (not covered by another one there), as parts of its
+/// width and height. The page itself accepts files, so a drop there also counts as "dropped".
+#[cfg(windows)]
+pub fn cursor_in(hwnd: isize) -> Option<(f64, f64)> {
+    use windows::Win32::Foundation::{HWND, POINT, RECT};
+    use windows::Win32::Graphics::Gdi::ScreenToClient;
+    use windows::Win32::UI::WindowsAndMessaging::{GetAncestor, GetClientRect, GetCursorPos, WindowFromPoint, GA_ROOT};
+    let hwnd = HWND(hwnd as _);
+    unsafe {
+        let (mut p, mut r) = (POINT::default(), RECT::default());
+        GetCursorPos(&mut p).ok()?;
+        if GetAncestor(WindowFromPoint(p), GA_ROOT) != hwnd { return None }
+        GetClientRect(hwnd, &mut r).ok()?;
+        if !ScreenToClient(hwnd, &mut p).as_bool() || r.right <= 0 || r.bottom <= 0 { return None }
+        let at = (p.x as f64 / r.right as f64, p.y as f64 / r.bottom as f64);
+        ((0.0..1.0).contains(&at.0) && (0.0..1.0).contains(&at.1)).then_some(at)
+    }
+}
+
 /// Our own picture instead of the one Explorer shows for these files.
 #[cfg(windows)]
 unsafe fn set_picture(data: &windows::Win32::System::Com::IDataObject, pic: &crate::drag_pic::Pic) -> windows::core::Result<()> {

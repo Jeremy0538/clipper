@@ -80,13 +80,28 @@ function recFor(i) {
   const wrap = mk("div", "st-w"), veil = mk("div", "st-veil");
   let el = null;
   if (kind === "video" || kind === "audio") { el = document.createElement(kind); loadInto(el, videoSrc(src)); }
-  else if (kind === "image") { el = document.createElement("img"); el.src = convertFileSrc(src); el.alt = ""; el.draggable = false; }
+  else if (kind === "image") { el = document.createElement("img"); el.src = convertFileSrc(src); el.alt = ""; el.draggable = false; el.onload = el.onerror = () => { if (!st.playing) requestAnimationFrame(stDraw); }; }
   if (el && kind !== "audio") wrap.append(el);
   wrap.append(veil);
   if (kind !== "audio") $("st-view").append(wrap);
-  r = { id: i.id, wrap, veil, el, kind, src, tracks: null, gain: null };
+  r = { id: i.id, wrap, veil, el, kind, src, tracks: null, gain: null, on: false, seen: false, stale: false, used: 0 };
+  if (kind === "video") el.addEventListener("seeked", () => { if (r.stale) r.stale = false; else if (r.on) r.seen = true; });
   recs.set(i.id, r);
   return r;
+}
+// Is its picture of this moment there? Until then the one before stays on screen: a video that
+// still loads is black, and one that waited shows where it was left.
+function seen(r) {
+  if (r.kind === "image") return r.el.complete;
+  if (r.kind !== "video" || r.el.error) return true;
+  if (!r.el.seeking && r.el.readyState >= 2) { r.seen = true; r.stale = false; }
+  return r.seen;
+}
+// Out of sight, but kept: scrubbing back over a cut must not load the video again.
+const SPARE = 5;
+function restRec(r) {
+  r.on = r.seen = false;
+  for (const el of [r.el, ...[...r.tracks?.values() || []].map((t) => t.el)]) if (el?.pause && !el.paused) el.pause();
 }
 // With CORS the sound can be made louder than 100 %; without it, it still plays.
 function loadInto(el, url) {
@@ -207,6 +222,7 @@ function veilOf(i, local) {
   return { c, p, v };
 }
 
+let held = null, drawn = 0;   // the main picture last shown
 function stDraw() {
   if (!st.doc) return;
   const t = st.t, now = at(Math.floor(t + 1e-6)), run = st.playing, need = new Set(), items = st.doc.items;
@@ -214,21 +230,21 @@ function stDraw() {
     const { i } = e, k = e.main ? items.indexOf(i) : -1;
     // A clip that was only split plays on: the same video, no hiccup.
     if (e.main && !recs.has(i.id)) {
-      const p = items[k - 1], r = p && recs.get(p.id);
-      if (r && r.kind === "video" && p.m === i.m && !overlapOf(k) && val(p, "speed") === val(i, "speed") && Math.abs(srcTime(p, p.len) - val(i, "in")) < .02) {
-        recs.delete(p.id); r.id = i.id; recs.set(i.id, r);
-      }
+      const joins = (a, b, kb) => a && b && a.m === b.m && !overlapOf(kb) && val(a, "speed") === val(b, "speed") && Math.abs(srcTime(a, a.len) - val(b, "in")) < .02;
+      const p = joins(items[k - 1], i, k) && recs.has(items[k - 1].id) ? items[k - 1] : joins(i, items[k + 1], k + 1) ? items[k + 1] : null, r = p && recs.get(p.id);
+      if (r && r.kind === "video") { recs.delete(p.id); r.id = i.id; recs.set(i.id, r); }
     }
     if (stMedia(i)?.gone) return;
     const r = recFor(i);
     need.add(i.id);
+    if (!r.on) { r.on = true; r.stale = r.kind === "video" && r.el.seeking; }
+    e.r = r;
     // Selected and not playing: always in full, or a text you just added would still be faded out.
     const fade = e.main ? null : !run && st.sel.has(i.id) ? 1 : fadeAt(i.len, val(i, "fin"), val(i, "fout"), e.local), veil = e.main ? veilOf(i, e.local) : null;
     if (r.kind !== "audio") {
       lay(r, i, e.local);
       const zm = e.main ? zoomAt(i, e.local) : null, w = r.wrap.style;
       w.zIndex = z + 1;
-      w.visibility = "visible";
       w.transformOrigin = zm ? `${zm.x * 100}% ${zm.y * 100}%` : "";
       const slide = e.kind === "slide" ? (1 - e.p) * 100 : e.out === "slide" ? -e.q * 100 : 0;
       w.translate = slide ? `${slide}% 0` : "";
@@ -245,6 +261,12 @@ function stDraw() {
       if (has) sound(r, i, e.local, run, e.vol * (veil ? veil.v : fade)); else r.el.muted = true;
     }
   });
+  // The main picture that was there stays until the new one has something to show.
+  const mains = now.filter((e) => e.main && e.r), ready = mains.filter((e) => seen(e.r));
+  for (const e of now) if (e.r && e.r.kind !== "audio") e.r.wrap.style.visibility = seen(e.r) ? "visible" : "hidden";
+  if (ready.length) held = ready[ready.length - 1].r;
+  const hold = mains.length && !ready.length && held && recs.get(held.id) === held ? held : null;
+  if (hold) hold.wrap.style.zIndex = 0;
   // What comes next is loaded and waits on its first picture.
   const s = starts(), soon = 2.5 * FPS;
   const next = items.filter((i, k) => s[k] > t && s[k] - t < soon && !(items[k - 1]?.m === i.m && Math.abs(srcTime(items[k - 1], items[k - 1].len) - val(i, "in")) < .02))
@@ -253,10 +275,20 @@ function stDraw() {
     if (need.has(i.id) || stMedia(i)?.gone || need.size > 7) continue;
     const r = recFor(i);
     need.add(i.id);
-    r.wrap.style.visibility = "hidden";
+    r.on = r.seen = false;
+    if (r !== hold) r.wrap.style.visibility = "hidden";
     if (r.kind === "video" || r.kind === "audio") follow(r.el, i, local, false);
   }
-  for (const id of [...recs.keys()]) if (!need.has(id)) dropRec(id);
+  drawn++;
+  const spare = [];
+  for (const r of [...recs.values()]) {
+    if (need.has(r.id)) { r.used = drawn; continue; }
+    restRec(r);
+    if (r === hold) continue;
+    r.wrap.style.visibility = "hidden";
+    if (r.kind === "video" && (items.some((i) => i.id === r.id) || st.doc.layers.some((l) => l.id === r.id))) spare.push(r); else dropRec(r.id);
+  }
+  spare.sort((a, b) => b.used - a.used).slice(SPARE).forEach((r) => dropRec(r.id));
   st.now = now;
   stTick();
 }

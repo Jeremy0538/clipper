@@ -22,7 +22,7 @@ pub struct Found {
     name: String,
 }
 
-/// The cameras Windows knows, without opening one. None on Linux: there the one in use counts.
+/// The cameras of this PC, without opening one. On Linux the id is the name: /dev/videoN changes.
 #[tauri::command]
 pub async fn list_cameras() -> Vec<Found> {
     tauri::async_runtime::spawn_blocking(sys::list).await.unwrap_or_default()
@@ -75,7 +75,7 @@ pub async fn test_camera(state: tauri::State<'_, crate::AppState>, anyway: bool)
 }
 
 #[cfg(not(windows))]
-pub use sys::{has_copy, open_cameras};
+pub use sys::{devices, has_copy, open_cameras};
 
 #[cfg(not(windows))]
 mod sys {
@@ -128,9 +128,27 @@ mod sys {
         std::fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default().trim().to_string()
     }
 
-    pub fn list() -> Vec<super::Found> { vec![] }
+    fn name_of(dev: &str) -> String {
+        std::fs::read_to_string(format!("/sys/class/video4linux/{dev}/name")).unwrap_or_default().trim().to_string()
+    }
 
-    pub fn test(_anyway: bool, _chosen: &str) -> Result<Outcome> {
+    /// Device and name. A camera can have more devices: only the first gives a picture.
+    pub fn devices() -> Vec<(String, String)> {
+        let mut v: Vec<_> = std::fs::read_dir("/sys/class/video4linux").into_iter().flatten().flatten()
+            .filter_map(|e| e.file_name().into_string().ok()).filter(|n| n.starts_with("video"))
+            .filter(|n| std::fs::read_to_string(format!("/sys/class/video4linux/{n}/index")).is_ok_and(|i| i.trim() == "0"))
+            .map(|n| { let name = name_of(&n); (n, name) }).collect();
+        v.sort();
+        v
+    }
+
+    pub fn list() -> Vec<super::Found> {
+        let mut out: Vec<super::Found> = vec![];
+        for (_, name) in devices() { if !out.iter().any(|f| f.name == name) { out.push(super::Found { id: name.clone(), name }) } }
+        out
+    }
+
+    pub fn test(_anyway: bool, chosen: &str) -> Result<Outcome> {
         let mut all: Vec<String> = std::fs::read_dir("/sys/class/video4linux").into_iter().flatten().flatten()
             .filter_map(|e| e.file_name().into_string().ok()).filter(|n| n.starts_with("video")).collect();
         all.sort();
@@ -141,10 +159,15 @@ mod sys {
             now.iter().map(|(d, p)| (d, p.iter().map(|p| comm(*p)).collect::<Vec<_>>())).collect::<Vec<_>>());
         if used.is_empty() { return Ok(Outcome { state: "idle", cameras: vec![] }) }
         // Never turns a camera on: only the one in use, and copies something is feeding.
-        let tries: Vec<String> = all.into_iter().filter(|d| used.contains(d) || (is_virtual(d) && now.contains_key(d))).take(4).collect();
+        let mut tries: Vec<String> = all.into_iter().filter(|d| used.contains(d) || (is_virtual(d) && now.contains_key(d))).collect();
+        if !chosen.is_empty() {
+            if !devices().iter().any(|(_, n)| n == chosen) { return Ok(Outcome { state: "gone", cameras: vec![] }) }
+            tries.retain(|d| name_of(d) == chosen);
+        }
+        tries.truncate(4);
         let mut out = vec![];
         for dev in tries {
-            let name = std::fs::read_to_string(format!("/sys/class/video4linux/{dev}/name")).unwrap_or_default().trim().to_string();
+            let name = name_of(&dev);
             let path = format!("/dev/{dev}");
             let (fps, light) = read(Path::new("ffmpeg"), &["-f", "v4l2", "-i", &path]).unwrap_or_else(|e| {
                 clog!("camera test: {dev} {name}: {e:#}");
