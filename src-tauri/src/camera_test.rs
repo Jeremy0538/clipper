@@ -182,14 +182,98 @@ mod sys {
     use anyhow::{bail, Result};
     use std::{sync::{atomic::{AtomicU32, Ordering::Relaxed}, Arc}, time::{Duration, Instant}};
     use windows::{core::HSTRING, Devices::Enumeration::{DeviceClass, DeviceInformation}, Foundation::TypedEventHandler,
-        Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap}, Media::Capture::{Frames::*, *}, Storage::Streams::{Buffer, DataReader}};
+        Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap}, Media::Capture::{Frames::*, *}, Storage::Streams::{Buffer, DataReader},
+        Win32::Media::MediaFoundation::{IMFSensorActivitiesReport, IMFSensorActivitiesReportCallback, IMFSensorActivitiesReportCallback_Impl, IMFSensorActivityMonitor}};
     use winreg::{enums::HKEY_CURRENT_USER, RegKey};
 
     const DENIED: windows::core::HRESULT = windows::Win32::Foundation::E_ACCESSDENIED;
 
-    /// The programs that use a camera right now, as Windows' own privacy page knows them
-    /// (exe or package names, no paths). Not Clipper itself.
+    /// The programs that use a camera right now (exe or package names, no paths), not Clipper
+    /// itself. Two ways: the privacy page's list misses programs (a tester's Discord,
+    /// 2026-12-23), so Windows' camera monitor is asked too.
     fn users() -> Vec<String> {
+        let mut out = listed();
+        let seen = activity().unwrap_or_else(|e| { clog!("camera test: no camera monitor: {e:#}"); vec![] });
+        clog!("camera test: privacy list {out:?}, camera monitor {seen:?}");
+        for n in seen { if !out.contains(&n) { out.push(n) } }
+        out
+    }
+
+    #[windows::core::implement(IMFSensorActivitiesReportCallback)]
+    struct OnReport(std::sync::mpsc::Sender<Vec<u32>>);
+
+    impl IMFSensorActivitiesReportCallback_Impl for OnReport_Impl {
+        fn OnActivitiesReport(&self, r: windows::core::Ref<IMFSensorActivitiesReport>) -> windows::core::Result<()> {
+            let (r, mut pids) = (r.ok()?, vec![]);
+            unsafe {
+                for i in 0..r.GetCount()? {
+                    let cam = r.GetActivityReport(i)?;
+                    for k in 0..cam.GetProcessCount()? {
+                        let p = cam.GetProcessActivity(k)?;
+                        if p.GetStreamingState()?.as_bool() { pids.push(p.GetProcessId()?) }
+                    }
+                }
+            }
+            let _ = self.0.send(pids);
+            Ok(())
+        }
+    }
+
+    /// Windows' camera monitor: it reports right after the start, or stays silent when no
+    /// camera is used. Loaded by hand: Windows N has no Media Foundation, and Clipper must
+    /// start there too.
+    pub(super) fn activity() -> Result<Vec<String>> {
+        // It needs COM: a thread of its own, so no other work's thread changes.
+        std::thread::spawn(|| {
+            use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
+            unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok()? };
+            let r = with_media(monitor);
+            unsafe { CoUninitialize() };
+            r
+        }).join().unwrap_or_else(|_| bail!("the camera monitor stopped"))
+    }
+
+    /// Media Foundation started around it.
+    fn with_media(f: fn() -> Result<Vec<String>>) -> Result<Vec<String>> {
+        use windows::{core::{s, w, HRESULT}, Win32::{Media::MediaFoundation::{MFSTARTUP_LITE, MF_VERSION}, System::LibraryLoader::{GetProcAddress, LoadLibraryW}}};
+        unsafe {
+            let dll = LoadLibraryW(w!("mfplat.dll"))?;
+            let (Some(up), Some(down)) = (GetProcAddress(dll, s!("MFStartup")), GetProcAddress(dll, s!("MFShutdown"))) else { bail!("not in this Windows") };
+            let up: unsafe extern "system" fn(u32, u32) -> HRESULT = std::mem::transmute(up);
+            let down: unsafe extern "system" fn() -> HRESULT = std::mem::transmute(down);
+            up(MF_VERSION, MFSTARTUP_LITE).ok()?;
+            let r = f();
+            let _ = down();
+            r
+        }
+    }
+
+    fn monitor() -> Result<Vec<String>> {
+        use windows::{core::{s, w, Interface, HRESULT}, Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW}};
+        type Create = unsafe extern "system" fn(*mut std::ffi::c_void, *mut *mut std::ffi::c_void) -> HRESULT;
+        let (tx, rx) = std::sync::mpsc::channel();
+        let call: IMFSensorActivitiesReportCallback = OnReport(tx).into();
+        let pids = unsafe {
+            let Some(f) = GetProcAddress(LoadLibraryW(w!("mfsensorgroup.dll"))?, s!("MFCreateSensorActivityMonitor")) else { bail!("not in this Windows") };
+            let create: Create = std::mem::transmute(f);
+            let mut raw = std::ptr::null_mut();
+            create(call.as_raw(), &mut raw).ok()?;
+            let m = IMFSensorActivityMonitor::from_raw(raw);
+            m.Start()?;
+            let got = rx.recv_timeout(Duration::from_secs(2)).unwrap_or_default();
+            let _ = m.Stop();
+            got
+        };
+        let mut out: Vec<String> = vec![];
+        for pid in pids.into_iter().filter(|p| *p != std::process::id()) {
+            let n = crate::games::path_of(pid).and_then(|p| p.rsplit(['\\', '/']).next().map(String::from)).unwrap_or_else(|| format!("program {pid}"));
+            if !n.to_lowercase().starts_with("clipper") && !out.contains(&n) { out.push(n) }
+        }
+        Ok(out)
+    }
+
+    /// As Windows' own privacy page knows them.
+    fn listed() -> Vec<String> {
         const K: &str = r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\webcam";
         let mut out = vec![];
         for (sub, plain) in [("", false), (r"\NonPackaged", true)] {
@@ -290,6 +374,16 @@ mod sys {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The build machine has no camera: asking must work and find nobody.
+    #[cfg(windows)]
+    #[test]
+    fn windows_camera_monitor_answers() {
+        // Windows Server (GitHub) may come without Media Foundation.
+        let r = sys::activity();
+        println!("camera monitor: {r:?}");
+        assert!(r.as_ref().map_or_else(|e| format!("{e:#}").contains("0x8007007E"), |v| v.is_empty()), "{r:?}");
+    }
 
     #[cfg(not(windows))]
     #[test]

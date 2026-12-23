@@ -61,6 +61,9 @@ $("ed-send").onclick = () => { if (ed.info) sendToggle(ed.info.path); };
 function sendLine() {
   const l = out.live, n = out.items.filter((i) => i.state === "waiting").length;
   const gate = out.editor?.gate;
+  if (gate === "waiting" && l.wait === "offline") return T("Your editor hasn't got your request yet: their PC can't be reached. Their Clipper must be open. Yours keeps trying.");
+  if (gate === "waiting" && l.wait === "network") return T("No connection. Check your internet, or whether a virus scanner's firewall blocks Clipper.");
+  if (gate === "waiting" && l.wait === "connecting") return T("Looking for the editor's PC…");
   if (gate === "waiting") return T("Waiting until the editor allows you. That is only needed once.");
   if (gate === "refused") return T("The editor doesn't accept clips from you. Ask them about it, then connect again.");
   if (!n) return T("Everything has arrived.");
