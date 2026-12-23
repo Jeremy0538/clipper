@@ -497,6 +497,7 @@ impl Gsr {
             if n == "Mic" { c.args(["-map", "[mic]"]) } else { c.args(["-map".to_string(), format!("0:a:{i}")]) };
         }
         c.args(["-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart+use_metadata_tags"]);
+        c.args(crate::editor::MIX_FIRST);
         for (i, n) in std::iter::once("Mix").chain(names.iter().map(String::as_str)).enumerate() {
             c.args([format!("-metadata:s:a:{i}"), format!("handler_name={n}"), format!("-metadata:s:a:{i}"), format!("name={n}")]);
         }
@@ -587,6 +588,40 @@ fn signal(pid: u32, sig: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Discord plays only the track marked "default" (owner, 2026-12-23: voices gone after sending).
+    #[tokio::test]
+    async fn the_mix_is_what_other_players_play() {
+        let Some(tools) = crate::tools::installed(Path::new("/")) else { return }; // CI has ffmpeg
+        let dir = std::env::temp_dir().join(format!("clipper-default-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let marks = |f: PathBuf| async move {
+            let o = crate::tools::command(Path::new("ffprobe")).args(["-v", "error", "-select_streams", "a", "-show_entries", "stream_disposition=default", "-of", "csv=p=0"])
+                .arg(&f).output().await.unwrap();
+            String::from_utf8_lossy(&o.stdout).split_whitespace().map(|l| l.trim_end_matches(',').to_string()).collect::<String>()
+        };
+        // As gsr records it: a track per source, the first one marked.
+        let raw = dir.join("raw.mp4");
+        let mut c = crate::tools::command(&tools.ffmpeg);
+        c.args(["-v", "error", "-y", "-f", "lavfi", "-i", "color=s=320x240:d=3:r=10", "-f", "lavfi", "-i", "sine=d=3", "-map", "0", "-map", "1", "-map", "1", "-map", "1",
+            "-c:v", "mpeg4", "-g", "10"]).arg(&raw);
+        crate::editor::run(c).await.unwrap();
+        let clip = Gsr::new().finish(raw, ["Game", "Discord", "Mic"].map(String::from).to_vec()).await;
+        assert_eq!(marks(clip.clone()).await, "1000");
+        // A clip of 0.9.0 has the mark on Game: editing it puts it right, trimmed or cut.
+        let old = dir.join("old.mp4");
+        let mut c = crate::tools::command(&tools.ffmpeg);
+        c.args(["-v", "error", "-y", "-i"]).arg(&clip).args(["-map", "0", "-c", "copy", "-disposition:a", "0", "-disposition:a:1", "default"]).arg(&old);
+        crate::editor::run(c).await.unwrap();
+        assert_eq!(marks(old.clone()).await, "0100");
+        let info = crate::editor::probe(&tools, &old).await.unwrap();
+        for keep in [vec![], vec![(0.5, 1.0), (1.5, 2.5)]] {
+            let req = crate::editor::ExportRequest { path: info.path.clone(), start: 0.5, end: 2.5, volumes: vec![], target_mb: None, keep, fade: 0.0 };
+            let out = crate::editor::export(&tools, &dir, &info, &req, |_| {}).await.unwrap();
+            assert_eq!(marks(out).await, "1000");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn a_source_with_its_own_track_is_not_in_the_game_too() {
