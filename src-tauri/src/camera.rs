@@ -427,8 +427,9 @@ mod tests {
         let file = c.dir().join("1.mp4");
         for f in [&a, &file, &c.dir().join("stray.mp4")] { std::fs::write(f, "x").unwrap(); }
         c.set(&a, Cam { file: file.clone(), offset: -0.5, place: None });
+        let old = fav_key(&a.to_string_lossy()); // before it moves, as the app does: a short Windows path has another key once the file is gone
         std::fs::rename(&a, &b).unwrap();
-        c.moved_many(&[(fav_key(&a.to_string_lossy()), b.clone())]);
+        c.moved_many(&[(old, b.clone())]);
         c.place(&b, Place { x: 9.0, y: f64::NAN, w: 0.3 });
         assert!(c.of(&a).is_none());
         assert_eq!(c.of(&b).unwrap().place, Some(Place { x: 0.7, y: 0.70, w: 0.3 }));
