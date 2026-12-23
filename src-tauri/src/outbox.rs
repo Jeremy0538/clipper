@@ -390,6 +390,7 @@ impl Outbox {
             if share_p2p::route(c) == "direct" { break }
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
+        crate::log::once("route out", &format!("clips go {}", share_p2p::ways(c)));
         let (mut busy, mut broken) = (std::collections::HashSet::new(), 0);
         loop {
             if self.gaming.load(Ordering::SeqCst) {

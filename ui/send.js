@@ -173,8 +173,19 @@ function friendsDraw() {
 $("in-copy").onclick = () => copyCode($("in-copy"));
 $("in-open").onclick = () => invoke("inbox_open", { month: null }).catch(say);
 $("in-stop").onclick = () => setEditorMode(false, false);
-$("in-wall").onclick = async () => { $("in-wall").disabled = true; wallShow(await invoke("editor_firewall", { ask: true }).catch(() => false)); };
+let wallKnown = null, wallLater = false;   // null: not looked yet
+async function wallAsk() {
+  $("in-wall").disabled = $("mo-wall-ok").disabled = true;
+  const ok = await invoke("editor_firewall", { ask: true }).catch(() => false);
+  wallShow(ok);
+  say(ok ? T("Windows Firewall lets clips in now.") : T("Windows Firewall wasn't changed. Click Allow and then Yes."));
+}
+$("in-wall").onclick = $("mo-wall-ok").onclick = wallAsk;
+$("mo-wall-later").onclick = () => { wallLater = true; wallShow(wallKnown); };
 function wallShow(ok) {
+  wallKnown = ok;
+  $("mo-wall").classList.toggle("hidden", ok || wallLater);
+  $("mo-wall-ok").disabled = false;
   $("in-wall").disabled = ok;
   $("in-wall").textContent = ok ? T("Allowed") : T("Allow…");
 }
@@ -187,6 +198,8 @@ function editorPage() {
   $("ed-receive").classList.toggle("hidden", !receive);
   $("ed-send-part").classList.toggle("hidden", on);
   $("in-stop-row").classList.toggle("hidden", on);
+  // The notice above the months stays until it is allowed; "Not now" is until the next start.
+  if (receive && wallKnown === null) { wallKnown = false; invoke("editor_firewall", { ask: false }).then(wallShow).catch(() => {}); }
 }
 let edSeen = false;
 new MutationObserver(() => {
