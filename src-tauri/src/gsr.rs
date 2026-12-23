@@ -296,11 +296,13 @@ impl Gsr {
     pub async fn save(self: &Arc<Self>, secs: u32) -> Result<()> {
         anyhow::ensure!(self.buffer_active(), "the buffer isn't running");
         let names = self.track_names().await;
+        let end = crate::camera::clock(); // the buffer is cut off here: the camera of the clip too
         let raw = self.ask("save-replay", json!({ "seconds": secs + KEYINT_SECS })).await?;
         let raw = PathBuf::from(raw.as_str().context("the recorder gave no file")?);
         let me = self.clone();
         self.in_order(async move {
             let file = me.finish(raw, names).await;
+            crate::camera::saved_at(&file, end);
             me.emit(Event::BufferSaved(file));
         });
         Ok(())
@@ -616,7 +618,7 @@ mod tests {
         assert_eq!(marks(old.clone()).await, "0100");
         let info = crate::editor::probe(&tools, &old).await.unwrap();
         for keep in [vec![], vec![(0.5, 1.0), (1.5, 2.5)]] {
-            let req = crate::editor::ExportRequest { path: info.path.clone(), start: 0.5, end: 2.5, volumes: vec![], target_mb: None, keep, fade: 0.0 };
+            let req = crate::editor::ExportRequest { path: info.path.clone(), start: 0.5, end: 2.5, volumes: vec![], target_mb: None, keep, fade: 0.0, ..Default::default() };
             let out = crate::editor::export(&tools, &dir, &info, &req, |_| {}).await.unwrap();
             assert_eq!(marks(out).await, "1000");
         }

@@ -1,5 +1,6 @@
 mod autobuffer;
 mod autostart;
+mod camera;
 mod camera_test;
 mod clips;
 mod drag;
@@ -823,6 +824,11 @@ struct SettingsView {
     autostart_tray: bool,
     close_to_tray: bool,
     hide_titlebar: bool,
+    clip_camera: bool,
+    camera_place: camera::Place,
+    camera_asked: bool,
+    /// Whether this system can (Linux for now).
+    camera_possible: bool,
     test_builds: bool,
     theme: String,
     accent: String,
@@ -936,6 +942,10 @@ async fn get_settings(state: tauri::State<'_, AppState>) -> Result<SettingsView,
         autostart_tray: u.autostart_tray,
         close_to_tray: u.close_to_tray,
         hide_titlebar: u.hide_titlebar,
+        clip_camera: u.clip_camera,
+        camera_place: u.camera_place,
+        camera_asked: u.camera_asked,
+        camera_possible: cfg!(not(windows)),
         test_builds: u.test_builds,
         theme: u.theme.clone(),
         accent: u.accent.clone(),
@@ -1219,6 +1229,8 @@ async fn set_option(state: tauri::State<'_, AppState>, name: String, value: bool
         "toast" => u.toast = value,
         "test_builds" => u.test_builds = value,
         "hide_titlebar" => u.hide_titlebar = value,
+        "clip_camera" => { u.clip_camera = value; u.camera_asked = true }
+        "camera_asked" => u.camera_asked = value,
         // Windows first: a refused Run entry must not leave a stored setting
         // that says otherwise.
         "autostart" => {
@@ -1749,7 +1761,7 @@ async fn fit_for_share(app: &AppHandle, path: &str, max_mb: Option<f64>, progres
         .map_err(|e| i18n::tf("Could not read the clip: {error}", &[("error", &format!("{e:#}"))]))?;
     std::fs::create_dir_all(&out_dir).map_err(|e| e.to_string())?;
     let req = editor::ExportRequest {
-        path: info.path.clone(), start: 0.0, end: info.duration, volumes: vec![], target_mb: Some(mb), keep: vec![], fade: 0.0,
+        path: info.path.clone(), start: 0.0, end: info.duration, volumes: vec![], target_mb: Some(mb), keep: vec![], fade: 0.0, ..Default::default()
     };
     let out = editor::export(&tools, &out_dir, &info, &req, progress)
         .await
@@ -2300,13 +2312,15 @@ async fn editor_open(app: AppHandle, path: String) -> Result<editor::ClipInfo, S
 }
 
 #[tauri::command]
-async fn editor_export(app: AppHandle, request: editor::ExportRequest) -> Result<String, String> {
+async fn editor_export(app: AppHandle, mut request: editor::ExportRequest) -> Result<String, String> {
     let st = app.state::<AppState>();
     let info = st.editor.lock().await.clone().ok_or_else(|| i18n::t("No clip is open in the editor"))?;
     if info.path != request.path {
         return Err(i18n::t("The editor has a different clip open"));
     }
     let tools = tools_for(&app).await?;
+    let cams = camera::Cams::new(&st.obs.data_dir);
+    request.cam = cams.of(std::path::Path::new(&info.path));
     clog!("editor: export {:.2}-{:.2} parts {:?} fade {} volumes {:?}", request.start, request.end, request.keep, request.fade, request.volumes);
     let h = app.clone();
     // The edited copy goes next to the original (its game folder).
@@ -2316,11 +2330,54 @@ async fn editor_export(app: AppHandle, request: editor::ExportRequest) -> Result
         .map_err(|e| { clog!("ERROR editor export: {e:#}"); format!("{e:#}") })?;
     let rec = clips::Recorded::new(&st.obs.data_dir);
     rec.set(&out, rec.of(std::path::Path::new(&info.path)));
+    // Not in the picture: the new clip keeps the camera next to it, cut the same way.
+    if let (None, Some(cam)) = (request.camera, &request.cam) {
+        let file = cams.dir().join(format!("{}-edit.mp4", (camera::clock() * 1000.0) as u64));
+        match editor::cut_camera(&tools, cam, &editor::keep_ranges(&request, info.duration), &file).await {
+            Ok(()) => cams.set(&out, camera::Cam { file, offset: 0.0, place: cam.place }),
+            Err(e) => clog!("ERROR the camera of the edited clip: {e:#}"),
+        }
+    }
     clog!("editor: saved {}", out.display());
     let _ = app.emit("clip-saved", out.to_string_lossy());
     after_new_file_keeping(&app, &[PathBuf::from(&info.path)]).await;
     Ok(out.to_string_lossy().into_owned())
 }
+
+/// The camera of a clip, for the editor: its file, when it starts and where it sits.
+#[tauri::command]
+async fn clip_camera(state: tauri::State<'_, AppState>, path: String) -> Result<Option<serde_json::Value>, String> {
+    let p = clips::checked_in(&state.clip_dirs(), &path)?;
+    let general = state.user.lock().await.camera_place;
+    Ok(camera::Cams::new(&state.obs.data_dir).of(&p)
+        .map(|c| json!({ "file": c.file.to_string_lossy(), "offset": c.offset, "place": c.place.unwrap_or(general) })))
+}
+
+#[tauri::command(async)]
+fn clip_camera_place(state: tauri::State<'_, AppState>, path: String, place: camera::Place) -> Result<(), String> {
+    camera::Cams::new(&state.obs.data_dir).place(&clips::checked_in(&state.clip_dirs(), &path)?, place);
+    Ok(())
+}
+
+/// Throw this clip's camera away.
+#[tauri::command(async)]
+fn clip_camera_drop(state: tauri::State<'_, AppState>, path: String) -> Result<(), String> {
+    let p = clips::checked_in(&state.clip_dirs(), &path)?;
+    camera::Cams::new(&state.obs.data_dir).drop_of(&p);
+    clog!("camera: removed from {}", p.display());
+    Ok(())
+}
+
+/// Where the camera sits unless a clip has its own place.
+#[tauri::command]
+async fn set_camera_place(state: tauri::State<'_, AppState>, place: camera::Place) -> Result<(), String> {
+    let mut u = state.user.lock().await;
+    u.camera_place = place.checked();
+    u.save(&state.settings_file).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn camera_state() -> &'static str { camera::state() }
 
 /// Save the frame at `time` of the open clip as a PNG next to it.
 #[tauri::command]
@@ -2454,9 +2511,11 @@ async fn editor_close(state: tauri::State<'_, AppState>) -> Result<(), String> {
 #[tauri::command(async)]
 fn list_clips(state: tauri::State<'_, AppState>) -> Vec<clips::ClipInfo> {
     let favs = clips::Favorites::new(&state.obs.data_dir).load();
+    let cams = camera::Cams::new(&state.obs.data_dir).all();
     let mut v = clips::list_all(&state.clip_dirs());
     for c in &mut v {
         c.favorite = clips::Favorites::has(&favs, &c.path);
+        c.camera = cams.contains_key(&clips::fav_key(&c.path));
     }
     clips::Recorded::new(&state.obs.data_dir).apply(&mut v);
     v
@@ -2829,6 +2888,7 @@ async fn store_clip(app: &AppHandle, src: String) {
     let folder = game.clone().unwrap_or_else(|| clips::DESKTOP.to_string());
     let want = take_clip_len();
     let held = st.obs.settings.lock().unwrap().buffer_secs;
+    let end = camera::take_end(std::path::Path::new(&src));
     tauri::async_runtime::spawn(async move {
         let src = match want {
             Some(n) if n < held => cut_clip(&app, src, n).await,
@@ -2842,6 +2902,14 @@ async fn store_clip(app: &AppHandle, src: String) {
                 notify::saved(&app, "clip", p.clone(), folder);
                 let _ = app.emit("clip-saved", p.to_string_lossy());
                 captured(&app, &p, "clip");
+                if let Some(end) = end {
+                    let data = app.state::<AppState>().obs.data_dir.clone();
+                    match camera::attach(&data, &p, end).await {
+                        Ok(true) => { let _ = app.emit("clip-camera", p.to_string_lossy()); }
+                        Ok(false) => {}
+                        Err(e) => clog!("ERROR the camera of this clip: {e:#}"),
+                    }
+                }
                 after_new_file(&app).await;
             }
             Err(e) => report_error_t(&app, "Could not store clip: {error}", &[("error", &format!("{e:#}"))]),
@@ -2961,7 +3029,7 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .invoke_handler(tauri::generate_handler![
             get_status, start_buffer, stop_buffer, save_clip, restart_recorder, list_clips, clip_thumb, get_settings, set_hotkey,
-            camera_test::test_camera, set_buffer, set_option, open_log_folder, set_audio,
+            camera_test::test_camera, clip_camera, clip_camera_place, clip_camera_drop, set_camera_place, camera_state, set_buffer, set_option, open_log_folder, set_audio,
             list_audio_devices, list_games, set_game_enabled, list_running_apps, add_custom_game, toggle_recording, list_monitors,
             set_screen_monitor, set_quality,
             remove_custom_game, set_meters,
@@ -3268,6 +3336,12 @@ pub fn run() {
             tauri::async_runtime::spawn(mixer::run(handle.clone()));
             #[cfg(not(windows))]
             tauri::async_runtime::spawn(levels::run(handle.clone()));
+            #[cfg(not(windows))]
+            tauri::async_runtime::spawn(camera::run(handle.clone()));
+            {
+                let cams = camera::Cams::new(&handle.state::<AppState>().obs.data_dir);
+                tauri::async_runtime::spawn_blocking(move || cams.clean());
+            }
             #[cfg(not(windows))]
             tauri::async_runtime::spawn(modes::follow_devices(handle.clone()));
             tauri::async_runtime::spawn(mixer::watch_mic(handle.clone()));

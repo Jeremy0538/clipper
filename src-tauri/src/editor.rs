@@ -173,7 +173,7 @@ pub fn keep_strip(root: &Path, key: &str, made: &Path, list: &[(f64, String)]) -
     kept_strip(root, key)
 }
 
-#[derive(Deserialize, Debug)]
+#[derive(Default, Deserialize, Debug)]
 pub struct ExportRequest {
     pub path: String,
     pub start: f64,
@@ -191,6 +191,12 @@ pub struct ExportRequest {
     /// Fade in and out (video and Mix), seconds. 0 = none.
     #[serde(default)]
     pub fade: f64,
+    /// The clip's camera in the picture, here. None = not in the picture.
+    #[serde(default)]
+    pub camera: Option<crate::camera::Place>,
+    /// Its file, filled in by the app.
+    #[serde(skip)]
+    pub cam: Option<crate::camera::Cam>,
 }
 
 /// The parts to keep: clamped to `start..end`, sorted, touching parts merged,
@@ -558,6 +564,44 @@ pub async fn run_with_progress(mut c: tokio::process::Command, total: f64, progr
     Ok(if status.success() { None } else { Some(err) })
 }
 
+/// The camera's part of `a..b` of the clip: (seek in its file, seconds to wait, length); None when it wasn't on.
+fn cam_part(offset: f64, a: f64, b: f64) -> Option<(f64, f64, f64)> {
+    let (seek, wait) = ((a - offset).max(0.0), (offset - a).max(0.0));
+    (b - a - wait > 0.05).then_some((seek, wait, b - a - wait))
+}
+
+/// The loose camera of an edited clip: the same parts kept, black where the camera was off.
+pub async fn cut_camera(tools: &Tools, cam: &crate::camera::Cam, ranges: &[(f64, f64)], out: &Path) -> Result<()> {
+    let mut last = String::new();
+    for encoder in [crate::gpu::detect().ffmpeg_encoder(), "libx264"] {
+        let mut c = command(&tools.ffmpeg);
+        c.args(["-hide_banner", "-v", "error", "-y"]);
+        let (mut graph, mut all, mut input) = (vec![], String::new(), 0);
+        for (k, &(a, b)) in ranges.iter().enumerate() {
+            graph.push(format!("color=black:s=1280x720:r=30:d={:.3}[b{k}]", b - a));
+            match cam_part(cam.offset, a, b) {
+                Some((seek, wait, len)) => {
+                    c.args(["-ss", &format!("{seek:.3}"), "-t", &format!("{len:.3}"), "-i"]).arg(&cam.file);
+                    graph.push(format!("[{input}:v:0]setpts=PTS+{wait:.3}/TB,scale=1280:720:force_original_aspect_ratio=decrease[c{k}];[b{k}][c{k}]overlay=(W-w)/2:(H-h)/2:eof_action=repeat[p{k}]"));
+                    input += 1;
+                }
+                None => graph.push(format!("[b{k}]null[p{k}]")),
+            }
+            all += &format!("[p{k}]");
+        }
+        graph.push(format!("{all}concat=n={}:v=1:a=0[v]", ranges.len()));
+        c.args(["-filter_complex", &graph.join(";"), "-map", "[v]"])
+            .args(video_args(encoder, Rate::Vbr { b: "6M", max: "9M", buf: "9M", gop: "15" }))
+            .args(["-pix_fmt", "yuv420p", "-movflags", "+faststart", "-f", "mp4"]).arg(out);
+        match run(c).await {
+            Ok(_) => return Ok(()),
+            Err(e) => last = format!("{e:#}"),
+        }
+    }
+    let _ = std::fs::remove_file(out);
+    bail!("{last}")
+}
+
 pub async fn export(
     tools: &Tools,
     clips_dir: &Path,
@@ -583,7 +627,10 @@ pub async fn export(
     let has_out = if kept_out { info.fade_out - (info.duration - end) } else { fout };
     let faded = fin > 0.0 || fout > 0.0;
     // Cuts and fades go through the filter graph (on the GPU or the CPU, see `on_gpu`).
-    let video_graph = cut || faded;
+    // Your camera in the picture (only where it was on).
+    let cam = req.camera.map(|p| p.checked()).zip(req.cam.as_ref())
+        .filter(|(_, c)| ranges.iter().any(|&(a, b)| cam_part(c.offset, a, b).is_some()));
+    let video_graph = cut || faded || cam.is_some();
     // Fit-to-size: total bits / seconds, minus the audio, with 7 % headroom for the container.
     // Capped at the "High" recording bitrate: a big limit (Nitro, 1 GB) must not
     // make the file larger than the original.
@@ -595,7 +642,7 @@ pub async fn export(
         }
     }
     let fit_kbps = req.target_mb.map(|mb| ((mb * 8000.0 * 0.93 / length) - 128.0).clamp(250.0, 40_000.0) as u32);
-    let reencode = trimmed || cut || faded || fit_kbps.is_some();
+    let reencode = trimmed || cut || faded || cam.is_some() || fit_kbps.is_some();
     // Video bitrate of the original (file size minus ~160 kb/s per audio track).
     // A trimmed copy may not use more per second than that, or it ends up
     // bigger than the clip it was cut from.
@@ -680,6 +727,28 @@ pub async fn export(
         // Filter chains, joined with ';'. A filter output can be used only once;
         // an input stream ([0:a:1]) as often as needed.
         let mut graph: Vec<String> = vec![];
+        let mut pictures: Vec<String> = (0..ranges.len()).map(|k| format!("[{k}:v:0]")).collect();
+        if let Some((place, cam)) = &cam {
+            let mut input = if cut { ranges.len() } else { 1 };
+            for (k, &(a, b)) in ranges.iter().enumerate() {
+                let Some((seek, wait, len)) = cam_part(cam.offset, a, b) else { continue };
+                c.args(["-ss", &format!("{seek:.3}"), "-t", &format!("{len:.3}"), "-i"]).arg(&cam.file);
+                // Colours first: a normal picture laid over an HDR one would come out wrong.
+                let under = if info.hdr { graph.push(format!("{}{TONEMAP}[sd{k}]", pictures[k])); format!("[sd{k}]") } else { pictures[k].clone() };
+                let w = ((place.w * info.width as f64 / 2.0).round() as u32 * 2).max(2);
+                graph.push(format!("[{input}:v:0]setpts=PTS+{wait:.3}/TB,scale={w}:-2[cam{k}]"));
+                // The same sums as ui/clipcam.js: the bottom never falls outside the picture.
+                graph.push(format!("{under}[cam{k}]overlay=x=W*{:.5}:y='max(0,min(H*{:.5},H-h))':eof_action=pass[pic{k}]", place.x, place.y));
+                pictures[k] = format!("[pic{k}]");
+                input += 1;
+            }
+            if info.hdr {
+                for (k, p) in pictures.iter_mut().enumerate().filter(|(_, p)| p.ends_with(":v:0]")) {
+                    graph.push(format!("{p}{TONEMAP}[sd{k}]"));
+                    *p = format!("[sd{k}]");
+                }
+            }
+        }
         let mut mix_label = std::collections::HashMap::new();
         let mut own_label = std::collections::HashMap::new();
         let video_label: String;
@@ -687,7 +756,7 @@ pub async fn export(
             let used: Vec<usize> = keep.iter().map(|(t, _)| t.index).collect();
             let mut chain = String::new();
             for k in 0..ranges.len() {
-                chain += &format!("[{k}:v:0]");
+                chain += &pictures[k];
                 for &i in &used {
                     chain += &format!("[{k}:a:{i}]");
                 }
@@ -713,7 +782,7 @@ pub async fn export(
                 mix_label.insert(t.index, format!("[0:a:{}]", t.index));
                 own_label.insert(t.index, format!("[0:a:{}]", t.index));
             }
-            video_label = "[0:v:0]".into();
+            video_label = pictures[0].clone();
         }
         let mut af: Vec<String> = vec![];
         if fin > 0.0 { af.push(format!("afade=t=in:st=0:d={fin:.3}")); }
@@ -749,7 +818,7 @@ pub async fn export(
         let mut vf: Vec<String> = vec![];
         // An HDR clip made into H.264 (Discord, or a card without AV1): normal colours.
         let av1 = encoder.starts_with("av1_");
-        if info.hdr && !av1 && reencode {
+        if info.hdr && !av1 && reencode && cam.is_none() {
             vf.push(TONEMAP.into());
         }
         if fin > 0.0 { vf.push(format!("fade=t=in:st=0:d={fin:.3}")); }
@@ -828,6 +897,7 @@ pub async fn export(
     if gpu == "h264_nvenc"
         && reencode
         && !faded
+        && cam.is_none()
         && ranges.len() <= MAX_GPU_PARTS
         && !GPU_PATH_FAILED.load(Ordering::Relaxed)
         && matches!(pix_fmt(tools, src).await.as_deref(), Some("yuv420p" | "yuvj420p" | "nv12"))
@@ -836,7 +906,7 @@ pub async fn export(
     }
     // An HDR clip stays HDR (AV1) when edited, if this card records AV1; a copy
     // for Discord becomes normal H.264 (it plays everywhere), as does any later try.
-    if info.hdr && reencode && fit_kbps.is_none() {
+    if info.hdr && reencode && fit_kbps.is_none() && cam.is_none() {
         if let Some(av1) = crate::gpu::detect().ffmpeg_av1_encoder() {
             encoders.push((av1, false));
         }
@@ -899,7 +969,7 @@ async fn fade_is_not_doubled() {
     let (tools, out, info) = test_env().await;
     let d = info.duration;
     let req = |info: &ClipInfo, start: f64, end: f64| ExportRequest {
-        path: info.path.clone(), start, end, volumes: vec![], target_mb: None, keep: vec![], fade: 0.5 };
+        path: info.path.clone(), start, end, volumes: vec![], target_mb: None, keep: vec![], fade: 0.5, ..Default::default() };
     let once = export(&tools, &out, &info, &req(&info, 0.0, d), |_| {}).await.unwrap();
     let i1 = probe(&tools, &once).await.unwrap();
     assert!((i1.fade_in - 0.5).abs() < 0.01 && (i1.fade_out - 0.5).abs() < 0.01, "{} {}", i1.fade_in, i1.fade_out);
@@ -1015,7 +1085,7 @@ mod real_tests {
         let (tools, out, info) = super::test_env().await;
         println!("{info:#?}");
         for (s, e) in [(1.0, 4.0), (0.0, info.duration)] {
-            let req = super::ExportRequest { path: info.path.clone(), start: s, end: e, volumes: vec![0.5, 2.0, 1.0], target_mb: None, keep: vec![], fade: 0.0 };
+            let req = super::ExportRequest { path: info.path.clone(), start: s, end: e, volumes: vec![0.5, 2.0, 1.0], target_mb: None, keep: vec![], fade: 0.0, ..Default::default() };
             let p = super::export(&tools, &out, &info, &req, |_| {}).await.unwrap();
             println!("exported {}", p.display());
         }
@@ -1029,7 +1099,7 @@ mod fit_tests {
     #[ignore]
     async fn editor_fit() {
         let (tools, out, info) = super::test_env().await;
-        let req = super::ExportRequest { path: info.path.clone(), start: 0.0, end: info.duration, volumes: vec![], target_mb: Some(10.0), keep: vec![], fade: 0.0 };
+        let req = super::ExportRequest { path: info.path.clone(), start: 0.0, end: info.duration, volumes: vec![], target_mb: Some(10.0), keep: vec![], fade: 0.0, ..Default::default() };
         let p = super::export(&tools, &out, &info, &req, |_| {}).await.unwrap();
         println!("fit {} -> {:.2} MB", p.display(), std::fs::metadata(&p).unwrap().len() as f64 / 1e6);
     }
@@ -1141,7 +1211,7 @@ mod base_name_tests {
 mod keep_tests {
     use super::{keep_ranges, parse_rate, ExportRequest};
     fn req(start: f64, end: f64, keep: Vec<(f64, f64)>) -> ExportRequest {
-        ExportRequest { path: String::new(), start, end, volumes: vec![], target_mb: None, keep, fade: 0.0 }
+        ExportRequest { path: String::new(), start, end, volumes: vec![], target_mb: None, keep, fade: 0.0, ..Default::default() }
     }
     #[test]
     fn ranges() {
@@ -1169,7 +1239,7 @@ mod cut_tests {
         let d = info.duration;
         let req = super::ExportRequest {
             path: info.path.clone(), start: 0.5, end: d - 0.5, volumes: vec![1.0, 0.5, 2.0], target_mb: None,
-            keep: vec![(0.5, d * 0.3), (d * 0.5, d * 0.7), (d * 0.8, d - 0.5)], fade: 0.5,
+            keep: vec![(0.5, d * 0.3), (d * 0.5, d * 0.7), (d * 0.8, d - 0.5)], fade: 0.5, ..Default::default()
         };
         let p = super::export(&tools, &out, &info, &req, |_| {}).await.unwrap();
         println!("cut {} (expected {:.2} s)", p.display(), d * 0.3 - 0.5 + d * 0.2 + d * 0.2 - 0.5);
@@ -1194,11 +1264,56 @@ mod perf_tests {
         ];
         for (name, keep, fade) in cases {
             let req = super::ExportRequest {
-                path: info.path.clone(), start: 5.0, end: d - 5.0, volumes: vec![], target_mb: None, keep, fade,
+                path: info.path.clone(), start: 5.0, end: d - 5.0, volumes: vec![], target_mb: None, keep, fade, ..Default::default()
             };
             let t0 = std::time::Instant::now();
             let p = super::export(&tools, &out, &info, &req, |_| {}).await.unwrap();
             println!("{name}: {:.1} s -> {}", t0.elapsed().as_secs_f64(), p.display());
         }
+    }
+}
+
+#[cfg(all(test, not(windows)))]
+mod camera_tests {
+    use super::*;
+
+    /// The camera lands on its place, at its time, in cut and uncut clips; loose it is cut the same way.
+    #[tokio::test]
+    async fn the_camera_in_the_picture() {
+        let t = crate::testutil::TempDir::new("camexport");
+        let tools = Tools { ffmpeg: "ffmpeg".into(), ffprobe: "ffprobe".into() };
+        let (clip, file) = (t.join("clip.mp4"), t.join("cam.mp4"));
+        let mut a = command(Path::new("ffmpeg"));
+        a.args(["-v", "error", "-y", "-f", "lavfi", "-i", "color=black:s=640x360:r=30:d=6", "-f", "lavfi", "-i", "sine=d=6", "-pix_fmt", "yuv420p", "-shortest"]).arg(&clip);
+        run(a).await.unwrap();
+        // Camera: grey for 2 s, then white; it began 1 s into the clip.
+        let mut b = command(Path::new("ffmpeg"));
+        b.args(["-v", "error", "-y", "-f", "lavfi", "-i", "color=gray:s=320x180:r=30:d=2", "-f", "lavfi", "-i", "color=white:s=320x180:r=30:d=2",
+            "-filter_complex", "[0][1]concat=n=2", "-pix_fmt", "yuv420p", "-g", "15"]).arg(&file);
+        run(b).await.unwrap();
+        let info = open(&tools, &t.join("cache"), &clip).await.unwrap();
+        let cam = crate::camera::Cam { file, offset: 1.0, place: None };
+        // Brightness at a spot (part of the picture) and time.
+        let at = |f: PathBuf, x: f64, y: f64, s: f64| { let tools = tools.ffmpeg.clone(); async move {
+            let mut c = command(&tools);
+            c.args(["-v", "error", "-ss", &format!("{s}"), "-i"]).arg(f)
+                .args(["-frames:v", "1", "-vf", &format!("crop=2:2:iw*{x}:ih*{y},format=gray"), "-f", "rawvideo", "-"]);
+            run(c).await.unwrap().stdout[0]
+        } };
+        let place = crate::camera::Place { x: 0.5, y: 0.9, w: 0.25 }; // too low: it moves up to 0.75
+        let req = |keep: Vec<(f64, f64)>, camera| ExportRequest { path: info.path.clone(), start: 0.0, end: 6.0, keep, camera, cam: Some(cam.clone()), ..Default::default() };
+        let whole = export(&tools, &t, &info, &req(vec![], Some(place)), |_| {}).await.unwrap();
+        let v = [at(whole.clone(), 0.6, 0.8, 0.5).await, at(whole.clone(), 0.6, 0.8, 2.0).await, at(whole.clone(), 0.6, 0.8, 4.0).await,
+            at(whole.clone(), 0.6, 0.8, 5.5).await, at(whole.clone(), 0.6, 0.7, 4.0).await, at(whole.clone(), 0.45, 0.8, 4.0).await];
+        assert!(v[0] < 25 && (90..170).contains(&v[1]) && v[2] > 220 && v[3] < 25 && v[4] < 25 && v[5] < 25, "{v:?}");
+        // 1.5-2.5 (grey) and 3.5-4.5 (white) kept.
+        let parts = vec![(1.5, 2.5), (3.5, 4.5)];
+        let cut = export(&tools, &t, &info, &req(parts.clone(), Some(place)), |_| {}).await.unwrap();
+        let v = [at(cut.clone(), 0.6, 0.8, 0.5).await, at(cut, 0.6, 0.8, 1.5).await];
+        assert!((90..170).contains(&v[0]) && v[1] > 220, "{v:?}");
+        let loose = t.join("loose.mp4");
+        cut_camera(&tools, &cam, &[(0.0, 2.0), (3.5, 4.5)], &loose).await.unwrap();
+        let v = [at(loose.clone(), 0.5, 0.5, 0.5).await, at(loose.clone(), 0.5, 0.5, 1.5).await, at(loose, 0.5, 0.5, 2.5).await];
+        assert!(v[0] < 25 && (90..170).contains(&v[1]) && v[2] > 220, "{v:?}");
     }
 }
