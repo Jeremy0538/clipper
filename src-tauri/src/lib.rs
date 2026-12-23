@@ -827,6 +827,8 @@ struct SettingsView {
     clip_camera: bool,
     camera_place: camera::Place,
     camera_share: bool,
+    camera_id: String,
+    camera_name: String,
     camera_asked: bool,
     /// Whether this PC can (Linux for now).
     camera_possible: bool,
@@ -946,6 +948,8 @@ async fn get_settings(state: tauri::State<'_, AppState>) -> Result<SettingsView,
         clip_camera: u.clip_camera,
         camera_place: u.camera_place,
         camera_share: u.camera_share,
+        camera_id: u.camera_id.clone(),
+        camera_name: u.camera_name.clone(),
         camera_asked: u.camera_asked,
         #[cfg(windows)]
         camera_possible: false,
@@ -2408,6 +2412,15 @@ async fn set_camera_place(state: tauri::State<'_, AppState>, place: camera::Plac
     u.save(&state.settings_file).map_err(|e| e.to_string())
 }
 
+/// Which camera is meant ("" = every camera). Doesn't open it.
+#[tauri::command]
+async fn set_camera(state: tauri::State<'_, AppState>, id: String, name: String) -> Result<(), String> {
+    let mut u = state.user.lock().await;
+    (u.camera_id, u.camera_name) = (id, name);
+    crate::clog!("camera chosen: {}", if u.camera_id.is_empty() { "every camera" } else { &u.camera_name });
+    u.save(&state.settings_file).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn camera_state() -> &'static str { camera::state() }
 
@@ -3061,7 +3074,7 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .invoke_handler(tauri::generate_handler![
             get_status, start_buffer, stop_buffer, save_clip, restart_recorder, list_clips, clip_thumb, get_settings, set_hotkey,
-            camera_test::test_camera, clip_camera, clip_camera_place, clip_camera_drop, set_camera_place, camera_state, set_buffer, set_option, open_log_folder, set_audio,
+            camera_test::test_camera, camera_test::list_cameras, set_camera, clip_camera, clip_camera_place, clip_camera_drop, set_camera_place, camera_state, set_buffer, set_option, open_log_folder, set_audio,
             list_audio_devices, list_games, set_game_enabled, list_running_apps, add_custom_game, toggle_recording, list_monitors,
             set_screen_monitor, set_quality,
             remove_custom_game, set_meters,

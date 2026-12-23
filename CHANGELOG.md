@@ -6,6 +6,7 @@ them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
 ## 0.10.0-test.7
 
+- Windows: choose which camera you use, in Settings → Help.
 - Windows: the camera test has a "Test anyway" button for when Windows doesn't say that Discord uses your camera.
 - Report a problem: the place for the logs is now above the technical details, so the file is always attached.
 

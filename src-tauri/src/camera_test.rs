@@ -16,7 +16,19 @@ pub struct Camera {
     fps: f64,
 }
 
-/// `state`: ask (Windows: no program seen, the user may test anyway), works, fails, lost (the other program's camera stopped), idle (nobody uses a
+#[derive(Serialize, Clone, Debug)]
+pub struct Found {
+    id: String,
+    name: String,
+}
+
+/// The cameras Windows knows, without opening one. None on Linux: there the one in use counts.
+#[tauri::command]
+pub async fn list_cameras() -> Vec<Found> {
+    tauri::async_runtime::spawn_blocking(sys::list).await.unwrap_or_default()
+}
+
+/// `state`: gone (the chosen camera isn't connected), ask (Windows: no program seen, the user may test anyway), works, fails, lost (the other program's camera stopped), idle (nobody uses a
 /// camera), none (no camera), denied (Windows' privacy setting).
 #[derive(Serialize, Clone, Debug)]
 pub struct Outcome {
@@ -37,14 +49,15 @@ fn has_picture(fps: f64, brightness: u32) -> bool {
 }
 
 #[tauri::command]
-pub async fn test_camera(anyway: bool) -> Result<Outcome, String> {
+pub async fn test_camera(state: tauri::State<'_, crate::AppState>, anyway: bool) -> Result<Outcome, String> {
+    let chosen = state.user.lock().await.camera_id.clone();
     {
         static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         use std::sync::atomic::Ordering::SeqCst;
         if BUSY.swap(true, SeqCst) { return Err("the test is still running".into()) }
         // A camera driver can hang: the page gets its answer anyway, the thread frees BUSY.
         let job = tauri::async_runtime::spawn_blocking(move || {
-            let r = sys::test(anyway).map_err(|e| format!("{e:#}"));
+            let r = sys::test(anyway, &chosen).map_err(|e| format!("{e:#}"));
             BUSY.store(false, SeqCst);
             r
         });
@@ -115,7 +128,9 @@ mod sys {
         std::fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default().trim().to_string()
     }
 
-    pub fn test(_anyway: bool) -> Result<Outcome> {
+    pub fn list() -> Vec<super::Found> { vec![] }
+
+    pub fn test(_anyway: bool, _chosen: &str) -> Result<Outcome> {
         let mut all: Vec<String> = std::fs::read_dir("/sys/class/video4linux").into_iter().flatten().flatten()
             .filter_map(|e| e.file_name().into_string().ok()).filter(|n| n.starts_with("video")).collect();
         all.sort();
@@ -290,22 +305,34 @@ mod sys {
         out
     }
 
-    pub fn test(anyway: bool) -> Result<Outcome> {
-        let cams = DeviceInformation::FindAllAsyncDeviceClass(DeviceClass::VideoCapture)?.get()?;
-        let n = cams.Size()?;
+    fn all() -> Result<Vec<(HSTRING, String)>> {
+        let l = DeviceInformation::FindAllAsyncDeviceClass(DeviceClass::VideoCapture)?.get()?;
+        (0..l.Size()?).map(|i| { let c = l.GetAt(i)?; Ok((c.Id()?, c.Name()?.to_string())) }).collect()
+    }
+
+    pub fn list() -> Vec<super::Found> {
+        all().unwrap_or_else(|e| { clog!("cameras: {e:#}"); vec![] }).into_iter().map(|(id, name)| super::Found { id: id.to_string(), name }).collect()
+    }
+
+    pub fn test(anyway: bool, chosen: &str) -> Result<Outcome> {
+        let mut cams = all()?;
+        let n = cams.len();
         if n == 0 { return Ok(Outcome { state: "none", cameras: vec![] }) }
         let before = users();
-        let names: Vec<String> = (0..n).filter_map(|i| Some(cams.GetAt(i).ok()?.Name().ok()?.to_string())).collect();
+        let names: Vec<String> = cams.iter().map(|c| c.1.clone()).collect();
         clog!("camera test: {n} camera(s) {names:?}, in use by {before:?}{}", if anyway { ", testing anyway" } else { "" });
+        if !chosen.is_empty() {
+            cams.retain(|c| c.0.to_string() == chosen);
+            clog!("camera test: only the chosen one: {:?}", cams.first().map(|c| &c.1));
+            if cams.is_empty() { return Ok(Outcome { state: "gone", cameras: vec![] }) }
+        }
         // Never turns a camera on by itself.
         if before.is_empty() && !anyway { return Ok(Outcome { state: "ask", cameras: vec![] }) }
         let (mut out, mut denied) = (vec![], false);
         let start = Instant::now();
-        for i in 0..n {
+        for (id, name) in cams {
             if start.elapsed() > Duration::from_secs(25) { break }
-            let c = cams.GetAt(i)?;
-            let name = c.Name()?.to_string();
-            let (fps, light) = read(&c.Id()?).unwrap_or_else(|e| {
+            let (fps, light) = read(&id).unwrap_or_else(|e| {
                 clog!("camera test: {name}: {e:#}");
                 denied |= e.downcast_ref::<windows::core::Error>().is_some_and(|e| e.code() == DENIED);
                 (0.0, 0)
