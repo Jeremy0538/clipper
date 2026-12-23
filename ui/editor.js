@@ -22,16 +22,22 @@ let landed = 0;
 function preview(t) {
   const far = Math.abs(landed - t) > SCRUB_FAR;   // measured before seekTo moves currentTime
   seekTo(t);
-  const f = far && thumbAt(t);
-  if (f) {
-    $("ed-scrub").src = convertFileSrc(f);
-    $("ed-scrub").classList.add("on");
-  }
+  const im = $("ed-scrub"), on = im.classList.contains("on"), f = (far || on) && thumbAt(t);
+  if (f && im.dataset.f !== f && thumbImg(f).complete) { im.dataset.f = f; im.src = convertFileSrc(f); }
+  if (far && f && (on || im.dataset.f === f)) { im.classList.add("on"); clearTimeout(scrubTimer); scrubTimer = setTimeout(scrubCalm, 250); }
 }
+// The image stays for as long as the drag is fast: going back to the video for every
+// frame that lands made the picture flicker.
+let scrubTimer = 0;
+function scrubCalm() {
+  if (edv.seeking && Math.abs(landed - (ed.shownTime ?? landed)) > SCRUB_FAR) { scrubTimer = setTimeout(scrubCalm, 60); return; }
+  scrubOff();
+}
+function scrubOff() { clearTimeout(scrubTimer); scrubTimer = 0; $("ed-scrub").classList.remove("on"); }
 function endPreview() {
   if (ed.shownTime == null) return;
   const t = ed.shownTime;
-  edv.addEventListener("seeked", () => $("ed-scrub").classList.remove("on"), { once: true });
+  edv.addEventListener("seeked", scrubOff, { once: true });
   seekTo(t);
 }
 
@@ -49,12 +55,10 @@ edv.addEventListener("seeked", () => {
   landed = edv.currentTime;
   if (seekWanted !== null) {
     const t = seekWanted; seekWanted = null;
-    // Close enough to the cursor: the real frame replaces the keyframe image.
-    if (Math.abs(landed - t) <= SCRUB_FAR) $("ed-scrub").classList.remove("on");
     edv.currentTime = t + 0.0005;
   } else {
     ed.shownTime = null;
-    $("ed-scrub").classList.remove("on");
+    if (!scrubTimer) scrubOff();
   }
 });
 // m:ss.cc, rounded to hundredths first: 119.997 s is "2:00.00", not "1:60.00".
@@ -119,7 +123,7 @@ async function openEditor(c) {
   $("ed-export").disabled = true;
   // Everything at once: the video, the sound and the timeline's pictures don't wait for each other.
   stopAudio(); dropTracks();
-  $("ed-scrub").classList.remove("on");
+  scrubOff(); delete $("ed-scrub").dataset.f;
   edv.defaultPlaybackRate = ed.rate;   // a new source resets playbackRate to this one: set both
   edv.src = videoSrc(c.path);
   edv.playbackRate = ed.rate;
@@ -251,7 +255,7 @@ edv.addEventListener("playing", () => { $("ed-play").classList.remove("waiting")
 edv.addEventListener("waiting", () => { if (!edv.paused) { $("ed-play").classList.add("waiting"); stopAudio(); } });
 const showPaused = () => { $("ed-play").classList.remove("playing", "waiting"); $("ed-play").title = T("Play (Space)"); };
 edv.onpause = () => { showPaused(); stopAudio(); };
-edv.addEventListener("play", () => $("ed-scrub").classList.remove("on"));
+edv.addEventListener("play", scrubOff);
 edv.onseeked = () => { if (!edv.paused && edv.readyState >= 3) startAudio(); renderTimeline(); };
 setInterval(() => {   // drift correction
   if (edv.paused || !ed.playingFrom) return;
