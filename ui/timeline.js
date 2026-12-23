@@ -36,7 +36,7 @@ function tlDraw(anim) {
     e.at = { left, w, top };
     e.style.left = left + "px"; e.style.width = w + "px"; e.style.top = top + "px";
     const name = tlLabel(i);
-    if (e.name !== name) { e.querySelector(".tl-name").textContent = e.name = name; e.title = name; }
+    if (e.name !== name) { e.querySelector(".tl-name").textContent = e.name = name; }
     e.classList.toggle("gone", !!stMedia(i)?.gone);
     tlFillZooms(e, i);
     if (move && fresh) e.animate([{ opacity: 0, transform: "scale(.9)" }, { opacity: 1, transform: "none" }], { duration: 180, easing: EASE });
@@ -200,6 +200,8 @@ tlBox.addEventListener("pointerdown", (e) => {
     if (z) { if (!st.sel.has(i.id) || st.sel.size > 1) select(i.id); st.zoom = +z.dataset.zoom; tlMarks(); inspect(); }
     else if (!st.sel.has(i.id) || kind !== "move") select(i.id);
     tlDrag = { kind, i, main, el: c, x: e.clientX, y: e.clientY, f0: tlFrame(e.clientX), start: main ? starts()[st.doc.items.indexOf(i)] : i.at, was: shot(), base: JSON.parse(JSON.stringify(i)), order: [...st.doc.items], moved: false };
+    // Several clips selected: they all go along, in a stack under the mouse.
+    tlDrag.group = kind === "move" && main && st.sel.size > 1 && st.sel.has(i.id) ? st.doc.items.filter((x) => st.sel.has(x.id)) : [i];
   }
   tlDrag.id = e.pointerId; tlDrag.last = e;
   tlBox.setPointerCapture(e.pointerId);
@@ -224,7 +226,7 @@ function tlEdge() {
 function tlMove(e) {
   const d = tlDrag, f = tlFrame(e.clientX);
   if (d.kind === "seek") return stSeek(f);
-  if (!d.moved) { if (Math.abs(e.clientX - d.x) + Math.abs(e.clientY - d.y) < 4) return; d.moved = true; d.el.classList.add("drag"); }
+  if (!d.moved) { if (Math.abs(e.clientX - d.x) + Math.abs(e.clientY - d.y) < 4) return; d.moved = true; d.el.classList.add("drag"); if (d.kind === "move") tlLift(d); }
   const { i, base } = d;
   let by = Math.round(f - d.f0);
   if (d.kind === "zmove" || d.kind === "zlen") {
@@ -257,19 +259,21 @@ function tlMove(e) {
   }
   const dx = (f - d.f0) * st.pps, dy = e.clientY - d.y;
   if (d.main) {
-    d.el.style.transform = `translate(${dx}px,${clamp(dy, -14, 14)}px)`;
-    // Past the middle of a neighbour: they change places.
-    const mid = d.start + (f - d.f0) + i.len / 2, rest = d.order.filter((x) => x !== i);
+    d.dx = dx; d.dy = clamp(dy, -14, 14);
+    d.el.style.transform = `translate(${d.dx}px,${d.dy}px)`;
+    // Past the middle of a neighbour: they change places. Several clips move as one block.
+    const g = d.group, len = g.reduce((a, x) => a + x.len, 0), mid = d.start + (f - d.f0) + len / 2, rest = d.order.filter((x) => !g.includes(x));
     let k = 0, at = 0;
     for (const x of rest) { if (mid > at + x.len / 2) { k++; at += x.len; } else break; }
-    if (rest[k - 1] !== st.doc.items[st.doc.items.indexOf(i) - 1] || st.doc.items[0] === i && k) {
-      st.doc.items = [...rest.slice(0, k), i, ...rest.slice(k)];
+    const next = [...rest.slice(0, k), ...g, ...rest.slice(k)];
+    if (next.some((x, n) => x !== st.doc.items[n])) {
+      st.doc.items = next;
       const s = starts();
       st.doc.items.forEach((x, n) => {
         if (x === i) return;
         const el = tlEls.get(x.id), left = tlX(s[n]), old = el.at.left;
         el.at.left = left; el.style.left = left + "px";
-        if (Math.abs(old - left) > .5 && motionOk()) el.animate([{ transform: `translateX(${old - left}px)` }, { transform: "none" }], { duration: 200, easing: EASE });
+        if (!g.includes(x) && Math.abs(old - left) > .5 && motionOk()) el.animate([{ transform: `translateX(${old - left}px)` }, { transform: "none" }], { duration: 200, easing: EASE });
       });
     }
     return;
@@ -291,6 +295,38 @@ function showEdge(i, local) {
   st.t = Math.max(0, (k >= 0 ? starts()[k] : i.at) + local);
   stDraw();
 }
+// Picked up: the clip comes up a little. With more selected, the others fly to it and stay
+// under it as a small stack, with how many there are on top (like moving apps on a phone).
+function tlLift(d) {
+  const others = d.group.filter((x) => x !== d.i).map((x) => tlEls.get(x.id)).filter(Boolean);
+  if (!others.length) return;
+  d.stack = others.map((el, n) => { el.classList.add("drag", "stacked"); el.style.zIndex = 3 - Math.min(n, 2); return { el, x: el.at.left, y: el.at.top, w: el.at.w, n: n + 1 }; });
+  const badge = mk("b", "tl-count", String(d.group.length));
+  d.el.append(badge); d.badge = badge;
+  const step = () => {
+    const k = motionOk() ? .22 : 1, g = d.el.at, gx = g.left + (d.dx || 0), gy = g.top + (d.dy || 0);
+    for (const s of d.stack) {
+      const off = Math.min(s.n, 3) * 5;
+      s.x += (gx + off - s.x) * k; s.y += (gy + off - s.y) * k; s.w += (g.w - s.w) * k;
+      s.el.style.transform = `translate(${s.x - s.el.at.left}px,${s.y - s.el.at.top}px)`; s.el.style.width = s.w + "px";
+    }
+    d.raf = requestAnimationFrame(step);
+  };
+  step();
+}
+// Let go: the stack goes back to the clips' places on the timeline.
+function tlLand(d) {
+  cancelAnimationFrame(d.raf);
+  if (d.badge) { const b = d.badge; if (motionOk()) b.animate([{ opacity: 1, scale: 1 }, { opacity: 0, scale: .5 }], { duration: 140, easing: "ease-in" }).onfinish = () => b.remove(); else b.remove(); }
+  const was = (d.stack || []).map((s) => ({ s, r: s.el.getBoundingClientRect() }));
+  for (const { s } of was) { s.el.classList.remove("drag", "stacked"); s.el.style.transform = ""; s.el.style.zIndex = ""; }
+  return () => {
+    for (const { s, r } of was) {
+      const to = s.el.getBoundingClientRect();
+      if (motionOk() && to.width) s.el.animate([{ transform: `translate(${r.left - to.left}px,${r.top - to.top}px)`, width: r.width + "px" }, { transform: "none", width: to.width + "px" }], { duration: 260, delay: Math.min(s.n, 6) * 25, easing: EASE, fill: "backwards" });
+    }
+  };
+}
 function tlUp(e) {
   const d = tlDrag;
   if (!d || e.pointerId !== d.id) return;
@@ -298,12 +334,13 @@ function tlUp(e) {
   snapLine(null);
   if (d.kind === "seek") return;
   d.el.classList.remove("drag");
+  const landing = tlLand(d);
   if (!d.moved) { if (d.kind === "move") { select(d.i.id); const at = tlFrame(e.clientX); stSeek(at); } return; }
   // One step: from how it was before the drag to how it is now.
   const now = shot();
   const from = d.el.getBoundingClientRect();
   d.el.style.transform = "";
-  if (now === d.was) return tlDraw(false);
+  if (now === d.was) { tlDraw(false); return landing(); }
   const after = JSON.parse(now);
   [st.doc.items, st.doc.layers] = JSON.parse(d.was);
   stEdit(() => {
@@ -312,7 +349,8 @@ function tlUp(e) {
     st.doc.items = after[0];
   }, { ripple: d.main });
   const to = d.el.getBoundingClientRect();
-  if (motionOk() && d.kind === "move") d.el.animate([{ transform: `translate(${from.left - to.left}px,${from.top - to.top}px)` }, { transform: "none" }], { duration: 200, easing: EASE });
+  if (motionOk() && d.kind === "move") d.el.animate([{ transform: `translate(${from.left - to.left}px,${from.top - to.top}px)` }, { transform: "none" }], { duration: 220, easing: EASE });
+  landing();
   if (d.main && d.kind !== "zmove" && d.kind !== "zlen") { const k = st.doc.items.findIndex((i) => i.id === d.i.id); if (k >= 0) stSeek(d.kind === "right" ? starts()[k + 1] - 1 : starts()[k]); }
 }
 tlBox.addEventListener("pointerup", tlUp);
@@ -329,23 +367,32 @@ $("st-cuts").addEventListener("click", (e) => {
 // `drop(frame, onMain, lane)`; a click without dragging is `click`.
 function dragIn(e, el, click, drop) {
   if (e.button !== 0) return;
-  const x0 = e.clientX, y0 = e.clientY;
-  let ghost = null;
+  const x0 = e.clientX, y0 = e.clientY, r0 = el.getBoundingClientRect(), gx = x0 - r0.left, gy = y0 - r0.top;
+  let ghost = null, raf = 0, pos = null, to = null, size = 1, sizeTo = 1.06;
   const place = (v) => {
     const r = tlBox.getBoundingClientRect(), y = v.clientY - r.top + tlBox.scrollTop, inside = v.clientX > r.left && v.clientX < r.right && v.clientY > r.top && v.clientY < r.bottom;
     if (!inside) return null;
     const main = tlTop("main"), rows = tlRows();
     return { f: Math.max(0, tlFrame(v.clientX)), main: y >= main - 4 && y < main + TL.main + 4, lane: Math.max(0, rows.up - 1 - Math.floor((y - TL.ruler) / (TL.lane + TL.gap))) };
   };
+  const paint = () => { ghost.style.transform = `translate(${pos.x}px,${pos.y}px) scale(${size})`; };
+  const step = () => {
+    const k = motionOk() ? .35 : 1;
+    pos.x += (to.x - pos.x) * k; pos.y += (to.y - pos.y) * k; size += (sizeTo - size) * (motionOk() ? .25 : 1);
+    paint(); raf = requestAnimationFrame(step);
+  };
   const move = (v) => {
     if (!ghost) {
       if (Math.abs(v.clientX - x0) + Math.abs(v.clientY - y0) < 6) return;
-      const r = el.getBoundingClientRect();
-      ghost = el.cloneNode(true); ghost.classList.add("st-ghost"); ghost.style.width = r.width + "px"; ghost.style.height = r.height + "px";
-      document.body.append(ghost); stPause();
+      ghost = el.cloneNode(true); ghost.classList.add("st-ghost"); ghost.style.width = r0.width + "px"; ghost.style.height = r0.height + "px";
+      ghost.style.transformOrigin = `${gx}px ${gy}px`;
+      pos = { x: r0.left, y: r0.top }; to = { ...pos };
+      document.body.append(ghost); el.classList.add("lifted"); stPause();
+      step();
     }
-    ghost.style.transform = `translate(${v.clientX - 40}px,${v.clientY - 20}px)`;
     const p = place(v);
+    // Over the timeline it gets smaller, as it is about to go in.
+    to = { x: v.clientX - gx, y: v.clientY - gy }; sizeTo = p ? .62 : 1.06;
     $("st-tl").classList.toggle("over", !!p);
     snapLine(p ? (p.main ? starts()[cutNear(p.f)] : snapTo(p.f) ?? p.f) : null);
   };
@@ -353,8 +400,12 @@ function dragIn(e, el, click, drop) {
     removeEventListener("pointermove", move); removeEventListener("pointerup", up); removeEventListener("pointercancel", up);
     $("st-tl").classList.remove("over"); snapLine(null);
     if (!ghost) return v.type === "pointerup" && click();
-    ghost.remove();
-    const p = v.type === "pointerup" && place(v);
+    cancelAnimationFrame(raf);
+    const p = v.type === "pointerup" && place(v), g = ghost, done = () => { g.remove(); el.classList.remove("lifted"); };
+    if (!motionOk()) done();
+    // Dropped: it melts into the timeline. Not dropped: back to where it came from.
+    else if (p) g.animate([{ opacity: 1 }, { opacity: 0, transform: `translate(${pos.x}px,${pos.y + 10}px) scale(${size * .7})` }], { duration: 160, easing: "ease-in", fill: "forwards" }).onfinish = done;
+    else g.animate([{ transform: g.style.transform }, { transform: `translate(${r0.left}px,${r0.top}px) scale(1)` }], { duration: 280, easing: EASE, fill: "forwards" }).onfinish = done;
     if (p) drop(Math.round(p.main ? p.f : snapTo(p.f) ?? p.f), p.main, p.lane);
   };
   addEventListener("pointermove", move); addEventListener("pointerup", up); addEventListener("pointercancel", up);

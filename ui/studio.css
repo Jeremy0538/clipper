@@ -91,7 +91,8 @@
 @keyframes tr-veil { 0%, 20%, 80%, 100% { opacity:0; } 50% { opacity:1; } }
 @keyframes tr-slide { 0%, 25% { transform:translateX(100%); } 75%, 100% { transform:none; } }
 @keyframes tr-wipe { 0%, 25% { clip-path:inset(0 0 0 100%); } 75%, 100% { clip-path:inset(0); } }
-.st-ghost { position:fixed !important; left:0; top:0; z-index:50; margin:0; pointer-events:none; opacity:.85; box-shadow:var(--shadow-pop); border-radius:var(--r); overflow:hidden; }
+.st-ghost { position:fixed !important; left:0; top:0; z-index:50; margin:0; pointer-events:none; box-shadow:var(--shadow-pop); border-radius:var(--r); overflow:hidden; will-change:transform; }
+.lifted { opacity:.35; transition:opacity .15s; }
 
 /* The video */
 #st-stage { position:relative; flex:1; min-height:80px; display:grid; place-items:center; background:var(--bg); }
@@ -176,7 +177,12 @@
 .tl-c::after { content:""; position:absolute; inset:0; border-radius:inherit; pointer-events:none; box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--fg) 16%, transparent); transition:box-shadow .12s; }
 .tl-c.fresh::after { box-shadow:inset 0 0 0 2px var(--boost); }
 .tl-c.sel::after { box-shadow:inset 0 0 0 2px var(--accent); }
-.tl-c.drag { z-index:4; opacity:.88; box-shadow:var(--shadow-pop); cursor:grabbing; }
+.tl-c { transition:scale .16s cubic-bezier(.2,.8,.2,1); }
+.tl-c.drag { z-index:4; box-shadow:var(--shadow-pop); cursor:grabbing; scale:1.04; }
+.tl-c.stacked { opacity:.75; pointer-events:none; scale:1; }
+.tl-count { position:absolute; top:5px; right:14px; z-index:5; min-width:20px; height:20px; padding:0 6px; border-radius:10px; background:var(--accent); color:var(--on-accent); font-size:12px; font-weight:700; line-height:20px; text-align:center; box-shadow:0 1px 4px rgb(0 0 0 / .35); animation:tl-pop .22s cubic-bezier(.2,.8,.2,1.4); }
+@keyframes tl-pop { from { scale:.3; opacity:0; } }
+@media (prefers-reduced-motion: reduce) { .tl-c { transition:none; } .tl-count { animation:none; } }
 .tl-c.gone { background:color-mix(in srgb, var(--danger) 45%, var(--surface)); }
 .tl-strip { position:absolute; inset:0; overflow:hidden; }
 .tl-c.main .tl-strip { bottom:16px; }

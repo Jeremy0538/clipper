@@ -36,10 +36,9 @@ const PANELS = {
     grid.append(...all.map((c) => {
       const e = mk("div", "st-clip" + (used.has(c.id) ? " used" : "")), t = moThumb(c, false), add = mk("button", "st-add");
       e.dataset.clip = c.id; e.tabIndex = 0; e.setAttribute("role", "button");
-      add.innerHTML = ico("plus"); add.title = T("Put on the timeline"); add.setAttribute("aria-label", add.title); add.tabIndex = -1;
+      add.innerHTML = ico("plus"); add.setAttribute("aria-label", T("Put on the timeline")); add.tabIndex = -1;
       t.append(add, mk("span", "st-in", T("In the video")));
       e.append(t, mk("b", "", c.game), mk("small", "", `${c.who} · ${new Date(c.made * 1000).toLocaleDateString(LOC(), { day: "numeric", month: "short" })}`));
-      e.title = T("Click to put it on the timeline, or drag it there");
       e.onpointerdown = (ev) => dragIn(ev, t, () => addClip(c), (f) => addClip(c, f));
       e.onkeydown = (ev) => { if (ev.key === "Enter") addClip(c); };
       return e;
@@ -77,7 +76,7 @@ function filesPanel(sound) {
   for (const [k, m] of Object.entries(st.doc.media)) {
     if (!m.added || (m.kind === "audio") !== sound) continue;
     const e = mk("div", sound ? "st-sound" : "st-clip"), t = mk("div", "thumb");
-    e.tabIndex = 0; e.setAttribute("role", "button"); e.title = T("Click to put it on the timeline, or drag it there");
+    e.tabIndex = 0; e.setAttribute("role", "button");
     if (sound) e.innerHTML = ico("sound");
     else { if (m.kind === "image") { const i = mk("img"); i.src = convertFileSrc(m.path); i.alt = ""; i.draggable = false; t.append(i); } else { const v = mk("i", "st-still"), s = artOf(m, "strip"); if (s) v.style.cssText = `background-image:url("${convertFileSrc(s[0])}");background-size:${s[1] * 100}% 100%`; t.append(v); } e.append(t); }
     e.append(mk("b", "", m.name));
