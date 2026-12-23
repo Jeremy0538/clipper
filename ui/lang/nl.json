@@ -1073,5 +1073,19 @@
  "Take the project to another PC": "Het project meenemen naar een andere pc",
  "Click the three dots and Save as one file. On the other PC: Open a project file, under the months.": "Klik op de drie puntjes en op Opslaan als één bestand. Op de andere pc: Projectbestand openen, onder de maanden.",
  "Click the clip and drag In or Out under Fade on the right.": "Klik op de clip en sleep rechts onder Vervagen aan In of Uit.",
- "Click the camera video on the timeline. On the right you choose In the corner, Side by side or Only this.": "Klik op de cameravideo op de tijdlijn. Rechts kies je In de hoek, Naast elkaar of Alleen dit."
+ "Click the camera video on the timeline. On the right you choose In the corner, Side by side or Only this.": "Klik op de cameravideo op de tijdlijn. Rechts kies je In de hoek, Naast elkaar of Alleen dit.",
+  "Camera next to Discord": "Camera naast Discord",
+  "Test your camera": "Test je camera",
+  "Turn your camera on in a Discord call first. Clipper looks along for a few seconds; nothing is saved or sent.": "Zet eerst je camera aan in een Discord-gesprek. Clipper kijkt een paar seconden mee; er wordt niets opgeslagen of verstuurd.",
+  "Test camera": "Camera testen",
+  "Looking along… Keep your camera on in Discord.": "Clipper kijkt mee… Laat je camera aan in Discord.",
+  "{name}: picture, {fps} frames per second": "{name}: beeld, {fps} beelden per seconde",
+  "{name}: no picture": "{name}: geen beeld",
+  "It works. {list}": "Het werkt. {list}",
+  "No program is using your camera now. Turn it on in a Discord call and try again.": "Geen enkel programma gebruikt nu je camera. Zet hem aan in een Discord-gesprek en probeer het opnieuw.",
+  "Windows finds no camera on this PC.": "Windows vindt geen camera op deze pc.",
+  "Windows blocks the camera for apps. Allow it in Windows Settings → Privacy & security → Camera.": "Windows blokkeert de camera voor apps. Sta het toe in Windows-instellingen → Privacy en beveiliging → Camera.",
+  "It does not work: the other program's camera stopped during the test.": "Het werkt niet: de camera van het andere programma stopte tijdens de test.",
+  "It does not work. {list}": "Het werkt niet. {list}",
+  "The camera test failed: {error}": "De cameratest is mislukt: {error}"
 }

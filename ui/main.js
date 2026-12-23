@@ -1204,6 +1204,25 @@ function renderReportPics() {
   }));
   $("report-add-pics").disabled = reportPics.length >= 6;
 }
+// Can Clipper see the camera while Discord uses it? (Windows; camera_test.rs)
+$("cam-test").classList.toggle("hidden", !!window.CLIPPER_I18N?.linux);
+$("cam-test-go").onclick = async () => {
+  const out = $("cam-test-text"), go = $("cam-test-go");
+  go.disabled = true;
+  out.textContent = T("Looking along… Keep your camera on in Discord.");
+  try {
+    const r = await invoke("test_camera");
+    const list = r.cameras.map((c) => c.works ? TF("{name}: picture, {fps} frames per second", { name: c.name, fps: Math.round(c.fps) })
+      : TF("{name}: no picture", { name: c.name })).join(" · ");
+    out.textContent = r.state === "works" ? TF("It works. {list}", { list })
+      : r.state === "idle" ? T("No program is using your camera now. Turn it on in a Discord call and try again.")
+      : r.state === "none" ? T("Windows finds no camera on this PC.")
+      : r.state === "denied" ? T("Windows blocks the camera for apps. Allow it in Windows Settings → Privacy & security → Camera.")
+      : r.state === "lost" ? T("It does not work: the other program's camera stopped during the test.")
+      : TF("It does not work. {list}", { list });
+  } catch (err) { out.textContent = TF("The camera test failed: {error}", { error: err }); }
+  go.disabled = false;
+};
 $("report-add-pics").onclick = async () => {
   try {
     const picked = await invoke("pick_pictures");

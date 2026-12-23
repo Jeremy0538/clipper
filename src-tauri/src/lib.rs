@@ -1,5 +1,6 @@
 mod autobuffer;
 mod autostart;
+mod camera_test;
 mod clips;
 mod drag;
 mod drag_pic;
@@ -2960,7 +2961,7 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .invoke_handler(tauri::generate_handler![
             get_status, start_buffer, stop_buffer, save_clip, restart_recorder, list_clips, clip_thumb, get_settings, set_hotkey,
-            set_buffer, set_option, open_log_folder, set_audio,
+            camera_test::test_camera, set_buffer, set_option, open_log_folder, set_audio,
             list_audio_devices, list_games, set_game_enabled, list_running_apps, add_custom_game, toggle_recording, list_monitors,
             set_screen_monitor, set_quality,
             remove_custom_game, set_meters,
