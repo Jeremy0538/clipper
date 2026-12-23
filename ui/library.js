@@ -996,11 +996,12 @@ async function dragClips(c, at, zoom) {
     const pile = flyPile(cards, at, await zoom, list.length);
     if (!(await pile.landed)) { pile.back(); return; }   // let go before that: nothing is dragged
     const started = await listen("clip-drag-started", () => pile.handOver());
-    let how;
+    let how = [false, null];
     try { how = await invoke("start_clip_drag", { paths: list.map((x) => x.path), maxMb: mb, accent: accent ? accent.map(Math.round) : null, badge: list.length > 1 ? badgePng(list.length) : null }); }
     finally { started(); pile.handOver(); }
+    if (!how[0] && how[1]) flyHome(list, how[1], await zoom);
     for (const el of cards) el?.classList.remove("dragging");
-    if (how === "dropped") {
+    if (how[0]) {
       say(TP(list.length, "1 file is ready to send", "{n} files are ready to send"));
       for (const x of list) if (PREP.get(x.path)?.state === "ready") { PREP.delete(x.path); prepPaint(x.path); }
     }
@@ -1081,6 +1082,25 @@ function flyPile(cards, at, zoom, count) {
       }
     },
   };
+}
+// Let go over Clipper itself: the pile comes apart and every clip flies back to its place.
+function flyHome(list, [px, py], zoom) {
+  if (!motionOk()) return;
+  const W = PILE.w / zoom, H = PILE.h / zoom, step = PILE.step / zoom, mx = px * innerWidth, my = py * innerHeight;
+  list.slice(0, 6).forEach((c, i) => {
+    const el = prepCard(c.path), r = el?.getBoundingClientRect(), seen = r && r.width && r.bottom > 0 && r.top < innerHeight;
+    const d = mk("div", "drag-fly"), img = el?.querySelector(".thumb img"), k = Math.min(i, 2), delay = i * 35;
+    if (img?.src) d.style.backgroundImage = `url("${img.src}")`;
+    d.style.width = W + "px"; d.style.height = H + "px"; d.style.zIndex = 900 - i;
+    const x = mx - W / 2 - step * k, y = my - H * .82 - step * k, from = `translate(${x}px,${y}px) scale(1)`;
+    // A clip that isn't in view goes out where it is.
+    const to = seen ? `translate(${r.left}px,${r.top}px) scale(${r.width / W})` : `translate(${x + W * .2}px,${y + H * .2}px) scale(.6)`;
+    const dim = i ? "brightness(.72)" : "brightness(1)";
+    document.body.append(d);
+    el?.classList.add("homing");
+    d.animate([{ transform: from, opacity: i > 2 ? 0 : .92, filter: dim }, { opacity: seen ? .92 : 0, offset: .3 }, { transform: to, opacity: seen ? 1 : 0, filter: "brightness(1)" }],
+      { duration: 340, delay, easing: "cubic-bezier(.2,.8,.2,1)", fill: "both" }).onfinish = () => { el?.classList.remove("homing"); d.remove(); };
+  });
 }
 // The count for the system's picture, drawn like the page's.
 function badgePng(n) {

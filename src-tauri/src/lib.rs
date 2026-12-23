@@ -1840,9 +1840,10 @@ async fn drag_picture(app: &AppHandle, clips: Vec<std::path::PathBuf>, count: us
 /// copy must have been made before (`prepare_share`): a too-big original never
 /// goes along unnoticed. `accent`: the page's accent colour, for the picture's edge; `badge`: the page's
 /// count for several (a PNG data URL). "clip-drag-started" tells the page the system's picture is there.
-/// Returns "dropped" or "cancelled".
+/// Returns whether another program took them and, let go over Clipper itself, where (parts of the
+/// window's width and height): from there the page lets the cards fly back.
 #[tauri::command]
-async fn start_clip_drag(app: AppHandle, paths: Vec<String>, max_mb: Option<f64>, accent: Option<[u8; 3]>, badge: Option<String>) -> Result<String, String> {
+async fn start_clip_drag(app: AppHandle, paths: Vec<String>, max_mb: Option<f64>, accent: Option<[u8; 3]>, badge: Option<String>) -> Result<(bool, Option<(f64, f64)>), String> {
     let st = app.state::<AppState>();
     let dirs = st.page_dirs();
     let (user, root) = (st.user.lock().await.clone(), st.obs.data_dir.clone());
@@ -1898,10 +1899,17 @@ async fn start_clip_drag(app: AppHandle, paths: Vec<String>, max_mb: Option<f64>
         }).map_err(|e| e.to_string())?;
     }
     #[cfg(windows)]
-    app.run_on_main_thread(move || { let _ = tx.send(drag::drag_files(hwnd, &files, pic.as_ref())); }).map_err(|e| e.to_string())?;
-    let dropped = rx.await.map_err(|e| e.to_string())??;
-    clog!("drag: {n} file(s) {}", if dropped { "dropped" } else { "cancelled" });
-    Ok(if dropped { "dropped" } else { "cancelled" }.into())
+    app.run_on_main_thread(move || { let r = drag::drag_files(hwnd, &files, pic.as_ref()); let _ = tx.send(r.map(|ok| (ok, drag::cursor_in(hwnd)))); }).map_err(|e| e.to_string())?;
+    #[cfg(windows)]
+    let (dropped, at) = rx.await.map_err(|e| e.to_string())??;
+    #[cfg(not(windows))]
+    let (dropped, at) = match rx.await.map_err(|e| e.to_string())?? {
+        true => (true, None),
+        false => (false, tauri::async_runtime::spawn_blocking(hypr::cursor_in_own).await.ok().flatten()),
+    };
+    let dropped = dropped && at.is_none();
+    clog!("drag: {n} file(s) {}", if dropped { "dropped" } else if at.is_some() { "let go in Clipper" } else { "cancelled" });
+    Ok((dropped, at))
 }
 
 /// The editor's Camera tab: no question from the browser on top of the click on "Turn the camera on".
