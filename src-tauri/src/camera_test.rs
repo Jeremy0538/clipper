@@ -223,6 +223,32 @@ mod sys {
     /// camera is used. Loaded by hand: Windows N has no Media Foundation, and Clipper must
     /// start there too.
     pub(super) fn activity() -> Result<Vec<String>> {
+        // It needs COM: a thread of its own, so no other work's thread changes.
+        std::thread::spawn(|| {
+            use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
+            unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok()? };
+            let r = with_media(monitor);
+            unsafe { CoUninitialize() };
+            r
+        }).join().unwrap_or_else(|_| bail!("the camera monitor stopped"))
+    }
+
+    /// Media Foundation started around it.
+    fn with_media(f: fn() -> Result<Vec<String>>) -> Result<Vec<String>> {
+        use windows::{core::{s, w, HRESULT}, Win32::{Media::MediaFoundation::{MFSTARTUP_LITE, MF_VERSION}, System::LibraryLoader::{GetProcAddress, LoadLibraryW}}};
+        unsafe {
+            let dll = LoadLibraryW(w!("mfplat.dll"))?;
+            let (Some(up), Some(down)) = (GetProcAddress(dll, s!("MFStartup")), GetProcAddress(dll, s!("MFShutdown"))) else { bail!("not in this Windows") };
+            let up: unsafe extern "system" fn(u32, u32) -> HRESULT = std::mem::transmute(up);
+            let down: unsafe extern "system" fn() -> HRESULT = std::mem::transmute(down);
+            up(MF_VERSION, MFSTARTUP_LITE).ok()?;
+            let r = f();
+            let _ = down();
+            r
+        }
+    }
+
+    fn monitor() -> Result<Vec<String>> {
         use windows::{core::{s, w, Interface, HRESULT}, Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW}};
         type Create = unsafe extern "system" fn(*mut std::ffi::c_void, *mut *mut std::ffi::c_void) -> HRESULT;
         let (tx, rx) = std::sync::mpsc::channel();
@@ -353,7 +379,10 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn windows_camera_monitor_answers() {
-        println!("camera monitor: {:?}", sys::activity());
+        // Windows Server (GitHub) may come without Media Foundation.
+        let r = sys::activity();
+        println!("camera monitor: {r:?}");
+        assert!(r.as_ref().map_or_else(|e| format!("{e:#}").contains("0x8007007E"), |v| v.is_empty()), "{r:?}");
     }
 
     #[cfg(not(windows))]
