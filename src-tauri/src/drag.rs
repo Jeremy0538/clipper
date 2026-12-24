@@ -38,11 +38,101 @@ pub fn drag_files(hwnd: isize, paths: &[std::path::PathBuf], pic: Option<&crate:
             if let Some(e) = pic.and_then(|p| set_picture(&data, p).err()) {
                 crate::clog!("ERROR drag picture: {e}"); // Explorer's own picture then
             }
+            show_picture_over(HWND(hwnd as _));
             // No own drop source: the shell's default one also draws the drag picture.
-            SHDoDragDrop(Some(HWND(hwnd as _)), &data, None, DROPEFFECT_COPY | DROPEFFECT_LINK)
+            DRAGGING.store(true, std::sync::atomic::Ordering::Relaxed);
+            let r = SHDoDragDrop(Some(HWND(hwnd as _)), &data, None, DROPEFFECT_COPY | DROPEFFECT_LINK);
+            DRAGGING.store(false, std::sync::atomic::Ordering::Relaxed);
+            r
         })();
         free(&pidls);
         result.map(|effect| effect != DROPEFFECT_NONE).map_err(|e| e.to_string())
+    }
+}
+
+/// Windows draws the drag picture only over windows that ask for it, and Tauri's drop target doesn't: over
+/// Clipper the picture was gone. The page takes no dropped files, so ours replaces it on every window of the page.
+#[cfg(windows)]
+unsafe fn show_picture_over(hwnd: windows::Win32::Foundation::HWND) {
+    use windows::core::BOOL;
+    use windows::Win32::Foundation::{HWND, LPARAM};
+    use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
+    use windows::Win32::System::Ole::{IDropTarget, RegisterDragDrop, RevokeDragDrop};
+    use windows::Win32::UI::Shell::CLSID_DragDropHelper;
+    use windows::Win32::UI::WindowsAndMessaging::EnumChildWindows;
+    unsafe extern "system" fn add(w: HWND, list: LPARAM) -> BOOL {
+        (*(list.0 as *mut Vec<HWND>)).push(w);
+        true.into()
+    }
+    let mut all = vec![hwnd];
+    let _ = EnumChildWindows(Some(hwnd), Some(add), LPARAM(&mut all as *mut _ as isize));
+    for w in all {
+        let Ok(helper) = CoCreateInstance(&CLSID_DragDropHelper, None, CLSCTX_INPROC_SERVER) else { return };
+        if RevokeDragDrop(w).is_ok() {
+            let target: IDropTarget = Over { hwnd: w, helper, ours: Default::default() }.into();
+            if let Err(e) = RegisterDragDrop(w, &target) {
+                crate::clog!("ERROR drag picture over Clipper: {e}");
+            }
+        }
+    }
+}
+
+/// Takes nothing itself; it only lets Windows draw the picture. `ours`: the drag came from Clipper (a normal
+/// mouse pointer), otherwise the "not allowed" one.
+#[cfg(windows)]
+#[windows::core::implement(windows::Win32::System::Ole::IDropTarget)]
+struct Over {
+    hwnd: windows::Win32::Foundation::HWND,
+    helper: windows::Win32::UI::Shell::IDropTargetHelper,
+    ours: std::cell::Cell<bool>,
+}
+
+/// True while `drag_files` runs.
+#[cfg(windows)]
+static DRAGGING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(windows)]
+impl Over {
+    fn effect(&self) -> windows::Win32::System::Ole::DROPEFFECT {
+        use windows::Win32::System::Ole::{DROPEFFECT_COPY, DROPEFFECT_NONE};
+        if self.ours.get() { DROPEFFECT_COPY } else { DROPEFFECT_NONE }
+    }
+}
+
+#[cfg(windows)]
+#[allow(non_snake_case)]
+impl windows::Win32::System::Ole::IDropTarget_Impl for Over_Impl {
+    fn DragEnter(&self, data: windows::core::Ref<'_, windows::Win32::System::Com::IDataObject>, _: windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS,
+        at: &windows::Win32::Foundation::POINTL, effect: *mut windows::Win32::System::Ole::DROPEFFECT) -> windows::core::Result<()> {
+        self.ours.set(DRAGGING.load(std::sync::atomic::Ordering::Relaxed));
+        let p = windows::Win32::Foundation::POINT { x: at.x, y: at.y };
+        unsafe {
+            *effect = self.effect();
+            let _ = self.helper.DragEnter(self.hwnd, data.as_ref(), &p, *effect);
+        }
+        Ok(())
+    }
+    fn DragOver(&self, _: windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS, at: &windows::Win32::Foundation::POINTL,
+        effect: *mut windows::Win32::System::Ole::DROPEFFECT) -> windows::core::Result<()> {
+        let p = windows::Win32::Foundation::POINT { x: at.x, y: at.y };
+        unsafe {
+            *effect = self.effect();
+            let _ = self.helper.DragOver(&p, *effect);
+        }
+        Ok(())
+    }
+    fn DragLeave(&self) -> windows::core::Result<()> {
+        unsafe { let _ = self.helper.DragLeave(); }
+        Ok(())
+    }
+    fn Drop(&self, data: windows::core::Ref<'_, windows::Win32::System::Com::IDataObject>, _: windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS,
+        at: &windows::Win32::Foundation::POINTL, effect: *mut windows::Win32::System::Ole::DROPEFFECT) -> windows::core::Result<()> {
+        let p = windows::Win32::Foundation::POINT { x: at.x, y: at.y };
+        unsafe {
+            *effect = self.effect();
+            let _ = self.helper.Drop(data.as_ref(), &p, *effect);
+        }
+        Ok(())
     }
 }
 
@@ -149,18 +239,42 @@ pub fn drag_files(view: &gtk::Widget, paths: &[std::path::PathBuf], pic: Option<
         return Err("the drag did not start".into());
     };
     if let Some(p) = pic {
-        use gtk::cairo::{Format, ImageSurface};
-        let scale = window.scale_factor() as f64;
+        use gtk::cairo::{Format, ImageSurface, Operator};
+        let scale = window.scale_factor();
+        let (w, h, hot) = (p.w / scale, p.h / scale, (p.hot.0 / scale, p.hot.1 / scale));
         match ImageSurface::create_for_data(p.px, Format::ARgb32, p.w, p.h, p.w * 4) {
             Ok(s) => {
-                s.set_device_scale(scale, scale);
-                s.set_device_offset(-p.hot.0 as f64, -p.hot.1 as f64);
-                drag.drag_set_icon_surface(&s);
+                s.set_device_scale(scale as f64, scale as f64);
+                let icon = gtk::DrawingArea::new();
+                icon.set_size_request(w, h);
+                let held = drag.clone();
+                icon.connect_draw(move |_, c| {
+                    hold_at(&held, hot);
+                    c.set_operator(Operator::Source);
+                    let _ = c.set_source_surface(&s, 0.0, 0.0).and_then(|_| c.paint());
+                    glib::Propagation::Stop
+                });
+                icon.show();
+                drag.drag_set_icon_widget(&icon, hot.0, hot.1);
             }
             Err(e) => crate::clog!("ERROR drag picture: {e}"),
         }
     }
     Ok(())
+}
+
+/// Hyprland takes the place of the drag picture from its latest frame alone, and GTK only sends it
+/// with the first: from the second frame on the picture hung below the mouse. So every frame says it again.
+#[cfg(not(windows))]
+fn hold_at(drag: &gtk::gdk::DragContext, hot: (i32, i32)) {
+    use gtk::{gdk, glib::translate::*};
+    // SAFETY: a live drag context. GDK sends the difference with the place before, so first back to 0.
+    unsafe {
+        gdk::ffi::gdk_drag_context_set_hotspot(drag.to_glib_none().0, 0, 0);
+        gdk::ffi::gdk_drag_context_set_hotspot(drag.to_glib_none().0, hot.0, hot.1);
+    }
+    // That also asks for another frame, which would go on forever.
+    let _ = drag.drag_window().and_then(|w| w.update_area());
 }
 
 /// The button came up during the drag, where the page didn't see it: tell it, or it thinks

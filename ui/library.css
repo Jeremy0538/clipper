@@ -222,9 +222,12 @@ body.selecting #clips .clip { cursor:pointer; }
 }
 
 /* Dragging out (0.9.0): the dragged cards fade; a Discord copy being made shows on the date line and the picture's edge. */
-.clip:is(.dragging, .homing) { opacity:.45; transition:opacity .15s ease-out; }
+.clip.dragging { opacity:.45; transition:opacity .15s ease-out; }
 .drag-fly { position:fixed; left:0; top:0; transform-origin:0 0; border-radius:12px; background:#2c2e36 center / cover no-repeat; box-shadow:0 0 0 2px var(--accent), 0 8px 22px rgb(0 0 0 / .4); opacity:.92; pointer-events:none; will-change:transform; }
-.drag-fly.behind { filter:brightness(.72); }
+.drag-fly.hold { visibility:hidden; }
+.drag-fly > i { position:absolute; inset:0; border-radius:inherit; background:#000; opacity:.28; }
+.drag-fly > u { position:absolute; left:50%; top:50%; width:42px; height:42px; margin:-21px; border-radius:50%; background:rgb(13 13 13 / .62); }
+.drag-fly > u::after { content:""; position:absolute; left:16px; top:12px; border:solid transparent; border-width:9px 0 9px 15px; border-left-color:#fff; }
 .drag-count { position:absolute; display:grid; place-items:center; border-radius:50%; background:var(--accent); color:var(--on-accent); font-weight:700; line-height:1; animation:drag-pop .24s cubic-bezier(.2,.8,.2,1.4) .08s backwards; }
 @keyframes drag-pop { from { scale:.2; opacity:0; } }
 .clip .sub { position:relative; }

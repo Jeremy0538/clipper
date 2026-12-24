@@ -7,6 +7,7 @@ let seq = 0;   // counts pop-ups: a click's timers leave a newer one alone
 window.__TAURI__.event.listen("toast", ({ payload }) => {
   seq++;
   document.documentElement.dataset.theme = payload.theme || "system";
+  ACCENT.matugen = payload.matugen || null;
   ACCENT.apply(document.documentElement, payload.accent, payload.accent_color);
   document.getElementById("t").textContent = payload.title;
   document.getElementById("d").textContent = payload.detail || "";

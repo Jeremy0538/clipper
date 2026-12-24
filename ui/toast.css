@@ -4,7 +4,7 @@
   --card:#ffffff; --fg:#141414; --dim:#555b63; --line:#d9dde3;
   --accent:#005fb8; --ok:#0f7b0f; --danger:#c42b1c;
 }
-:root[data-theme="dark"] {
+:root[data-theme="dark"], :root[data-theme="matugen"] {
   color-scheme: dark;
   --card:#272727; --fg:#ffffff; --dim:#bdbdbd; --line:#444444;
   --accent:#60cdff; --ok:#6ccb5f; --danger:#ff99a4;

@@ -4,6 +4,13 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.10.0-test.9
+
+- Editor: dragging through a clip or a recording no longer flickers. You see a sharp picture all the way, and the exact frame as soon as you hold still.
+- Dragging clips out of Clipper looks calm now: one pile that stays at your mouse, and clips you let go over Clipper glide back to their place together.
+- Windows: the picture of the clips you drag no longer disappears while you are still over Clipper.
+- Linux: a Matugen theme (Settings → Appearance) that gives Clipper the colors of your wallpaper and changes along with it.
+
 ## 0.10.0-test.8
 
 - Choose and test your camera in Settings → Clipping → Your camera, and in the setup guide.

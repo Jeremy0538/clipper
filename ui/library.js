@@ -978,6 +978,7 @@ async function dragClips(c, at, zoom) {
   const list = selecting && selected.includes(c.path)
     ? [c, ...selected.filter((p) => p !== c.path).map((p) => shownClips.find((x) => x.path === p)).filter(Boolean)] : [c];
   const mb = c.original ? null : shareDefault();   // a friend's clip goes to the video editor whole
+  let pile = null;
   try {
     // Which big ones already have their Discord copy (made earlier, also by Copy).
     const big = list.filter((x) => needsFit(x, mb));   // asked each time: the camera may have moved since
@@ -990,25 +991,22 @@ async function dragClips(c, at, zoom) {
       return;
     }
     const cards = list.map((x) => prepCard(x.path));
-    for (const el of cards) el?.classList.add("dragging");
     const accent = ACCENT.rgb(getComputedStyle(document.documentElement).getPropertyValue("--accent").trim());
     // The cards fly to the mouse first; the system's drag takes over when they are there.
-    const pile = flyPile(cards, at, await zoom, list.length);
-    if (!(await pile.landed)) { pile.back(); return; }   // let go before that: nothing is dragged
+    pile = flyPile(list, cards, at, await zoom);
     const started = await listen("clip-drag-started", () => pile.handOver());
-    let how = [false, null];
-    try { how = await invoke("start_clip_drag", { paths: list.map((x) => x.path), maxMb: mb, accent: accent ? accent.map(Math.round) : null, badge: list.length > 1 ? badgePng(list.length) : null }); }
-    finally { started(); pile.handOver(); }
-    if (!how[0] && how[1]) flyHome(list, how[1], await zoom);
-    for (const el of cards) el?.classList.remove("dragging");
-    if (how[0]) {
-      say(TP(list.length, "1 file is ready to send", "{n} files are ready to send"));
-      for (const x of list) if (PREP.get(x.path)?.state === "ready") { PREP.delete(x.path); prepPaint(x.path); }
-    }
+    try {
+      if (!(await pile.landed)) { pile.home(); pile = null; return; }   // let go before that: nothing is dragged
+      const [taken, spot] = await invoke("start_clip_drag", { paths: list.map((x) => x.path), maxMb: mb, accent: accent ? accent.map(Math.round) : null, badge: list.length > 1 ? badgePng(list.length) : null });
+      if (taken) {
+        say(TP(list.length, "1 file is ready to send", "{n} files are ready to send"));
+        for (const x of list) if (PREP.get(x.path)?.state === "ready") { PREP.delete(x.path); prepPaint(x.path); }
+      } else if (spot) { pile.home(spot); pile = null; }
+    } finally { started(); }
   } catch (err) {
     say(err);
   } finally {
-    for (const el of document.querySelectorAll("#clips > .clip.dragging")) el.classList.remove("dragging");
+    pile?.done();
     dragBusy = false;
     dragEnded = Date.now();   // the button came up during the drag: no click afterwards
   }
@@ -1018,89 +1016,104 @@ async function dragClips(c, at, zoom) {
 // Picked up, the clips lift out of the list and gather under the mouse, the grabbed one in front
 // and up to two behind it, with how many on the front card's corner (like moving several apps on
 // a phone). That is the same pile the system then shows while dragging (drag_pic.rs: a card of
-// 224×126 screen px, 7 px behind each other, the mouse at the middle, 82 % down).
-const PILE = { w: 224, h: 126, step: 7, badge: 24, badgeIn: 3 };
+// 224×126 screen px, 7 px behind each other, the mouse at the middle, 82 % down). The page's pile
+// waits, hidden, until the end: let go over Clipper, the same cards fly back to their places.
+const PILE = { w: 224, h: 126, step: 7, badge: 24, badgeIn: 3, up: 180, home: 340 };
 // CSS px per screen px of the window (the page's zoom).
 async function pageZoom() {
   try { const w = window.__TAURI__.window.getCurrentWindow(), [s, f] = await Promise.all([w.innerSize(), w.scaleFactor()]); return s.width / f / innerWidth || 1; } catch { return 1; }
 }
-function flyPile(cards, at, zoom, count) {
+// The picture of a dragged card fades back in.
+function cardBack(el) {
+  const from = getComputedStyle(el).opacity;
+  el.classList.remove("dragging");
+  if (motionOk()) el.animate([{ opacity: from }, { opacity: 1 }], { duration: 140, easing: "ease-out" });
+}
+function flyPile(list, cards, at, zoom) {
   const W = PILE.w / zoom, H = PILE.h / zoom, step = PILE.step / zoom, motion = motionOk();
-  let mx = at.clientX, my = at.clientY, raf = 0, gone = false, settle = null;
+  let mx = at.clientX, my = at.clientY, raf = 0, over = false, settle = null;
+  // Picked up again while it still flew back: the newest drag has the card.
+  const mine = {};
+  for (const el of cards) if (el) { el.pile = mine; el.classList.add("dragging"); }
+  const back = (el) => { if (el?.pile === mine) { el.pile = null; cardBack(el); } };
+  // Where a clip's picture is in the list now; null when it isn't in view.
+  const place = (el) => { const r = el?.isConnected && el.getBoundingClientRect(); return r && r.width && r.bottom > 0 && r.top < innerHeight ? { x: r.left, y: r.top, s: r.width / W } : null; };
+  const aim = (i) => { const k = Math.min(i, 2); return { x: mx - W / 2 - step * k, y: my - H * .82 - step * k, s: 1 }; };
+  const css = (p) => `translate(${p.x}px,${p.y}px) scale(${p.s})`;
+  const extra = [];   // what only the pile has: the shade behind, the play button, the count
   const fly = cards.slice(0, 6).map((el, i) => {
-    const r = el?.getBoundingClientRect(), d = mk("div", "drag-fly"), img = el?.querySelector(".thumb img");
+    const d = mk("div", "drag-fly"), img = el?.querySelector(".thumb img"), from = place(el);
     if (img?.src) d.style.backgroundImage = `url("${img.src}")`;
-    if (i > 0) d.classList.add("behind");
     d.style.width = W + "px"; d.style.height = H + "px"; d.style.zIndex = 900 - i;
-    const seen = r && r.width && r.bottom > 0 && r.top < innerHeight;
-    // From the card's place; a clip that isn't in view comes from under the pile.
-    const p = seen ? { x: r.left, y: r.top, s: r.width / W } : null;
+    if (i) extra.push(d.appendChild(mk("i")));
+    else if (list[0].kind !== "image") { const u = d.appendChild(mk("u")); u.style.scale = 1 / zoom; extra.push(u); }
+    // A clip that isn't in view comes from under the pile.
+    if (!from || i > 2) d.style.opacity = 0;
     document.body.append(d);
-    return { d, p, from: p && { ...p }, i, start: performance.now() + i * 35 };
+    return { d, el, i, from, p: from || aim(i) };
   });
-  const aim = (f) => { const k = Math.min(f.i, 2); return { x: mx - W / 2 - step * k, y: my - H * .82 - step * k, s: 1 }; };
-  for (const f of fly) if (!f.p) { f.p = aim(f); f.d.style.opacity = 0; f.d.animate([{ opacity: 0 }, { opacity: f.i > 2 ? 0 : .92 }], { duration: 200, delay: 80, fill: "forwards" }); }
-  let badge = null;
-  if (count > 1) {
-    badge = mk("b", "drag-count", String(count));
+  if (list.length > 1) {
+    const badge = mk("b", "drag-count", String(list.length));
     Object.assign(badge.style, { width: PILE.badge / zoom + "px", height: PILE.badge / zoom + "px", fontSize: 13 / zoom + "px", right: PILE.badgeIn / zoom - PILE.badge / zoom / 2 + "px", top: PILE.badgeIn / zoom - PILE.badge / zoom / 2 + "px" });
     fly[0].d.append(badge);
+    extra.push(badge);
   }
-  const paint = (f) => { f.d.style.transform = `translate(${f.p.x}px,${f.p.y}px) scale(${f.p.s})`; };
+  const fade = (el, to, ms) => el.animate([{ opacity: getComputedStyle(el).opacity }, { opacity: to }], { duration: motion ? ms : 0, easing: "ease-out", fill: "forwards" });
+  for (const x of extra) if (x.tagName !== "B") x.animate([{ opacity: 0 }, { opacity: getComputedStyle(x).opacity }], { duration: motion ? PILE.up : 0 });
+  for (const f of fly) if (f.i > 2 ? f.from : !f.from) f.d.animate(f.i > 2 ? [{ opacity: .92 }, { opacity: 0 }] : [{ opacity: 0 }, { opacity: .92 }], { duration: motion ? PILE.up : 0, fill: "forwards" });
+  // A fixed time from its place to wherever the mouse is now, then along with the mouse: a pile
+  // that trails behind would jump when the system's picture takes over.
   const landed = new Promise((done) => {
     settle = done;
     const t0 = performance.now();
     const frame = (now) => {
-      let still = true;
+      const k = motion ? Math.min(1, Math.max(0, now - t0) / PILE.up) : 1, e = 1 - (1 - k) ** 3;
       for (const f of fly) {
-        const to = aim(f), k = !motion ? 1 : now < f.start ? 0 : f.i ? .2 : .32;
-        f.p.x += (to.x - f.p.x) * k; f.p.y += (to.y - f.p.y) * k; f.p.s += (to.s - f.p.s) * k;
-        if (Math.abs(to.x - f.p.x) + Math.abs(to.y - f.p.y) > 2 || Math.abs(1 - f.p.s) > .02) still = false;
-        paint(f);
+        const to = aim(f.i), a = f.from || to;
+        f.p = { x: a.x + (to.x - a.x) * e, y: a.y + (to.y - a.y) * e, s: a.s + (to.s - a.s) * e };
+        f.d.style.transform = css(f.p);
       }
-      if ((still && now - t0 > 120) || now - t0 > 420) return done(true);
-      raf = requestAnimationFrame(frame);
+      if (k === 1) done(true);
+      if (!over) raf = requestAnimationFrame(frame);
     };
-    raf = requestAnimationFrame(frame);
+    frame(t0);
   });
   const move = (e) => { mx = e.clientX; my = e.clientY; };
-  const up = () => { cancelAnimationFrame(raf); settle(false); };
+  const up = () => settle(false);
+  const stop = () => { over = true; cancelAnimationFrame(raf); removeEventListener("pointermove", move); removeEventListener("pointerup", up); removeEventListener("pointercancel", up); };
   addEventListener("pointermove", move); addEventListener("pointerup", up); addEventListener("pointercancel", up);
-  landed.then(() => { removeEventListener("pointermove", move); removeEventListener("pointerup", up); removeEventListener("pointercancel", up); });
-  const remove = () => { gone = true; for (const f of fly) f.d.remove(); };
   return {
     landed,
-    // The system's picture is under the mouse now: the page's cards go.
-    handOver() { if (gone) return; gone = true; for (const f of fly) { if (motion) f.d.animate([{ opacity: getComputedStyle(f.d).opacity }, { opacity: 0 }], { duration: 90, fill: "forwards" }).onfinish = () => f.d.remove(); else f.d.remove(); } },
-    // Let go too soon: every card goes back to its place.
-    back() {
-      if (gone) return; gone = true;
-      if (!motion) return remove();
-      for (const f of fly) {
-        const to = f.from || { ...f.p, s: f.p.s * .6 };
-        f.d.animate([{ transform: f.d.style.transform }, { transform: `translate(${to.x}px,${to.y}px) scale(${to.s})`, opacity: f.from ? 1 : 0 }], { duration: 260, easing: "cubic-bezier(.2,.8,.2,1)", fill: "forwards" }).onfinish = () => f.d.remove();
-      }
+    // The system's picture is there, at the same spot: the page's goes a moment later, all at once.
+    handOver() {
+      if (over) return;
+      stop();
+      const hide = () => { if (!this.flying) for (const f of fly) f.d.classList.add("hold"); };
+      // Windows says so just before its picture is there, Linux just after.
+      if (window.CLIPPER_I18N?.linux) hide(); else requestAnimationFrame(() => requestAnimationFrame(hide));
     },
+    // Let go over Clipper (`spot`: where, as parts of the window) or before the drag began: every card flies back to its place.
+    async home(spot) {
+      this.flying = true;
+      stop();
+      if (!motion) return this.done();
+      if (spot) { mx = spot[0] * innerWidth; my = spot[1] * innerHeight; for (const f of fly) f.p = aim(f.i); }
+      for (const x of extra) fade(x, 0, 160);
+      await Promise.all(fly.map(async (f) => {
+        const to = place(f.el), d = f.d, opts = { duration: PILE.home, easing: "cubic-bezier(.35,0,.1,1)", fill: "forwards" };
+        d.style.transform = css(f.p);
+        d.classList.remove("hold");
+        // A clip that isn't in view goes out where it is.
+        if (!to) { d.animate([{ transform: css(f.p) }, { transform: css({ x: f.p.x + W * .2, y: f.p.y + H * .2, s: .6 }) }], opts); await fade(d, 0, 200).finished; return; }
+        if (f.i > 2) fade(d, .92, 120);
+        await d.animate([{ transform: css(f.p) }, { transform: css(to) }], opts).finished;
+        back(f.el);
+        await fade(d, 0, 140).finished;
+      }));
+      this.done();
+    },
+    done() { stop(); for (const f of fly) f.d.remove(); cards.forEach(back); },
   };
-}
-// Let go over Clipper itself: the pile comes apart and every clip flies back to its place.
-function flyHome(list, [px, py], zoom) {
-  if (!motionOk()) return;
-  const W = PILE.w / zoom, H = PILE.h / zoom, step = PILE.step / zoom, mx = px * innerWidth, my = py * innerHeight;
-  list.slice(0, 6).forEach((c, i) => {
-    const el = prepCard(c.path), r = el?.getBoundingClientRect(), seen = r && r.width && r.bottom > 0 && r.top < innerHeight;
-    const d = mk("div", "drag-fly"), img = el?.querySelector(".thumb img"), k = Math.min(i, 2), delay = i * 35;
-    if (img?.src) d.style.backgroundImage = `url("${img.src}")`;
-    d.style.width = W + "px"; d.style.height = H + "px"; d.style.zIndex = 900 - i;
-    const x = mx - W / 2 - step * k, y = my - H * .82 - step * k, from = `translate(${x}px,${y}px) scale(1)`;
-    // A clip that isn't in view goes out where it is.
-    const to = seen ? `translate(${r.left}px,${r.top}px) scale(${r.width / W})` : `translate(${x + W * .2}px,${y + H * .2}px) scale(.6)`;
-    const dim = i ? "brightness(.72)" : "brightness(1)";
-    document.body.append(d);
-    el?.classList.add("homing");
-    d.animate([{ transform: from, opacity: i > 2 ? 0 : .92, filter: dim }, { opacity: seen ? .92 : 0, offset: .3 }, { transform: to, opacity: seen ? 1 : 0, filter: "brightness(1)" }],
-      { duration: 340, delay, easing: "cubic-bezier(.2,.8,.2,1)", fill: "both" }).onfinish = () => { el?.classList.remove("homing"); d.remove(); };
-  });
 }
 // The count for the system's picture, drawn like the page's.
 function badgePng(n) {

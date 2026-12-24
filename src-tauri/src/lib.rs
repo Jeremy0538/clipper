@@ -34,6 +34,8 @@ mod desktop;
 #[cfg(not(windows))]
 mod hypr;
 #[cfg(not(windows))]
+mod matugen;
+#[cfg(not(windows))]
 mod layer;
 mod pergame;
 mod editor_mode;
@@ -834,6 +836,9 @@ struct SettingsView {
     camera_possible: bool,
     test_builds: bool,
     theme: String,
+    /// The wallpaper's colours (Linux, matugen.rs); None: the Matugen theme isn't offered.
+    #[cfg(not(windows))]
+    matugen: Option<matugen::Colors>,
     accent: String,
     accent_color: String,
     ui_scale: f64,
@@ -957,6 +962,8 @@ async fn get_settings(state: tauri::State<'_, AppState>) -> Result<SettingsView,
         camera_possible: camera_test::has_copy(),
         test_builds: u.test_builds,
         theme: u.theme.clone(),
+        #[cfg(not(windows))]
+        matugen: matugen::colors(),
         accent: u.accent.clone(),
         accent_color: u.accent_color.clone(),
         ui_scale: u.ui_scale,
@@ -1412,7 +1419,7 @@ async fn set_language(app: AppHandle, state: tauri::State<'_, AppState>, lang: S
 
 #[tauri::command]
 async fn set_theme(state: tauri::State<'_, AppState>, theme: String) -> Result<(), String> {
-    if !["system", "light", "dark", "oled", "clipper"].contains(&theme.as_str()) {
+    if !["system", "light", "dark", "oled", "clipper"].contains(&theme.as_str()) && !(cfg!(not(windows)) && theme == "matugen") {
         return Err(format!("unknown theme {theme}"));
     }
     let mut u = state.user.lock().await;
@@ -1878,7 +1885,6 @@ async fn start_clip_drag(app: AppHandle, paths: Vec<String>, max_mb: Option<f64>
         image::load_from_memory_with_format(&png, image::ImageFormat::Png).ok().map(|i| i.into_rgba8()).filter(|i| i.width() <= 512 && i.height() <= 512)
     });
     let pic = drag_picture(&app, first, files.len(), accent.unwrap_or([245; 3]), badge).await;
-    let _ = app.emit("clip-drag-started", ());
     clog!("drag: {} in {} ms", if pic.is_some() { "own picture" } else { "no own picture" }, t.elapsed().as_millis());
     #[cfg(windows)]
     let hwnd = app.get_webview_window("main").and_then(|w| w.hwnd().ok()).map(|h| h.0 as isize).unwrap_or(0);
@@ -1888,16 +1894,21 @@ async fn start_clip_drag(app: AppHandle, paths: Vec<String>, max_mb: Option<f64>
     {
         let tx = std::sync::Mutex::new(Some(tx));
         let w = app.get_webview_window("main").ok_or("no window")?;
+        let h = app.clone();
         w.with_webview(move |page| {
             use gtk::prelude::Cast;
             let tx = std::rc::Rc::new(tx);
             let send = move |r| { if let Some(tx) = tx.lock().unwrap().take() { let _ = tx.send(r); } };
             let end = send.clone();
-            if let Err(e) = drag::drag_files(page.inner().upcast_ref(), &files, pic, move |ok| end(Ok(ok))) {
-                send(Err(e));
+            match drag::drag_files(page.inner().upcast_ref(), &files, pic, move |ok| end(Ok(ok))) {
+                Ok(()) => { let _ = h.emit("clip-drag-started", ()); }
+                Err(e) => send(Err(e)),
             }
         }).map_err(|e| e.to_string())?;
     }
+    // Before it: the drag itself keeps the window's thread until it ends.
+    #[cfg(windows)]
+    let _ = app.emit("clip-drag-started", ());
     #[cfg(windows)]
     app.run_on_main_thread(move || { let r = drag::drag_files(hwnd, &files, pic.as_ref()); let _ = tx.send(r.map(|ok| (ok, drag::cursor_in(hwnd)))); }).map_err(|e| e.to_string())?;
     #[cfg(windows)]
@@ -2467,7 +2478,7 @@ async fn editor_thumbs(app: AppHandle) -> Result<Vec<(f64, String)>, String> {
     Ok(th)
 }
 
-/// More scrub images (up to 4 a second), after editor_thumbs. Stopped when
+/// More scrub images (about 900 for the whole clip), after editor_thumbs. Stopped when
 /// another clip is opened or the editor closes.
 #[tauri::command]
 async fn editor_thumbs_dense(app: AppHandle) -> Result<Vec<(f64, String)>, String> {
@@ -3389,6 +3400,8 @@ pub fn run() {
             tauri::async_runtime::spawn(mixer::run(handle.clone()));
             #[cfg(not(windows))]
             tauri::async_runtime::spawn(levels::run(handle.clone()));
+            #[cfg(not(windows))]
+            tauri::async_runtime::spawn(matugen::watch(handle.clone()));
             #[cfg(not(windows))]
             {
                 // A thread of its own that never ends: its ffmpeg stops when the thread that started it does.
