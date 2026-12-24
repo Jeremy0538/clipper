@@ -73,7 +73,8 @@ async fn find(include_test_builds: bool) -> Result<Option<Update>> {
         // Neither page answered: offline, or GitHub is down.
         bail!("{}", crate::i18n::tf("Could not reach GitHub: {error}", &[("error", &feed.err().map(|e| e.to_string()).unwrap_or_else(|| "no releases".into()))]));
     }
-    for v in candidates(versions, &current(), include_test_builds) {
+    // Only the newest: an older one is no update for someone who can get this.
+    if let Some(v) = candidates(versions, &current(), include_test_builds).first() {
         let url = format!("https://github.com/{REPO}/releases/download/v{v}/{ASSET}");
         let resp = web.get(format!("{url}.sha256")).send().await?;
         if resp.status() == reqwest::StatusCode::NOT_FOUND {
@@ -209,7 +210,7 @@ pub async fn install(u: &Update, hidden: bool, progress: impl Fn(u32)) -> Result
     let (new, old, exe) = exe_paths()?;
     crate::obs::download::download(&u.url, &u.sha256, &new, &progress)
         .await
-        .context("could not download the update")?;
+        .with_context(|| crate::i18n::t("Could not download the update"))?;
     // Not every Linux can run a program built on a newer one: try it before the swap.
     #[cfg(not(windows))]
     {

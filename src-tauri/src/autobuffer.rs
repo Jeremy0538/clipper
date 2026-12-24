@@ -161,7 +161,7 @@ pub async fn run(app: AppHandle) {
                         let r = crate::modes::game_closed_keep_clipping(&app).await;
                         st.buffer_changing.store(false, Ordering::SeqCst);
                         if let Err(e) = r {
-                            report_error_t(&app, "Could not go on clipping the screen: {error}", &[("error", &e)]);
+                            report_error_t(&app, "Could not go on clipping the screen: {error}", &[("error", &crate::modes::shown(&e))]);
                             // Never go on with the empty game capture: stop instead.
                             if let Err(e) = crate::modes::stop_buffer(&app).await {
                                 clog!("ERROR could not stop the buffer: {e}");
@@ -216,10 +216,10 @@ pub async fn run(app: AppHandle) {
                             clog!("buffer started again after the recorder restarted");
                             st.resume_buffer.store(false, Ordering::SeqCst);
                         }
-                        Err(e) if crate::modes::is_fallback(&e) => {}
+                        Err(e) if crate::modes::is_fallback(&e) || crate::modes::retry_later(&e) => {}
                         Err(e) => {
                             st.resume_buffer.store(false, Ordering::SeqCst);
-                            report_error_t(&app, "Could not start clipping again: {error}", &[("error", &e)]);
+                            report_error_t(&app, "Could not start clipping again: {error}", &[("error", &crate::modes::shown(&e))]);
                         }
                     }
                 } else {
@@ -255,9 +255,9 @@ pub async fn run(app: AppHandle) {
                     }
                     // OBS restarts on the CPU encoder; the next tick tries again.
                     Err(e) if crate::modes::is_fallback(&e) => {}
-                    Err(e) if e.contains("not connected") || e.contains("did not answer") || e.contains("connection closed") => {}
+                    Err(e) if crate::modes::retry_later(&e) => {}
                     Err(e) => {
-                        report_error_t(&app, "Could not start clipping the screen: {error}", &[("error", &e)]);
+                        report_error_t(&app, "Could not start clipping the screen: {error}", &[("error", &crate::modes::shown(&e))]);
                         // Not again every 2 s; Start clipping or a mode change tries again.
                         st.user_stopped.store(true, Ordering::SeqCst);
                     }
@@ -393,9 +393,9 @@ pub async fn run(app: AppHandle) {
                 // OBS restarts on the CPU encoder; the next scan starts it again.
                 Err(e) if crate::modes::is_fallback(&e) => {}
                 // OBS went away: the supervisor restarts it, try again then.
-                Err(e) if e.contains("not connected") || e.contains("did not answer") || e.contains("connection closed") => {}
+                Err(e) if crate::modes::retry_later(&e) => {}
                 Err(e) => {
-                    report_error_t(&app, "Could not start clipping: {error}", &[("error", &e)]);
+                    report_error_t(&app, "Could not start clipping: {error}", &[("error", &crate::modes::shown(&e))]);
                     // Don't retry (and report) every 2 s; the next game or Start clipping tries again.
                     st.user_stopped.store(true, Ordering::SeqCst);
                 }

@@ -1,5 +1,6 @@
 // Clip editor: trim (timeline handles, I/O), per-track volume preview via
-// WebAudio (tracks decoded from bytes the app hands over, so gain > 100% works),
+// WebAudio (tracks decoded from bytes the app hands over, so gain > 100% works; those of a
+// long recording play from their file instead, decoded they'd take gigabytes),
 // export through the app (ffmpeg). Loaded after main.js and uses its helpers.
 const ed = { info: null, start: 0, end: 0, tracks: [], ctx: null, playingFrom: null, busy: false, opening: 0,
   // The clip split into parts; a part with keep=false is cut out on save.
@@ -81,6 +82,7 @@ async function scrubNext() {
   scrub.busy = false;
 }
 function endPreview() {
+  edDraw();
   if (!scrub.drag) return;
   scrub.drag = false;
   clearTimeout(scrub.rest);
@@ -97,6 +99,7 @@ function scrubDone() {
 let seekWanted = null;
 function seekTo(t) {
   ed.shownTime = t;
+  edDraw();
   if (edv.seeking || scrub.wait) { seekWanted = t; return; }
   if (scrubCover()) {   // the cover must be on screen before the video goes black
     scrub.wait = true;
@@ -202,21 +205,23 @@ async function openEditor(c) {
     renderTimeline();
     loadStrip(info);
     ed.ctx = ed.ctx || new AudioContext();
+    const long = info.duration * info.sources.length > LONG;
     const tracks = await Promise.all(info.sources.map(async (s) => {
+      if (long) return fileTrack(s);
       const buf = await ed.ctx.decodeAudioData(await invoke("editor_track", { path: info.path, index: s.index }));
       return { s, buf, gain: ed.ctx.createGain(), node: null };
     }));
-    if (stale()) return;
+    if (stale()) { for (const t of tracks) dropMedia(t.el); return; }
     // Connected only now: a stale open (newer clip took over) leaves nothing
     // attached to the speakers.
     if (ed.out?.context !== ed.ctx) { ed.out = ed.ctx.createGain(); ed.out.connect(ed.ctx.destination); }   // the fade's volume
     for (const t of tracks) t.gain.connect(ed.out);
     ed.tracks = tracks;
-    makePeaks(); ed.drawKey = null;
+    makePeaks(info); ed.drawKey = null;
     renderTracks();
     renderTimeline();
-    if (!edv.paused && edv.readyState >= 3) startAudio();   // already playing: the sound joins in
-    uiLog(`editor ready: ${ed.tracks.length} tracks decoded (${ed.tracks.map((t) => `${t.s.name} ${t.buf.duration.toFixed(1)}s`).join(", ")})`);
+    if (edv.paused) stopAudio(); else if (edv.readyState >= 3) startAudio();   // already playing: the sound joins in
+    uiLog(`editor ready: ${ed.tracks.length} tracks ${long ? "from their files" : "decoded"} (${ed.tracks.map((t) => `${t.s.name} ${(t.buf || info).duration.toFixed(1)}s`).join(", ")})`);
     $("ed-status").textContent = "";
     $("ed-export").disabled = false;
   } catch (err) {
@@ -230,13 +235,13 @@ function loadStrip(info) {
   invoke("editor_thumbs").then((th) => {
     if (ed.info !== info) return;
     info.thumbs = th;
-    ed.drawKey = null;   // the filmstrip can show now
+    ed.drawKey = null; edDraw();   // the filmstrip can show now
     for (let i = 0, n = Math.max(1, th.length / 150); i < th.length; i += n) thumbImg(th[Math.floor(i)][1]);   // load them all (the cache serves scrubbing too)
     // Then about 900 for scrubbing and a closer filmstrip (loaded when shown, not all at once).
     return invoke("editor_thumbs_dense").then((dense) => {
       if (ed.info !== info || dense.length <= th.length) return;
       info.thumbs = dense;
-      ed.drawKey = null;
+      ed.drawKey = null; edDraw();
     });
   }).catch((e) => uiLog("scrub images: " + e));
 }
@@ -254,7 +259,7 @@ function renderTracks() {
     r.dataset.max = 500;   // 100 % = as recorded; past the tick it boosts
     r.setAttribute("aria-label", TF("{track} volume", { track: trackName(t.s.name) }));
     const out = document.createElement("output");
-    volInit(r, (v) => { t.gain.gain.value = v / 100; syncAudioDot(); });
+    volInit(r, (v) => { t.gain.gain.value = v / 100; plainVolume(); syncAudioDot(); });
     row.append(name, r, out);
     volSet(r, Math.round(t.gain.gain.value * 100));
     return row;
@@ -291,16 +296,48 @@ $("ed-mix-reset").onclick = () => {
 document.addEventListener("pointerdown", (e) => { if (!e.target.closest?.("#ed-mixer, #ed-audio")) closeMixer(); });
 
 // --- audio follows the (muted) video ---
+const LONG = 600;   // seconds of sound, all tracks together: decoded, 600 s is about 230 MB
+function fileTrack(s) {
+  const el = document.createElement("audio"), gain = ed.ctx.createGain();
+  el.crossOrigin = "anonymous"; el.preload = "auto"; el.preservesPitch = false;   // as a decoded track sounds
+  el.src = videoSrc(s.file);
+  ed.ctx.createMediaElementSource(el).connect(gain);
+  return { s, el, gain, node: null };
+}
+// WebKitGTK plays sound that goes through Web Audio at normal speed, whatever the rate: another
+// speed plays from a second element without it (no louder than 100 %, only while previewing).
+function playerOf(t) {
+  if (!window.CLIPPER_MEDIA || ed.rate === 1) return t.el;
+  if (!t.plain) { t.plain = document.createElement("audio"); t.plain.preload = "auto"; t.plain.preservesPitch = false; t.plain.src = videoSrc(t.s.file); }
+  return t.plain;
+}
+function plainVolume() { for (const t of ed.tracks) if (t.plain) t.plain.volume = Math.max(0, Math.min(1, t.gain.gain.value * (ed.faded ?? 1))); }
+let audioRest = 0;
 function stopAudio() {
-  for (const t of ed.tracks) { try { t.node?.stop(); } catch {} t.node = null; }
+  for (const t of ed.tracks) { try { t.node?.stop(); } catch {} t.node = null; t.el?.pause(); t.plain?.pause(); }
   ed.playingFrom = null;
+  // Nothing plays: let go of the sound output, it kept running for as long as Clipper was open.
+  clearTimeout(audioRest);
+  if (ed.ctx?.state === "running") audioRest = setTimeout(() => { if (edv.paused) ed.ctx.suspend(); }, 400);
 }
 function startAudio() {
   stopAudio();
+  clearTimeout(audioRest);
   if (!ed.ctx) return;
-  ed.ctx.resume();
+  // Asleep: the sound starts once the output runs, at the spot the picture has by then.
+  if (ed.ctx.state !== "running") {
+    ed.ctx.resume().then(() => { if (!edv.paused && ed.ctx.state === "running") startAudio(); }, (e) => uiLog("editor sound: " + e));
+    return;
+  }
   const at = edv.currentTime;
   for (const t of ed.tracks) {
+    if (t.el) {
+      const el = playerOf(t);
+      plainVolume();
+      el.defaultPlaybackRate = el.playbackRate = ed.rate; el.currentTime = at;
+      el.play().catch((e) => { if (e.name !== "AbortError") uiLog("editor sound: " + e); });   // AbortError = paused again before it began
+      continue;
+    }
     const n = ed.ctx.createBufferSource();
     n.buffer = t.buf;
     n.playbackRate.value = ed.rate;
@@ -322,23 +359,41 @@ edv.addEventListener("play", scrubOff);
 edv.onseeked = () => { if (!edv.paused && edv.readyState >= 3) startAudio(); renderTimeline(); };
 setInterval(() => {   // drift correction
   if (edv.paused || !ed.playingFrom) return;
+  if (ed.tracks[0]?.el) {
+    const els = ed.tracks.map(playerOf);
+    if (edv.seeking || els.some((el) => el.seeking || el.readyState < 3)) return;
+    // WebKitGTK says these are a second further than what is heard (what it has ready for Web
+    // Audio), always the same amount: only a change in the difference is drift.
+    const off = els.map((el) => (el.currentTime - edv.currentTime) / ed.rate), from = window.CLIPPER_MEDIA ? (ed.playingFrom.off ??= off) : off.map(() => 0);
+    if (off.some((o, i) => Math.abs(o - from[i]) > 0.12)) startAudio();
+    return;
+  }
   const audioPos = ed.playingFrom.video + (ed.ctx.currentTime - ed.playingFrom.ctx) * ed.rate;
   if (Math.abs(audioPos - edv.currentTime) > 0.12) startAudio();
 }, 500);
 
+// Draws the editor on the next frame, and on every frame while it plays. Paused, nothing moves by
+// itself: whatever changes something calls this (drawing on every frame took most of a core).
+let edFrame = 0;
+function edDraw() { edFrame ||= requestAnimationFrame(tick); }
 function tick() {
-  if (ed.info && !$("view-editor").classList.contains("hidden")) {
-    if (!edv.paused && edv.currentTime >= ed.end) { edv.pause(); jumpTo(ed.start); }
-    else if (!edv.paused && !edv.seeking) {   // jump over parts that are cut out
-      const s = segAt(edv.currentTime);
-      if (s && !s.keep) { if (s.b >= ed.end) { edv.pause(); jumpTo(ed.start); } else jumpTo(s.b); }
-    }
-    showFade();
-    renderTimeline();
-    requestAnimationFrame(tick);
-  } else setTimeout(() => requestAnimationFrame(tick), 100);   // not open: don't wake up for every frame
+  edFrame = 0;
+  if (!ed.info || $("view-editor").classList.contains("hidden")) return;
+  if (!edv.paused && edv.currentTime >= ed.end) { edv.pause(); jumpTo(ed.start); }
+  else if (!edv.paused && !edv.seeking) {   // jump over parts that are cut out
+    const s = segAt(edv.currentTime);
+    if (s && !s.keep) { if (s.b >= ed.end) { edv.pause(); jumpTo(ed.start); } else jumpTo(s.b); }
+  }
+  showFade();
+  renderTimeline();
+  ecFollow();
+  if (!edv.paused) edDraw();
 }
-requestAnimationFrame(tick);
+for (const e of ["play", "playing", "pause", "seeking", "seeked", "timeupdate", "loadedmetadata", "loadeddata", "canplay", "ratechange"]) edv.addEventListener(e, edDraw);
+for (const e of ["pointerdown", "pointerup", "keydown", "input", "change", "resize"]) addEventListener(e, edDraw, true);
+// Shown again, and another theme (the colours of the ruler and the wave).
+new MutationObserver(edDraw).observe($("view-editor"), { attributes: true, attributeFilter: ["class"] });
+new MutationObserver(edDraw).observe(document.documentElement, { attributes: true });
 
 // A clip saved with a fade knows it (tag in the file): an end that still has
 // its fade isn't faded again, and the switch says so.
@@ -369,6 +424,7 @@ function showFade() {
   ed.faded = v;
   edv.style.opacity = v;
   if (ed.out) ed.out.gain.setTargetAtTime(v, ed.ctx.currentTime, 0.008);
+  plainVolume();
 }
 function syncFadeNote() {
   const n = fadeNote(), el = $("ed-fade-note");
@@ -390,7 +446,7 @@ function renderTimeline() {
   $("ed-time").textContent = `${fmtT(now)} / ${fmtT(d)}`;
 
   const cur = segAt(now);
-  // Rebuilt only when the parts, the trim or the current part change (this runs every frame).
+  // Rebuilt only when the parts, the trim or the current part change (this runs every frame while playing).
   const key = `${ed.start}-${ed.end}#` + ed.segs.map((s) => `${s.a}-${s.b}-${s.keep}`).join("|") + "#" + (cur?.a ?? "") + `#${ed.view.a},${ed.view.b}`;
   if (key !== ed.marksKey) {
     ed.marksKey = key;
@@ -415,7 +471,7 @@ function renderTimeline() {
 }
 
 // Canvas layers (ruler, filmstrip, sound wave): redrawn only when the view, the size,
-// the theme or the material (pictures, sound) changes; renderTimeline runs every frame.
+// the theme or the material (pictures, sound) changes; renderTimeline runs every frame while playing.
 function canvasFit(c) {
   const r = window.devicePixelRatio || 1, w = Math.round(c.clientWidth * r), h = Math.round(c.clientHeight * r);
   if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
@@ -468,7 +524,7 @@ function thumbImg(path) {
   let img = thumbImgs.get(path);
   if (!img) {
     img = new Image();
-    img.onload = () => { ed.thumbsLoaded = (ed.thumbsLoaded || 0) + 1; };   // the next frame redraws
+    img.onload = () => { ed.thumbsLoaded = (ed.thumbsLoaded || 0) + 1; edDraw(); };
     img.src = convertFileSrc(path);
     thumbImgs.set(path, img);
     if (thumbImgs.size > 600) thumbImgs.delete(thumbImgs.keys().next().value);
@@ -490,9 +546,17 @@ function drawStrip(W) {
 }
 // Sound wave of the Mix track: the loudest sample per 1/200 s, worked out once per clip.
 const PEAKS_PER_S = 200;
-function makePeaks() {
+function makePeaks(info) {
   const t = ed.tracks.find((x) => x.s.name === "Mix") || ed.tracks[0];
   if (!t) { ed.peaks = null; return; }
+  if (t.el) {   // not decoded here: ffmpeg reads it
+    invoke("editor_peaks", { path: info.path, index: t.s.index }).then((b) => {
+      if (ed.info !== info) return;
+      ed.peaks = Float32Array.from(new Uint16Array(b), (v) => v / 32767);
+      ed.drawKey = null; edDraw();
+    }).catch((e) => uiLog("sound wave: " + e));
+    return;
+  }
   const b = t.buf, per = Math.max(1, Math.round(b.sampleRate / PEAKS_PER_S)), n = Math.ceil(b.length / per);
   const peaks = new Float32Array(n);
   for (let ch = 0; ch < Math.min(2, b.numberOfChannels); ch++) {
@@ -718,7 +782,7 @@ window.addEventListener("keydown", (e) => {
 
 // Unhook the previous clip's gain nodes, or they pile up on the speakers.
 function dropTracks() {
-  for (const t of ed.tracks || []) { try { t.gain.disconnect(); } catch {} }
+  for (const t of ed.tracks || []) { try { t.gain.disconnect(); } catch {} dropMedia(t.el); dropMedia(t.plain); }
   ed.tracks = [];
 }
 

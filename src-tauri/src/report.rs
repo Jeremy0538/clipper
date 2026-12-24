@@ -236,9 +236,9 @@ pub fn check_pictures(paths: &[String]) -> Result<Vec<PathBuf>> {
     paths.iter().map(|p| {
         let p = PathBuf::from(p);
         let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-        anyhow::ensure!(["png", "jpg", "jpeg", "gif", "webp"].contains(&ext.as_str()), "{} is not a picture", p.display());
-        let size = std::fs::metadata(&p).with_context(|| format!("{} is gone", p.display()))?.len();
-        anyhow::ensure!(size <= PICTURE_BYTES_MAX, "{} is bigger than 10 MB", p.file_name().unwrap_or_default().to_string_lossy());
+        anyhow::ensure!(["png", "jpg", "jpeg", "gif", "webp"].contains(&ext.as_str()), "{}", crate::i18n::tf("{name} is not a picture", &[("name", &p.display())]));
+        let size = std::fs::metadata(&p).with_context(|| crate::i18n::tf("{name} is gone", &[("name", &p.display())]))?.len();
+        anyhow::ensure!(size <= PICTURE_BYTES_MAX, "{}", crate::i18n::tf("{name} is bigger than 10 MB", &[("name", &p.file_name().unwrap_or_default().to_string_lossy())]));
         Ok(p)
     }).collect()
 }

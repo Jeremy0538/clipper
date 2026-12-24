@@ -4,6 +4,17 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.10.0-test.10
+
+- Editor: a paused clip no longer keeps your processor busy.
+- Editor: long recordings open with far less memory.
+- Clipper no longer holds on to your sound output while nothing plays in the editor.
+- Clipping no longer stays off, or switches to your processor, when the recorder is only a moment late at the start.
+- The question about your camera no longer gets lost at some starts.
+- Linux: copying a clip with a # or % in its name works.
+- Settings: the text on an extra clip key fits while it waits for your key.
+- Dutch: error messages that were still in English are translated.
+
 ## 0.10.0-test.9
 
 - Editor: dragging through a clip or a recording no longer flickers. You see a sharp picture all the way, and the exact frame as soon as you hold still.

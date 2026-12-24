@@ -555,17 +555,17 @@ pub fn fav_key(p: &str) -> String {
 /// A clip path from the UI, only if it really is a file inside the clips folder.
 pub fn checked(clips_dir: &Path, path: &str) -> Result<PathBuf, String> {
     let dir = fs::canonicalize(clips_dir).map_err(|e| e.to_string())?;
-    let p = fs::canonicalize(path).map_err(|_| "That clip no longer exists".to_string())?;
+    let p = fs::canonicalize(path).map_err(|_| crate::i18n::t("That clip no longer exists"))?;
     let inside = p.parent() == Some(dir.as_path()) || p.parent().and_then(|d| d.parent()) == Some(dir.as_path());
     if !inside || !p.is_file() {
-        return Err("Not a clip in the clips folder".into());
+        return Err(crate::i18n::t("Not a clip in the clips folder"));
     }
     Ok(PathBuf::from(plain(&p.to_string_lossy())))
 }
 
 /// Like `checked`, for a clip in any of Clipper's folders.
 pub fn checked_in(dirs: &[PathBuf], path: &str) -> Result<PathBuf, String> {
-    let mut err = "Not a clip in the clips folder".to_string();
+    let mut err = crate::i18n::t("Not a clip in the clips folder");
     for d in dirs {
         match checked(d, path) {
             Ok(p) => return Ok(p),
@@ -646,6 +646,16 @@ pub fn remove_empty_folder(clip: &Path, roots: &[String]) {
     remove_if_empty(parent);
 }
 
+/// The address other programs open: "#" and "%" in a name mean something else there.
+#[cfg(not(windows))]
+fn file_uri(p: &Path) -> String {
+    use std::os::unix::ffi::OsStrExt;
+    p.as_os_str().as_bytes().iter().fold("file://".to_string(), |mut s, &b| {
+        if b.is_ascii_alphanumeric() || b"/-_.~".contains(&b) { s.push(b as char) } else { s += &format!("%{b:02X}") }
+        s
+    })
+}
+
 /// Put the file itself on the clipboard (paste into Discord / Explorer).
 pub fn copy_file(p: &Path) -> Result<(), String> {
     #[cfg(windows)]
@@ -665,7 +675,7 @@ pub fn copy_file(p: &Path) -> Result<(), String> {
     }
     #[cfg(not(windows))]
     {
-        let uri = format!("file://{}", p.display());
+        let uri = file_uri(p);
         let ok = std::process::Command::new("wl-copy")
             .args(["--type", "text/uri-list", &uri])
             .status()
@@ -907,6 +917,12 @@ mod plain_tests {
         assert_eq!(super::plain(r"\\?\UNC\server\x.mp4"), r"\\server\x.mp4");
         assert_eq!(super::plain(r"\\?\unc\server\x.mp4"), r"\\server\x.mp4");
         assert_eq!(super::plain("/home/a/x.mp4"), "/home/a/x.mp4");
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn copied_names_survive() {
+        assert_eq!(super::file_uri(std::path::Path::new("/a b/Clip #1 100% é.mp4")), "file:///a%20b/Clip%20%231%20100%25%20%C3%A9.mp4");
     }
 
     #[test]

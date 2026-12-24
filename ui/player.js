@@ -323,14 +323,18 @@ function stPlay() {
   if (!st.doc || !total()) return;
   if (st.t >= total() - 2) st.t = 0;
   st.playing = true; last = performance.now(); stuck = 0;
+  clearTimeout(actxRest);
   actx?.resume();
   $("st-play").classList.add("playing"); $("st-play").title = T("Pause (Space)");
   stDraw();
   requestAnimationFrame(stFrame);
 }
+let actxRest = 0;
+const stQuiet = () => { clearTimeout(actxRest); actxRest = setTimeout(() => actx?.suspend(), 400); };   // lets go of the sound output
 function stPause() {
   if (!st.playing) return;
   st.playing = false;
+  stQuiet();
   st.t = Math.round(st.t);
   $("st-play").classList.remove("playing", "waiting"); $("st-play").title = T("Play (Space)");
   stDraw();
@@ -341,6 +345,7 @@ function stSeek(t) {
 }
 function stClosePlayer() {
   st.playing = false;
+  stQuiet();
   for (const id of [...recs.keys()]) dropRec(id);
   textCache.clear(); st.now = null;
 }

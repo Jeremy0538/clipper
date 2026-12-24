@@ -1122,6 +1122,8 @@ for (const b of document.querySelectorAll(".keybtn")) {
     listening = b;
     b.classList.add("listening");
     b.textContent = T("Press keys… (Esc cancels)");
+    // The buttons of the extra clip keys are narrower: the short text.
+    if (b.scrollWidth > b.clientWidth) b.textContent = T("Press keys…");
     // Never keep waiting: a key typed much later (or elsewhere) must not become the hotkey.
     listenTimer = setTimeout(stopListening, 10000);
   };
@@ -1906,7 +1908,9 @@ $("whatsnew-close").onclick = () => {
   clipCamAsk();
 };
 
-loadSettings().then(() => invoke("get_status")).then((s) => { status = s; render(); }).then(() => showWhatsNew());
+// The questions after it live in scripts that load later (clipcam.js): wait for those.
+const scriptsLoaded = new Promise((r) => (document.readyState === "loading" ? document.addEventListener("DOMContentLoaded", r, { once: true }) : r()));
+loadSettings().then(() => invoke("get_status")).then((s) => { status = s; render(); return scriptsLoaded; }).then(() => showWhatsNew());
 // Scrollbars show while scrolling and fade from view a moment after (see style.css).
 document.addEventListener("scroll", (e) => {
   const el = e.target === document ? document.scrollingElement : e.target;

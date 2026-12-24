@@ -356,7 +356,11 @@ async fn probe_into(tools: &Tools, cache: Option<&Path>, path: &Path) -> Result<
                 _ => ("aac", "m4a"),
             };
             let f = cache.join(format!("track{i}.{ext}"));
-            c.args(["-map", &format!("0:a:{i}"), "-c", codec, "-vn"]).arg(&f);
+            c.args(["-map", &format!("0:a:{i}"), "-c", codec, "-vn"]);
+            // The page plays a long clip's tracks from these files: without its index first,
+            // WebKitGTK can't jump in one.
+            if ext == "m4a" { c.args(["-movflags", "+faststart"]); }
+            c.arg(&f);
             sources.push(Track {
                 index: i,
                 name: track_name(i, &audio[i]["tags"], audio.len()),
@@ -455,6 +459,30 @@ pub async fn save_frame(tools: &Tools, info: &ClipInfo, time: f64) -> Result<Pat
         let _ = std::fs::remove_file(&part);
     }
     done
+}
+
+/// The loudest sample per 1/200 s of a sound file, as little-endian 16-bit numbers. Read while
+/// ffmpeg writes: an hour of sound never has to fit in memory.
+pub async fn peaks(tools: &Tools, file: &Path) -> Result<Vec<u8>> {
+    use tokio::io::AsyncReadExt;
+    const PER: usize = 16_000 / 200;
+    let mut c = command(&tools.ffmpeg);
+    c.args(["-hide_banner", "-v", "error", "-i"]).arg(file).args(["-map", "0:a:0", "-ac", "1", "-ar", "16000", "-f", "s16le", "-"]);
+    let mut child = c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
+    let mut pcm = child.stdout.take().context("no sound")?;
+    let (mut out, mut buf, mut have) = (vec![], vec![0u8; 64 * 1024], 0);
+    let loudest = |b: &[u8]| b.chunks_exact(2).map(|s| i16::from_le_bytes([s[0], s[1]]).unsigned_abs().min(32767)).max().unwrap_or(0).to_le_bytes();
+    loop {
+        let n = pcm.read(&mut buf[have..]).await?;
+        have += n;
+        let whole = if n == 0 { have } else { have / (PER * 2) * (PER * 2) };
+        for b in buf[..whole].chunks(PER * 2) { out.extend(loudest(b)); }
+        buf.copy_within(whole..have, 0);
+        have -= whole;
+        if n == 0 { break }
+    }
+    anyhow::ensure!(child.wait().await?.success(), "could not read the sound");
+    Ok(out)
 }
 
 /// Peak level of one audio stream over the export range.

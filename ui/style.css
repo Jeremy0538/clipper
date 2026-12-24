@@ -859,7 +859,7 @@ details[open]::details-content { height:auto; }
 /* ---------- extra clip keys (0.9.0, part 3) ---------- */
 .clip-key .set-ctl { align-items:center; gap:8px; }
 .clip-key .set-ctl > .select-btn, .clip-key .set-ctl > select { width:84px; flex:none; }
-.clip-key .set-ctl > .keybtn { width:132px; min-width:0; flex:none; }
+.clip-key .set-ctl > .keybtn { width:132px; min-width:0; flex:none; display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:center; }
 .clip-key .set-ctl > .icon { width:32px; height:32px; padding:0; flex:none; }
 .dock .mid { grid-template-columns:36px auto auto 36px; }
 .dock .mid:not(:has(#save-more:not(.hidden))) { grid-template-columns:36px auto 36px; }
