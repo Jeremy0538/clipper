@@ -7,6 +7,5 @@
   "Use the Windows default": { "en": "Use the system default", "nl": "Standaard van het systeem gebruiken" },
   "Windows": { "en": "System", "nl": "Systeem" },
   "Windows finds no camera on this PC.": { "en": "No camera found on this PC.", "nl": "Geen camera gevonden op deze pc." },
-  "Windows default": { "en": "System default", "nl": "Standaard van het systeem" },
-  "Clipper can't record your camera with your clips on Windows yet: that comes later. You can already choose your camera and test it.": { "en": "To record your camera with your clips, Clipper needs a second virtual camera next to the one Discord uses. You can already choose your camera and test it.", "nl": "Om je camera bij je clips op te nemen heeft Clipper een tweede virtuele camera nodig, naast die van Discord. Je kunt je camera al wel kiezen en testen." }
+  "Windows default": { "en": "System default", "nl": "Standaard van het systeem" }
 }

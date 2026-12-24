@@ -7,6 +7,14 @@
 //! Linux: a camera serves one program at a time, so Clipper reads a copy: another virtual
 //! camera (v4l2loopback) that is fed by the same program as the one Discord has open.
 //! Reading keeps such a camera on, so Clipper lets go as soon as Discord does.
+//!
+//! Windows: programs can look along ("shared, read only"), and Windows tells such a program
+//! whenever somebody takes or releases the camera for real, also before it reads anything. So
+//! while the option is on, Clipper keeps the camera open without reading (that doesn't turn it
+//! on), reads once somebody has it while it clips and Discord runs, and stops the moment nobody
+//! has. Only changes are told: a camera that was in use already is asked for once (`with_discord`). That signal is the only one
+//! that counts: a reading Clipper would keep the camera on by itself. Test it in the VM with
+//! `scripts/vm/fakecam`.
 
 use crate::clips::fav_key;
 use serde::{Deserialize, Serialize};
@@ -96,13 +104,11 @@ impl Cams {
 }
 
 /// One finished stretch of camera, in clock time (seconds since 1970).
-#[cfg_attr(windows, allow(dead_code))]
 #[derive(Clone, Debug, PartialEq)]
 pub struct Piece { pub file: PathBuf, pub start: f64, pub end: f64 }
 
 /// The pieces that lie in `from..to` and follow each other without a gap; with a gap (the
 /// camera was off for a moment) the longest stretch.
-#[cfg_attr(windows, allow(dead_code))]
 pub fn pick(ring: &[Piece], from: f64, to: f64) -> Vec<Piece> {
     let mut best: Vec<Piece> = vec![];
     let mut run: Vec<Piece> = vec![];
@@ -123,7 +129,6 @@ pub fn clock() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
 }
 
-#[cfg_attr(windows, allow(dead_code))]
 pub fn saved_at(file: &Path, end: f64) {
     let mut e = ENDS.lock().unwrap();
     if e.len() > 20 { e.remove(0); }
@@ -137,25 +142,206 @@ pub fn take_end(file: &Path) -> Option<f64> {
 }
 
 /// What the page shows: off, idle (waits for Discord's camera), on, nocopy (Linux: Discord has
-/// the camera and there is no copy to read), busy (the copy is taken by another program), gone (the chosen camera isn't connected).
+/// the camera and there is no copy to read), busy (the copy is taken by another program), gone (the chosen camera isn't connected), denied (Windows' privacy setting).
 static STATE: Mutex<&'static str> = Mutex::new("off");
 pub fn state() -> &'static str { *STATE.lock().unwrap() }
 
+pub use ring::{attach, forget_all};
 #[cfg(not(windows))]
-pub use linux::{attach, forget_all, run};
+pub use linux::run;
+#[cfg(windows)]
+pub use looking_along::run;
 
-#[cfg(not(windows))]
-mod linux {
+/// The last minutes of camera in short pieces, made by one ffmpeg.
+mod ring {
     use super::*;
     use crate::{clog, AppState};
     use anyhow::{Context, Result};
-    use std::{collections::{BTreeMap, BTreeSet}, process::Stdio, time::Duration};
+    use std::process::Stdio;
     use tauri::{AppHandle, Emitter, Manager};
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 
-    static RING: Mutex<Vec<Piece>> = Mutex::new(vec![]);
+    pub(super) static RING: Mutex<Vec<Piece>> = Mutex::new(vec![]);
     /// Kept longer than the buffer, so a clip that is being stored finds its pieces.
     const SPARE: f64 = 30.0;
+
+    /// Linux: memory, not the disk. Windows has no such folder: the temporary one, emptied at
+    /// start, at quit and when the buffer is off.
+    pub(super) fn ring_dir() -> PathBuf {
+        std::env::var_os("XDG_RUNTIME_DIR").filter(|_| !cfg!(windows)).map(PathBuf::from).unwrap_or_else(std::env::temp_dir)
+            .join(format!("clipper-camera-{}", std::process::id()))
+    }
+
+    /// Rings of a Clipper that crashed.
+    pub(super) fn sweep() {
+        let sys = sysinfo::System::new_with_specifics(sysinfo::RefreshKind::nothing().with_processes(sysinfo::ProcessRefreshKind::nothing()));
+        for d in std::fs::read_dir(ring_dir().parent().unwrap_or(Path::new("/tmp"))).into_iter().flatten().flatten() {
+            let n = d.file_name().to_string_lossy().into_owned();
+            if n.strip_prefix("clipper-camera-").and_then(|p| p.parse::<u32>().ok()).is_some_and(|p| sys.process(sysinfo::Pid::from_u32(p)).is_none()) {
+                let _ = std::fs::remove_dir_all(d.path());
+            }
+        }
+    }
+
+    /// ffmpeg's list of finished pieces: "c000001.mkv,<start>,<end>". The first start is always 0.
+    fn piece(line: &str, dir: &Path) -> Option<Piece> {
+        let mut p = line.trim().split(',');
+        let (f, a, b) = (p.next()?, p.next()?.parse::<f64>().ok()?, p.next()?.parse::<f64>().ok()?);
+        (b > 0.0).then(|| Piece { file: dir.join(f), start: a, end: b })
+    }
+
+    pub(super) fn ring_args(input: &[&str], encoder: &str, dir: &Path, n: u32) -> Vec<String> {
+        let mut a: Vec<String> = ["-hide_banner", "-nostdin", "-v", "error", "-use_wallclock_as_timestamps", "1"].map(String::from).to_vec();
+        a.extend(input.iter().map(|s| s.to_string()));
+        a.extend(["-copyts", "-an", "-fps_mode", "passthrough"].map(String::from));
+        a.extend(crate::editor::video_args(encoder, crate::editor::Rate::Vbr { b: "6M", max: "9M", buf: "9M", gop: "15" }));
+        a.extend(["-bf", "0", "-pix_fmt", "yuv420p", "-f", "segment", "-segment_time", "2", "-segment_format", "matroska",
+            "-segment_list", "pipe:1", "-segment_list_type", "csv"].map(String::from));
+        a.push(dir.join(format!("r{n}-%06d.mkv")).to_string_lossy().into_owned());
+        a
+    }
+
+    async fn first_time(ffprobe: &Path, file: &Path) -> Option<f64> {
+        let mut c = crate::tools::command(ffprobe);
+        c.args(["-v", "error", "-show_entries", "format=start_time", "-of", "default=nw=1:nk=1"]).arg(file);
+        String::from_utf8_lossy(&crate::editor::run(c).await.ok()?.stdout).trim().parse().ok()
+    }
+
+    /// Reads finished pieces into the ring until ffmpeg ends.
+    async fn follow(out: tokio::process::ChildStdout, dir: PathBuf, ffprobe: PathBuf, keep: impl Fn() -> f64) {
+        let mut lines = BufReader::new(out).lines();
+        while let Ok(Some(l)) = lines.next_line().await {
+            let Some(mut p) = piece(&l, &dir) else { continue };
+            if p.start <= 0.0 { p.start = first_time(&ffprobe, &p.file).await.unwrap_or(p.end - 2.0); }
+            let old = p.end - keep() - SPARE;
+            let mut r = RING.lock().unwrap();
+            r.push(p);
+            r.retain(|p| { let stay = p.end >= old; if !stay { let _ = std::fs::remove_file(&p.file); } stay });
+        }
+    }
+
+    /// ffmpeg that fills the ring from `input`, and its last words once it ends.
+    pub(super) fn launch(app: &AppHandle, tools: &crate::tools::Tools, input: &[&str], n: u32, cpu: bool) -> Result<(tokio::process::Child, tokio::task::JoinHandle<String>)> {
+        let dir = ring_dir();
+        std::fs::create_dir_all(&dir)?;
+        let encoder = if cpu { "libx264" } else { crate::gpu::detect().ffmpeg_encoder() };
+        let mut c = crate::tools::command(&tools.ffmpeg);
+        c.args(ring_args(input, encoder, &dir, n))
+            .stdin(if cfg!(windows) { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped());
+        // Whatever happens to Clipper: never leave the camera on behind it.
+        #[cfg(not(windows))]
+        unsafe { c.pre_exec(|| { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM); Ok(()) }); }
+        let mut child = c.spawn().context("ffmpeg")?;
+        let app = app.clone();
+        let keep = move || app.state::<AppState>().obs.settings.lock().unwrap().buffer_secs as f64;
+        tokio::spawn(follow(child.stdout.take().context("no output")?, dir, tools.ffprobe.clone(), keep));
+        let mut e = child.stderr.take().context("no output")?;
+        let err = tokio::spawn(async move { let mut s = String::new(); let _ = e.read_to_string(&mut s).await; s.lines().last().unwrap_or("").to_string() });
+        Ok((child, err))
+    }
+
+    /// Clipper quits: nothing of the camera stays in memory.
+    pub fn forget_all() { let _ = std::fs::remove_dir_all(ring_dir()); }
+
+    /// Called every tick. The buffer is off: what it held goes, after clips being stored had their
+    /// time. All of it at once: a game closed right after a save must not take the start away.
+    pub(super) fn forget_when_off(buffer: bool) {
+        static OFF: Mutex<Option<f64>> = Mutex::new(None);
+        let mut off = OFF.lock().unwrap();
+        if buffer { *off = None; return }
+        if clock() - *off.get_or_insert_with(clock) < SPARE { return }
+        for p in RING.lock().unwrap().drain(..) { let _ = std::fs::remove_file(p.file); }
+    }
+
+    pub(super) fn set_state(app: &AppHandle, s: &'static str) {
+        let was = std::mem::replace(&mut *STATE.lock().unwrap(), s);
+        if was != s { let _ = app.emit("camera-state", s); }
+    }
+
+    /// The camera of a stored clip that ended at `end` (clock time), if it was on.
+    pub async fn attach(data_dir: &Path, clip: &Path, end: f64) -> Result<bool> {
+        let tools = crate::tools::installed(data_dir).context("ffmpeg is not there yet")?;
+        // The piece with the last second is written up to 2 s later.
+        for _ in 0..25 {
+            let last = RING.lock().unwrap().last().map(|p| p.end);
+            if last.is_none() || last.is_some_and(|l| l >= end) || state() != "on" { break }
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        }
+        let mut c = crate::tools::command(&tools.ffprobe);
+        c.args(["-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1"]).arg(clip);
+        let dur: f64 = String::from_utf8_lossy(&crate::editor::run(c).await?.stdout).trim().parse().context("the clip has no length")?;
+        let from = end - dur;
+        let pieces = { let r = RING.lock().unwrap(); pick(&r, from, end) };
+        let (Some(a), Some(z)) = (pieces.first(), pieces.last()) else { return Ok(false) };
+        if z.end.min(end) - a.start.max(from) < 1.0 { return Ok(false) }
+        let cams = Cams::new(data_dir);
+        std::fs::create_dir_all(cams.dir())?;
+        let id = format!("{}-{}", (end * 1000.0) as u64, clip.file_stem().map_or(0, |s| s.len()));
+        let (list, part, out) = (ring_dir().join(format!("{id}.txt")), cams.dir().join(format!("{id}.part")), cams.dir().join(format!("{id}.mp4")));
+        std::fs::write(&list, pieces.iter().map(|p| format!("file '{}'\nduration {:.3}\n", p.file.to_string_lossy().replace('\\', "/").replace('\'', r"'\''"), p.end - p.start)).collect::<String>())?;
+        let mut c = crate::tools::command(&tools.ffmpeg);
+        c.args(["-v", "error", "-nostdin", "-y", "-f", "concat", "-safe", "0", "-i"]).arg(&list)
+            .args(["-map", "0:v:0", "-c", "copy", "-t", &format!("{:.3}", end - a.start), "-movflags", "+faststart", "-f", "mp4"]).arg(&part);
+        let r = crate::editor::run(c).await;
+        let _ = std::fs::remove_file(&list);
+        if let Err(e) = r { let _ = std::fs::remove_file(&part); return Err(e) }
+        std::fs::rename(&part, &out)?;
+        cams.set(clip, Cam { file: out, offset: a.start - from, place: None });
+        clog!("camera: {:.1} s with {} (starts at {:.2} s)", z.end.min(end) - a.start.max(from), clip.display(), a.start - from);
+        Ok(true)
+    }
+
+    #[cfg(all(test, not(windows)))]
+    mod tests {
+        use super::*;
+        use std::time::Duration;
+
+        /// The whole way with a made-up camera: ring, clip, and the right seconds in the file.
+        #[tokio::test]
+        async fn the_camera_runs_with_the_clip() {
+            let t = crate::testutil::TempDir::new("camera");
+            let dir = t.join("ring");
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::create_dir_all(ring_dir()).unwrap();
+            // The picture gets brighter by 20 a second, so a frame tells its own time.
+            let src = "color=black:s=320x180:r=30,geq=lum='16+20*T':cb=128:cr=128,realtime";
+            let mut child = tokio::process::Command::new("ffmpeg").args(ring_args(&["-f", "lavfi", "-i", src], "libx264", &dir, 1))
+                .stdin(Stdio::null()).stdout(Stdio::piped()).spawn().unwrap();
+            let f = tokio::spawn(follow(child.stdout.take().unwrap(), dir.clone(), "ffprobe".into(), || 60.0));
+            tokio::time::sleep(Duration::from_millis(8300)).await;
+            let end = clock();
+            std::process::Command::new("kill").arg(child.id().unwrap().to_string()).status().unwrap();
+            child.wait().await.unwrap();
+            f.await.unwrap();
+            let clip = t.join("clip.mp4");
+            let mut c = crate::tools::command(Path::new("ffmpeg"));
+            c.args(["-v", "error", "-y", "-f", "lavfi", "-i", "color=red:s=64x64:r=30:d=5"]).arg(&clip);
+            crate::editor::run(c).await.unwrap();
+            assert!(attach(&t, &clip, end).await.unwrap());
+            let cam = Cams::new(&t).of(&clip).unwrap();
+            assert!((-2.6..=0.05).contains(&cam.offset), "{cam:?}");
+            // 1 s and 4 s into the clip lie 3 s = 60 steps of brightness apart.
+            let mut l = vec![];
+            for s in [1.0, 4.0] {
+                let mut c = crate::tools::command(Path::new("ffmpeg"));
+                c.args(["-v", "error", "-ss", &format!("{:.3}", s - cam.offset), "-i"]).arg(&cam.file)
+                    .args(["-frames:v", "1", "-vf", "extractplanes=y,crop=1:1:160:90", "-f", "rawvideo", "-"]);
+                l.push(crate::editor::run(c).await.unwrap().stdout[0] as f64);
+            }
+            assert!((l[1] - l[0] - 60.0).abs() < 6.0, "{l:?}");
+            // The clip ended ~8.3 s after the start (minus ffmpeg's own start), so 1 s in is ~4.3 s: 16 + 86.
+            assert!((l[0] - 102.0).abs() < 22.0, "{l:?}");
+        }
+    }
+}
+
+#[cfg(not(windows))]
+mod linux {
+    use super::{ring::*, *};
+    use crate::{clog, AppState};
+    use anyhow::Result;
+    use std::{collections::{BTreeMap, BTreeSet}, time::Duration};
+    use tauri::{AppHandle, Manager};
 
     #[derive(Debug, PartialEq)]
     pub(super) enum Look { Nothing, NoCopy, Gone, Copy(String) }
@@ -195,49 +381,6 @@ mod linux {
         chosen_of(&crate::camera_test::open_cameras(), &crate::camera_test::devices(), chosen, is_discord)
     }
 
-    fn ring_dir() -> PathBuf {
-        // Memory, not the disk: nothing of the camera stays behind that wasn't saved with a clip.
-        std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir)
-            .join(format!("clipper-camera-{}", std::process::id()))
-    }
-
-    /// ffmpeg's list of finished pieces: "c000001.mkv,<start>,<end>". The first start is always 0.
-    pub(super) fn piece(line: &str, dir: &Path) -> Option<Piece> {
-        let mut p = line.trim().split(',');
-        let (f, a, b) = (p.next()?, p.next()?.parse::<f64>().ok()?, p.next()?.parse::<f64>().ok()?);
-        (b > 0.0).then(|| Piece { file: dir.join(f), start: a, end: b })
-    }
-
-    pub(super) fn ring_args(input: &[&str], encoder: &str, dir: &Path, n: u32) -> Vec<String> {
-        let mut a: Vec<String> = ["-hide_banner", "-nostdin", "-v", "error", "-use_wallclock_as_timestamps", "1"].map(String::from).to_vec();
-        a.extend(input.iter().map(|s| s.to_string()));
-        a.extend(["-copyts", "-an", "-fps_mode", "passthrough"].map(String::from));
-        a.extend(crate::editor::video_args(encoder, crate::editor::Rate::Vbr { b: "6M", max: "9M", buf: "9M", gop: "15" }));
-        a.extend(["-bf", "0", "-pix_fmt", "yuv420p", "-f", "segment", "-segment_time", "2", "-segment_format", "matroska",
-            "-segment_list", "pipe:1", "-segment_list_type", "csv"].map(String::from));
-        a.push(dir.join(format!("r{n}-%06d.mkv")).to_string_lossy().into_owned());
-        a
-    }
-
-    async fn first_time(file: &Path) -> Option<f64> {
-        let mut c = crate::tools::command(Path::new("ffprobe"));
-        c.args(["-v", "error", "-show_entries", "format=start_time", "-of", "default=nw=1:nk=1"]).arg(file);
-        String::from_utf8_lossy(&crate::editor::run(c).await.ok()?.stdout).trim().parse().ok()
-    }
-
-    /// Reads finished pieces into the ring until ffmpeg ends.
-    pub(super) async fn follow(out: tokio::process::ChildStdout, dir: PathBuf, keep: impl Fn() -> f64) {
-        let mut lines = BufReader::new(out).lines();
-        while let Ok(Some(l)) = lines.next_line().await {
-            let Some(mut p) = piece(&l, &dir) else { continue };
-            if p.start <= 0.0 { p.start = first_time(&p.file).await.unwrap_or(p.end - 2.0); }
-            let old = p.end - keep() - SPARE;
-            let mut r = RING.lock().unwrap();
-            r.push(p);
-            r.retain(|p| { let stay = p.end >= old; if !stay { let _ = std::fs::remove_file(&p.file); } stay });
-        }
-    }
-
     struct Running { child: tokio::process::Child, device: String, err: tokio::task::JoinHandle<String> }
 
     async fn stop(r: Running) {
@@ -250,17 +393,13 @@ mod linux {
 
     pub async fn run(app: AppHandle) {
         let st = app.state::<AppState>();
-        // Rings of a Clipper that crashed.
-        for d in std::fs::read_dir(ring_dir().parent().unwrap_or(Path::new("/tmp"))).into_iter().flatten().flatten() {
-            let n = d.file_name().to_string_lossy().into_owned();
-            if n.strip_prefix("clipper-camera-").and_then(|p| p.parse::<u32>().ok()).is_some_and(|p| !Path::new(&format!("/proc/{p}")).exists()) {
-                let _ = std::fs::remove_dir_all(d.path());
-            }
-        }
+        sweep();
         let (mut on, mut n, mut seen, mut retry, mut cpu): (Option<Running>, u32, Option<String>, u32, bool) = (None, 0, None, 0, false);
         loop {
             tokio::time::sleep(Duration::from_secs(2)).await;
-            let want = { st.user.lock().await.clip_camera } && { st.status.lock().await.buffer };
+            let buffer = st.status.lock().await.buffer;
+            forget_when_off(buffer);
+            let want = { st.user.lock().await.clip_camera } && buffer;
             let chosen = { st.user.lock().await.camera_id.clone() };
             let look = if want { tauri::async_runtime::spawn_blocking(move || look(&chosen)).await.unwrap_or(Look::Nothing) } else { Look::Nothing };
             // It stopped by itself: the camera went away, or the encoder doesn't work.
@@ -289,76 +428,18 @@ mod linux {
             }
             seen = dev;
             if on.is_some() { set_state(&app, "on") }
-            else if !want { set_state(&app, "off"); if RING.lock().unwrap().is_empty() { continue } if !st.status.lock().await.buffer { forget().await } }
+            else if !want { set_state(&app, "off") }
             else if look == Look::NoCopy { set_state(&app, "nocopy") }
             else if look == Look::Gone { set_state(&app, "gone") }
             else if state() != "busy" || look == Look::Nothing { set_state(&app, "idle") }
         }
     }
 
-    /// Clipper quits: nothing of the camera stays in memory.
-    pub fn forget_all() { let _ = std::fs::remove_dir_all(ring_dir()); }
-
-    /// The buffer is off: what it held is gone, after clips being stored had their time.
-    async fn forget() {
-        let old = clock() - SPARE;
-        RING.lock().unwrap().retain(|p| { let stay = p.end >= old; if !stay { let _ = std::fs::remove_file(&p.file); } stay });
-    }
-
-    fn set_state(app: &AppHandle, s: &'static str) {
-        let was = std::mem::replace(&mut *STATE.lock().unwrap(), s);
-        if was != s { let _ = app.emit("camera-state", s); }
-    }
-
     fn start(app: &AppHandle, dev: &str, n: u32, cpu: bool) -> Result<Running> {
-        let dir = ring_dir();
-        std::fs::create_dir_all(&dir)?;
-        let encoder = if cpu { "libx264" } else { crate::gpu::detect().ffmpeg_encoder() };
         let path = format!("/dev/{dev}");
-        let mut c = tokio::process::Command::new("ffmpeg");
-        c.args(ring_args(&["-f", "v4l2", "-i", &path], encoder, &dir, n))
-            .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
-        // Whatever happens to Clipper: never leave the camera on behind it.
-        unsafe { c.pre_exec(|| { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM); Ok(()) }); }
-        let mut child = c.spawn().context("ffmpeg")?;
-        let app = app.clone();
-        let keep = move || app.state::<AppState>().obs.settings.lock().unwrap().buffer_secs as f64;
-        tokio::spawn(follow(child.stdout.take().context("no output")?, dir, keep));
-        let mut e = child.stderr.take().context("no output")?;
-        let err = tokio::spawn(async move { let mut s = String::new(); let _ = e.read_to_string(&mut s).await; s.lines().last().unwrap_or("").to_string() });
+        let tools = crate::tools::Tools { ffmpeg: "ffmpeg".into(), ffprobe: "ffprobe".into() };
+        let (child, err) = launch(app, &tools, &["-f", "v4l2", "-i", &path], n, cpu)?;
         Ok(Running { child, device: dev.into(), err })
-    }
-
-    /// The camera of a stored clip that ended at `end` (clock time), if it was on.
-    pub async fn attach(data_dir: &Path, clip: &Path, end: f64) -> Result<bool> {
-        // The piece with the last second is written up to 2 s later.
-        for _ in 0..25 {
-            let last = RING.lock().unwrap().last().map(|p| p.end);
-            if last.is_none() || last.is_some_and(|l| l >= end) || state() != "on" { break }
-            tokio::time::sleep(Duration::from_millis(200)).await;
-        }
-        let mut c = crate::tools::command(Path::new("ffprobe"));
-        c.args(["-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1"]).arg(clip);
-        let dur: f64 = String::from_utf8_lossy(&crate::editor::run(c).await?.stdout).trim().parse().context("the clip has no length")?;
-        let from = end - dur;
-        let pieces = { let r = RING.lock().unwrap(); pick(&r, from, end) };
-        let (Some(a), Some(z)) = (pieces.first(), pieces.last()) else { return Ok(false) };
-        if z.end.min(end) - a.start.max(from) < 1.0 { return Ok(false) }
-        let cams = Cams::new(data_dir);
-        std::fs::create_dir_all(cams.dir())?;
-        let id = format!("{}-{}", (end * 1000.0) as u64, clip.file_stem().map_or(0, |s| s.len()));
-        let (list, part, out) = (ring_dir().join(format!("{id}.txt")), cams.dir().join(format!("{id}.part")), cams.dir().join(format!("{id}.mp4")));
-        std::fs::write(&list, pieces.iter().map(|p| format!("file '{}'\nduration {:.3}\n", p.file.display(), p.end - p.start)).collect::<String>())?;
-        let mut c = crate::tools::command(Path::new("ffmpeg"));
-        c.args(["-v", "error", "-nostdin", "-y", "-f", "concat", "-safe", "0", "-i"]).arg(&list)
-            .args(["-map", "0:v:0", "-c", "copy", "-t", &format!("{:.3}", end - a.start), "-movflags", "+faststart", "-f", "mp4"]).arg(&part);
-        let r = crate::editor::run(c).await;
-        let _ = std::fs::remove_file(&list);
-        if let Err(e) = r { let _ = std::fs::remove_file(&part); return Err(e) }
-        std::fs::rename(&part, &out)?;
-        cams.set(clip, Cam { file: out, offset: a.start - from, place: None });
-        clog!("camera: {:.1} s with {} (starts at {:.2} s)", z.end.min(end) - a.start.max(from), clip.display(), a.start - from);
-        Ok(true)
     }
 
     #[cfg(test)]
@@ -386,49 +467,260 @@ mod linux {
             assert_eq!(of("Unplugged"), Look::Gone);
             assert_eq!(chosen_of(&BTreeMap::new(), &devs, "Real", |p| p == 1), Look::Nothing); // never on by itself
         }
-
-        /// The whole way with a made-up camera: ring, clip, and the right seconds in the file.
-        #[tokio::test]
-        async fn the_camera_runs_with_the_clip() {
-            let t = crate::testutil::TempDir::new("camera");
-            let dir = t.join("ring");
-            std::fs::create_dir_all(&dir).unwrap();
-            std::fs::create_dir_all(ring_dir()).unwrap();
-            // The picture gets brighter by 20 a second, so a frame tells its own time.
-            let src = "color=black:s=320x180:r=30,geq=lum='16+20*T':cb=128:cr=128,realtime";
-            let mut child = tokio::process::Command::new("ffmpeg").args(ring_args(&["-f", "lavfi", "-i", src], "libx264", &dir, 1))
-                .stdin(Stdio::null()).stdout(Stdio::piped()).spawn().unwrap();
-            let f = tokio::spawn(follow(child.stdout.take().unwrap(), dir.clone(), || 60.0));
-            tokio::time::sleep(Duration::from_millis(8300)).await;
-            let end = clock();
-            std::process::Command::new("kill").arg(child.id().unwrap().to_string()).status().unwrap();
-            child.wait().await.unwrap();
-            f.await.unwrap();
-            let clip = t.join("clip.mp4");
-            let mut c = crate::tools::command(Path::new("ffmpeg"));
-            c.args(["-v", "error", "-y", "-f", "lavfi", "-i", "color=red:s=64x64:r=30:d=5"]).arg(&clip);
-            crate::editor::run(c).await.unwrap();
-            assert!(attach(&t, &clip, end).await.unwrap());
-            let cam = Cams::new(&t).of(&clip).unwrap();
-            assert!((-2.6..=0.05).contains(&cam.offset), "{cam:?}");
-            // 1 s and 4 s into the clip lie 3 s = 60 steps of brightness apart.
-            let mut l = vec![];
-            for s in [1.0, 4.0] {
-                let mut c = crate::tools::command(Path::new("ffmpeg"));
-                c.args(["-v", "error", "-ss", &format!("{:.3}", s - cam.offset), "-i"]).arg(&cam.file)
-                    .args(["-frames:v", "1", "-vf", "extractplanes=y,crop=1:1:160:90", "-f", "rawvideo", "-"]);
-                l.push(crate::editor::run(c).await.unwrap().stdout[0] as f64);
-            }
-            assert!((l[1] - l[0] - 60.0).abs() < 6.0, "{l:?}");
-            // The clip ended ~8.3 s after the start (minus ffmpeg's own start), so 1 s in is ~4.3 s: 16 + 86.
-            assert!((l[0] - 102.0).abs() < 22.0, "{l:?}");
-        }
     }
 }
 
-/// Windows: not yet (the camera test there decides how).
 #[cfg(windows)]
-pub async fn attach(_data_dir: &Path, _clip: &Path, _end: f64) -> anyhow::Result<bool> { Ok(false) }
+mod looking_along {
+    use super::ring::*;
+    use crate::{camera_test, clog, AppState};
+    use anyhow::{bail, Context, Result};
+    use std::{collections::HashMap, sync::{atomic::{AtomicBool, AtomicU8, Ordering::Relaxed}, Arc}, time::Duration};
+    use tauri::{AppHandle, Manager};
+    use tokio::{io::AsyncWriteExt, sync::{mpsc, oneshot}};
+    use windows::{core::{Ref, HSTRING}, Foundation::TypedEventHandler, Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap},
+        Media::Capture::{Frames::*, *}, Storage::Streams::{Buffer, DataReader}};
+
+    /// Only used from threads in Windows' "multithreaded" group (every thread that didn't ask
+    /// for another one, like the runtime's), where it may be shared.
+    #[derive(Clone)]
+    struct Cap(MediaCapture);
+    unsafe impl Send for Cap {}
+    unsafe impl Sync for Cap {}
+
+    /// Whether somebody has a camera for real. Unknown until the first change.
+    const UNKNOWN: u8 = 0;
+    const FREE: u8 = 1;
+    const USED: u8 = 2;
+
+    /// A camera, open but not read.
+    struct Watch { id: String, name: String, cap: Cap, used: Arc<AtomicU8> }
+
+    impl Watch {
+        fn used(&self) -> bool { self.used.load(Relaxed) == USED }
+    }
+
+    impl Drop for Watch {
+        fn drop(&mut self) { let _ = self.cap.0.Close(); }
+    }
+
+    /// A picture: width, height and its bytes (NV12).
+    pub(super) type Frame = (u32, u32, Vec<u8>);
+
+    struct Running { child: tokio::process::Child, id: String, name: String, err: tokio::task::JoinHandle<String>, reader: MediaFrameReader, end: oneshot::Sender<()> }
+
+    /// Camera drivers can hang: never wait for one longer than this.
+    async fn slow<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
+        tokio::time::timeout(Duration::from_secs(10), tauri::async_runtime::spawn_blocking(f)).await.context("the camera did not answer")??
+    }
+
+    fn open(id: String, name: String) -> Result<Watch> {
+        let cap = Cap(camera_test::open_shared(&HSTRING::from(&id))?);
+        let used = Arc::new(AtomicU8::new(UNKNOWN));
+        let w = Watch { id, name: name.clone(), cap, used: used.clone() };
+        w.cap.0.CaptureDeviceExclusiveControlStatusChanged(&TypedEventHandler::new(move |_, e: Ref<MediaCaptureDeviceExclusiveControlStatusChangedEventArgs>| {
+            let on = e.ok()?.Status()? == MediaCaptureDeviceExclusiveControlStatus::SharedReadOnlyAvailable;
+            let now = if on { USED } else { FREE };
+            if used.swap(now, Relaxed) != now { clog!("camera: {name} is {}", if on { "in use" } else { "free" }) }
+            Ok(())
+        }))?;
+        Ok(w)
+    }
+
+    pub(super) fn nv12(b: &SoftwareBitmap) -> Result<Frame> {
+        let b = if b.BitmapPixelFormat()? == BitmapPixelFormat::Nv12 { b.clone() } else { SoftwareBitmap::Convert(b, BitmapPixelFormat::Nv12)? };
+        let (w, h) = (b.PixelWidth()? as u32, b.PixelHeight()? as u32);
+        let buf = Buffer::Create(w * h * 3 / 2)?;
+        b.CopyToBuffer(&buf)?;
+        let mut v = vec![0u8; buf.Length()? as usize];
+        if v.len() != (w * h * 3 / 2) as usize { bail!("a picture of {w}x{h} came as {} bytes", v.len()) }
+        DataReader::FromBuffer(&buf)?.ReadBytes(&mut v)?;
+        Ok((w, h, v))
+    }
+
+    /// Starts reading; the pictures come out of the channel (a full one drops them).
+    fn read(cap: &Cap) -> Result<(MediaFrameReader, mpsc::Receiver<Frame>)> {
+        let cap = &cap.0;
+        let src = camera_test::colour(cap)?;
+        // Many webcams send JPEG: Windows makes plain pictures of it.
+        let reader = cap.CreateFrameReaderWithSubtypeAsync(&src, &HSTRING::from("NV12")).and_then(|r| r.get())
+            .or_else(|_| cap.CreateFrameReaderAsync(&src)?.get())?;
+        let (tx, rx) = mpsc::channel(3);
+        let told = AtomicBool::new(false);
+        reader.FrameArrived(&TypedEventHandler::new(move |r: Ref<MediaFrameReader>, _| {
+            // Nothing new since the last one: not an error (windows-rs gives "success" as the error then).
+            let frame = match r.ok()?.TryAcquireLatestFrame() { Err(e) if e.code().is_ok() => return Ok(()), f => f };
+            let got = frame.and_then(|f| f.VideoMediaFrame()).and_then(|v| v.SoftwareBitmap());
+            match got.map_err(Into::into).and_then(|b| nv12(&b)) {
+                Ok(f) => { let _ = tx.try_send(f); }
+                Err(e) => if !told.swap(true, Relaxed) { clog!("camera: a picture could not be read: {e:#}") }
+            }
+            Ok(())
+        }))?;
+        let st = reader.StartAsync()?.get()?;
+        if st != MediaFrameReaderStartStatus::Success { bail!("could not start reading ({})", st.0) }
+        Ok((reader, rx))
+    }
+
+    /// Whole pictures only, until told to stop or the size changes; then ffmpeg sees the end and finishes its piece.
+    pub(super) async fn feed(mut to: tokio::process::ChildStdin, first: Frame, mut rx: mpsc::Receiver<Frame>, mut end: oneshot::Receiver<()>) {
+        let (w, h) = (first.0, first.1);
+        let mut f = Some(first);
+        while let Some((_, _, v)) = f.filter(|f| (f.0, f.1) == (w, h)) {
+            if to.write_all(&v).await.is_err() { return }
+            f = tokio::select! { biased; _ = &mut end => None, f = rx.recv() => f };
+        }
+    }
+
+    /// ffmpeg's input: when a picture comes in is its time (in ms), at a steady 30 a second.
+    pub(super) fn input(w: u32, h: u32) -> Vec<String> {
+        ["-f", "rawvideo", "-pix_fmt", "nv12", "-framerate", "1000", "-s", &format!("{w}x{h}"), "-i", "pipe:0", "-vf", "fps=30"].map(String::from).to_vec()
+    }
+
+    async fn start(app: &AppHandle, w: &Watch, n: u32, cpu: bool) -> Result<Running> {
+        let tools = crate::tools::ensure(&app.state::<AppState>().obs.data_dir, |_| {}).await?;
+        // That can have been a download: reading a camera nobody has any more would turn it on.
+        if !w.used() { bail!("the camera is free again") }
+        let cap = w.cap.clone();
+        let (reader, mut rx) = slow(move || read(&cap)).await?;
+        let r = async {
+            let first = tokio::time::timeout(Duration::from_secs(5), rx.recv()).await.ok().flatten().context("no picture came")?;
+            let args = input(first.0, first.1);
+            let (mut child, err) = launch(app, &tools, &args.iter().map(String::as_str).collect::<Vec<_>>(), n, cpu)?;
+            clog!("camera: recording along from {} ({}x{})", w.name, first.0, first.1);
+            let (end, ended) = oneshot::channel();
+            tokio::spawn(feed(child.stdin.take().context("no input")?, first, rx, ended));
+            anyhow::Ok((child, err, end))
+        }.await;
+        match r {
+            Ok((child, err, end)) => Ok(Running { child, id: w.id.clone(), name: w.name.clone(), err, reader, end }),
+            Err(e) => { let _ = slow(move || { let _ = reader.Close(); Ok(()) }).await; Err(e) }
+        }
+    }
+
+    async fn stop(r: Running) {
+        // The camera first: it must go off with Discord's.
+        let (reader, mut child) = (r.reader, r.child);
+        let _ = slow(move || { let _ = reader.StopAsync().and_then(|a| a.get()); let _ = reader.Close(); Ok(()) }).await;
+        let _ = r.end.send(());
+        if tokio::time::timeout(Duration::from_secs(3), child.wait()).await.is_err() { let _ = child.kill().await; }
+        clog!("camera: let go of {}", r.name);
+    }
+
+    pub async fn run(app: AppHandle) {
+        let st = app.state::<AppState>();
+        sweep();
+        let (mut watches, mut on, mut tick, mut n): (Vec<Watch>, Option<Running>, u32, u32) = (vec![], None, 0, 0);
+        let (mut discord, mut retry, mut seen, mut cpu, mut there, mut denied) = (false, 0u32, 0u32, false, true, false);
+        // Cameras that didn't open: not again before this tick.
+        let mut later: HashMap<String, u32> = HashMap::new();
+        let mut other: Vec<String> = vec![]; // for the log: who had it, last time it wasn't Discord
+        loop {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            tick = tick.wrapping_add(1);
+            let (wanted, chosen) = { let u = st.user.lock().await; (u.clip_camera, u.camera_id.clone()) };
+            let buffer = st.status.lock().await.buffer;
+            if wanted && buffer && tick % 5 == 0 {
+                let now = tauri::async_runtime::spawn_blocking(crate::soundapps::discord_runs).await.unwrap_or(false);
+                if now != discord { clog!("camera: Discord {}", if now { "is running" } else { "isn't running" }) }
+                discord = now;
+            }
+            let go = buffer && discord;
+            if !go { if let Some(r) = on.take() { stop(r).await } }
+            if !buffer { discord = false }
+            forget_when_off(buffer);
+            if !wanted {
+                let old = std::mem::take(&mut watches);
+                if !old.is_empty() { let _ = slow(move || { drop(old); Ok(()) }).await; }
+                (seen, retry) = (0, 0);
+                later.clear();
+                set_state(&app, "off");
+                continue;
+            }
+            // The cameras to look at: the chosen one, or all of them.
+            if tick % 5 == 0 {
+                let list = slow(|| Ok(camera_test::cameras())).await.unwrap_or_default();
+                let list: Vec<_> = list.into_iter().filter(|c| chosen.is_empty() || c.0 == chosen).collect();
+                there = !list.is_empty();
+                let (keep, old): (Vec<_>, Vec<_>) = watches.into_iter().partition(|w| list.iter().any(|c| c.0 == w.id));
+                watches = keep;
+                if on.as_ref().is_some_and(|r| old.iter().any(|w| w.id == r.id)) { stop(on.take().unwrap()).await }
+                if !old.is_empty() { let _ = slow(move || { drop(old); Ok(()) }).await; }
+                for (id, name) in list {
+                    if watches.iter().any(|w| w.id == id) || later.get(&id).is_some_and(|t| *t > tick) { continue }
+                    let (i, m) = (id.clone(), name.clone());
+                    match slow(move || open(i, m)).await {
+                        Ok(w) => { clog!("camera: looking at {name}"); denied = false; watches.push(w) }
+                        Err(e) => {
+                            clog!("camera: {name} can't be looked at: {e:#}");
+                            denied = camera_test::is_denied(&e);
+                            later.insert(id, tick + 60);
+                        }
+                    }
+                }
+            }
+            if !go {
+                (seen, retry) = (0, 0);
+                set_state(&app, if !there && !chosen.is_empty() { "gone" } else if denied { "denied" } else { "idle" });
+                continue;
+            }
+            // In use before Clipper looked: ask, now and then.
+            if tick % 10 == 1 {
+                let only = watches.len() == 1;
+                for w in watches.iter().filter(|w| w.used.load(Relaxed) == UNKNOWN) {
+                    let id = w.id.clone();
+                    if slow(move || Ok(camera_test::with_discord(&id, only))).await.unwrap_or(false)
+                        && w.used.compare_exchange(UNKNOWN, USED, Relaxed, Relaxed).is_ok() { clog!("camera: Discord had {} already", w.name) }
+                }
+            }
+            // It stopped by itself: another picture size, the camera went away, or the encoder doesn't work.
+            if on.as_mut().is_some_and(|r| matches!(r.child.try_wait(), Ok(Some(_)))) {
+                let r = on.take().unwrap();
+                let why = tokio::time::timeout(Duration::from_secs(2), r.err).await.ok().and_then(|w| w.ok()).unwrap_or_default();
+                clog!("camera: {} stopped: {why}", r.name);
+                if why.contains("ncode") { cpu = true }
+                let reader = r.reader;
+                let _ = slow(move || { let _ = reader.Close(); Ok(()) }).await;
+                retry = if why.is_empty() { 1 } else { 10 };
+            }
+            // Nobody has it any more: Clipper lets go too.
+            if on.as_ref().is_some_and(|r| !watches.iter().any(|w| w.id == r.id && w.used())) { stop(on.take().unwrap()).await }
+            retry = retry.saturating_sub(1);
+            let used = watches.iter().find(|w| w.used());
+            seen = if used.is_some() { seen + 1 } else { 0 };
+            // Twice in a row: programs open every camera for a moment to list them.
+            if let (None, Some(w), true, 0) = (&on, used, seen > 1, retry) {
+                // Windows doesn't always say who it is; when it does, it must be Discord.
+                let who = slow(|| Ok(camera_test::who())).await.unwrap_or_default();
+                if !who.is_empty() && !who.iter().any(|p| crate::soundapps::is_discord(p)) {
+                    if other != who { clog!("camera: {} is used by {who:?}, not by Discord", w.name) }
+                    other = who;
+                    retry = 10;
+                } else {
+                    n += 1;
+                    match start(&app, w, n, cpu).await {
+                        Ok(r) => on = Some(r),
+                        Err(e) => { clog!("ERROR camera: {e:#}"); denied = camera_test::is_denied(&e); retry = 30 }
+                    }
+                }
+            }
+            set_state(&app, if on.is_some() { "on" } else if !there && !chosen.is_empty() { "gone" } else if denied { "denied" } else { "idle" });
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// Pictures as a webcam sends them (YUY2) come out as NV12, whole.
+        #[test]
+        fn a_picture_becomes_nv12() {
+            let b = SoftwareBitmap::Create(BitmapPixelFormat::Yuy2, 640, 360).unwrap();
+            let (w, h, v) = nv12(&b).unwrap();
+            assert_eq!((w, h, v.len()), (640, 360, 640 * 360 * 3 / 2));
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {

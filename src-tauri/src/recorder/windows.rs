@@ -7,6 +7,9 @@ use serde_json::{json, Value};
 use std::path::Path;
 use tokio::sync::broadcast;
 
+/// When saves were asked for (clock time), until their file is there.
+static ASKED: std::sync::Mutex<Vec<f64>> = std::sync::Mutex::new(vec![]);
+
 /// The recorder's events, in order.
 pub struct Events(broadcast::Receiver<Value>);
 
@@ -17,6 +20,13 @@ impl Events {
             match self.0.recv().await {
                 Ok(v) => {
                     if let Some(e) = event(&v) {
+                        if let Event::BufferSaved(f) = &e {
+                            // Oldest first; one that never got a file doesn't count any more.
+                            let now = crate::camera::clock();
+                            let mut a = ASKED.lock().unwrap();
+                            a.retain(|t| now - t < 60.0);
+                            if !a.is_empty() { crate::camera::saved_at(f, a.remove(0)) }
+                        }
                         return Some(e);
                     }
                 }
@@ -57,7 +67,12 @@ pub async fn buffer_active(rec: &ObsManager) -> Result<bool> {
 
 /// Write the buffer to a file; `Event::BufferSaved` follows.
 pub async fn save_buffer(rec: &ObsManager) -> Result<()> {
-    call(rec, "SaveReplayBuffer", json!({})).await.map(drop)
+    // OBS cuts the buffer off when it is asked: the camera of the clip ends there too.
+    let t = crate::camera::clock();
+    ASKED.lock().unwrap().push(t);
+    let r = call(rec, "SaveReplayBuffer", json!({})).await;
+    if r.is_err() { ASKED.lock().unwrap().retain(|x| *x != t) }
+    r.map(drop)
 }
 
 /// How long the buffer runs; applies the next time it starts.

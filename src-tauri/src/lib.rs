@@ -832,7 +832,7 @@ struct SettingsView {
     camera_id: String,
     camera_name: String,
     camera_asked: bool,
-    /// Whether this PC can (Linux for now).
+    /// Whether this PC can, if it has a camera (Linux: with a second virtual one).
     camera_possible: bool,
     test_builds: bool,
     theme: String,
@@ -957,7 +957,7 @@ async fn get_settings(state: tauri::State<'_, AppState>) -> Result<SettingsView,
         camera_name: u.camera_name.clone(),
         camera_asked: u.camera_asked,
         #[cfg(windows)]
-        camera_possible: false,
+        camera_possible: true,
         #[cfg(not(windows))]
         camera_possible: camera_test::has_copy(),
         test_builds: u.test_builds,
@@ -3402,9 +3402,8 @@ pub fn run() {
             tauri::async_runtime::spawn(levels::run(handle.clone()));
             #[cfg(not(windows))]
             tauri::async_runtime::spawn(matugen::watch(handle.clone()));
-            #[cfg(not(windows))]
             {
-                // A thread of its own that never ends: its ffmpeg stops when the thread that started it does.
+                // A thread of its own that never ends: on Linux its ffmpeg stops when the thread that started it does.
                 let h = handle.clone();
                 std::thread::spawn(move || tauri::async_runtime::block_on(camera::run(h)));
             }
@@ -3556,10 +3555,10 @@ pub fn run() {
                 let _ = trash_clip(&state, &p);
             }
             state.obs.shutdown();
+            camera::forget_all();
             #[cfg(not(windows))]
             {
                 hotkey::unbind();
-                camera::forget_all();
                 state_file(None);
             }
         }

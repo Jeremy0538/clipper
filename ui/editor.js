@@ -378,7 +378,7 @@ function renderTimeline() {
   if (!ed.info) return;
   syncFadeNote();
   const d = ed.info.duration, pct = tlPct;
-  const now = ed.shownTime ?? edv.currentTime ?? 0;   // follow the mouse while seeking
+  const now = ed.head ?? ed.shownTime ?? edv.currentTime ?? 0;   // follow the mouse while seeking
   // Playing past the right edge of a zoomed view: turn the page.
   if (!edv.paused && span() < d && (now > ed.view.b || now < ed.view.a)) setView(now - span() * 0.05, span());
   drawTimeline();
@@ -535,7 +535,7 @@ function restore(from, to) {
   ed.start = s.start; ed.end = s.end; ed.segs = s.segs;
   renderTimeline();
 }
-const edNow = () => snap(ed.shownTime ?? edv.currentTime);
+const edNow = () => snap(ed.head ?? ed.shownTime ?? edv.currentTime);
 function split() {
   if (!ed.info) return;
   const t = edNow(), s = segAt(t);
@@ -579,11 +579,17 @@ function handleNear(ev) {
   if (Math.min(ds, de) > GRAB_PX) return null;
   return ds <= de ? "start" : "end";
 }
+let headFrom = null;   // where the playhead was when a trim began
 $("ed-timeline").onpointerdown = (ev) => {
   if (!ed.info || ev.button !== 0) return;
   dragging = handleNear(ev) || "seek";
   grabOffset = dragging === "seek" ? 0 : timeAt(ev) - ed[dragging];
   ed.dragFrom = dragging !== "seek" ? snapshot() : null;
+  // Trimming shows the picture at the edge, but the playhead stays where it was, as in other
+  // editors. Only an edge that passes it pushes it along.
+  const head = dragging !== "seek" ? edNow() : null;
+  ed.head = head;
+  headFrom = head;
   $("ed-timeline").setPointerCapture(ev.pointerId);
   ev.preventDefault();
   if (dragging === "seek") $("ed-timeline").onpointermove(ev);
@@ -598,9 +604,14 @@ $("ed-timeline").onpointermove = (ev) => {
   if (dragging === "start") { ed.start = Math.min(t, snap(ed.end - TRIM_MIN)); preview(ed.start); }
   else if (dragging === "end") { ed.end = Math.max(t, snap(ed.start + TRIM_MIN)); preview(ed.end); }
   else preview(Math.max(ed.start, Math.min(t, ed.end)));
+  if (headFrom !== null) ed.head = Math.max(ed.start, Math.min(headFrom, ed.end));
   renderTimeline();
 };
 $("ed-timeline").onpointerup = () => {
+  if (headFrom !== null) {
+    if (scrub.drag) ed.shownTime = ed.head;   // the picture goes back to the playhead
+    ed.head = headFrom = null;
+  }
   if (dragging) endPreview();
   // Only a handle that actually moved is an undo step (a plain click must not wipe Redo).
   if (ed.dragFrom && ed.dragFrom !== snapshot()) { ed.undo.push(ed.dragFrom); ed.redo = []; }

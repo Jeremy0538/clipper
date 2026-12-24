@@ -9,6 +9,10 @@ them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 - Editor: dragging through a clip or a recording no longer flickers. You see a sharp picture all the way, and the exact frame as soon as you hold still.
 - Dragging clips out of Clipper looks calm now: one pile that stays at your mouse, and clips you let go over Clipper glide back to their place together.
 - Windows: the picture of the clips you drag no longer disappears while you are still over Clipper.
+- Windows: your camera with your clips (Settings → Clipping → Your camera, and in the setup guide). While your camera is on in Discord, Clipper records it along as a loose video, so you choose for each clip whether it stays. Clipper never turns the camera on by itself.
+- Editor: the playhead stays where it is while you move the start or the end of a clip.
+- Your camera stays with the whole clip when you close the game right after saving.
+- Linux: no more loud pop at the very end of some clips.
 - Linux: a Matugen theme (Settings → Appearance) that gives Clipper the colors of your wallpaper and changes along with it.
 
 ## 0.10.0-test.8
