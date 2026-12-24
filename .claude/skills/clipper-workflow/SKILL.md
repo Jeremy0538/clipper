@@ -78,6 +78,10 @@ cd .. && node --check ui/main.js ui/setup.js ui/editor.js ui/toast.js
   time; `MOCK.get_settings` is one shared object, so a "did it change" check needs
   `MOCK.get_settings=()=>JSON.parse(JSON.stringify(base))`. Never commit the
   owner's own `scripts/ui-preview/mock.js` edits or `open.sh`.
+- **The real window on Linux** (drag, scrubbing, theme): run it in a hidden Hyprland
+  with `scripts/ui-preview/hidden-desktop.sh start`, `env` and `stop` (usage at the top
+  of the file). Don't write your own launcher with a plain `dbus-run-session`: each
+  time that closes, a second portal crashes and the owner gets a crash notification.
 - Network code (updater): probe the real service with a temporary `#[ignore]`
   test (`cargo test --lib <name> -- --ignored --nocapture`), then remove it
   (`git checkout -- file`). Count GitHub API quota with
