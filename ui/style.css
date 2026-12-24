@@ -15,7 +15,8 @@
   --warn:#b58100; --star:#c99700; --boost:#e8590c; --track:#d5d9df; --chrome:#ffffff; --chrome2:#ffffff; --wave:0;
   --shadow:0 1px 2px rgba(0,0,0,.06), 0 2px 8px rgba(0,0,0,.05);
 }
-[data-theme="dark"] {
+/* Matugen (Linux) starts as Dark; accent.js puts the wallpaper's colours over it. */
+[data-theme="dark"], [data-theme="matugen"] {
   color-scheme: dark;
   --bg:#191a1d; --bg2:#191a1d; --surface:#222327; --surface-2:#1d1e21; --ctl:#2c2d32; --ctl-hover:#35373d;
   --fg:#f2f3f5; --dim:#a9adb5; --faint:#7c818a; --line:#33353a; --ctl-border:#44464d;
@@ -869,7 +870,7 @@ details[open]::details-content { height:auto; }
 /* ---------- Appearance (0.9.0): theme previews, accent ---------- */
 .set.stack { flex-direction:column; align-items:stretch; gap:10px; }
 .settings .set.stack > .set-text, .set.stack > .set-text { flex:none; }
-.th-pick { display:grid; grid-template-columns:repeat(5, minmax(0, 1fr)); gap:10px; }
+.th-pick { display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0, 1fr); gap:10px; }
 .th-pick button { display:flex; flex-direction:column; align-items:stretch; gap:6px; min-width:0; height:auto; padding:0;
   border:0; background:none; color:var(--dim); font-size:12.5px; font-weight:600; --bc:transparent; }
 .th-pick button:hover:not(:disabled) { background:none; color:var(--fg); }

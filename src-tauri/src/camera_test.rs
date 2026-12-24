@@ -74,6 +74,9 @@ pub async fn test_camera(state: tauri::State<'_, crate::AppState>, anyway: bool)
     }
 }
 
+#[cfg(windows)]
+pub use sys::{cameras, colour, is_denied, open_shared, users as who, with_discord};
+
 #[cfg(not(windows))]
 pub use sys::{devices, has_copy, open_cameras};
 
@@ -218,7 +221,7 @@ mod sys {
 mod sys {
     use super::{has_picture, state_of, Camera, Outcome};
     use crate::clog;
-    use anyhow::{bail, Result};
+    use anyhow::{bail, Context, Result};
     use std::{sync::{atomic::{AtomicU32, Ordering::Relaxed}, Arc}, time::{Duration, Instant}};
     use windows::{core::HSTRING, Devices::Enumeration::{DeviceClass, DeviceInformation}, Foundation::TypedEventHandler,
         Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap}, Media::Capture::{Frames::*, *}, Storage::Streams::{Buffer, DataReader},
@@ -230,38 +233,50 @@ mod sys {
     /// The programs that use a camera right now (exe or package names, no paths), not Clipper
     /// itself. Two ways: the privacy page's list misses programs (a tester's Discord,
     /// 2026-12-23), so Windows' camera monitor is asked too.
-    fn users() -> Vec<String> {
+    pub fn users() -> Vec<String> {
         let mut out = listed();
-        let seen = activity().unwrap_or_else(|e| { clog!("camera test: no camera monitor: {e:#}"); vec![] });
-        clog!("camera test: privacy list {out:?}, camera monitor {seen:?}");
+        let seen: Vec<String> = activity().unwrap_or_else(|e| { clog!("camera test: no camera monitor: {e:#}"); vec![] }).into_iter().map(|a| a.1).collect();
+        let said = format!("privacy list {out:?}, camera monitor {seen:?}");
+        static SAID: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+        if std::mem::replace(&mut *SAID.lock().unwrap(), said.clone()) != said { clog!("who uses the camera: {said}") }
         for n in seen { if !out.contains(&n) { out.push(n) } }
         out
     }
 
+    /// Whether Discord has this camera now, as far as Windows says so. `only`: there is no other
+    /// camera it can be (the privacy page's list doesn't say which one).
+    pub fn with_discord(id: &str, only: bool) -> bool {
+        let d = |n: &String| crate::soundapps::is_discord(n);
+        activity().unwrap_or_default().iter().any(|(cam, n)| cam.eq_ignore_ascii_case(id) && d(n)) || (only && listed().iter().any(d))
+    }
+
     #[windows::core::implement(IMFSensorActivitiesReportCallback)]
-    struct OnReport(std::sync::mpsc::Sender<Vec<u32>>);
+    struct OnReport(std::sync::mpsc::Sender<(String, Vec<u32>)>);
 
     impl IMFSensorActivitiesReportCallback_Impl for OnReport_Impl {
         fn OnActivitiesReport(&self, r: windows::core::Ref<IMFSensorActivitiesReport>) -> windows::core::Result<()> {
-            let (r, mut pids) = (r.ok()?, vec![]);
+            let r = r.ok()?;
             unsafe {
                 for i in 0..r.GetCount()? {
                     let cam = r.GetActivityReport(i)?;
+                    let (mut link, mut n, mut pids) = ([0u16; 1024], 0, vec![]);
+                    cam.GetSymbolicLink(&mut link, &mut n)?;
                     for k in 0..cam.GetProcessCount()? {
                         let p = cam.GetProcessActivity(k)?;
                         if p.GetStreamingState()?.as_bool() { pids.push(p.GetProcessId()?) }
                     }
+                    let _ = self.0.send((windows::core::PCWSTR(link.as_ptr()).to_string().unwrap_or_default(), pids));
                 }
             }
-            let _ = self.0.send(pids);
             Ok(())
         }
     }
 
-    /// Windows' camera monitor: it reports right after the start, or stays silent when no
-    /// camera is used. Loaded by hand: Windows N has no Media Foundation, and Clipper must
+    /// Windows' camera monitor. After the start it sends a row of reports, the first ones empty or
+    /// half (until 0.10.0-test.8 only the first was read, so it never saw anybody): the last per camera counts. Loaded by hand: Windows N has no Media Foundation, and Clipper must
     /// start there too.
-    pub(super) fn activity() -> Result<Vec<String>> {
+    /// Camera and program.
+    pub(super) fn activity() -> Result<Vec<(String, String)>> {
         // It needs COM: a thread of its own, so no other work's thread changes.
         std::thread::spawn(|| {
             use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
@@ -273,7 +288,7 @@ mod sys {
     }
 
     /// Media Foundation started around it.
-    fn with_media(f: fn() -> Result<Vec<String>>) -> Result<Vec<String>> {
+    fn with_media(f: fn() -> Result<Vec<(String, String)>>) -> Result<Vec<(String, String)>> {
         use windows::{core::{s, w, HRESULT}, Win32::{Media::MediaFoundation::{MFSTARTUP_LITE, MF_VERSION}, System::LibraryLoader::{GetProcAddress, LoadLibraryW}}};
         unsafe {
             let dll = LoadLibraryW(w!("mfplat.dll"))?;
@@ -287,7 +302,7 @@ mod sys {
         }
     }
 
-    fn monitor() -> Result<Vec<String>> {
+    fn monitor() -> Result<Vec<(String, String)>> {
         use windows::{core::{s, w, Interface, HRESULT}, Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW}};
         type Create = unsafe extern "system" fn(*mut std::ffi::c_void, *mut *mut std::ffi::c_void) -> HRESULT;
         let (tx, rx) = std::sync::mpsc::channel();
@@ -299,14 +314,20 @@ mod sys {
             create(call.as_raw(), &mut raw).ok()?;
             let m = IMFSensorActivityMonitor::from_raw(raw);
             m.Start()?;
-            let got = rx.recv_timeout(Duration::from_secs(2)).unwrap_or_default();
+            let mut last = std::collections::HashMap::new();
+            let begin = Instant::now();
+            while let Ok((cam, p)) = rx.recv_timeout(Duration::from_millis(600)) {
+                last.insert(cam, p);
+                if begin.elapsed() > Duration::from_secs(2) { break }
+            }
             let _ = m.Stop();
-            got
+            last
         };
-        let mut out: Vec<String> = vec![];
-        for pid in pids.into_iter().filter(|p| *p != std::process::id()) {
+        let mut out: Vec<(String, String)> = vec![];
+        for (cam, pid) in pids.into_iter().flat_map(|(c, p)| p.into_iter().map(move |p| (c.clone(), p))).filter(|p| p.1 != std::process::id()) {
             let n = crate::games::path_of(pid).and_then(|p| p.rsplit(['\\', '/']).next().map(String::from)).unwrap_or_else(|| format!("program {pid}"));
-            if !n.to_lowercase().starts_with("clipper") && !out.contains(&n) { out.push(n) }
+            let a = (cam, n);
+            if !a.1.to_lowercase().starts_with("clipper") && !out.contains(&a) { out.push(a) }
         }
         Ok(out)
     }
@@ -333,6 +354,11 @@ mod sys {
         (0..l.Size()?).map(|i| { let c = l.GetAt(i)?; Ok((c.Id()?, c.Name()?.to_string())) }).collect()
     }
 
+    /// Id and name.
+    pub fn cameras() -> Vec<(String, String)> { list().into_iter().map(|f| (f.id, f.name)).collect() }
+
+    pub fn is_denied(e: &anyhow::Error) -> bool { e.downcast_ref::<windows::core::Error>().is_some_and(|e| e.code() == DENIED) }
+
     pub fn list() -> Vec<super::Found> {
         all().unwrap_or_else(|e| { clog!("cameras: {e:#}"); vec![] }).into_iter().map(|(id, name)| super::Found { id: id.to_string(), name }).collect()
     }
@@ -357,7 +383,7 @@ mod sys {
             if start.elapsed() > Duration::from_secs(25) { break }
             let (fps, light) = read(&id).unwrap_or_else(|e| {
                 clog!("camera test: {name}: {e:#}");
-                denied |= e.downcast_ref::<windows::core::Error>().is_some_and(|e| e.code() == DENIED);
+                denied |= is_denied(&e);
                 (0.0, 0)
             });
             clog!("camera test: {name}: {fps:.1} frames a second, brightness {light} of 255");
@@ -377,8 +403,8 @@ mod sys {
         Ok((v.iter().map(|x| *x as u64).sum::<u64>() / v.len().max(1) as u64) as u32)
     }
 
-    /// Frames per second and the brightest frame's average, over a few seconds.
-    fn read(id: &HSTRING) -> Result<(f64, u32)> {
+    /// Open to look along: nothing of the camera changes, and it only goes on once it is read.
+    pub fn open_shared(id: &HSTRING) -> Result<MediaCapture> {
         let s = MediaCaptureInitializationSettings::new()?;
         s.SetVideoDeviceId(id)?;
         s.SetSharingMode(MediaCaptureSharingMode::SharedReadOnly)?;
@@ -386,12 +412,18 @@ mod sys {
         s.SetMemoryPreference(MediaCaptureMemoryPreference::Cpu)?;
         let cap = MediaCapture::new()?;
         cap.InitializeWithSettingsAsync(&s)?.get()?;
+        Ok(cap)
+    }
+
+    /// Frames per second and the brightest frame's average, over a few seconds.
+    fn read(id: &HSTRING) -> Result<(f64, u32)> {
+        let cap = open_shared(id)?;
         let r = watch(&cap);
         let _ = cap.Close(); // also after an error: never keep the camera
         r
     }
 
-    fn watch(cap: &MediaCapture) -> Result<(f64, u32)> {
+    pub fn colour(cap: &MediaCapture) -> Result<MediaFrameSource> {
         let mut found = None;
         for kv in cap.FrameSources()? {
             let src = kv.Value()?;
@@ -399,7 +431,11 @@ mod sys {
             if i.SourceKind()? == MediaFrameSourceKind::Color
                 && (found.is_none() || i.MediaStreamType()? == MediaStreamType::VideoRecord) { found = Some(src) }
         }
-        let Some(src) = found else { bail!("no colour picture") };
+        found.context("no colour picture")
+    }
+
+    fn watch(cap: &MediaCapture) -> Result<(f64, u32)> {
+        let src = colour(cap)?;
         let reader = cap.CreateFrameReaderAsync(&src)?.get()?;
         let (count, light) = (Arc::new(AtomicU32::new(0)), Arc::new(AtomicU32::new(0)));
         let (c2, l2) = (count.clone(), light.clone());

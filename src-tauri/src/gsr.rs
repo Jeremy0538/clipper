@@ -172,8 +172,10 @@ pub fn mix_filter(names: &[String], a: &AudioSettings, model: Option<&Path>, mic
         if n == "Mic" {
             let mut f: Vec<String> = vec![];
             if let Some(m) = model.filter(|_| a.mic_noise_suppression) {
-                // Mono float and adenorm: without them arnndn gives NaNs on silence.
-                f.push(format!("pan=mono|c0=c{},aformat=sample_fmts=flt:sample_rates=48000,highpass=f=80,adenorm,arnndn=m='{}'", mic_right as u8, m.display()));
+                // Mono float and adenorm: without them arnndn gives NaNs on silence. It works in blocks of
+                // 480 samples and reads past the end of a shorter last one: a loud pop at the end of the
+                // clip (0.9.0 to 0.10.0-test.8). asetnsamples fills that block up with silence.
+                f.push(format!("pan=mono|c0=c{},aformat=sample_fmts=flt:sample_rates=48000,highpass=f=80,adenorm,asetnsamples=n=480:p=1,arnndn=m='{}'", mic_right as u8, m.display()));
                 // RNNoise leaves some hiss, which the boost lifts: what is under -60 dB (soft speech is
                 // well above it) goes down, 24 dB at most, so pauses are quiet and words stay whole.
                 f.push("agate=threshold=0.001:ratio=3:range=0.06:attack=8:release=220:knee=6".into());
@@ -685,12 +687,29 @@ mod tests {
         let mut a = AudioSettings { mic_boost_db: 6.0, game_volume: 0.5, ..Default::default() };
         let names = ["Game", "Discord", "Mic"].map(String::from);
         let f = mix_filter(&names, &a, Some(Path::new("/m.rnnn")), false).unwrap();
-        assert!(f.contains("[0:a:0]volume=0.5[m0]") && f.contains("arnndn=m='/m.rnnn'") && f.contains("volume=6.0dB"));
+        assert!(f.contains("[0:a:0]volume=0.5[m0]") && f.contains("asetnsamples=n=480:p=1,arnndn=m='/m.rnnn'") && f.contains("volume=6.0dB"));
         assert!(f.find("agate=").unwrap() < f.find("volume=6.0dB").unwrap(), "the gate measures the voice before the boost");
         assert!(f.contains("[m0][m1][m2]amix=inputs=3"));
         a.mic_noise_suppression = false;
         assert!(!mix_filter(&names, &a, Some(Path::new("/m.rnnn")), false).unwrap().contains("arnndn"));
         assert_eq!(mix_filter(&[], &a, None, false), None);
+    }
+
+    /// Clips of any length end as quietly as they were (the noise filter made a full-scale pop of
+    /// a last block under 480 samples).
+    #[tokio::test]
+    async fn no_pop_at_the_end() {
+        let model = concat!(env!("CARGO_MANIFEST_DIR"), "/src/rnnoise-bd.rnnn");
+        let a = AudioSettings { mic_boost_db: 10.0, ..Default::default() };
+        let filter = mix_filter(&["Mic".into()], &a, Some(Path::new(model)), false).unwrap();
+        for n in [48_000, 48_100, 48_300, 95_900] {
+            let mut c = crate::tools::command(Path::new("ffmpeg"));
+            c.args(["-v", "error", "-f", "lavfi", "-i", &format!("anoisesrc=r=48000:a=0.0005:seed=1:d=3,atrim=end_sample={n},aformat=channel_layouts=stereo")])
+                .args(["-filter_complex", &format!("{filter};[mic]anullsink"), "-map", "[mix]", "-ac", "1", "-f", "f32le", "-"]);
+            let out = crate::editor::run(c).await.unwrap().stdout;
+            let v: Vec<f32> = out.chunks_exact(4).map(|b| f32::from_le_bytes(b.try_into().unwrap())).collect();
+            assert!(v.len() >= n && v.iter().all(|x| x.abs() < 0.05), "{n}: {:?}", v.iter().copied().fold(0.0, f32::max));
+        }
     }
 
     #[test]

@@ -142,13 +142,14 @@ function camState(s) {
   $("clip-cam-state").textContent = !settings?.clip_camera ? T("Only while your camera is on in Discord. It is a loose video with your clip: you choose later whether it stays.")
     : { on: T("Your camera is coming along right now."), nocopy: T("Discord has your camera, but there is no second virtual camera Clipper can look at."),
       gone: T("The camera you chose isn't connected. Connect it or choose another one."),
+      denied: T("Windows blocks the camera for apps. Allow it in Windows Settings → Privacy & security → Camera."),
       busy: T("Another program is looking at your camera. Close it and Clipper tries again.") }[s] || T("Waits until you clip and your camera is on in Discord.");
 }
 listen("camera-state", (e) => camState(e.payload));
 function clipCamSettings() {
-  const can = settings.camera_possible || settings.clip_camera;
+  const can = (settings.camera_possible && camList.length > 0) || settings.clip_camera;
   $("clip-cam").classList.toggle("hidden", !can && !camList.length && !settings.camera_id);
-  for (const e of document.querySelectorAll(".cam-later")) e.classList.toggle("hidden", can);
+  for (const e of document.querySelectorAll(".cam-later")) e.classList.toggle("hidden", can || settings.camera_possible);
   $("clip-cam-on").classList.toggle("hidden", !can);
   $("su-cam-on-row").classList.toggle("hidden", !can);
   $("su-cam-lead").classList.toggle("hidden", !can);
@@ -217,8 +218,11 @@ for (const p of ["", "su-"]) {
     clipCamSettings();
   };
 }
-function clipCamAsk() {
-  if (!settings?.camera_possible || settings.camera_asked || !settings.setup_done || settings.clip_camera || editorOn()) return;
+async function clipCamAsk() {
+  const ask = () => settings?.camera_possible && !settings.camera_asked && settings.setup_done && !settings.clip_camera && !editorOn();
+  if (!ask()) return;
+  if (!camList.length) await loadCameras();
+  if (!camList.length || !ask()) return;
   askPlace.v = settings.camera_place;
   $("cam-ask").classList.remove("hidden");
   drawAsk();

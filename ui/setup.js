@@ -10,7 +10,7 @@ async function setupOpen() {
   // Opened from Settings: the choices count once Save is pressed there (Cancel undoes them),
   // so the guide goes back to Settings at the end. On the first start every click counts at once.
   su.fromSettings = settingsOpen();
-  const cam = camList.length > 0 || settings.camera_possible;
+  const cam = camList.length > 0;
   su.steps = suAll.filter((s) => s.dataset.title !== "Camera" || cam);
   for (const s of suAll) s.classList.add("hidden");
   su.step = 0;
@@ -41,7 +41,7 @@ async function setupClose() {
   meters(false, "setup");
   document.body.classList.remove("in-setup");
   // The guide asked it already.
-  if (settings.camera_possible && !settings.camera_asked) await setOption("camera_asked", true).catch(say);
+  if (settings.camera_possible && camList.length && !settings.camera_asked) await setOption("camera_asked", true).catch(say);
   await invoke("finish_setup").catch(say);
   await loadSettings();
   document.querySelector(".tab.home").click();

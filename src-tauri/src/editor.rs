@@ -119,9 +119,11 @@ pub async fn keyframe_thumbs(tools: &Tools, path: &Path, cache: &Path, start: f6
 
 /// Up to 4 pictures a second (every frame decoded, small), made after the
 /// keyframe pass: the filmstrip and the scrub images then follow the video
-/// closely instead of jumping a second at a time. At most ~1200 pictures.
+/// closely instead of jumping a second at a time. At most ~1200 pictures. Each one also big
+/// (`s00001.jpg` next to `d00001.jpg`): that one fills the player while you drag along the timeline.
 pub async fn dense_thumbs(tools: &Tools, path: &Path, cache: &Path, start: f64, duration: f64, hdr: bool) -> Vec<(f64, String)> {
-    let rate = (1200.0 / duration.max(1.0)).clamp(0.5, 4.0);
+    // About one per 1.5 pixels of the timeline: dragging shows only these (ui/editor.js).
+    let rate = (900.0 / duration.max(1.0)).clamp(0.5, 30.0);
     let mut c = command(&tools.ffmpeg);
     c.args(["-hide_banner", "-v", "info"]);
     // On the processor when it has the cores: twice as fast as a video card's one decoder for a
@@ -130,8 +132,9 @@ pub async fn dense_thumbs(tools: &Tools, path: &Path, cache: &Path, start: f64, 
     if cores >= 8 { c.args(["-threads", &(cores / 2).min(12).to_string()]); } else { c.args(["-hwaccel", "auto"]); }
     c.arg("-i")
         .arg(path)
-        .args(["-map", "0:v:0", "-an", "-vf", &format!("fps={rate:.3},{}scale=480:-2,showinfo", to_sdr(hdr)), "-q:v", "8"])
-        .arg(cache.join("d%05d.jpg"));
+        .args(["-an", "-filter_complex", &format!("[0:v:0]fps={rate:.3},{}split[a][b];[a]scale=480:-2,showinfo[small];[b]scale='min(1600,iw)':-2[big]", to_sdr(hdr))])
+        .args(["-map", "[small]", "-q:v", "8"]).arg(cache.join("d%05d.jpg"))
+        .args(["-map", "[big]", "-q:v", "5"]).arg(cache.join("s%05d.jpg"));
     let Ok(out) = c.stdin(Stdio::null()).output().await else { return vec![] };
     if !out.status.success() { return vec![]; }
     let log = String::from_utf8_lossy(&out.stderr);
@@ -146,11 +149,15 @@ pub async fn dense_thumbs(tools: &Tools, path: &Path, cache: &Path, start: f64, 
 
 /// Filmstrips kept in `<data>/editor-strips/<clip version>`: a clip opened again has its timeline at once.
 const KEEP_STRIPS: usize = 20;
+/// And together at most this many bytes (a clip is about 100 MB).
+const KEEP_BYTES: u64 = 1_000_000_000;
 
 /// The kept filmstrip of this version of the clip.
 pub fn kept_strip(root: &Path, key: &str) -> Option<Vec<(f64, String)>> {
     let dir = root.join(key);
     let list: Vec<(f64, String)> = serde_json::from_slice(&std::fs::read(dir.join("strip.json")).ok()?).ok()?;
+    // From before 0.10.0-test.9: without the big pictures, so made again.
+    if !dir.join("s00001.jpg").is_file() { return None }
     // Used now: it goes last when old ones are removed.
     let _ = std::fs::File::options().append(true).open(dir.join("strip.json")).and_then(|f| f.set_modified(std::time::SystemTime::now()));
     Some(list.into_iter().map(|(t, f)| (t, dir.join(f).to_string_lossy().into_owned())).collect())
@@ -167,8 +174,10 @@ pub fn keep_strip(root: &Path, key: &str, made: &Path, list: &[(f64, String)]) -
         .map(|e| (std::fs::metadata(e.path().join("strip.json")).and_then(|m| m.modified()).ok(), e.path()))
         .collect();
     all.sort_by(|a, b| b.0.cmp(&a.0));
+    let mut bytes = 0;
     for (i, (when, dir)) in all.iter().enumerate() {
-        if i >= KEEP_STRIPS || when.is_none() { let _ = std::fs::remove_dir_all(dir); }
+        bytes += std::fs::read_dir(dir).into_iter().flatten().flatten().filter_map(|e| e.metadata().ok()).map(|m| m.len()).sum::<u64>();
+        if i >= KEEP_STRIPS || when.is_none() || (i > 0 && bytes > KEEP_BYTES) { let _ = std::fs::remove_dir_all(dir); }
     }
     kept_strip(root, key)
 }
@@ -1054,6 +1063,7 @@ mod tests {
             std::fs::create_dir_all(&work).unwrap();
             let f = work.join("d00001.jpg");
             std::fs::write(&f, "x").unwrap();
+            std::fs::write(work.join("s00001.jpg"), "x").unwrap();
             super::keep_strip(&root, key, &work, &[(0.5, f.to_string_lossy().into_owned())]).unwrap()
         };
         std::fs::create_dir_all(root.join("dead.work")).unwrap();

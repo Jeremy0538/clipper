@@ -52,14 +52,37 @@ const ACCENT = (() => {
   const GROUNDS = ["--bg", "--bg2", "--surface", "--surface-2", "--ctl", "--ctl-hover", "--chrome", "--chrome2", "--card"];
   const grounds = (el) => { const cs = getComputedStyle(el); return GROUNDS.map((n) => rgb(cs.getPropertyValue(n))).filter(Boolean); };
   const need = (el) => (el.dataset.theme === "clipper" ? 3.5 : 4.5);
+  // The Matugen theme (Linux): every colour of the window made from the wallpaper's (matugen.rs: bg, fg, accent …).
+  // Steps from background to text, like the other themes; dim text and signal colours stay readable.
+  const mix = (a, b, t) => a.map((x, i) => x + (b[i] - x) * t);
+  function palette(m) {
+    const bg = rgb(m.bg), fg = rgb(m.fg), light = lum(bg) > lum(fg), at = (t) => hex(mix(bg, fg, t));
+    const p = { "--bg": hex(bg), "--bg2": hex(bg), "--fg": hex(fg), "--surface": at(0.045), "--surface-2": at(0.02), "--ctl": at(0.09), "--ctl-hover": at(0.14),
+      "--line": at(0.12), "--ctl-border": at(0.24), "--track": at(0.17), "--chrome": hex(mix(bg, light ? [255, 255, 255] : [0, 0, 0], 0.18)), "--card": at(0.045), "color-scheme": light ? "light" : "dark" };
+    p["--chrome2"] = p["--chrome"];
+    const on = ["--bg", "--surface", "--ctl", "--ctl-hover", "--chrome"].map((n) => rgb(p[n]));
+    const read = (t, need) => { while (t < 1 && Math.min(...on.map((g) => ratio(mix(bg, fg, t), g))) < need) t += 0.02; return at(Math.min(1, t)); };
+    p["--dim"] = read(0.68, 4.5);
+    p["--faint"] = read(0.5, 3);
+    for (const [n, c] of [["ok", m.success], ["danger", m.error], ["warn", m.warning]]) if (c) {
+      const f = fit(on, c, 4.5);
+      p["--" + n] = f.accent;
+      if (n !== "warn") p["--on-" + n] = f.on;
+    }
+    return p;
+  }
+  const PAINTED = ["--bg", "--bg2", "--fg", "--surface", "--surface-2", "--ctl", "--ctl-hover", "--line", "--ctl-border", "--track", "--chrome", "--chrome2", "--card",
+    "--dim", "--faint", "--ok", "--on-ok", "--danger", "--on-danger", "--warn", "color-scheme"];
   // Sets the accent on an element that carries data-theme (the page's root, a
   // theme preview, the pop-up). Read the grounds after data-theme is set.
   function apply(el, accent, own) {
     const mode = ["neutral", "custom"].includes(accent) ? accent : "blue";
     el.dataset.accent = mode;
     for (const n of ["--accent", "--accent2", "--on-accent"]) el.style.removeProperty(n);
-    if (mode !== "custom") return null;
-    const f = fit(grounds(el), own, need(el));
+    const m = el.dataset.theme === "matugen" ? api.matugen : null, p = m ? palette(m) : {};
+    for (const n of PAINTED) if (p[n]) el.style.setProperty(n, p[n]); else el.style.removeProperty(n);
+    if (mode !== "custom" && !m) return null;
+    const f = fit(grounds(el), mode === "custom" ? own : mode === "neutral" ? m.fg : m.accent, need(el));
     el.style.setProperty("--accent", f.accent);
     el.style.setProperty("--accent2", f.accent);
     el.style.setProperty("--on-accent", f.on);
@@ -68,5 +91,7 @@ const ACCENT = (() => {
   // The hue slider's colours: one bright colour per hue, fitted to the theme like a pick.
   const VIVID = [0.7, 0.19];
   const vivid = (h) => hex(fromLch(VIVID[0], VIVID[1], h));
-  return { apply, fit, grounds, need, rgb, hex, toLch, fromLch, vivid };
+  // matugen: the wallpaper's colours, or null.
+  const api = { matugen: null, apply, fit, grounds, need, rgb, hex, toLch, fromLch, vivid };
+  return api;
 })();

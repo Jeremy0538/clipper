@@ -5,9 +5,11 @@ const ed = { info: null, start: 0, end: 0, tracks: [], ctx: null, playingFrom: n
   // The clip split into parts; a part with keep=false is cut out on save.
   segs: [], undo: [], redo: [], rate: 1, view: { a: 0, b: 1 } };
 const edv = $("ed-video");
-// While dragging, the real video seeks along (never queued: always to the latest
-// spot), so every frame can be reached. The nearest keyframe image (about one a
-// second) only fills in while the shown frame is still far from the cursor.
+// Dragging works like in other video editors: one surface (#ed-scrub, a canvas) that is never empty.
+// WebKit on Linux shows a black video during every seek, so the video itself is covered from the first
+// move until its frame is there. The canvas shows the clip's scrub pictures (editor.rs dense_thumbs, one
+// per pixel or two of the timeline) and the exact frame once the mouse rests; zoomed in further than the
+// pictures go, or while they are still being made, the video's own frames as they land.
 function thumbAt(t) {
   const th = ed.info?.thumbs || [];
   if (!th.length) return null;
@@ -15,30 +17,79 @@ function thumbAt(t) {
   while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (th[mid][0] <= t) lo = mid; else hi = mid - 1; }
   return th[lo][1];
 }
-const SCRUB_FAR = 0.75;   // s between the shown frame and the cursor before the image fills in
-// Time of the frame really on screen: currentTime jumps to a seek's target at
-// once, long before that frame is decoded.
-let landed = 0;
+const SCRUB_FAR = 0.75;   // s between the shown frame and the cursor before a coarse picture fills in
+const SCRUB_PX = 8;       // pictures this close together on the timeline are enough while dragging
+const SCRUB_REST = 90;    // ms without a move before the exact frame is fetched
+// want: the picture to show next; at: the time of what is painted; seq: +1 when the video painted,
+// so a picture that was still loading doesn't go over it.
+const scrub = { want: null, busy: false, at: 0, seq: 0, got: new Map(), drag: false, wait: false, rest: 0, off: 0 };
+const scrubOn = () => $("ed-scrub").classList.contains("on");
+const bigOf = (f) => f.replace(/d(\d{5}\.jpg)$/, "s$1");   // a keyframe picture has no bigger one
+function scrubPaint(src, at) {
+  const c = $("ed-scrub"), w = Math.min(edv.videoWidth, Math.ceil(edv.clientWidth * devicePixelRatio)), h = Math.round(w * edv.videoHeight / edv.videoWidth);
+  if (!w || !h) return false;
+  if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+  c.getContext("2d").drawImage(src, 0, 0, w, h);
+  scrub.at = at;
+  return true;
+}
+// The frame on screen, over the video, before that starts a seek.
+function scrubCover() {
+  clearTimeout(scrub.off);
+  if (scrubOn() || edv.readyState < 2 || edv.seeking || !scrubPaint(edv, edv.currentTime)) return false;
+  $("ed-scrub").classList.add("on");
+  return true;
+}
+function scrubOff() {
+  clearTimeout(scrub.rest); clearTimeout(scrub.off);
+  scrub.want = null; scrub.drag = false; scrub.seq++;
+  $("ed-scrub").classList.remove("on");
+}
+const scrubFine = () => { const n = ed.info.thumbs?.length; return n > 1 && ed.info.duration / n / span() * tl().clientWidth <= SCRUB_PX; };
 function preview(t) {
-  const far = Math.abs(landed - t) > SCRUB_FAR;   // measured before seekTo moves currentTime
-  seekTo(t);
-  const im = $("ed-scrub"), on = im.classList.contains("on"), f = (far || on) && thumbAt(t);
-  if (f && im.dataset.f !== f && thumbImg(f).complete) { im.dataset.f = f; im.src = convertFileSrc(f); }
-  if (far && f && (on || im.dataset.f === f)) { im.classList.add("on"); clearTimeout(scrubTimer); scrubTimer = setTimeout(scrubCalm, 250); }
+  scrub.drag = true;
+  scrubCover();
+  clearTimeout(scrub.rest);
+  const f = thumbAt(t);
+  if (scrubFine()) {
+    ed.shownTime = t;
+    scrubShow(f, t);
+    scrub.rest = setTimeout(() => { if (ed.info && scrub.drag) seekTo(t); }, SCRUB_REST);
+  } else {
+    if (f && Math.abs(scrub.at - t) > SCRUB_FAR) scrubShow(f, t);
+    seekTo(t);
+  }
 }
-// The image stays for as long as the drag is fast: going back to the video for every
-// frame that lands made the picture flicker.
-let scrubTimer = 0;
-function scrubCalm() {
-  if (edv.seeking && Math.abs(landed - (ed.shownTime ?? landed)) > SCRUB_FAR) { scrubTimer = setTimeout(scrubCalm, 60); return; }
-  scrubOff();
+function scrubShow(f, t) {
+  scrub.want = [bigOf(f), t];
+  if (!scrub.busy) scrubNext();
 }
-function scrubOff() { clearTimeout(scrubTimer); scrubTimer = 0; $("ed-scrub").classList.remove("on"); }
+// One picture loads at a time, then the newest wanted; the one before stays until then.
+async function scrubNext() {
+  scrub.busy = true;
+  while (scrub.want) {
+    const [f, t] = scrub.want, seq = scrub.seq, had = scrub.got.get(f), img = had || new Image();
+    scrub.want = null;
+    if (!had) {
+      img.src = convertFileSrc(f);
+      try { await img.decode(); } catch { continue; }
+      scrub.got.set(f, img);
+      if (scrub.got.size > 40) scrub.got.delete(scrub.got.keys().next().value);
+    }
+    if (seq === scrub.seq && scrubOn()) scrubPaint(img, t);
+  }
+  scrub.busy = false;
+}
 function endPreview() {
-  if (ed.shownTime == null) return;
-  const t = ed.shownTime;
-  edv.addEventListener("seeked", scrubOff, { once: true });
-  seekTo(t);
+  if (!scrub.drag) return;
+  scrub.drag = false;
+  clearTimeout(scrub.rest);
+  if (ed.shownTime == null) scrubDone(); else seekTo(ed.shownTime);
+}
+// The video has the right frame: a moment later (it is still black right after a seek) it shows itself.
+function scrubDone() {
+  clearTimeout(scrub.off);
+  scrub.off = setTimeout(() => { if (!edv.seeking && !scrub.wait && !scrub.drag) scrubOff(); }, 120);
 }
 
 // Seeking a big clip is slow: never queue seeks. While one runs, remember only
@@ -46,19 +97,31 @@ function endPreview() {
 let seekWanted = null;
 function seekTo(t) {
   ed.shownTime = t;
-  if (edv.seeking) { seekWanted = t; return; }
+  if (edv.seeking || scrub.wait) { seekWanted = t; return; }
+  if (scrubCover()) {   // the cover must be on screen before the video goes black
+    scrub.wait = true;
+    seekWanted = t;
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      scrub.wait = false;
+      const to = seekWanted; seekWanted = null;
+      if (to !== null) edv.currentTime = to + 0.0005;
+    }));
+    return;
+  }
   edv.currentTime = t + 0.0005;   // a hair past the frame's start, or the frame before may show
 }
-edv.addEventListener("timeupdate", () => { if (!edv.seeking) landed = edv.currentTime; });
-edv.addEventListener("loadedmetadata", () => { landed = edv.currentTime; });   // another clip
+// A jump of the player itself (back to the start, over a cut).
+function jumpTo(t) { scrubCover(); edv.currentTime = t; }
 edv.addEventListener("seeked", () => {
-  landed = edv.currentTime;
+  const at = edv.currentTime, to = ed.shownTime ?? at;
+  // Never back in time: only when it is nearer to the mouse than what is shown.
+  if (scrubOn() && Math.abs(at - to) <= Math.abs(scrub.at - to) + 0.001) { scrub.seq++; scrub.want = null; scrubPaint(edv, at); }
   if (seekWanted !== null) {
     const t = seekWanted; seekWanted = null;
     edv.currentTime = t + 0.0005;
-  } else {
+  } else if (!scrub.drag) {
     ed.shownTime = null;
-    if (!scrubTimer) scrubOff();
+    scrubDone();
   }
 });
 // m:ss.cc, rounded to hundredths first: 119.997 s is "2:00.00", not "1:60.00".
@@ -123,7 +186,7 @@ async function openEditor(c) {
   $("ed-export").disabled = true;
   // Everything at once: the video, the sound and the timeline's pictures don't wait for each other.
   stopAudio(); dropTracks();
-  scrubOff(); delete $("ed-scrub").dataset.f;
+  scrubOff(); scrub.got.clear(); seekWanted = null;
   edv.defaultPlaybackRate = ed.rate;   // a new source resets playbackRate to this one: set both
   edv.src = videoSrc(c.path);
   edv.playbackRate = ed.rate;
@@ -168,8 +231,8 @@ function loadStrip(info) {
     if (ed.info !== info) return;
     info.thumbs = th;
     ed.drawKey = null;   // the filmstrip can show now
-    for (const [, f] of th.slice(0, 400)) thumbImg(f);   // load them all (the cache serves scrubbing too)
-    // Then up to 4 a second for a closer filmstrip (loaded when shown, not all at once).
+    for (let i = 0, n = Math.max(1, th.length / 150); i < th.length; i += n) thumbImg(th[Math.floor(i)][1]);   // load them all (the cache serves scrubbing too)
+    // Then about 900 for scrubbing and a closer filmstrip (loaded when shown, not all at once).
     return invoke("editor_thumbs_dense").then((dense) => {
       if (ed.info !== info || dense.length <= th.length) return;
       info.thumbs = dense;
@@ -265,10 +328,10 @@ setInterval(() => {   // drift correction
 
 function tick() {
   if (ed.info && !$("view-editor").classList.contains("hidden")) {
-    if (!edv.paused && edv.currentTime >= ed.end) { edv.pause(); edv.currentTime = ed.start; }
+    if (!edv.paused && edv.currentTime >= ed.end) { edv.pause(); jumpTo(ed.start); }
     else if (!edv.paused && !edv.seeking) {   // jump over parts that are cut out
       const s = segAt(edv.currentTime);
-      if (s && !s.keep) { if (s.b >= ed.end) { edv.pause(); edv.currentTime = ed.start; } else edv.currentTime = s.b; }
+      if (s && !s.keep) { if (s.b >= ed.end) { edv.pause(); jumpTo(ed.start); } else jumpTo(s.b); }
     }
     showFade();
     renderTimeline();
@@ -315,7 +378,7 @@ function renderTimeline() {
   if (!ed.info) return;
   syncFadeNote();
   const d = ed.info.duration, pct = tlPct;
-  const now = ed.shownTime ?? edv.currentTime ?? 0;   // follow the mouse while seeking
+  const now = ed.head ?? ed.shownTime ?? edv.currentTime ?? 0;   // follow the mouse while seeking
   // Playing past the right edge of a zoomed view: turn the page.
   if (!edv.paused && span() < d && (now > ed.view.b || now < ed.view.a)) setView(now - span() * 0.05, span());
   drawTimeline();
@@ -363,7 +426,7 @@ function canvasFit(c) {
 }
 function drawTimeline() {
   const W = tl().clientWidth;
-  const key = [ed.view.a, ed.view.b, W, $("ed-strip").clientHeight, window.devicePixelRatio, document.documentElement.dataset.theme,
+  const key = [ed.view.a, ed.view.b, W, $("ed-strip").clientHeight, window.devicePixelRatio, document.documentElement.dataset.theme, JSON.stringify(ACCENT.matugen),
     ed.info.thumbs?.length || 0, ed.thumbsLoaded || 0, ed.peaks ? 1 : 0].join(",");
   if (key === ed.drawKey || !W) return;
   ed.drawKey = key;
@@ -472,7 +535,7 @@ function restore(from, to) {
   ed.start = s.start; ed.end = s.end; ed.segs = s.segs;
   renderTimeline();
 }
-const edNow = () => snap(ed.shownTime ?? edv.currentTime);
+const edNow = () => snap(ed.head ?? ed.shownTime ?? edv.currentTime);
 function split() {
   if (!ed.info) return;
   const t = edNow(), s = segAt(t);
@@ -516,11 +579,17 @@ function handleNear(ev) {
   if (Math.min(ds, de) > GRAB_PX) return null;
   return ds <= de ? "start" : "end";
 }
+let headFrom = null;   // where the playhead was when a trim began
 $("ed-timeline").onpointerdown = (ev) => {
   if (!ed.info || ev.button !== 0) return;
   dragging = handleNear(ev) || "seek";
   grabOffset = dragging === "seek" ? 0 : timeAt(ev) - ed[dragging];
   ed.dragFrom = dragging !== "seek" ? snapshot() : null;
+  // Trimming shows the picture at the edge, but the playhead stays where it was, as in other
+  // editors. Only an edge that passes it pushes it along.
+  const head = dragging !== "seek" ? edNow() : null;
+  ed.head = head;
+  headFrom = head;
   $("ed-timeline").setPointerCapture(ev.pointerId);
   ev.preventDefault();
   if (dragging === "seek") $("ed-timeline").onpointermove(ev);
@@ -535,9 +604,14 @@ $("ed-timeline").onpointermove = (ev) => {
   if (dragging === "start") { ed.start = Math.min(t, snap(ed.end - TRIM_MIN)); preview(ed.start); }
   else if (dragging === "end") { ed.end = Math.max(t, snap(ed.start + TRIM_MIN)); preview(ed.end); }
   else preview(Math.max(ed.start, Math.min(t, ed.end)));
+  if (headFrom !== null) ed.head = Math.max(ed.start, Math.min(headFrom, ed.end));
   renderTimeline();
 };
 $("ed-timeline").onpointerup = () => {
+  if (headFrom !== null) {
+    if (scrub.drag) ed.shownTime = ed.head;   // the picture goes back to the playhead
+    ed.head = headFrom = null;
+  }
   if (dragging) endPreview();
   // Only a handle that actually moved is an undo step (a plain click must not wipe Redo).
   if (ed.dragFrom && ed.dragFrom !== snapshot()) { ed.undo.push(ed.dragFrom); ed.redo = []; }
@@ -549,7 +623,7 @@ $("ed-timeline").onpointercancel = $("ed-timeline").onpointerup;
 const togglePlay = () => {
   if (!ed.info) return;
   if (edv.paused) {
-    if (edv.currentTime < ed.start || edv.currentTime >= ed.end - 0.05) edv.currentTime = ed.start;
+    if (edv.currentTime < ed.start || edv.currentTime >= ed.end - 0.05) jumpTo(ed.start);
     // A play() that fails (the clip not loaded yet, a codec error) must not leave the button on pause.
     edv.play().catch((err) => { uiLog("editor play: " + err); $("ed-play").classList.remove("playing", "waiting"); });
   } else edv.pause();

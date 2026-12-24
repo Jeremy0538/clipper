@@ -313,8 +313,11 @@ fn send(app: &AppHandle, toast: serde_json::Value) {
 
 /// Linux: the card (layer.rs), else the desktop's own notifications.
 #[cfg(not(windows))]
-fn send(app: &AppHandle, toast: serde_json::Value) {
+fn send(app: &AppHandle, mut toast: serde_json::Value) {
     if crate::layer::ready() {
+        if toast["theme"] == "matugen" {
+            toast["matugen"] = json!(crate::matugen::colors());
+        }
         let _ = app.emit_to(TOAST, "toast", toast);
         return;
     }

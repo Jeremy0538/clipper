@@ -17,6 +17,12 @@ headless and is only driven through `scripts/vm/vm.sh`.
   a Direct3D 11 window (moving square, cycling colour) with a 440/660 Hz tone. Source: `testgame/`
   (`cargo xwin build --release --target x86_64-pc-windows-msvc`). Clipper detects it as a library game, so
   auto-buffer, Game Capture and Game Audio run like with a real game.
+- A made-up camera for testing "your camera with your clips": `fakecam/` (build it with
+  `CARGO_TARGET_DIR=../../../src-tauri/target/fakecam cargo xwin build --release --target x86_64-pc-windows-msvc`).
+  Its DLL sits in `C:\Program Files\fakecam` (registered in HKLM), `cam.exe` in `C:\clipper-test\cam`:
+  `cam.exe on 600` makes the camera "Clipper test" exist, `cam.exe use 30` uses it. A copy named
+  `Discord.exe` counts as Discord. The brightness follows the clock (40 + 16 × second mod 10), so a frame
+  tells when it was made. Start both with `vm.sh desk`. Use a small screen: at 1920x1200 the CPU encoder can't keep up.
 - Disk snapshots (`vm.sh snaps`):
   - `clean`: Windows with an **old VC++ runtime (14.38)**, no Test Game. OBS 32.2.2 does not start here
     (it shows "Visual C++ Redistributable" and Clipper logs "could not connect to OBS"). For testing fixes

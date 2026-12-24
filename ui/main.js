@@ -977,6 +977,7 @@ async function loadSettings() {
   syncStartup();
   $("opt-test_builds").checked = settings.test_builds;
   $("version").textContent = settings.version;
+  ACCENT.matugen = settings.matugen || null;
   applyTheme(settings.theme);
   I18N.setLang(settings.language_now);
   syncLang();
@@ -1297,12 +1298,14 @@ function applyTheme(t, o = {}) {
     syncAppearance(t, accent, own);
     syncFrame();
   };
-  const changed = root.dataset.theme !== t || root.dataset.accent !== accent || (accent === "custom" && root.dataset.own !== own);
+  const look = t === "matugen" ? JSON.stringify(ACCENT.matugen) : "";
+  const changed = root.dataset.theme !== t || (root.dataset.look || "") !== look || root.dataset.accent !== accent || (accent === "custom" && root.dataset.own !== own);
   root.dataset.own = own;
+  root.dataset.look = look;
   if (changed && !o.instant && document.startViewTransition && !matchMedia("(prefers-reduced-motion: reduce)").matches
       && document.visibilityState === "visible") document.startViewTransition(paint).ready.catch(() => {});
   else paint();
-  try { localStorage.setItem("theme", t); localStorage.setItem("accent", JSON.stringify([accent, own])); } catch {}
+  try { localStorage.setItem("theme", t); localStorage.setItem("accent", JSON.stringify([accent, own])); localStorage.setItem("matugen", JSON.stringify(ACCENT.matugen)); } catch {}
 }
 // Settings → Appearance: which theme and accent are picked, the previews in their
 // own theme with the picked accent, the accent dots in their real colour.
@@ -1312,6 +1315,8 @@ document.body.append(accProbe);
 function syncAppearance(t, accent, own) {
   const pick = (box, v) => { for (const b of $(box).children) { const on = b.dataset.v === v; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); } };
   pick("theme", t);
+  $("theme").querySelector('[data-v="matugen"]').classList.toggle("hidden", !ACCENT.matugen && t !== "matugen");
+  $("accent").querySelector('[data-v="blue"] span').textContent = t === "matugen" ? T("Matugen") : T("Blue");
   pick("accent", accent);
   for (const el of $("theme").querySelectorAll("[data-theme]")) ACCENT.apply(el, accent, own);
   accProbe.dataset.theme = t;
@@ -1340,8 +1345,11 @@ if (window.CLIPPER_I18N?.linux) document.documentElement.classList.add("native-f
 try {
   const t = localStorage.getItem("theme"), [a, o] = JSON.parse(localStorage.getItem("accent") || "[]");
   if (t) document.documentElement.dataset.theme = t;
+  ACCENT.matugen = JSON.parse(localStorage.getItem("matugen") || "null");
   if (a) ACCENT.apply(document.documentElement, a, o);
 } catch {}
+// Linux: the wallpaper's colours changed (matugen.rs).
+listen("matugen", (e) => { ACCENT.matugen = e.payload; if (settings) applyTheme(settings.theme); });
 $("share-mb").onchange = (e) => invoke("set_share_mb", { mb: +e.target.value }).then(() => { settings.share_mb = +e.target.value; }, say);
 $("ui-scale").onchange = (e) => invoke("set_ui_scale", { scale: +e.target.value }).then(() => { settings.ui_scale = +e.target.value; }, say);
 // Ask for the zoom again once the page is there (WebView2 resets it on load),

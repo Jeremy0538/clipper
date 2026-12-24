@@ -39,9 +39,18 @@ fn same_exe(listed: &str, exe: &str) -> bool {
 /// Exe names (lower case) that turned out to be Discord.
 static DISCORD_EXES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
-fn is_discord(exe: &str) -> bool {
+pub fn is_discord(exe: &str) -> bool {
     let exe = exe.to_lowercase();
     ["discord.exe", "discordptb.exe", "discordcanary.exe"].contains(&exe.as_str()) || DISCORD_EXES.lock().unwrap().contains(&exe)
+}
+
+/// Whether a Discord runs now, whatever its exe is called.
+#[cfg(windows)]
+pub fn discord_runs() -> bool {
+    use sysinfo::{ProcessRefreshKind, RefreshKind, System, UpdateKind};
+    let sys = System::new_with_specifics(RefreshKind::nothing().with_processes(ProcessRefreshKind::nothing().with_exe(UpdateKind::Always)));
+    let runs = sys.processes().values().any(|p| is_discord(&p.name().to_string_lossy()) || p.exe().is_some_and(|e| made_by_discord(&e.to_string_lossy(), None)));
+    runs
 }
 
 /// By who made it, or else by the folder Discord installs itself in.
