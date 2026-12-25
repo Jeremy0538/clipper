@@ -59,6 +59,7 @@ function tlDraw(anim) {
     // Too close together to be buttons.
     if (Math.min(st.doc.items[k].len, i.len) * st.pps < 34 && !i.trans) b.classList.add("hidden");
     if (d) { const w = mk("i", "tl-over"); w.style.width = d.len * st.pps + "px"; b.append(w); }
+    window.cutSpan?.(b, k + 1, d);
     return b;
   });
   $("st-cuts").replaceChildren(...cuts);

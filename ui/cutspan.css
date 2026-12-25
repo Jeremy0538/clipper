@@ -1,0 +1,21 @@
+/* A transition is one see-through block over the cut, with its picture in the middle. The two clips
+   under it stay what they are: loose, each with its own round corners. */
+.tl-over { display:none; }
+.tl-cut.on, .tl-cut.on:hover:not(:disabled) { margin-top:-11px; background:none; box-shadow:none; color:#fff; }
+.tl-cut.on > svg { z-index:1; pointer-events:none; filter:drop-shadow(0 0 1px #000) drop-shadow(0 1px 2px #000); }
+.tl-span { position:absolute; left:50%; top:50%; height:var(--tl-main, 62px); translate:-50% -50%; border-radius:var(--r-sm); background:color-mix(in srgb, color-mix(in srgb, var(--accent) 55%, #fff) 38%, transparent); box-shadow:inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 60%, #fff); }
+.tl-cut.on:hover .tl-span { background:color-mix(in srgb, color-mix(in srgb, var(--accent) 55%, #fff) 48%, transparent); }
+.tl-cut.sel .tl-span { box-shadow:inset 0 0 0 2px #fff, 0 0 0 1px rgb(0 0 0 / .6); }
+.tl-cut:focus-visible .tl-span { outline:2px solid var(--fg); outline-offset:2px; }
+.tl-c.tl-from > .h-l, .tl-c.tl-to > .h-r { opacity:0; }
+/* Fading in or out has no place on a side with a transition. */
+.tl-c.tl-from .au-grip.fin, .tl-c.tl-to .au-grip.fout { display:none; }
+.tl-side { position:absolute; top:0; bottom:0; width:10px; cursor:ew-resize; }
+.tl-side::after { content:""; position:absolute; left:4px; top:30%; bottom:30%; width:2px; border-radius:1px; background:var(--fg); opacity:0; transition:opacity .15s; }
+.tl-cut:is(:hover, .sel) .tl-side::after { opacity:1; }
+.tl-span b { position:absolute; font-style:normal; left:50%; bottom:3px; translate:-50% 0; padding:0 5px; border-radius:var(--r-sm); font-size:11px; line-height:1.5; white-space:nowrap; background:rgb(0 0 0 / .75); color:#fff; opacity:0; pointer-events:none; }
+.tl-span.held b { opacity:1; }
+/* The names of the two clips stay beside the block. */
+.tl-c.main .tl-name { margin-left:var(--over, 0px); max-width:calc(100% - 36px - var(--over, 0px) - var(--under, 0px)) !important; }
+.tl-c.main.tl-full .tl-name { display:none; }
+.tl-siding, .tl-siding * { cursor:ew-resize !important; }
