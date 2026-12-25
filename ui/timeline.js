@@ -63,7 +63,7 @@ function tlDraw(anim) {
   });
   $("st-cuts").replaceChildren(...cuts);
   $("st-main-bg").style.top = tlTop("main", rows) + "px";
-  tlMarks(); tlPictures(); tlRuler(); stTick();
+  tlMarks(); tlPictures(); tlRuler(); tmRun("draw"); stTick();
 }
 function tlFillZooms(e, i) {
   const box = e.querySelector(".tl-zooms"), key = JSON.stringify(i.zooms || []) + st.pps + st.zoom + st.sel.has(i.id);
@@ -127,6 +127,7 @@ function tlPicturesNow() {
       if (f) { wave.style.backgroundImage = `url("${convertFileSrc(f)}")`; wave.style.backgroundSize = `${m.dur * per}px 100%`; wave.style.backgroundPosition = `${-val(i, "in") * per}px 0`; wave.style.opacity = Math.min(1, .35 + .4 * val(i, "vol")); }
     }
   }
+  tmRun("pics");
 }
 function tlRuler() {
   const c = $("st-ruler"), w = tlBox.clientWidth, d = devicePixelRatio || 1;
@@ -153,7 +154,7 @@ function stTick() {
     if (x > tlBox.clientWidth - 60 || x < 0) tlBox.scrollLeft = tlX(st.t) - 80;
     if (st.stopAt && st.t >= st.stopAt) { st.stopAt = null; stPause(); }
   } else $("st-split").disabled = !splitAt().length;
-  pickBox();
+  tmRun("tick"); pickBox();
 }
 tlBox.addEventListener("scroll", () => { tlPictures(); tlRuler(); $("st-ruler").style.transform = `translate(${tlBox.scrollLeft}px,${tlBox.scrollTop}px)`; });
 new ResizeObserver(() => { if (st.doc) { tlDraw(false); $("st-ruler").style.transform = `translate(${tlBox.scrollLeft}px,${tlBox.scrollTop}px)`; } }).observe(tlBox);

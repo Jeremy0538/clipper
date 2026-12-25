@@ -161,6 +161,7 @@ function zoomBlock(i) {
       slider(T("How close"), { min: 110, max: 500, step: 5, get: () => z.s * 100, set: (x) => { cur(i, k).s = x / 100; }, fmt: (x) => (x / 100).toLocaleString(LOC(), { maximumFractionDigits: 1 }) + "×", key: "zs" + i.id + k }),
       slider(T("How long"), { min: 12, max: Math.max(12, i.len - z.at), get: () => z.len, set: (x) => { cur(i, k).len = x; }, fmt: secsText, key: "zl" + i.id + k }),
       slider(T("Moving in and out"), { min: 1, max: 60, get: () => z.ease, set: (x) => { cur(i, k).ease = x; }, fmt: (x) => (x < 4 ? T("At once") : secsText(x)), key: "ze" + i.id + k }),
+      ...tmPanel("zoom", i, k),
       btn(T("Remove this zoom"), () => { st.zoom = null; stEdit(() => { i.zooms.splice(k, 1); if (!i.zooms.length) delete i.zooms; }); }, "small"));
     v.push(c);
   });
@@ -194,7 +195,7 @@ function itemPanel(i) {
   head.append(mk("h2", "", tlLabel(i)), mk("small", "", [m.made ? fmtWhen(m.made) : "", secsText(i.len)].filter(Boolean).join(" · ")));
   if (m.gone) return [head, hint(T("This file can't be found any more. Delete it here, or ask your friend to send it again."))];
   const v = [head];
-  if (main) v.push(zoomBlock(i));
+  if (main) v.push(zoomBlock(i), ...tmPanel("zoomed", i));
   if (!main && m.kind === "video") v.push(placeBlock(i));
   v.push(volumeBlock(i));
   if (m.kind !== "image") v.push(block(T("Speed"), chips("", [[.25, "¼×"], [.5, "½×"], [1, T("Normal")], [1.5, `${(1.5).toLocaleString(LOC())}×`], [2, "2×"], [4, "4×"]], val(i, "speed"), (s) => stEdit(() => {
@@ -202,7 +203,7 @@ function itemPanel(i) {
     for (const z of i.zooms || []) { z.at = Math.round(z.at * val(i, "speed") / s); z.len = Math.round(z.len * val(i, "speed") / s); }
     i.speed = s; i.len = clamp(Math.round(len), 6, room(i));
   }, { ripple: main }))));
-  v.push(fadeBlock(i));
+  v.push(...tmPanel("speed", i), fadeBlock(i));
   if (m.kind !== "audio") {
     const fill = rectOf({ ...i, s: 1 }, m), full = Math.max(st.doc.w / fill.w, st.doc.h / fill.h);
     if (main && full > 1.01) v.push(block(T("Picture"), chips("", [[1, T("Black bars")], [full, T("Fill the screen")]], Math.abs(val(i, "s") - full) < .01 ? full : val(i, "s") === 1 ? 1 : -1, (s) => stEdit(() => { i.s = s; i.x = i.y = .5; }))));

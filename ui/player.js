@@ -136,7 +136,8 @@ function setVol(v, x) {
 const srcTime = (i, local) => val(i, "in") + local / FPS * val(i, "speed");
 function follow(el, i, local, run) {
   const m = stMedia(i), want = srcTime(i, local), t = clamp(want, 0, Math.max(0, m.dur - .05)), inside = Math.abs(t - want) < .001;
-  if (el.playbackRate !== val(i, "speed")) el.playbackRate = el.defaultPlaybackRate = val(i, "speed");
+  const rate = clamp(tmSpeed(i, local) * (st.rate || 1), .0625, 16);
+  if (el.playbackRate !== rate) el.playbackRate = el.defaultPlaybackRate = rate;
   if (run && inside) {
     if (el.paused) { if (Math.abs(el.currentTime - t) > .05 && !el.seeking) el.currentTime = t; el.play().catch(() => {}); }
   } else {
@@ -312,7 +313,7 @@ function stFrame(ts) {
   if (el && !ready && !el.error && gaveUp !== main.i.id) { stuck += dt; if (stuck >= 3) gaveUp = main.i.id; $("st-play").classList.toggle("waiting", stuck > .3); }
   else {
     stuck = 0; $("st-play").classList.remove("waiting");
-    st.t += dt * FPS;
+    st.t += dt * FPS * (st.rate || 1);
     if (ready && !el.paused) {
       const err = (el.currentTime - val(main.i, "in")) / val(main.i, "speed") * FPS - (st.t - starts()[st.doc.items.indexOf(main.i)]);
       if (Math.abs(err) > 45) el.currentTime = srcTime(main.i, st.t - starts()[st.doc.items.indexOf(main.i)]);
@@ -343,7 +344,7 @@ const stQuiet = () => { clearTimeout(actxRest); actxRest = setTimeout(() => actx
 function stPause() {
   st.stopAt = null;   // only for the look at a new transition
   if (!st.playing) return;
-  st.playing = false;
+  st.playing = false; st.rate = 1;
   stQuiet();
   st.t = Math.round(st.t);
   $("st-play").classList.remove("playing", "waiting"); $("st-play").title = T("Play (Space)");

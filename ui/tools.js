@@ -1,0 +1,263 @@
+// More tools for the timeline of the editor (0.12). First the shared part: the menu under the
+// right mouse button, the keys and the places where a tool hooks in. Then one section per tool;
+// a tool only adds to TM, so each of them can be left out.
+const TM = {
+  keep: [],     // names of doc fields that Undo and the older versions also bring back
+  menu: [],     // (c) => rows for the right-click menu; c: { i, main, cut, t }
+  keys: {},     // "ctrl+alt+shift+x" => (e) => …; `false` lets the key go on
+  esc: [],      // what Escape closes first: () => true when it did
+  down: [],     // (e) => true when it takes this press on the timeline
+  over: [],     // what lies over the timeline, drawn again on every change
+  draw: [], tick: [], tidy: [], pics: [], ask: [], done: [],
+  snaps: [],    // () => more places to stick to
+  out: [],      // [order, (data) => …] on the copy of the document that is exported
+  panel: {},    // "zoomed" | "zoom" | "speed" => [(i, k) => blocks for the settings on the right]
+  list: [],     // rows for the list of keys: [text, key, key…] as in keys.js
+  loose: () => false,
+  speed: null,
+};
+const tmRun = (k) => { for (const f of TM[k]) f(); };
+const tmKeep = () => TM.keep.map((k) => st.doc[k] ?? null);
+const tmKept = (v) => TM.keep.forEach((k, n) => { if (v?.[n]) st.doc[k] = v[n]; else delete st.doc[k]; });
+const tmSnaps = (not) => TM.snaps.flatMap((f) => f(not));
+const tmPanel = (where, ...a) => (TM.panel[where] || []).flatMap((f) => f(...a) || []).filter(Boolean);
+const tmSpeed = (i, local) => (i.slow && TM.speed ? TM.speed(i, local) : val(i, "speed"));
+const tmExport = (data) => { for (const [, f] of [...TM.out].sort((a, b) => a[0] - b[0])) f(data); return data; };
+const tmMusic = (l) => isSound(l) && l.len > 15 * FPS && !stMedia(l)?.of;   // stays where it is; `of`: the sound of a clip, that goes along
+const tmStart = (i) => (inMain(i.id) ? starts()[st.doc.items.indexOf(i)] : i.at);
+const tmWhen = (f) => document.addEventListener("DOMContentLoaded", f);
+// Sticking to edges: around snapTo of timeline.js, so that one stays as it is.
+tmWhen(() => {
+  const was = snapTo;
+  window.snapTo = (f, not) => {
+    if (TM.loose()) return null;
+    const near = [was(f, not), ...tmSnaps(not)].filter((x) => x != null && Math.abs(x - f) * st.pps < 7);
+    return near.length ? near.reduce((a, x) => (Math.abs(x - f) < Math.abs(a - f) ? x : a)) : null;
+  };
+});
+
+// ---------- the menu ----------
+// The picture in front of a row, by its `g`.
+const TM_PIC = {
+  1: '<path d="M12 3v18M8.5 7.5H4v9h4.5M15.5 7.5H20v9h-4.5"/>',
+  2: '<path d="M10 4v16M14 7.5h6v9h-6M7 9l-3 3 3 3"/>',
+  3: '<path d="M14 4v16M10 7.5H4v9h6M17 9l3 3-3 3"/>',
+  5: '<circle cx="9.2" cy="12" r="5.7"/><circle cx="14.8" cy="12" r="5.7"/>',
+  20: '<rect x="8.5" y="8.5" width="11.5" height="11.5" rx="2"/><path d="M15.5 5.5V4H4v11.5h1.5"/>',
+  21: '<path d="M9 5H6v15.5h12V5h-3"/><path d="M9 3.5h6v3.5H9z"/>',
+  22: '<path d="M4 7h7v10H4zM16.5 8.5v7M13 12h7"/>',
+  23: '<path d="M5 4h12v5H5zM17 6.5h3V12h-8v3M10.5 15h3v6h-3z"/>',
+  30: '<path d="M10 5H6v14h4M12 12h8"/>',
+  31: '<path d="M14 5h4v14h-4M12 12H4"/>',
+  32: '<path d="M5 7h14M9.5 7V4.5h5V7M7 7l1 13h8l1-13"/>',
+  33: '<path d="M6 21V4M6 4.5h11l-2.5 4 2.5 4H6"/>',
+  40: '<circle cx="12" cy="13.5" r="7"/><path d="M12 9.5v4l3 2M9.5 3h5"/>',
+  41: '<path d="M8 8l-4 4 4 4M16 8l4 4-4 4M4 12h16"/>',
+  42: '<path d="M4 9.5h14l-4-4M20 14.5H6l4 4"/>',
+  43: '<path d="M2.5 12C5 7.8 8.3 5.8 12 5.8s7 2 9.5 6.2c-2.5 4.2-5.8 6.2-9.5 6.2S5 16.2 2.5 12zM4.5 4.5l15 15"/>',
+  50: '<path d="M11 6l-6 6 6 6M5 12h14"/>',
+  51: '<path d="M13 6l6 6-6 6M19 12H5"/>',
+  60: '<path d="M9 8v8l6-4zM4 5v14M20 5v14"/>',
+  61: '<path d="M6 5v14M18 6l-7 6 7 6"/>',
+  62: '<path d="M18 5v14M6 6l7 6-7 6"/>',
+  63: '<path d="M9 20V5h9l-2 3.5 2 3.5H9M5.5 9L3 12l2.5 3"/>',
+  64: '<path d="M4 20V5h9l-2 3.5L13 12H4M18.5 9l2.5 3-2.5 3"/>',
+  65: '<path d="M4 9V5h4M20 9V5h-4M4 15v4h4M20 15v4h-4"/>',
+  70: '<path d="M10 7h10M10 12h10M10 17h10M4.5 7h1M4.5 12h1M4.5 17h1"/>',
+  71: '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5M8.5 11l2 2 3.5-3.5"/>',
+  90: '<path d="M5 7h14M9.5 7V4.5h5V7M7 7l1 13h8l1-13"/>',
+};
+// `rows`: { label, key, sub, on, danger, off, click }, or null for a line.
+function tmMenu(x, y, rows, title) {
+  closeShare();
+  const menu = mk("div", "share-menu mo-menu tm-menu");
+  menu.setAttribute("role", "menu"); menu.setAttribute("aria-label", title || T("What you can do here")); menu.tabIndex = -1;
+  if (title) menu.append(mk("div", "share-head", title));
+  let line = false;
+  for (const o of rows) {
+    if (!o) { line = !!menu.querySelector("button"); continue; }
+    if (line) { menu.append(mk("hr")); line = false; }
+    const b = mk("button", "share-opt" + (o.danger ? " danger-opt" : "") + (o.on ? " on" : "")), s = mk("span");
+    if (TM_PIC[o.g]) b.innerHTML = `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${TM_PIC[o.g]}</svg>`;
+    b.setAttribute("role", "menuitem"); b.disabled = !!o.off;
+    s.append(mk("b", "", o.label)); if (o.sub) s.append(mk("small", "", o.sub));
+    b.append(s);
+    if (o.key) b.append(mk("kbd", "", o.key));
+    b.onclick = (e) => { e.stopPropagation(); closeShare(); o.click(); };
+    b.onpointermove = () => { if (!b.disabled && document.activeElement !== b) b.focus({ preventScroll: true }); };
+    menu.append(b);
+  }
+  document.body.append(menu);
+  tmPlace(menu, x, y);
+  menu.focus({ preventScroll: true });
+  return menu;
+}
+// Beside the mouse, but always whole in the window.
+function tmPlace(e, x, y) {
+  const w = e.offsetWidth, h = e.offsetHeight;
+  e.style.left = Math.max(4, x + w > innerWidth - 4 ? Math.min(x, innerWidth - 4) - w : x) + "px";
+  e.style.top = clamp(y + h > innerHeight - 4 && y - h >= 4 ? y - h : y, 4, Math.max(4, innerHeight - h - 4)) + "px";
+}
+// A small window of our own at a spot; Escape or a click beside it closes it.
+function tmBox(x, y, cls, ...kids) {
+  closeShare();
+  const b = mk("div", "share-menu mo-menu tm-box " + cls);
+  b.append(...kids.filter(Boolean));
+  document.body.append(b);
+  tmPlace(b, x, y);
+  return b;
+}
+const tmOpen = () => document.querySelector(".tm-menu:not(.closing), .tm-box:not(.closing)");
+function tmMenuFor(c, x, y) {
+  tmMenu(x, y, TM.menu.flatMap((f) => f(c) || []).sort((a, b) => a.g - b.g).flatMap((o, n, all) => (n && Math.floor(all[n - 1].g / 10) !== Math.floor(o.g / 10) ? [null, o] : [o])), st.sel.size > 1 && c.i ? TP(st.sel.size, "{n} chosen", "{n} chosen") : "");
+}
+// `g`: the tens are the group, a line between two groups.
+TM.menu.push((c) => {
+  if (c.cut) return [{ g: 5, label: T("Choose a transition"), click: () => { st.sel.clear(); st.cut = c.cut; st.zoom = null; tlMarks(); stButtons(); inspect(); stTab("trans"); } }, ...(findItem(c.cut).trans ? [{ g: 90, label: T("Remove the transition"), key: "Del", danger: true, click: () => { st.cut = c.cut; stDelete(); } }] : [])];
+  const many = st.sel.size > 1, paste = { g: 21, label: T("Paste here"), key: "Ctrl+V", off: !board.length, click: stPaste };
+  if (!c.i) return [paste, { g: 22, label: T("Select all clips"), key: "Ctrl+A", off: !st.doc.items.length, click: () => { st.doc.items.forEach((i) => st.sel.add(i.id)); st.cut = null; tlMarks(); stButtons(); inspect(); } }];
+  const v = [{ g: 20, label: T("Copy"), key: "Ctrl+C", click: () => stCopy(false) }, paste, { g: 22, label: T("Put a copy behind it"), click: () => $("st-copy").click() }, { g: 90, label: T("Delete"), key: "Del", danger: true, click: stDelete }];
+  if (!many) v.push({ g: 1, label: T("Split here"), key: "S", off: !splitAt().length, click: stSplit });
+  if (c.main && !many) v.push({ g: 2, label: T("Cut off everything before this"), key: "Q", click: () => stTrimTo(true) }, { g: 3, label: T("Cut off everything after this"), key: "W", click: () => stTrimTo(false) });
+  if (c.main && st.doc.items.length > 1) v.push({ g: 50, label: T("One place to the left"), key: "Ctrl+Shift+←", off: !tmShift(-1, true), click: () => tmShift(-1) }, { g: 51, label: T("One place to the right"), key: "Ctrl+Shift+→", off: !tmShift(1, true), click: () => tmShift(1) });
+  return v;
+});
+// The selected clips change places with their neighbour, as one block.
+function tmShift(by, ask) {
+  const v = st.doc.items, mine = v.filter((i) => st.sel.has(i.id)), rest = v.filter((i) => !st.sel.has(i.id));
+  if (!mine.length || !rest.length) return false;
+  const k = v.slice(0, v.indexOf(by < 0 ? mine[0] : mine[mine.length - 1])).filter((i) => !st.sel.has(i.id)).length + by;
+  if (k < 0 || k > rest.length) return false;
+  if (ask) return true;
+  const i = mine[0], off = st.t - tmStart(i);
+  stEdit(() => { st.doc.items = [...rest.slice(0, k), ...mine, ...rest.slice(k)]; }, { ripple: true });
+  stSeek(tmStart(i) + clamp(off, 0, i.len - 1)); tlShow(st.t);
+  return true;
+}
+$("st-tl").addEventListener("contextmenu", (e) => {
+  if (!st.doc) return;
+  e.preventDefault();
+  if (tlDrag) return;
+  stPause();
+  // From the keyboard: at the line, on what is selected.
+  const byKey = e.button !== 2, cut = !byKey && e.target.closest(".tl-cut"), el = !byKey && e.target.closest(".tl-c");
+  const t = byKey ? st.t : tlFrame(e.clientX), i = byKey ? only() : el && findItem(el.dataset.id);
+  if (i && !st.sel.has(i.id)) select(i.id); else if (!i && !byKey) select(null);
+  if (!byKey && !cut) stSeek(t);
+  const r = tlBox.getBoundingClientRect();
+  tmMenuFor({ i, main: !!i && inMain(i.id), cut: cut ? cut.dataset.cut : null, t: Math.round(t) }, byKey ? r.left + tlX(st.t) - tlBox.scrollLeft : e.clientX, byKey ? r.top + 40 : e.clientY);
+});
+
+// ---------- keys ----------
+const tmKeyName = (e) => (e.ctrlKey || e.metaKey ? "ctrl+" : "") + (e.altKey ? "alt+" : "") + (e.shiftKey ? "shift+" : "") + (e.key === " " ? "space" : e.key.toLowerCase());
+addEventListener("keydown", (e) => {
+  if (typeof stOpen !== "function" || !stOpen() || $("view-studio").classList.contains("hidden") || settingsOpen() || !$("st-ex").classList.contains("hidden")) return;
+  const open = tmOpen(), stop = () => { e.preventDefault(); e.stopImmediatePropagation(); };
+  if (open && e.key === "Escape") { stop(); return closeShare(); }
+  if (open?.classList.contains("tm-box")) { if (!/^F\d/.test(e.key)) e.stopImmediatePropagation(); return; }
+  if (open) {
+    const v = [...open.querySelectorAll("button:not(:disabled)")], n = v.indexOf(document.activeElement);
+    if (e.key === "Enter" || e.key === " ") { stop(); return v[n]?.click(); }
+    stop();
+    const to = { ArrowDown: n + 1, ArrowUp: n < 0 ? v.length - 1 : n - 1, Home: 0, End: v.length - 1, Tab: n + (e.shiftKey ? -1 : 1) }[e.key];
+    if (to != null) v[(to + v.length) % v.length]?.focus();
+    return;
+  }
+  if (e.target.closest?.("input:not([type=range]), textarea, [contenteditable]")) return;
+  if (e.key === "Escape" && TM.esc.some((f) => f())) return stop();
+  if (e.shiftKey && e.key === "F10") { stop(); return st.doc && $("st-tl").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 0 })); }
+  const f = TM.keys[tmKeyName(e)];
+  if (f && f(e) !== false) stop();
+}, true);
+Object.assign(TM.keys, { "ctrl+shift+arrowleft": () => { tmShift(-1); }, "ctrl+shift+arrowright": () => { tmShift(1); } });
+
+// ---------- the mouse ----------
+// A tool gets the press before the timeline does.
+$("st-tl").addEventListener("pointerdown", (e) => {
+  if (!st.doc) return;
+  if (TM.down.some((f) => f(e))) { e.preventDefault(); e.stopImmediatePropagation(); } else if (e.target.closest("#tm-top button, #tm-over button")) e.stopImmediatePropagation();
+}, true);
+// Dragging that changes the document: `fn(dx, e)` starts from how it was at the press, every time.
+// All of it is one step of Undo. `click`: let go without moving.
+function tmDrag(e, { fn, opts, end, click }) {
+  const was = shot(), key = "tm" + Date.now(), x0 = e.clientX, s0 = tlBox.scrollLeft;
+  let moved = false;
+  stPause(); document.activeElement?.blur?.();
+  const move = (v) => {
+    if (v.pointerId !== e.pointerId) return;
+    if (!moved && Math.abs(v.clientX - x0) < 4) return;
+    moved = true; document.body.classList.add("tm-dragging");
+    const old = JSON.parse(was);
+    [st.doc.items, st.doc.layers] = old; tmKept(old[2]);
+    lastAt = Date.now();
+    stEdit(() => fn(Math.round((v.clientX - x0 + tlBox.scrollLeft - s0) / st.pps), v), { ...opts, key, anim: false });
+  };
+  const up = (v) => {
+    if (v.pointerId !== e.pointerId) return;
+    for (const [n, f] of [["pointermove", move], ["pointerup", up], ["pointercancel", up]]) removeEventListener(n, f, true);
+    document.body.classList.remove("tm-dragging"); snapLine(null); lastKey = "";
+    // Nothing changed after all: no empty step in Undo.
+    if (moved && st.undo[st.undo.length - 1] === shot()) { st.undo.pop(); stButtons(); }
+    if (!moved) return click?.(v);
+    const eat = (c) => { c.stopPropagation(); c.preventDefault(); };   // the click that comes after it
+    addEventListener("click", eat, true); setTimeout(() => removeEventListener("click", eat, true), 0);
+    end?.();
+  };
+  for (const [n, f] of [["pointermove", move], ["pointerup", up], ["pointercancel", up]]) addEventListener(n, f, true);
+  return true;
+}
+// What lies over the ruler stays at the top while the timeline scrolls down.
+const tmTop = mk("div"), tmOver = mk("div");
+tmTop.id = "tm-top"; tmOver.id = "tm-over";
+$("st-tl-in").append(tmOver, tmTop);
+$("st-tl").addEventListener("scroll", () => { tmTop.style.transform = `translateY(${$("st-tl").scrollTop}px)`; }, { passive: true });
+// A button in the bar above the timeline.
+function tmButton(id, icon, text, title, click) {
+  const b = mk("button"), draw = () => { b.innerHTML = `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${icon}</svg><span></span>`; b.lastChild.textContent = T(text); b.title = T(title); b.setAttribute("aria-label", T(text)); };
+  b.id = id; b.type = "button"; b.onclick = click; draw(); I18N.onLang(draw);
+  $("tm-tools").append(b);
+  return b;
+}
+// The list of keys on the right: keys.js draws it from KEYS; without that file our own rows go under the old list.
+tmWhen(() => {
+  if (typeof KEYS === "object") return KEYS.studio?.push([K("More"), TM.list]);
+  const was = keysList;
+  window.keysList = () => {
+    const d = was();
+    for (const [text, ...keys] of TM.list) { const a = mk("dt"); a.append(...keys.map((k) => (k === "|" ? " / " : mk("kbd", "", k)))); d.append(a, mk("dd", "", T(text))); }
+    return d;
+  };
+});
+
+// ---------- 19a: playing with J, K and L ----------
+// (19a)
+
+// ---------- 19b: a piece of the timeline ----------
+// (19b)
+
+// ---------- 19d: the magnet ----------
+// (19d)
+
+// ---------- 19e: pasting settings, another clip ----------
+// (19e)
+
+// ---------- 19f: markers ----------
+// (19f)
+
+// ---------- 19g: moving a cut, another moment ----------
+// (19g)
+
+// ---------- 19h: slow moments ----------
+// (19h)
+
+// ---------- 19i: a zoom that moves ----------
+// (19i)
+
+// ---------- 19j: the whole video in a strip ----------
+// (19j)
+
+// ---------- 19k: off without deleting ----------
+// (19k)
+
+// ---------- 19l: checking the video ----------
+// (19l)

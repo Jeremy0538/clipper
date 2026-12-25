@@ -114,7 +114,7 @@ addEventListener("pagehide", stSaveNow);
 document.addEventListener("visibilitychange", () => { if (document.hidden) { stPause(); stSaveNow(); } });
 
 // ---------- changing ----------
-const shot = () => JSON.stringify([st.doc.items, st.doc.layers]);
+const shot = () => JSON.stringify([st.doc.items, st.doc.layers, tmKeep()]);
 let lastKey = "", lastAt = 0;
 // Every change goes through here. `key`: a slider that is still moving is one step of Undo.
 // `ripple`: the main track moved, and what was put on a clip goes along with it.
@@ -182,12 +182,14 @@ function stTidy() {
   }
   for (const id of [...st.sel]) if (!findItem(id)) st.sel.delete(id);
   if (st.cut && !transPlace(st.cut)) st.cut = null;
+  tmRun("tidy");
   st.t = clamp(st.t, 0, Math.max(0, total() - 1));
 }
 function stStep(from, to) {
   if (!from.length) return;
   to.push(shot());
-  [st.doc.items, st.doc.layers] = JSON.parse(from.pop());
+  const was = JSON.parse(from.pop());
+  [st.doc.items, st.doc.layers] = was; tmKept(was[2]);
   lastKey = ""; st.zoom = null;
   stTidy(); stSave(); stRefresh(true);
 }
@@ -458,7 +460,7 @@ async function versionsMenu(anchor) {
   stMenu(anchor, v.slice(0, 10).map((at) => ({ label: fmtWhen(at), click: async () => {
     try {
       const old = await invoke("project_version", { id: st.id, at });
-      stEdit(() => { st.doc.items = old.items; st.doc.layers = old.layers || []; Object.assign(st.doc.media, { ...old.media, ...st.doc.media }); st.sel.clear(); });
+      stEdit(() => { st.doc.items = old.items; st.doc.layers = old.layers || []; tmKept(TM.keep.map((k) => old[k])); Object.assign(st.doc.media, { ...old.media, ...st.doc.media }); st.sel.clear(); });
       moSay(TF("This is how it was on {when}. Ctrl+Z goes back.", { when: fmtWhen(at) }));
     } catch (err) { say(err); }
   } })));
@@ -482,7 +484,7 @@ $("st-export").onclick = () => {
   const gone = st.doc.items.concat(st.doc.layers).filter((i) => stMedia(i)?.gone).length;
   if (gone) return moSay(TP(gone, "{n} clip can't be found any more. It is marked red on the timeline.", "{n} clips can't be found any more. They are marked red on the timeline."));
   $("ex-len").textContent = stTime(total()); $("ex-name").textContent = st.doc.name;
-  exShow("ask");
+  exShow("ask"); tmRun("ask");
   $("ex-go").focus();
 };
 $("ex-cancel").onclick = $("ex-again").onclick = exHide;
@@ -490,11 +492,11 @@ $("ex-go").onclick = async () => {
   exShow("busy"); exPct(0);
   try {
     await loadFonts();
-    const data = JSON.parse(JSON.stringify(st.doc));
+    const data = tmExport(JSON.parse(JSON.stringify(st.doc)));
     for (const l of data.layers) if (!l.m) { const t = drawText(l); l.png = [await invoke("project_text", { id: st.id, layer: l.id, png: t.canvas.toDataURL("image/png") }), t.x, t.y]; }
     await stSaveNow();
     exFile = await invoke("project_export", { data, height: +document.querySelector("input[name=ex-size]:checked").value });
-    exShow("done");
+    exShow("done"); tmRun("done");
     const v = $("st-ex-v"); v.removeAttribute("poster"); v.src = videoSrc(exFile);
     // A video that fades in starts black: show a picture from a second in until it plays.
     const file = exFile;

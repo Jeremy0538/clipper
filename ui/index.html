@@ -114,6 +114,7 @@
       <button id="st-del" class="iconbtn trash" title="Delete what is selected (Delete)" aria-label="Delete"></button>
       <button id="st-copy" title="Put a copy next to it (Ctrl+C, Ctrl+V)"><span>Duplicate</span></button>
       <button id="st-sort" title="Put all clips in the order they were made"><span>In order</span></button>
+      <span id="tm-tools"></span>
       <span class="spacer"></span>
       <button id="st-fit" title="Show all"><span>Show all</span></button>
       <button id="st-out" class="icon-btn" title="Zoom out on the timeline (-)" aria-label="Zoom out"></button>
@@ -126,6 +127,7 @@
       <h2>Make the video</h2><p class="lead"><b id="ex-name" data-no-t></b> · <span id="ex-len" data-no-t></span></p>
       <label class="st-choice"><input type="radio" name="ex-size" value="0" checked><span><b>Best quality</b><small>For YouTube: 3440×1440, 60 frames a second.</small></span></label>
       <label class="st-choice"><input type="radio" name="ex-size" value="1080"><span><b>Smaller file</b><small>2580×1080. Handy for a quick look.</small></span></label>
+      <div id="tm-ask"></div>
       <div class="st-dfoot"><button id="ex-cancel">Cancel</button><button id="ex-go" class="primary">Export</button></div>
     </div>
     <div class="st-dialog hidden" data-step="busy">
@@ -137,7 +139,7 @@
       <h2>Your video is ready</h2><p class="lead">Watch it first. Is everything right?</p>
       <video id="st-ex-v" controls playsinline></video>
       <div id="ex-friends"></div>
-      <div class="st-dfoot"><button id="ex-again">Change something</button><button id="ex-show" class="primary">Show the file</button></div>
+      <div class="st-dfoot"><span id="tm-done"></span><button id="ex-again">Change something</button><button id="ex-show" class="primary">Show the file</button></div>
     </div>
   </div>
 
@@ -818,6 +820,7 @@
   <script src="setup.js"></script>
   <script src="player.js"></script>
   <script src="months.js"></script>
+  <link rel="stylesheet" href="tools.css"><script src="tools.js"></script>
   <script src="videos.js"></script>
   <script src="timeline.js"></script>
   <script src="studio.js"></script>
