@@ -131,15 +131,6 @@
 .st-fonts.mine button { flex:none; overflow:hidden; white-space:nowrap; }
 .st-fonts button { height:var(--h); justify-content:flex-start; font-size:16px; font-weight:400; }
 #st-inspect textarea { font-size:15px; -webkit-user-select:text; user-select:text; }
-.st-help { display:grid; gap:4px; }
-.st-help details { border-radius:var(--r); background:var(--surface); }
-.st-help summary { cursor:pointer; list-style:none; padding:9px 12px; font-size:13px; font-weight:600; line-height:1.35; }
-.st-help summary::-webkit-details-marker { display:none; }
-.st-help summary:hover { color:var(--accent); }
-.st-help p { margin:0 12px 10px; color:var(--dim); font-size:13px; line-height:1.45; }
-.st-help details button { margin:0 12px 12px; }
-.st-look { position:relative; z-index:5; animation:st-look 1s ease-in-out 3; }
-@keyframes st-look { 50% { box-shadow:0 0 0 4px var(--accent), 0 0 24px 6px color-mix(in srgb, var(--accent) 60%, transparent); } }
 
 /* The timeline */
 .st-tools { flex:none; display:flex; align-items:center; gap:6px; padding:6px 12px; border-top:1px solid var(--line); }
