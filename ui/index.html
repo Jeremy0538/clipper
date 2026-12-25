@@ -455,6 +455,7 @@
     </div>
   </main>
 
+  <link rel="stylesheet" href="friends.css"><script defer src="friends.js"></script>
   <main id="view-settings" class="view hidden" role="dialog" aria-modal="true" aria-labelledby="set-title">
    <div class="settings">
     <header class="set-head"><h2 id="set-title">Settings</h2><span class="spacer"></span>
@@ -649,18 +650,29 @@
     <section class="sec hidden" data-sec="editor" id="sec-editor">
       <h2>Editor</h2>
       <div id="ed-box" data-simple="editor">
+      <div id="row-editor" class="hidden">
+      <div class="group">
+        <div data-find="editor compilation montage months maanden bewerken" class="set"><div class="set-text"><b>Editor mode</b><small>For the one in your group who makes the videos. Friends' clips come in here, sorted by month. Clipping is off meanwhile.</small></div><button id="editor-switch"></button></div>
+      </div>
+      </div>
+      <h3>Clips with friends</h3>
+      <p id="fr-off" class="hidden">Turn on Editor mode above to receive clips.</p>
       <div id="ed-receive" class="hidden">
-        <h3>Clips from friends</h3>
-        <div class="group">
-          <div class="set"><div class="set-text"><b>Your code</b><small>Friends paste this in their Clipper: Settings → Editor.</small><code id="in-code" class="path" data-no-t></code></div><button id="in-copy">Copy the code</button></div>
+        <div class="group fr-grp">
+        <button class="fr-head" id="fr-me" aria-expanded="true" aria-controls="fr-me-in"><svg class="ico" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg><span><b>You are the editor</b><small></small></span><span class="fr-who"></span></button>
+        <div data-find="firewall antivirus" class="set hidden" id="fr-wall"><svg class="ico" viewBox="0 0 24 24"><path d="M12 4 2.8 19.5h18.4zM12 10v4.5M12 17.2v.1"/></svg><div class="set-text"><b>Windows is stopping your friends' clips</b><small>One click, and Windows asks if it is all right.</small></div><button id="in-wall" class="primary">Fix it</button></div>
+        <div id="fr-asking"></div>
+        <div id="fr-me-in">
+          <div class="set" id="friends-none"><div class="set-text"><small>Nobody has used your code yet.</small></div></div><div id="friends"></div>
+          <div class="set"><div class="set-text"><b>Your code</b><small>Friends paste this in their Clipper: Settings → Editor.</small><code id="in-code" class="path" data-no-t></code></div><button id="fr-code">Show the whole code</button><button id="in-copy">Copy the code</button></div>
           <div class="set"><div class="set-text"><b>Folder</b><code id="in-dir" class="path" data-no-t></code></div><button id="in-open">Open the folder</button></div>
-          <div data-find="firewall antivirus" class="set"><div class="set-text"><b>Windows Firewall</b><small>Has to let clips in. If you have another virus scanner with a firewall, allow Clipper there too.</small></div><button id="in-wall">Allow…</button></div>
           <div class="set hidden" id="in-stop-row"><div class="set-text"><b>Stop being the editor</b><small>Friends can't send you clips any more. The clips you have stay.</small></div><button id="in-stop">Stop</button></div>
         </div>
-        <h3>Friends</h3>
-        <div class="group"><div class="set" id="friends-none"><div class="set-text"><small>Nobody has used your code yet.</small></div></div><div id="friends"></div></div>
+        </div>
       </div>
-      <div id="ed-send-part">
+      <div id="ed-send-part" class="group fr-grp">
+        <button class="fr-head" id="fr-them" aria-expanded="true" aria-controls="fr-them-in"><svg class="ico" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg><span><b>Others are the editor</b><small></small></span><span class="fr-who"></span></button>
+        <div id="fr-them-in">
         <div class="group" id="pair-ask">
           <div data-find="code send sturen versturen vriend" class="set"><div class="set-text"><b>Do you have an editor?</b><small>Someone in your group who makes the videos. With their code you send clips straight to their PC.</small></div><button id="pair-open" aria-expanded="false">Enter the code</button></div>
           <div class="pair hidden" id="pair-form">
@@ -681,12 +693,7 @@
           <h3 id="queue-title" class="hidden">Waiting to be sent</h3>
           <div class="group" id="queue"></div>
         </div>
-      </div>
-      <div id="row-editor" class="hidden">
-      <h3>Clipper or editor</h3>
-      <div class="group">
-        <div data-find="editor compilation montage months maanden bewerken" class="set"><div class="set-text"><b>Editor mode</b><small>For the one in your group who makes the videos. Friends' clips come in here, sorted by month. Clipping is off meanwhile.</small></div><button id="editor-switch"></button></div>
-      </div>
+        </div>
       </div>
       </div>
     </section>

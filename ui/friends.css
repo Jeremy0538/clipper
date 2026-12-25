@@ -1,0 +1,32 @@
+/* Settings → Editor: clips with friends, in two groups (friends.js). */
+.fr-grp { margin-bottom:12px; }
+.fr-head { display:flex; justify-content:flex-start; gap:12px; width:100%; height:auto; min-height:56px; padding:9px 16px; border:0; border-radius:0; background:transparent; text-align:left; --bc:transparent; }
+.fr-head > svg { flex:none; width:16px; height:16px; color:var(--dim); transition:rotate .16s; }
+.fr-head[aria-expanded=true] > svg { rotate:90deg; }
+.fr-head > span:nth-of-type(1) { flex:1; min-width:0; }
+.fr-head :is(b, small) { display:block; white-space:normal; line-height:1.4; }
+.fr-head small { color:var(--dim); font-weight:400; font-size:12.5px; }
+.fr-who { flex:none; display:flex; gap:4px; }
+.fr-face { flex:none; display:grid; place-items:center; width:28px; height:28px; border-radius:50%; background:color-mix(in srgb, var(--accent) 22%, var(--surface)); color:var(--fg); font:700 12.5px/1 "Segoe UI", system-ui, sans-serif; }
+.fr-face.more { background:var(--ctl); color:var(--dim); }
+#fr-wall { background:color-mix(in srgb, var(--warn, #d9890b) 15%, var(--surface)); }
+#fr-wall svg { flex:none; width:22px; height:22px; color:var(--warn, #d9890b); }
+#fr-me-in > .set:first-child, #fr-them-in > .group:first-child { border-top:1px solid var(--line); }
+#fr-them-in .group { border-width:1px 0 0; border-radius:0; }
+#fr-them-in h3 { margin:14px 16px 8px; }
+#friends { display:grid; grid-template-columns:repeat(auto-fill, minmax(230px, 1fr)); gap:8px; padding:12px 16px; border-top:1px solid var(--line); }
+#friends.hidden { display:none; }
+.fr-one { display:flex; align-items:center; gap:10px; min-width:0; min-height:48px; padding:6px 8px 6px 10px; box-sizing:border-box; border:1px solid var(--line); border-radius:var(--r); background:var(--surface-2); }
+.fr-one.off > :is(.fr-face, .fr-name) { opacity:.6; }
+.fr-one.wide { grid-column:1 / -1; }
+#fr-asking .check-in { flex:0 0 120px; }
+.fr-one .check-in { width:96px; }
+.fr-name { flex:1; min-width:0; }
+.fr-name :is(b, small) { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; line-height:1.35; }
+.fr-one.wide small { white-space:normal; }
+.fr-name small { color:var(--dim); font-size:12px; }
+.fr-x { flex:none; width:28px; height:28px; padding:0; background:transparent; border-color:transparent; --bc:transparent; }
+.fr-x svg { width:15px; height:15px; }
+.fr-more { grid-column:1 / -1; justify-self:start; }
+#fr-code { flex:none; }
+@media (max-width:620px) { #fr-asking .set, #fr-me-in > .set { flex-wrap:wrap; } #fr-asking .set-text, #fr-me-in > .set > .set-text { flex-basis:100%; } }
