@@ -4,6 +4,12 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.11.0-test.5
+
+- Editor mode: a new Help tab where you can search what you want to do. It shows you step by step where to click.
+- Editor mode: help for problems, and every shortcut in one list you can search.
+- Editor mode: a short tour the first time you open the editor.
+
 ## 0.11.0-test.4
 
 - Editor mode: many more transitions, with a direction, shown with your own clips. On the timeline a transition is a block you can make longer or shorter.
