@@ -95,7 +95,7 @@ function inspect() {
   // While a slider is held or a text is typed, its own controls stay.
   if (box.contains(document.activeElement) && box.contains(document.activeElement) && key === shown && /^(range|textarea)$/.test(document.activeElement.type)) return box.dispatchEvent(new Event("st-sync"));
   const open = key === shown && box.querySelector("details")?.open, top = key === shown ? box.scrollTop : 0;
-  box.replaceChildren(...(st.cut ? cutPanel() : i ? itemPanel(i) : st.sel.size ? manyPanel() : [mk("h2", "", T("Nothing selected")), hint(T("Click a clip or a text on the timeline to change it.")), keysList()]));
+  box.replaceChildren(...(st.cut ? cutPanel() : i ? itemPanel(i) : st.sel.size ? manyPanel() : [wholeVideo(), hint(T("Click a clip or a text on the timeline to change it.")), keysList()]));
   if (open && box.querySelector("details")) box.querySelector("details").open = true;
   box.scrollTop = top;
   document.body.classList.toggle("st-has-sel", !!(st.cut || st.sel.size));
@@ -182,6 +182,18 @@ function zoomBlock(i) {
   return block(T("Zoom"), ...v, add);
 }
 const cur = (i, k) => i.zooms[k];
+// Nothing selected: how long the video is and how many clips are in it.
+function wholeVideo() {
+  const head = mk("div", "st-title"), n = st.doc.items.length;
+  head.append(mk("h2", "", T("Your whole video")), mk("small", "", [stTime(total()), TP(n, "{n} clip", "{n} clips")].join(" · ")));
+  return head;
+}
+// For a photo or camera the place is what you change most: right under its name.
+function placeFirst(v) {
+  const k = v.findIndex((b) => b.querySelector?.(".st-nine"));
+  if (k > 1) v.splice(1, 0, ...v.splice(k, 1));
+  return v;
+}
 function itemPanel(i) {
   const m = stMedia(i), main = inMain(i.id);
   if (!m) return textPanel(i);
@@ -205,7 +217,7 @@ function itemPanel(i) {
     v.push(moreBlock(i));
     if (!m.clip || !main) v.push(btn(main ? T("Lay it over the clips") : T("Make it a piece of its own"), () => swapTrack(i, main), "wide"));
   }
-  return v.filter(Boolean);
+  return placeFirst(v.filter(Boolean));
 }
 // From a layer to a piece on the main track and back.
 function swapTrack(i, main) {

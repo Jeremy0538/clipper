@@ -147,6 +147,8 @@
         <button id="ed-next" class="icon-btn" title="Next (newer) clip (Ctrl+→)"><svg class="ico" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
       </div>
       <div class="ed-right"><span id="ed-status"></span>
+        <button id="ed-undo" class="icon-btn" title="Undo (Ctrl+Z)" aria-label="Undo"><svg class="ico" viewBox="0 0 24 24"><path d="M9 5 4.5 9.5 9 14"/><path d="M5 9.5h9a5 5 0 0 1 0 10h-3"/></svg></button>
+        <button id="ed-redo" class="icon-btn" title="Redo (Ctrl+Y)" aria-label="Redo"><svg class="ico" viewBox="0 0 24 24"><path d="m15 5 4.5 4.5L15 14"/><path d="M19 9.5h-9a5 5 0 0 0 0 10h3"/></svg></button>
         <button id="ed-send" class="iconbtn send-btn"></button>
         <button id="ed-delete" class="danger iconbtn trash" aria-label="Delete" title="Move this clip to the recycle bin and go to the next one (Shift+click: no question)"><svg class="ico" viewBox="0 0 24 24"><path d="M3.5 6.5h17"/><path d="M8.5 6.5V5a1.5 1.5 0 0 1 1.5-1.5h4A1.5 1.5 0 0 1 15.5 5v1.5"/><path d="M5.5 6.5l.9 12.6a2 2 0 0 0 2 1.9h7.2a2 2 0 0 0 2-1.9l.9-12.6"/><path d="M10 11v5.5M14 11v5.5"/></svg></button></div>
     </div>
@@ -179,10 +181,7 @@
             <button id="ed-set-end" title="End the clip at the playhead (O)">End here</button></div>
           <div class="ed-group"><span>Cut</span>
             <button id="ed-split" title="Split the clip at the playhead (S)">Split</button>
-            <button id="ed-remove" title="Cut out the part under the playhead, or bring it back (Delete)">Remove part</button></div>
-          <div class="ed-group"><span>History</span>
-            <button id="ed-undo" title="Undo (Ctrl+Z)">Undo</button>
-            <button id="ed-redo" title="Redo (Ctrl+Y)">Redo</button>
+            <button id="ed-remove" title="Cut out the part under the playhead, or bring it back (Delete)">Remove part</button>
             <button id="ed-reset" title="Back to the whole clip">Reset</button></div>
           <div class="ed-group ed-zoom"><span>Zoom</span>
             <button id="ed-zoom-out" class="iconbtn" title="Zoom out (−)" aria-label="Zoom out"><svg class="ico" viewBox="0 0 24 24"><path d="M6 12h12"/></svg></button>
