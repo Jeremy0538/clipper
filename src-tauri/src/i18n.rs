@@ -243,11 +243,21 @@ mod tests {
         }
     }
 
+    /// Every script of the page, so a new file can't be forgotten in the lists below.
+    fn page_scripts() -> Vec<std::path::PathBuf> {
+        let ui = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("ui");
+        let own = |p: &Path| p.extension().is_some_and(|e| e == "js") && !p.ends_with("i18n.js") && !p.ends_with("accent.js");
+        std::fs::read_dir(ui).unwrap().flatten().map(|e| e.path()).filter(|p| own(p)).collect()
+    }
+
     fn all_keys() -> BTreeSet<String> {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         let mut keys = BTreeSet::new();
         for f in ["main.js", "library.js", "settings-view.js", "months.js", "player.js", "timeline.js", "studio.js", "panels.js", "camera.js", "videos.js", "send.js", "editor.js", "clipcam.js", "setup.js", "select.js", "toast.js"] {
             js_keys(&std::fs::read_to_string(root.join("ui").join(f)).unwrap(), &mut keys);
+        }
+        for f in page_scripts() {
+            js_keys(&std::fs::read_to_string(f).unwrap(), &mut keys);
         }
         html_keys(&std::fs::read_to_string(root.join("ui/index.html")).unwrap(), &mut keys);
         let mut dirs = vec![root.join("src-tauri/src")];
@@ -272,6 +282,30 @@ mod tests {
         // Old texts the code no longer uses only make the file harder to keep up.
         let unused: Vec<_> = NL.keys().filter(|k| !keys.contains(k.as_str())).collect();
         assert!(unused.is_empty(), "ui/lang/nl.json has texts nothing uses:\n{}", unused.iter().map(|k| format!("  {k:?}")).collect::<Vec<_>>().join("\n"));
+    }
+
+    /// The page's scripts share one scope: a second function with the same name silently replaces the first.
+    #[test]
+    fn no_function_is_declared_twice() {
+        let decl = Regex::new(r"(?m)^(?:async )?function\*? ?([\w$]+)").unwrap();
+        let mut seen = std::collections::HashMap::new();
+        for f in page_scripts().into_iter().filter(|f| !f.ends_with("toast.js")) {
+            for c in decl.captures_iter(&std::fs::read_to_string(&f).unwrap()) {
+                if let Some(other) = seen.insert(c[1].to_string(), f.clone()) {
+                    panic!("function {} is in both {} and {}", &c[1], other.display(), f.display());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn new_scripts_are_written_out() {
+        let call = Regex::new(r#"\b(?:T|TF|TH|TP)\((?:[^)"'`]|"[^"]*"|'[^']*')*\?\s*["'`]"#).unwrap();
+        for f in page_scripts() {
+            for (i, line) in std::fs::read_to_string(&f).unwrap().lines().enumerate() {
+                assert!(!call.is_match(line), "{}:{}: put each text in its own T(\"…\"): {}", f.display(), i + 1, line.trim());
+            }
+        }
     }
 
     /// `T(a ? "x" : "y")` works, but this test can't see "x" and "y": write `a ? T("x") : T("y")`.

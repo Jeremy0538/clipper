@@ -261,10 +261,30 @@ async fn import(tools: &tools::Tools, dir: &Path, p: &Path) -> anyhow::Result<Va
     tokio::fs::create_dir_all(dir).await?;
     let (stem, ext) = (p.file_stem().unwrap_or_default().to_string_lossy(), p.extension().unwrap_or_default().to_string_lossy().to_lowercase());
     let to = crate::clips::free_name(dir, &crate::clips::sanitize(&stem), Some(&ext));
-    tokio::fs::copy(p, &to).await?;
+    let (from, dst) = (p.to_path_buf(), to.clone());
+    if kind == "image" && tokio::task::spawn_blocking(move || upright(&from, &dst)).await? { v = probe(tools, &to, kind).await? }
+    else { tokio::fs::copy(p, &to).await?; }
     v["path"] = to.to_string_lossy().into_owned().into();
     v["name"] = stem.into_owned().into();
     Ok(v)
+}
+
+/// A phone's upright photo lies on its side in the file, with a note to turn it. Not every
+/// program reads that note, so the project gets a copy that is turned. False: nothing to turn.
+fn upright(p: &Path, to: &Path) -> bool {
+    use image::ImageDecoder;
+    let turn = || -> Option<()> {
+        let r = image::ImageReader::open(p).ok()?.with_guessed_format().ok()?;
+        let format = r.format()?;
+        let mut d = r.into_decoder().ok()?;
+        let how = d.orientation().ok().filter(|o| *o != image::metadata::Orientation::NoTransforms)?;
+        let mut i = image::DynamicImage::from_decoder(d).ok()?;
+        i.apply_orientation(how);
+        let mut f = std::io::BufWriter::new(std::fs::File::create(to).ok()?);
+        let done = if format == image::ImageFormat::Jpeg { i.write_with_encoder(image::codecs::jpeg::JpegEncoder::new_with_quality(&mut f, 95)) } else { i.write_to(&mut f, format) };
+        done.ok().and_then(|_| std::io::Write::flush(&mut f).ok())
+    };
+    turn().is_some()
 }
 
 // ---------- the camera ----------
@@ -675,6 +695,25 @@ mod tests {
         assert!(save(&dir, &serde_json::json!({ "items": [{ "m": "zz" }] }), 9001).is_err());
         assert_eq!(load(&dir).unwrap()["name"], "five");
         std::fs::remove_dir_all(&d).unwrap();
+    }
+    #[test]
+    fn a_phone_photo_stands_up() {
+        let d = crate::testutil::TempDir::new("photo");
+        let (a, b) = (d.join("a.jpg"), d.join("b.jpg"));
+        image::RgbImage::new(40, 30).save(&a).unwrap();
+        assert!(!upright(&a, &b) && !b.exists());
+        // The same photo with "turn a quarter" (EXIF orientation 6) after its first two bytes.
+        let j = std::fs::read(&a).unwrap();
+        let mut exif = b"Exif\0\0II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0".to_vec();
+        let mut v = j[..2].to_vec();
+        v.extend([0xff, 0xe1]);
+        v.extend((exif.len() as u16 + 2).to_be_bytes());
+        v.append(&mut exif);
+        v.extend(&j[2..]);
+        std::fs::write(&a, v).unwrap();
+        assert!(upright(&a, &b));
+        assert_eq!(image::image_dimensions(&b).unwrap(), (30, 40));
+        assert!(!upright(&b, &d.join("c.jpg"))); // the note is gone too
     }
     #[test]
     fn a_project_file_comes_back_whole() {

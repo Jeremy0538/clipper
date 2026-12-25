@@ -56,6 +56,7 @@
     <div class="callout warn hidden" id="mo-full"><b>Your drive is almost full.</b> New clips wait at your friends. Delete something, and they come in by themselves.</div>
     <div id="mo-home">
       <div class="mo-top"><h1>Months</h1><span id="mo-coming" role="status"></span><span class="spacer"></span>
+        <button id="mo-open" class="small">Open a project file</button>
         <button id="mo-gear" class="icon small iconbtn" title="Settings" aria-label="Settings"></button></div>
       <div class="mo-empty hidden" id="mo-empty">
         <h2>Give your friends this code</h2>
@@ -67,7 +68,6 @@
       <div id="mo-sent" class="vids hidden"></div>
       <div id="mo-months"></div>
       <h3 id="mo-others-h" class="hidden">Other videos</h3><div id="mo-others"></div>
-      <button id="mo-open" class="small">Open a project file</button>
     </div>
     <div id="mo-in" class="hidden">
       <div class="mo-top"><button id="mo-back" title="Back to the months (Esc)"><svg class="ico" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>Months</button>
@@ -78,6 +78,7 @@
       <div id="mo-grid"></div>
     </div>
   </main>
+  <link rel="stylesheet" href="toast-card.css"><link rel="stylesheet" href="toast-kinds.css"><script defer src="toast-card.js"></script><script defer src="toast-kinds.js"></script>
   <div id="mo-player" class="hidden" role="dialog" aria-label="Clip"><video id="mo-video" controls playsinline></video>
     <div class="mo-p-bar"><button id="mo-prev">Previous</button><span id="mo-p-name"></span><button id="mo-p-next">Next</button><button id="mo-close">Close</button></div></div>
   <div id="mo-msg" role="status"></div>
@@ -454,6 +455,7 @@
     </div>
   </main>
 
+  <link rel="stylesheet" href="friends.css"><script defer src="friends.js"></script>
   <main id="view-settings" class="view hidden" role="dialog" aria-modal="true" aria-labelledby="set-title">
    <div class="settings">
     <header class="set-head"><h2 id="set-title">Settings</h2><span class="spacer"></span>
@@ -527,12 +529,12 @@
         <div class="set"><label class="set-text" for="opt-sound"><b>Sound when a clip is saved</b></label><input type="checkbox" class="switch" id="opt-sound"></div>
         <div data-find="toast message melding" class="set"><label class="set-text" for="opt-toast"><b>Pop-up notifications</b><small>A small message in the corner when clipping turns on, a clip is saved or something goes wrong.</small></label><input type="checkbox" class="switch" id="opt-toast"></div>
         <div data-find="kinds soorten melding" class="set sub" id="toast-kinds"><div class="set-text"><b>Show pop-ups for</b><small>Updates and "still running" messages always show.</small></div>
-          <div class="checks">
-            <label><input type="checkbox" data-kind="saved"> Clip, recording or screenshot saved</label>
-            <label><input type="checkbox" data-kind="game"> Game detected</label>
-            <label><input type="checkbox" data-kind="clipping"> Clipping on/off, recording started</label>
-            <label><input type="checkbox" data-kind="problems"> Problems</label>
-            <label><input type="checkbox" data-kind="other"> Other (storage limit, …)</label>
+          <div class="tk">
+            <label class="tk-row"><span class="tk-pop" inert><span data-pop="saved"></span></span><span><b>Clips</b><small>Saved clips, recordings and screenshots</small></span><input type="checkbox" class="switch" data-kind="saved"></label>
+            <label class="tk-row"><span class="tk-pop" inert><span data-pop="game"></span></span><span><b>Games</b><small>A game is found</small></span><input type="checkbox" class="switch" data-kind="game"></label>
+            <label class="tk-row"><span class="tk-pop" inert><span data-pop="clipping"></span></span><span><b>On and off</b><small>Clipping or a recording starts or stops</small></span><input type="checkbox" class="switch" data-kind="clipping"></label>
+            <label class="tk-row"><span class="tk-pop" inert><span data-pop="problems"></span></span><span><b>Problems</b><small>When Clipper can't record</small></span><input type="checkbox" class="switch" data-kind="problems"></label>
+            <label class="tk-row"><span class="tk-pop" inert><span data-pop="other"></span></span><span><b>Other messages</b><small>Like the storage limit</small></span><input type="checkbox" class="switch" data-kind="other"></label>
           </div></div>
       </div>
     </section>
@@ -648,18 +650,30 @@
     <section class="sec hidden" data-sec="editor" id="sec-editor">
       <h2>Editor</h2>
       <div id="ed-box" data-simple="editor">
+      <div id="row-editor" class="hidden">
+      <div class="group">
+        <div data-find="editor compilation montage months maanden bewerken" class="set"><div class="set-text"><b>Editor mode</b><small>For the one in your group who makes the videos. Friends' clips come in here, sorted by month. Clipping is off meanwhile.</small></div><button id="editor-switch"></button></div>
+      </div>
+      </div>
+      <h3>Clips with friends</h3>
+      <p id="fr-off" class="hidden">Turn on Editor mode above to receive clips.</p>
       <div id="ed-receive" class="hidden">
-        <h3>Clips from friends</h3>
-        <div class="group">
-          <div class="set"><div class="set-text"><b>Your code</b><small>Friends paste this in their Clipper: Settings → Editor.</small><code id="in-code" class="path" data-no-t></code></div><button id="in-copy">Copy the code</button></div>
+        <div class="group fr-grp">
+        <button class="fr-head" id="fr-me" aria-expanded="true" aria-controls="fr-me-in"><svg class="ico" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg><span><b>You are the editor</b><small></small></span><span class="fr-who"></span></button>
+        <div data-find="firewall antivirus" class="set hidden" id="fr-wall"><svg class="ico" viewBox="0 0 24 24"><path d="M12 4 2.8 19.5h18.4zM12 10v4.5M12 17.2v.1"/></svg><div class="set-text"><b>Windows is stopping your friends' clips</b><small>One click, and Windows asks if it is all right.</small></div><button id="in-wall" class="primary">Allow…</button></div>
+        <div id="fr-asking"></div>
+        <div id="fr-me-in">
+          <div class="set" id="friends-none"><div class="set-text"><small>Nobody has used your code yet.</small></div></div><div id="friends"></div>
+          <div class="set"><div class="set-text"><b>Your code</b><small>Friends paste this in their Clipper: Settings → Editor.</small><code id="in-code" class="path" data-no-t></code></div><button id="fr-code">Show the whole code</button><button id="in-copy">Copy the code</button></div>
           <div class="set"><div class="set-text"><b>Folder</b><code id="in-dir" class="path" data-no-t></code></div><button id="in-open">Open the folder</button></div>
-          <div data-find="firewall antivirus" class="set"><div class="set-text"><b>Windows Firewall</b><small>Has to let clips in. If you have another virus scanner with a firewall, allow Clipper there too.</small></div><button id="in-wall">Allow…</button></div>
+          <div data-find="firewall antivirus" class="set"><div class="set-text"><b>Windows Firewall</b><small>Has to let clips in. If you have another virus scanner with a firewall, allow Clipper there too.</small></div></div>
           <div class="set hidden" id="in-stop-row"><div class="set-text"><b>Stop being the editor</b><small>Friends can't send you clips any more. The clips you have stay.</small></div><button id="in-stop">Stop</button></div>
         </div>
-        <h3>Friends</h3>
-        <div class="group"><div class="set" id="friends-none"><div class="set-text"><small>Nobody has used your code yet.</small></div></div><div id="friends"></div></div>
+        </div>
       </div>
-      <div id="ed-send-part">
+      <div id="ed-send-part" class="group fr-grp">
+        <button class="fr-head" id="fr-them" aria-expanded="true" aria-controls="fr-them-in"><svg class="ico" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg><span><b>Others are the editor</b><small></small></span><span class="fr-who"></span></button>
+        <div id="fr-them-in">
         <div class="group" id="pair-ask">
           <div data-find="code send sturen versturen vriend" class="set"><div class="set-text"><b>Do you have an editor?</b><small>Someone in your group who makes the videos. With their code you send clips straight to their PC.</small></div><button id="pair-open" aria-expanded="false">Enter the code</button></div>
           <div class="pair hidden" id="pair-form">
@@ -680,12 +694,7 @@
           <h3 id="queue-title" class="hidden">Waiting to be sent</h3>
           <div class="group" id="queue"></div>
         </div>
-      </div>
-      <div id="row-editor" class="hidden">
-      <h3>Clipper or editor</h3>
-      <div class="group">
-        <div data-find="editor compilation montage months maanden bewerken" class="set"><div class="set-text"><b>Editor mode</b><small>For the one in your group who makes the videos. Friends' clips come in here, sorted by month. Clipping is off meanwhile.</small></div><button id="editor-switch"></button></div>
-      </div>
+        </div>
       </div>
       </div>
     </section>

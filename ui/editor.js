@@ -692,8 +692,9 @@ const togglePlay = () => {
     edv.play().catch((err) => { uiLog("editor play: " + err); $("ed-play").classList.remove("playing", "waiting"); });
   } else edv.pause();
 };
-const setStart = () => { remember(); ed.start = Math.min(edNow(), snap(ed.end - TRIM_MIN)); renderTimeline(); };
-const setEnd = () => { remember(); ed.end = Math.max(edNow(), snap(ed.start + TRIM_MIN)); renderTimeline(); };
+const setEdge = (k, t) => { if (!ed.info || ed[k] === t) return; remember(); ed[k] = t; renderTimeline(); };   // no undo step for nothing
+const setStart = () => setEdge("start", Math.min(edNow(), snap(ed.end - TRIM_MIN)));
+const setEnd = () => setEdge("end", Math.max(edNow(), snap(ed.start + TRIM_MIN)));
 $("ed-play").onclick = togglePlay;
 $("ed-set-start").onclick = setStart;
 $("ed-set-end").onclick = setEnd;
@@ -759,7 +760,7 @@ window.addEventListener("keydown", (e) => {
   if (ctrl && e.code === "KeyZ") { e.preventDefault(); e.shiftKey ? restore(ed.redo, ed.undo) : restore(ed.undo, ed.redo); }
   else if (ctrl && e.code === "KeyY") { e.preventDefault(); restore(ed.redo, ed.undo); }
   else if (ctrl && (e.code === "ArrowLeft" || e.code === "ArrowRight")) { e.preventDefault(); if (!e.repeat) switchClip(e.code === "ArrowLeft" ? -1 : 1); }
-  else if (ctrl) return;
+  else if (ctrl || e.altKey) return;
   // Held keys only repeat for moving around, not for actions (P would save dozens of pictures).
   else if (e.repeat && !["ArrowLeft", "ArrowRight", "Comma", "Period", "Equal", "Minus", "NumpadAdd", "NumpadSubtract"].includes(e.code)) { if (e.code === "Space") e.preventDefault(); return; }
   else if (e.code === "Escape") { if (closeMixer()) return; if (!ed.busy && !document.querySelector(".share-menu")) closeEditor(); }

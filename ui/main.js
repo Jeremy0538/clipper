@@ -224,6 +224,8 @@ async function cancelSettings() {
         await run("set_game_override", { name, settings: o.per_game?.[name] || {} });
     let keys = [["clip", "hotkey"], ["record", "record_hotkey"], ["screenshot", "screenshot_hotkey"], ["short", "short_hotkey"], ["long", "long_hotkey"],
       ["master", "master_hotkey"], ["buffer", "buffer_hotkey"]].filter(([, k]) => JSON.stringify(now[k]) !== JSON.stringify(o[k]));
+    // Two keys that changed places can never go back one by one: free them first.
+    if (keys.length > 1) for (const [which] of keys) await run("set_hotkey", { hotkey: { code: "", shift: false, ctrl: false, alt: false }, which });
     for (let round = 0; keys.length && round < keys.length + 1; round++) {
       const left = [];
       for (const [which, key] of keys) {
@@ -1039,7 +1041,7 @@ function syncKeyLabels() {
   const labels = { clip: settings.hotkey_label, record: settings.record_hotkey_label, screenshot: settings.screenshot_hotkey_label,
     master: settings.master_hotkey_label, buffer: settings.buffer_hotkey_label,
     short: settings.short_hotkey_label, long: settings.long_hotkey_label };
-  for (const b of document.querySelectorAll(".keybtn")) b.textContent = keyText(labels[b.dataset.which]);
+  for (const b of document.querySelectorAll(".keybtn")) { b.textContent = keyText(labels[b.dataset.which]); b.closest(".keywrap")?.classList.toggle("has-key", !!keyName(labels[b.dataset.which])); }
   syncClipKeys();
 }
 
@@ -1133,6 +1135,16 @@ for (const b of document.querySelectorAll(".keybtn")) {
     stopListening();
     saveKey(b, null);
   };
+}
+// A small cross on the button takes the key away too. The short and long clip key have their own remove button.
+for (const b of document.querySelectorAll(".keybtn:not([data-which=short], [data-which=long])")) {
+  const wrap = document.createElement("div"), x = document.createElement("button");
+  wrap.className = "keywrap"; x.className = "key-x"; x.type = "button";
+  x.innerHTML = '<svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7"/></svg>';
+  const name = () => { x.title = T("Remove this key"); x.setAttribute("aria-label", x.title); };
+  name(); I18N.onLang(name);
+  x.onclick = () => { b.focus(); saveKey(b, null); };
+  b.replaceWith(wrap); wrap.append(b, x);
 }
 window.addEventListener("blur", stopListening);
 document.addEventListener("pointerdown", (e) => { if (listening && e.target !== listening) stopListening(); }, true);

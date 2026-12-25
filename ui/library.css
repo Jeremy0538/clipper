@@ -221,8 +221,9 @@ body.selecting #clips .clip { cursor:pointer; }
   .lib *, .lib .bars > div, .active-row, .active-row > div, .fold, .lib-pop, .undo { transition:none !important; }
 }
 
-/* Dragging out (0.9.0): the dragged cards fade; a Discord copy being made shows on the date line and the picture's edge. */
-.clip.dragging { opacity:.45; transition:opacity .15s ease-out; }
+/* Dragging out (0.9.0): a dragged card keeps its text and shows an empty place for its picture; a Discord copy being made shows on the date line and the picture's edge. */
+.clip.dragging > .thumb { background:var(--surface-2); box-shadow:inset 0 0 0 1px var(--line); }
+.clip.dragging > .thumb > * { opacity:0 !important; }
 .drag-fly { position:fixed; left:0; top:0; transform-origin:0 0; border-radius:12px; background:#2c2e36 center / cover no-repeat; box-shadow:0 0 0 2px var(--accent), 0 8px 22px rgb(0 0 0 / .4); opacity:.92; pointer-events:none; will-change:transform; }
 .drag-fly.hold { visibility:hidden; }
 .drag-fly > i { position:absolute; inset:0; border-radius:inherit; background:#000; opacity:.28; }

@@ -113,11 +113,19 @@ function slider(label, { min, max, step = 1, get, set, fmt, key, tick }) {
   const row = mk("label", "st-row"), head = mk("span", "", label), out = mk("output"), r = mk("input");
   r.type = "range"; Object.assign(r, { min, max, step, value: get() });
   const show = () => { out.textContent = fmt(+r.value); };
-  r.oninput = () => { let v = +r.value; if (tick != null && Math.abs(v - tick) < (max - min) * .02) r.value = v = tick; show(); stEdit(() => set(v), { key, anim: false }); };
-  $("st-inspect").addEventListener("st-sync", () => { if (document.activeElement !== r) { r.value = get(); show(); } });
+  // With the arrow keys a step is smaller than the pull of the middle: only the mouse sticks there.
+  let keys = false;
+  r.onkeydown = () => { keys = true; }; r.onpointerdown = () => { keys = false; };
+  r.oninput = () => { let v = +r.value; if (tick != null && !keys && Math.abs(v - tick) < (max - min) * .02) r.value = v = tick; show(); stEdit(() => set(v), { key, anim: false }); };
+  onSync(r, () => { if (document.activeElement !== r) { r.value = get(); show(); } });
   show();
   head.append(out); row.append(head, r);
   return row;
+}
+// Until `e` is no longer in the panel; without that, old sliders keep listening for ever.
+function onSync(e, f) {
+  const box = $("st-inspect"), on = () => (e.isConnected ? f() : box.removeEventListener("st-sync", on));
+  box.addEventListener("st-sync", on);
 }
 const pctText = (v) => Math.round(v) + "%";
 function chips(label, opts, now, pick) {
@@ -184,7 +192,7 @@ function itemPanel(i) {
   if (main) v.push(zoomBlock(i));
   if (!main && m.kind === "video") v.push(placeBlock(i));
   v.push(volumeBlock(i));
-  if (m.kind !== "image") v.push(block(T("Speed"), chips("", [[.25, "¼×"], [.5, "½×"], [1, T("Normal")], [1.5, "1,5×"], [2, "2×"], [4, "4×"]], val(i, "speed"), (s) => stEdit(() => {
+  if (m.kind !== "image") v.push(block(T("Speed"), chips("", [[.25, "¼×"], [.5, "½×"], [1, T("Normal")], [1.5, `${(1.5).toLocaleString(LOC())}×`], [2, "2×"], [4, "4×"]], val(i, "speed"), (s) => stEdit(() => {
     const len = i.len * val(i, "speed") / s;
     for (const z of i.zooms || []) { z.at = Math.round(z.at * val(i, "speed") / s); z.len = Math.round(z.len * val(i, "speed") / s); }
     i.speed = s; i.len = clamp(Math.round(len), 6, room(i));
@@ -254,7 +262,7 @@ function textPanel(i) {
   const a = mk("textarea"), fonts = mk("div", "st-fonts");
   a.value = i.text; a.rows = 3; a.setAttribute("aria-label", T("Text")); a.spellcheck = false;
   a.oninput = () => stEdit(() => { i.text = a.value; }, { key: "text" + i.id, anim: false });
-  $("st-inspect").addEventListener("st-sync", () => { if (document.activeElement !== a) a.value = i.text; });
+  onSync(a, () => { if (document.activeElement !== a) a.value = i.text; });
   fonts.append(...TEXT_FONTS.map((f) => { const b = mk("button", i.font === f ? "on" : "", f); b.style.fontFamily = `"${f}"`; b.setAttribute("aria-pressed", String(i.font === f)); b.onclick = () => stEdit(() => { i.font = f; }); return b; }));
   const set = (k) => (v) => stEdit(() => { i[k] = v; });
   const own = pcFonts(i);

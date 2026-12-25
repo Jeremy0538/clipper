@@ -121,7 +121,7 @@ function dropRec(id) {
   r.wrap.remove();
 }
 function setVol(v, x) {
-  x = clamp(x, 0, 4);
+  x = clamp(x, 0, 10);
   if (x > 1.001 && !v.gain && v.el.crossOrigin) {
     try {
       actx = actx || new AudioContext();
@@ -180,7 +180,12 @@ function zoomAt(i, local) {
   }
   return null;
 }
-const fadeAt = (len, fin, fout, local) => Math.min(fin > 0 ? clamp(local / fin, 0, 1) : 1, fout > 0 ? clamp((len - local) / fout, 0, 1) : 1);
+const fadeAt = (len, fin, fout, local) => (fin > 0 ? clamp(local / fin, 0, 1) : 1) * (fout > 0 ? clamp((len - local) / fout, 0, 1) : 1);
+// The export zooms first and slides or wipes after that: this cuts the bigger picture off where it leaves the video.
+function clipOf(zm, wipe) {
+  const { x, y, s } = zm || { x: 0, y: 0, s: 1 }, side = (o, edge) => 100 * (o + (edge - o) / s);
+  return zm || wipe ? `inset(${side(y, 0)}% ${100 - side(x, 1)}% ${100 - side(y, 1)}% ${side(x, wipe)}%)` : "";
+}
 
 let scale = 1;   // px on screen per px of the video
 const pct = (v, of) => (100 * v / of) + "%";
@@ -253,6 +258,7 @@ function stDraw() {
       w.clipPath = e.kind === "wipe" ? `inset(0 0 0 ${(1 - e.p) * 100}%)` : "";
       r.wrap.classList.toggle("base", !!e.main);
       r.veil.style.background = veil ? veil.c : ""; r.veil.style.opacity = veil ? 1 - veil.p : 0;
+      if (!window.fxDraw) w.clipPath = clipOf(zm, e.kind === "wipe" ? 1 - e.p : 0);   // effects.js has a frame for it
     }
     if (r.kind === "video" || r.kind === "audio") {
       e.rec = r;
@@ -295,16 +301,19 @@ function stDraw() {
 
 // ---------- playing ----------
 // The clock follows the main clip's video, so picture and sound can't drift apart.
-let last = 0, stuck = 0;
+let last = 0, stuck = 0, gaveUp = null;   // gaveUp: the clip that never came
 function stFrame(ts) {
   if (!st.playing) return;
   const dt = Math.min(100, ts - last) / 1000; last = ts;
   const main = st.now?.find((e) => e.main && e.rec && !e.kind), el = main?.rec.el;
-  if (el && (el.seeking || el.readyState < 3) && stuck < 3) { stuck += dt; $("st-play").classList.toggle("waiting", stuck > .3); }
+  const ready = el && !el.error && !el.seeking && el.readyState >= 3;
+  if (ready) gaveUp = null;
+  // A clip that can't be opened doesn't hold up the rest: at most 3 s, once.
+  if (el && !ready && !el.error && gaveUp !== main.i.id) { stuck += dt; if (stuck >= 3) gaveUp = main.i.id; $("st-play").classList.toggle("waiting", stuck > .3); }
   else {
     stuck = 0; $("st-play").classList.remove("waiting");
     st.t += dt * FPS;
-    if (el && !el.paused) {
+    if (ready && !el.paused) {
       const err = (el.currentTime - val(main.i, "in")) / val(main.i, "speed") * FPS - (st.t - starts()[st.doc.items.indexOf(main.i)]);
       if (Math.abs(err) > 45) el.currentTime = srcTime(main.i, st.t - starts()[st.doc.items.indexOf(main.i)]);
       else if (Math.abs(err) > 1.5) st.t += err * .25;
@@ -322,7 +331,7 @@ function stFrame(ts) {
 function stPlay() {
   if (!st.doc || !total()) return;
   if (st.t >= total() - 2) st.t = 0;
-  st.playing = true; last = performance.now(); stuck = 0;
+  st.playing = true; last = performance.now(); stuck = 0; gaveUp = null;
   clearTimeout(actxRest);
   actx?.resume();
   $("st-play").classList.add("playing"); $("st-play").title = T("Pause (Space)");
@@ -332,6 +341,7 @@ function stPlay() {
 let actxRest = 0;
 const stQuiet = () => { clearTimeout(actxRest); actxRest = setTimeout(() => actx?.suspend(), 400); };   // lets go of the sound output
 function stPause() {
+  st.stopAt = null;   // only for the look at a new transition
   if (!st.playing) return;
   st.playing = false;
   stQuiet();

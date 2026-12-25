@@ -123,10 +123,12 @@ function moHome() {
   moOthers();
   $("mo-months").replaceChildren(...[...months.keys()].sort().reverse().map((m) => moBlock(m, months.get(m), m === now)));
 }
+// New: not seen yet and not in a video either.
+const clipNew = (c) => !c.seen && !c.used;
 function moBlock(m, list, current) {
   const b = mk("button", "mo-block" + (current ? " now" : "") + (list.length ? "" : " none"));
   b.type = "button";
-  const fresh = list.filter((c) => !c.seen).length, used = list.filter((c) => c.used).length;
+  const fresh = list.filter(clipNew).length, used = list.filter((c) => c.used).length;
   const head = mk("div", "mo-b-text"), pics = mk("div", "mo-pics");
   if (current) head.append(mk("span", "mo-now", T("This month")));
   head.append(mk("h2", "", moTitle(m)));
@@ -136,8 +138,8 @@ function moBlock(m, list, current) {
   if (used) tags.append(mk("span", "mo-tag", TF("{n} already used", { n: used })));
   if (list.length) tags.append(mk("span", "mo-who", [...new Set(list.map((c) => c.who))].join(", ")));
   head.append(tags);
-  // The newest pictures, those not seen yet first.
-  for (const c of [...list].sort((a, z) => a.seen - z.seen || z.made - a.made).slice(0, 4)) pics.append(moThumb(c, false));
+  // The newest pictures, the new ones first.
+  for (const c of [...list].sort((a, z) => clipNew(z) - clipNew(a) || z.made - a.made).slice(0, 4)) pics.append(moThumb(c, false));
   b.append(head, pics);
   b.disabled = !list.length;
   b.onclick = () => { Object.assign(mo, { month: m, who: "", unused: false }); moDraw(); $("view-months").scrollTop = 0; $("mo-back").focus({ preventScroll: true }); };
@@ -213,7 +215,7 @@ function moCard(c) {
   el.dataset.path = c.path;
   const icon = mo.data.icons[c.game] || folderIcon(c.game);
   row.append(iconImg(icon, "clip-icon"), mk("div", "name", c.game));
-  if (!c.seen) row.append(mk("span", "mo-tag new", T("New")));
+  if (clipNew(c)) row.append(mk("span", "mo-tag new", T("New")));
   else if (c.used) row.append(mk("span", "mo-tag", T("Used")));
   const sub = mk("div", "sub", `${c.who} · ${fmtWhen(c.made)}`);
   if (isoMonth(c.arrived) > monthOf(c)) { sub.append(mk("span", "mo-late", " · " + T("came in later"))); sub.title = TF("Came in on {date}", { date: fmtWhen(c.arrived) }); }

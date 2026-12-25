@@ -3,6 +3,23 @@
 //! (`--allow-firewall`). Another firewall (a virus scanner's) can't be changed from here:
 //! then the page explains it.
 
+/// An "allow, coming in" rule named Clipper for this program, as Windows keeps it in the
+/// registry: "v2.33|Action=Allow|Active=TRUE|Dir=In|Protocol=17|App=C:\\…\\clipper.exe|Name=Clipper|".
+#[cfg(any(windows, test))]
+fn is_ours(rule: &str, exe: &str) -> bool {
+    let has = |k: &str, v: &str| rule.split('|').filter_map(|p| p.split_once('=')).any(|(a, b)| a == k && b.to_lowercase() == v.to_lowercase());
+    has("Name", "Clipper") && has("Action", "Allow") && has("Active", "TRUE") && has("Dir", "In") && has("App", exe)
+}
+
+#[cfg(test)]
+#[test]
+fn finds_its_rule_whatever_the_user_is_called() {
+    let r = r"v2.33|Action=Allow|Active=TRUE|Dir=In|Protocol=17|App=C:\Users\José\Clipper\clipper.exe|Name=Clipper|";
+    assert!(is_ours(r, r"c:\users\JOSÉ\Clipper\clipper.exe"));
+    assert!(!is_ours(r, r"C:\Users\Jose\Clipper\clipper.exe"));
+    assert!(!is_ours(&r.replace("Allow", "Block"), r"C:\Users\José\Clipper\clipper.exe"));
+}
+
 #[cfg(windows)]
 mod imp {
     use std::os::windows::process::CommandExt;
@@ -17,8 +34,10 @@ mod imp {
     /// There is a rule named Clipper for this very file.
     pub fn allowed() -> bool {
         let Some(exe) = exe() else { return false };
-        netsh(&["show", "rule", "name=Clipper", "verbose"])
-            .is_some_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).to_lowercase().contains(&exe.to_lowercase()))
+        // Not from netsh's text: that has no é or ö in the console's own letters.
+        winreg::RegKey::predef(winreg::enums::HKEY_LOCAL_MACHINE)
+            .open_subkey(r"SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\FirewallRules")
+            .is_ok_and(|k| k.enum_values().flatten().any(|(_, v)| super::is_ours(&v.to_string(), &exe)))
     }
 
     /// Asks once for administrator rights and makes the rule. False: declined or failed.

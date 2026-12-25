@@ -180,7 +180,7 @@ let tlDrag = null;
 // The nearest of: playhead, edges of clips and layers. A few px, and it sticks.
 function snapTo(f, not) {
   const list = [0, st.t, ...starts()];
-  for (const l of st.doc.layers) if (l.id !== not) list.push(l.at, l.at + l.len);
+  for (const l of st.doc.layers) if (l.id !== not && !tlDrag?.mates?.some((x) => x.l === l)) list.push(l.at, l.at + l.len);
   let best = null;
   for (const x of list) if (Math.abs(x - f) * st.pps < 7 && (best == null || Math.abs(x - f) < Math.abs(best - f))) best = x;
   return best;
@@ -201,6 +201,7 @@ tlBox.addEventListener("pointerdown", (e) => {
     else if (!st.sel.has(i.id) || kind !== "move") select(i.id);
     tlDrag = { kind, i, main, el: c, x: e.clientX, y: e.clientY, f0: tlFrame(e.clientX), start: main ? starts()[st.doc.items.indexOf(i)] : i.at, was: shot(), base: JSON.parse(JSON.stringify(i)), order: [...st.doc.items], moved: false };
     // Several clips selected: they all go along, in a stack under the mouse.
+    if (kind === "move" && !main) tlDrag.mates = st.doc.layers.filter((l) => l !== i && st.sel.has(l.id)).map((l) => ({ l, at: l.at }));
     tlDrag.group = kind === "move" && main && st.sel.size > 1 && st.sel.has(i.id) ? st.doc.items.filter((x) => st.sel.has(x.id)) : [i];
   }
   tlDrag.id = e.pointerId; tlDrag.last = e;
@@ -283,7 +284,12 @@ function tlMove(e) {
   const a = snapTo(at, i.id), b = snapTo(at + i.len, i.id), use = a != null && (b == null || Math.abs(a - at) <= Math.abs(b - at - i.len)) ? a : b;
   if (use != null) at = Math.round(use === a ? a : b - i.len);
   snapLine(use);
-  i.at = Math.max(0, at);
+  i.at = Math.max(0, d.start - Math.min(d.start, ...d.mates.map((x) => x.at)), at);
+  for (const { l, at: from } of d.mates) {   // the other selected ones go along
+    const el = tlEls.get(l.id);
+    l.at = from + i.at - d.start;
+    if (el) { el.style.left = tlX(l.at) + "px"; el.at.left = tlX(l.at); }
+  }
   const up = isSound(i) ? 1 : -1;
   i.lane = Math.max(0, base.lane + up * Math.round(dy / (TL.lane + TL.gap)));
   d.el.style.left = tlX(i.at) + "px"; d.el.at.left = tlX(i.at);
