@@ -206,7 +206,7 @@ body.selecting #clips .clip { cursor:pointer; }
 .share-menu.size-menu { min-width:0; padding:4px; --in-menu:var(--in-tight); }
 .size-menu button.share-opt { height:var(--h-md); padding:0 10px; justify-content:flex-start; gap:8px; font-size:13px; font-weight:500; white-space:nowrap; }
 .size-menu button.share-opt.on { color:var(--accent); font-weight:600; }
-.size-menu .ready { font-style:normal; font-weight:600; font-size:11px; padding:1px 6px; border-radius:999px; margin-left:auto;
+.size-menu .ready { font-style:normal; font-weight:600; font-size:11px; padding:1px 6px; border-radius:var(--r-sm); margin-left:auto;
   color:var(--ok); background:color-mix(in srgb, var(--ok) 15%, transparent); }
 
 /* ---- Undo: 44 px, centred, 14 px above the bottom bar, over the cards, for six seconds ---- */

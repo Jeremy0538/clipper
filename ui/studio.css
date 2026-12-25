@@ -57,7 +57,7 @@
 .st-add { position:absolute; right:5px; bottom:5px; z-index:2; width:26px; height:26px; padding:0; border-radius:50%; background:var(--accent); color:var(--on-accent); border-color:transparent; opacity:0; --bc:transparent; transition:opacity .12s, scale .15s ease-out; }
 .st-add svg { width:15px; height:15px; stroke-width:2.4; }
 .st-clip:is(:hover, :focus-visible) .st-add { opacity:1; }
-.st-in { position:absolute; left:5px; top:5px; z-index:2; padding:2px 7px; border-radius:999px; font-size:11px; font-weight:700; line-height:1.4; background:rgb(0 0 0 / .68); color:#fff; opacity:0; transition:opacity .15s; }
+.st-in { position:absolute; left:5px; top:5px; z-index:2; padding:2px 7px; border-radius:var(--r-sm); font-size:11px; font-weight:700; line-height:1.4; background:rgb(0 0 0 / .68); color:#fff; opacity:0; transition:opacity .15s; }
 .st-clip.used .st-in { opacity:1; }
 .st-clip.used img { opacity:.45; transition:opacity .15s; }
 .st-clip.used :is(.st-add, .dur) { opacity:0; }

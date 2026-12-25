@@ -424,7 +424,7 @@ body.moving-clips #clips, body.moving-clips #lib { opacity:.35; pointer-events:n
 .share-menu button:hover:not(:disabled) { background:var(--ctl-hover); }
 .share-menu button.share-opt { flex-direction:row; align-items:center; justify-content:space-between; gap:14px; width:100%; }
 .share-opt > span { display:flex; flex-direction:column; gap:3px; }
-.share-opt small .ready { font-style:normal; font-weight:600; font-size:11px; margin-left:6px; padding:1px 6px; border-radius:999px;
+.share-opt small .ready { font-style:normal; font-weight:600; font-size:11px; margin-left:6px; padding:1px 6px; border-radius:var(--r-sm);
   color:var(--ok); background:color-mix(in srgb, var(--ok) 15%, transparent); }
 
 /* ---------- settings ---------- */
@@ -536,7 +536,7 @@ details.diag summary { cursor:pointer; font-size:13px; font-weight:600; color:va
 .slider output { width:52px; text-align:right; color:var(--dim); font-variant-numeric:tabular-nums; }
 .len-slider output { width:62px; color:var(--fg); font-weight:600; }
 .len-picks { display:flex; flex-wrap:wrap; gap:6px; margin-top:6px; }
-.len-picks button { height:24px; padding:0 9px; font-size:12px; border-radius:6px; }
+.len-picks button { height:24px; padding:0 9px; font-size:12px; border-radius:var(--r-sm); }
 .len-picks button.on { background:var(--accent); border-color:var(--accent); color:var(--on-accent); --bc:var(--accent); }
 #audio-apps .set { border-top:0; border-bottom:1px solid var(--line); }
 #audio-apps .set .meter { flex:0 0 90px; min-width:0; }
@@ -615,7 +615,7 @@ body.in-setup #tab-settings, body.in-setup .dock .mid, body.in-setup .dock .mid 
 .choice:has(input:checked) { border-color:var(--accent); background:color-mix(in srgb, var(--accent) 9%, var(--surface)); --bc:var(--accent); }
 .choice input { width:16px; height:16px; margin:0; }
 .choice small { grid-column:2; color:var(--dim); font-size:12.5px; margin-top:2px; }
-.choice em { font-style:normal; font-weight:600; font-size:11px; color:var(--on-accent); background:var(--accent); border-radius:999px; padding:1px 7px; margin-left:6px; }
+.choice em { font-style:normal; font-weight:600; font-size:11px; color:var(--on-accent); background:var(--accent); border-radius:var(--r-sm); padding:1px 7px; margin-left:6px; }
 /* Language: two buttons with a flag. Compact in Settings, cards in the setup guide. */
 .lang-pick { display:inline-flex; gap:2px; padding:2px; background:var(--surface); border:1px solid var(--line); border-radius:var(--r); flex-shrink:0; --bc:var(--line); }
 .lang-opt { display:inline-flex; align-items:center; gap:7px; padding:5px 11px; border:0; border-radius:var(--in-ctl); background:transparent;

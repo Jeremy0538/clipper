@@ -43,7 +43,7 @@ small.wrong { color:var(--danger); }
 .mo-now { color:var(--accent); font-size:12.5px; font-weight:700; }
 .mo-count { font-size:15px; color:var(--dim); font-variant-numeric:tabular-nums; }
 .mo-tags { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-top:8px; }
-.mo-tag { flex:none; padding:2px 9px; border-radius:999px; font-size:12px; font-weight:700; line-height:1.5; background:var(--ctl); color:var(--dim); }
+.mo-tag { flex:none; padding:2px 9px; border-radius:var(--r-sm); font-size:12px; font-weight:700; line-height:1.5; background:var(--ctl); color:var(--dim); }
 .mo-tag.new { background:var(--accent); color:var(--on-accent); }
 .mo-who { color:var(--dim); font-size:12.5px; }
 .mo-pics { flex:0 1 auto; display:flex; gap:8px; }
@@ -53,7 +53,7 @@ small.wrong { color:var(--danger); }
 
 .mo-chips { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:12px; }
 .mo-chips:empty { display:none; }
-.mo-chip { height:var(--h-md); padding:0 12px; border-radius:999px; font-size:13px; }
+.mo-chip { height:var(--h-md); padding:0 12px; border-radius:var(--r); font-size:13px; }
 .mo-chip.on, .mo-chip.on:hover:not(:disabled) { background:color-mix(in srgb, var(--accent) 16%, var(--surface)); border-color:var(--accent); --bc:var(--accent); }
 #mo-grid { display:grid; gap:14px; grid-template-columns:repeat(auto-fill, minmax(max(200px, min(calc((100% - 42px) / 4), 420px)), 1fr)); }
 #mo-grid .name { cursor:default; }
