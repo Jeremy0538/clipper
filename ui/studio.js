@@ -394,7 +394,7 @@ addEventListener("keydown", (e) => {
   if (c && k === "x") return go(() => stCopy(true));
   if (c && k === "v") return go(stPaste);
   if (c && k === "b") return go(stSplit);
-  if (c && k === "a") return go(() => { st.doc.items.forEach((i) => st.sel.add(i.id)); st.cut = null; tlMarks(); stButtons(); inspect(); });
+  if (c && k === "a") return go(() => { st.doc.items.concat(st.doc.layers).forEach((i) => st.sel.add(i.id)); st.cut = null; tlMarks(); stButtons(); inspect(); });
   if (c || e.altKey) return;
   if (e.key === " ") return go(() => (st.playing ? stPause() : stPlay()));
   if (e.key === "Delete" || e.key === "Backspace") return go(stDelete);
