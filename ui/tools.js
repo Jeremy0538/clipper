@@ -1046,4 +1046,52 @@ TM.menu.push((c) => (c.i ? [{ g: 43, label: c.i.off ? T("Switch on") : T("Switch
 TM.list.push([K("Switch off / on"), "D"]);
 
 // ---------- 19l: checking the video ----------
-// (19l)
+// Before exporting: what may be wrong? A click goes to the spot. A tool can add its own check to TM_CHECKS:
+// (add) => add(frame, id, text, true when it is surely wrong).
+const TM_CHECKS = [(add) => {
+  const s = starts(), items = st.doc.items, end = mainLen(), spans = [];
+  items.forEach((i, k) => {
+    const m = stMedia(i), name = tlLabel(i);
+    if (m?.gone) return add(s[k], i.id, TF("The file of {name} is gone. It will be missing from the video.", { name }), true);
+    if (i.len < 30) add(s[k], i.id, TF("{name} is on screen for only {time}. Forgotten piece?", { name, time: secsText(i.len) }));
+    if (i.len > 90 * FPS) add(s[k], i.id, TF("{name} lasts {time}. Can it be shorter?", { name, time: stTime(i.len) }));
+    if (m?.kind === "video") {
+      if (m.tracks?.length && val(i, "vol") < .05) add(s[k], i.id, TF("{name} has no sound: the volume is at 0.", { name }));
+      const a = val(i, "in"), b = srcTime(i, i.len), twin = spans.find((x) => x.m === i.m && Math.min(x.b, b) - Math.max(x.a, a) > 1);
+      if (twin) add(s[k], i.id, TF("The same piece of {name} is in the video twice.", { name }));
+      spans.push({ m: i.m, a, b });
+    }
+  });
+  const pics = st.doc.layers.filter((l) => !l.off && !isSound(l)), late = [...st.doc.layers].filter((l) => !l.off && l.at + l.len > end + 6).sort((a, b) => b.at + b.len - a.at - a.len)[0];
+  if (late && items.length) add(end, late.id, TF("The last {time} are black: {name} goes on after the last clip.", { time: secsText(late.at + late.len - end), name: tlLabel(late) }), true);
+  for (const l of pics) {
+    if (stMedia(l)?.gone) { add(l.at, l.id, TF("The file of {name} is gone. It will be missing from the video.", { name: tlLabel(l) }), true); continue; }
+    if (l.m) continue;
+    const words = (l.text || "").trim().split(/\s+/).filter(Boolean).length, r = drawText(l);
+    if (!words) add(l.at, l.id, T("There is an empty text here."));
+    else if (l.len < 30 + words * 15) add(l.at, l.id, TF("The text “{name}” is gone before you have read it.", { name: tlLabel(l) }));
+    if (words && (r.x < -4 || r.y < -4 || r.x + r.w > st.doc.w + 4 || r.y + r.h > st.doc.h + 4)) add(l.at, l.id, TF("The text “{name}” sticks out of the picture.", { name: tlLabel(l) }), true);
+  }
+  const off = (st.doc.aside || []).length;
+  if (off) add(null, null, TP(off, "{n} clip is off and won't be in the video.", "{n} clips are off and won't be in the video."));
+}];
+function tmChecks() {
+  const v = [];
+  for (const f of TM_CHECKS) f((t, id, text, bad) => v.push({ t, id, text, bad: !!bad }));
+  return v.sort((a, b) => b.bad - a.bad || (a.t ?? 1e12) - (b.t ?? 1e12));
+}
+const tmJump = (c) => { if (c.t == null) return; select(c.id && findItem(c.id) ? c.id : null); stSeek(Math.min(c.t + 5, total() - 1)); tlShow(st.t); };
+TM.ask.push(() => {
+  $("tm-check")?.remove();
+  const v = tmChecks(), box = mk("div", "", ""), list = mk("div", "tm-list");
+  box.id = "tm-check";
+  if (!v.length) { box.append(mk("p", "tm-good", T("Checked: nothing strange found."))); return $("tm-ask").append(box); }
+  list.append(...v.map((c) => { const b = mk("button", "tm-found" + (c.bad ? " bad" : "")); b.append(mk("b", "", c.t == null ? "" : stTime(c.t)), mk("span", "", c.text)); b.disabled = c.t == null; b.title = c.t == null ? "" : T("Go there"); b.onclick = () => { exHide(); tmJump(c); }; return b; }));
+  box.append(mk("p", "tm-warn", TP(v.length, "{n} thing to look at. Click it to go there.", "{n} things to look at. Click one to go there.")), list);
+  $("tm-ask").append(box);
+});
+TM.menu.push((c) => (c.i || c.cut ? [] : [{ g: 71, label: T("Check the video"), off: !total(), click: () => {
+  const v = tmChecks(), r = tlBox.getBoundingClientRect();
+  if (!v.length) return moSay(T("Checked: nothing strange found."));
+  tmMenu(r.left + 20, r.top - 40, v.map((x) => ({ label: x.text, sub: x.t == null ? "" : stTime(x.t), off: x.t == null, click: () => tmJump(x) })), T("Look at these")).classList.add("tm-wide");
+} }]));

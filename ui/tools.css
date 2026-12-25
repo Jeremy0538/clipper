@@ -129,4 +129,14 @@ body.tm-dragging, body.tm-dragging * { cursor:ew-resize !important; }
 .tl-c.tm-isoff .tl-name { text-decoration:line-through; }
 
 /* ---------- 19l: checking the video ---------- */
-/* (19l) */
+#tm-ask:not(:empty) { display:flex; flex-direction:column; gap:8px; }
+#tm-check p { margin:0 0 6px; font-size:13px; }
+.tm-good { color:var(--dim); }
+.tm-warn { font-weight:600; }
+.tm-list { display:flex; flex-direction:column; gap:4px; max-height:min(168px, 26vh); overflow:auto; }
+button.tm-found { display:flex; align-items:baseline; justify-content:flex-start; gap:10px; height:auto; min-height:var(--h-sm); padding:5px 10px; font-size:13px; font-weight:400; line-height:1.35; text-align:left; white-space:normal; border-left:3px solid var(--dim); }
+.tm-found.bad { border-left-color:var(--danger); }
+.tm-found b { flex:none; min-width:32px; font-variant-numeric:tabular-nums; }
+.tm-found:disabled { opacity:.8; }
+.tm-menu.tm-wide { width:min(420px, calc(100vw - 20px)); max-height:60vh; overflow:auto; }
+.tm-menu.tm-wide b { white-space:normal; }
