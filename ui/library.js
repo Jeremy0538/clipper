@@ -1025,9 +1025,8 @@ async function pageZoom() {
 }
 // The picture of a dragged card fades back in.
 function cardBack(el) {
-  const from = getComputedStyle(el).opacity;
   el.classList.remove("dragging");
-  if (motionOk()) el.animate([{ opacity: from }, { opacity: 1 }], { duration: 140, easing: "ease-out" });
+  if (motionOk()) for (const c of el.querySelector(".thumb")?.children || []) c.animate([{ opacity: 0 }, {}], { duration: 140, easing: "ease-out" });
 }
 function flyPile(list, cards, at, zoom) {
   const W = PILE.w / zoom, H = PILE.h / zoom, step = PILE.step / zoom, motion = motionOk();
