@@ -1,0 +1,40 @@
+/* The editor's layout (layout.js picks a, b, c or u and gives the sizes). */
+#view-studio.la:not(.hidden) { display:grid; grid-template-rows:auto minmax(0, 1fr) auto auto auto; }
+.la .st-body { display:contents; }
+.la .st-head { grid-area:head; min-width:0; }
+.la .st-tools { grid-area:tools; min-width:0; }
+.la #st-tl { grid-area:tl; min-width:0; height:var(--la-tl); }
+.la #tm-map { grid-area:map; min-width:0; }   /* the overview under the timeline, when it is there */
+.la .st-mid { padding:8px; }
+.la .st-transport button { flex:none; }
+.la-a { grid-template-columns:var(--la-tabs) var(--la-panel) minmax(0, 1fr) var(--la-right); grid-template-areas:"head head head head" "tabs panel mid right" "tools tools tools tools" "tl tl tl tl" "map map map map"; }
+.la-b { grid-template-columns:var(--la-tabs) var(--la-panel) minmax(0, 1fr); grid-template-areas:"head head head" "tabs panel mid" "tools tools tools" "tl tl tl" "map map map"; }
+.la-c { grid-template-columns:var(--la-tabs) minmax(0, 1fr) var(--la-right); grid-template-areas:"head head head" "mid mid mid" "tabs panel right" "tools tools tools" "tl tl tl" "map map map"; }
+#view-studio.la-c:not(.hidden) { grid-template-rows:auto var(--la-pic) minmax(0, 1fr) auto auto auto; }
+.la-c :is(.st-tabs, .st-panel, .st-right) { border-top:1px solid var(--line); }
+.la-u { grid-template-columns:var(--la-tabs) minmax(0, 1fr) var(--la-right) var(--la-pic); grid-template-areas:"head head head head" "tabs panel right mid" "tools tools tools mid" "tl tl tl mid" "map map map mid"; }
+.la-u .st-mid { border-left:1px solid var(--line); }
+
+/* One place for the panel and the settings: what is selected comes first. */
+.la-b .st-right { grid-area:panel; border-left:0; display:none; }
+body.st-has-sel .la-b .st-right { display:block; }
+body.st-has-sel .la-b .st-panel { display:none; }
+#la-adjust { display:none; }
+.la-b .st-tabs { margin-bottom:52px; }
+.la-b #la-adjust { grid-area:tabs; align-self:end; display:flex; flex-direction:column; gap:2px; height:52px; padding:0 2px; border:0; border-top:1px solid var(--line); border-radius:0; border-right:1px solid var(--line); background:var(--surface-2); color:var(--dim); font-size:11px; font-weight:600; --bc:transparent; }
+#la-adjust svg { flex:none; width:19px; height:19px; }
+.la-b #la-adjust:hover { color:var(--fg); }
+body.st-has-sel .la-b #la-adjust { color:var(--fg); background:color-mix(in srgb, var(--accent) 14%, var(--surface)); }
+body.st-has-sel .la-b #la-adjust svg { color:var(--accent); }
+body.st-has-sel .la-b .st-tabs button.on { color:var(--dim); background:transparent; }
+body.st-has-sel .la-b .st-tabs button.on svg { color:inherit; }
+
+.la .st-tabs { container-type:size; padding:6px 4px; gap:1px; }
+.la .st-tabs button { min-height:30px; gap:2px; padding:0 1px; font-size:11px; }
+.la .st-tabs button svg { width:18px; height:18px; }
+@container (height < 330px) { .la .st-tabs button { gap:0; } .la .st-tabs button span { line-height:14px; } .la .st-tabs button svg { width:16px; height:16px; } }
+@container (height < 270px) { .la .st-tabs button { min-height:28px; font-size:10.5px; } .la .st-tabs button span { line-height:12px; } .la .st-tabs button svg { width:14px; height:14px; } }
+.la .st-grid { grid-template-columns:repeat(auto-fill, minmax(clamp(92px, 28%, 150px), 1fr)); }
+.la #st-inspect > * { max-width:420px; }
+.la-b .st-panel { padding-inline:8px; }
+.la-b .st-grid { column-gap:6px; }

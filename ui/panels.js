@@ -13,7 +13,7 @@ const PRESETS = [
 ];
 
 // ---------- left ----------
-$("st-tabs").append(...TABS.map(([k, name]) => { const b = mk("button", ""); b.type = "button"; b.dataset.tab = k; b.innerHTML = ico(TAB_ICON[k]) + "<span></span>"; b.onclick = () => { if (innerWidth <= 900 && (st.sel.size || st.cut)) select(null); stTab(k); }; b.lastChild.textContent = T(name); return b; }));
+$("st-tabs").append(...TABS.map(([k, name]) => { const b = mk("button", ""); b.type = "button"; b.dataset.tab = k; b.innerHTML = ico(TAB_ICON[k]) + "<span></span>"; b.onclick = () => { if (laShared() && (st.sel.size || st.cut)) select(null); stTab(k); }; b.lastChild.textContent = T(name); return b; }));
 function stTab(k, same) {
   const old = TABS.findIndex((t) => t[0] === st.tab), now = TABS.findIndex((t) => t[0] === k), panel = $("st-panel");
   if (k !== st.tab && st.tab === "camera") camClose();
