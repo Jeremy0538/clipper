@@ -407,7 +407,7 @@ addEventListener("keydown", (e) => {
 }, true);
 
 // ---------- the buttons around it ----------
-for (const [id, k] of [["st-split", "split"], ["st-copy", "copy"], ["st-sort", "order"], ["st-out", "minus"], ["st-in", "plus"]]) $(id).innerHTML = ico(k) + $(id).innerHTML;
+for (const [id, k] of [["st-split", "split"], ["st-copy", "copy"], ["st-sort", "order"], ["st-out", "minus"], ["st-in", "plus"]]) $(id).insertAdjacentHTML("afterbegin", ico(k)); // keeps the text node, so i18n can still translate it
 $("st-del").innerHTML = TRASH;
 $("st-back").onclick = studioClose;
 $("st-undo").onclick = stUndo; $("st-redo").onclick = stRedo;
