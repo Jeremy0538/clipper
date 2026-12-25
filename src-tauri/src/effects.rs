@@ -57,8 +57,13 @@ pub fn joined(kind: &str, dir: Option<&str>, w: i64, h: i64, n: i64) -> Vec<Stri
         return vec![format!("{pre};[a1][b1]concat=n=2[ab]"), cut(kind, dx, w, h, n)];
     }
     vec![match kind {
-        "blur" => format!("{pre};[a1][b1]xfade=transition=fade:duration={:.5}:offset={:.5},format=yuv420p,{}[v0]", nf * 0.6 / 60.0, nf * 0.2 / 60.0,
-            blurs(n, |q| { let s = 0.03 * 4.0 * q * (1.0 - q) * hf; (s, s) })),
+        "blur" => {
+            // xfade shows the first picture of [b] at the offset, so the pictures before it go. Half a frame
+            // earlier, or a rounded time falls just behind the frame it means.
+            let o = (n as f64 * 0.2).round().max(1.0);
+            format!("{pre};[b1]trim=start_frame={o},setpts=PTS-STARTPTS[b2];[a1][b2]xfade=transition=fade:duration={:.5}:offset={:.5},format=yuv420p,{}[v0]", nf * 0.6 / 60.0, (o - 0.5) / 60.0,
+                blurs(n, |q| { let s = 0.03 * 4.0 * q * (1.0 - q) * hf; (s, s) }))
+        }
         "slide" | "whip" => {
             // The two next to each other, and a window that moves over them.
             let e = if kind == "whip" { swing(&p) } else if dir.is_some() { ease(&p) } else { p };
@@ -132,6 +137,12 @@ fn cut(kind: &str, dx: i64, w: i64, h: i64, n: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_blur_doesnt_hold_up_the_next_clip() {
+        let v = joined("blur", None, 1720, 720, 40).join(";");
+        assert!(v.contains("trim=start_frame=8,") && v.contains("offset=0.12500"), "{v}");
+    }
 
     /// The texts in testdata/fx went through the real ffmpeg and were compared with the preview.
     #[test]
