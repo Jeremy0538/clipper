@@ -138,7 +138,7 @@ function stEdit(fn, { ripple = false, key = "", anim = true } = {}) {
     const s = starts(), gone = new Set();
     for (const { l, id, off, inside, was } of hold) {
       const k = st.doc.items.findIndex((i) => i.id === id);
-      if (k >= 0) { if (!follow(l, st.doc.items[k], s[k], off, was, inside)) gone.add(l.id); } else if (inside) gone.add(l.id);
+      if (k >= 0) { if (!stayWith(l, st.doc.items[k], s[k], off, was, inside)) gone.add(l.id); } else if (inside) gone.add(l.id);
     }
     if (gone.size) st.doc.layers = st.doc.layers.filter((l) => !gone.has(l.id));
   }
@@ -152,7 +152,7 @@ const isCam = (l) => !!stMedia(l)?.camera_of;
 // What lies on a clip stays with its moment in that clip, also when the clip's front, end or
 // speed changed (`was`: how the clip was). A friend's camera is cut along with it, or his face
 // would run behind the game. False: nothing of the camera is left.
-function follow(l, i, start, off, was, inside) {
+function stayWith(l, i, start, off, was, inside) {
   if (!i.m || i.m !== was.m || stMedia(i).kind === "image") { l.at = start + off; return true; }
   const speed = val(i, "speed"), k = was.speed / speed, front = (was.in - val(i, "in")) / speed * FPS;   // frames given back at the front
   let at = Math.round(off * k + front);

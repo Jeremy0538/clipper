@@ -284,6 +284,20 @@ mod tests {
         assert!(unused.is_empty(), "ui/lang/nl.json has texts nothing uses:\n{}", unused.iter().map(|k| format!("  {k:?}")).collect::<Vec<_>>().join("\n"));
     }
 
+    /// The page's scripts share one scope: a second function with the same name silently replaces the first.
+    #[test]
+    fn no_function_is_declared_twice() {
+        let decl = Regex::new(r"(?m)^(?:async )?function\*? ?([\w$]+)").unwrap();
+        let mut seen = std::collections::HashMap::new();
+        for f in page_scripts().into_iter().filter(|f| !f.ends_with("toast.js")) {
+            for c in decl.captures_iter(&std::fs::read_to_string(&f).unwrap()) {
+                if let Some(other) = seen.insert(c[1].to_string(), f.clone()) {
+                    panic!("function {} is in both {} and {}", &c[1], other.display(), f.display());
+                }
+            }
+        }
+    }
+
     #[test]
     fn new_scripts_are_written_out() {
         let call = Regex::new(r#"\b(?:T|TF|TH|TP)\((?:[^)"'`]|"[^"]*"|'[^']*')*\?\s*["'`]"#).unwrap();
