@@ -1906,11 +1906,13 @@ async fn start_clip_drag(app: AppHandle, paths: Vec<String>, max_mb: Option<f64>
             }
         }).map_err(|e| e.to_string())?;
     }
-    // Before it: the drag itself keeps the window's thread until it ends.
+    // Before the drag, which keeps the window's thread until it ends: our card is on the screen, so the page's can go.
+    #[cfg(windows)]
+    let (ghost, pic) = tauri::async_runtime::spawn_blocking(move || (pic.as_ref().and_then(drag::Ghost::show), pic)).await.map_err(|e| e.to_string())?;
     #[cfg(windows)]
     let _ = app.emit("clip-drag-started", ());
     #[cfg(windows)]
-    app.run_on_main_thread(move || { let r = drag::drag_files(hwnd, &files, pic.as_ref()); let _ = tx.send(r.map(|ok| (ok, drag::cursor_in(hwnd)))); }).map_err(|e| e.to_string())?;
+    app.run_on_main_thread(move || { let r = drag::drag_files(hwnd, &files, pic.as_ref(), ghost); let _ = tx.send(r.map(|ok| (ok, drag::cursor_in(hwnd)))); }).map_err(|e| e.to_string())?;
     #[cfg(windows)]
     let (dropped, at) = rx.await.map_err(|e| e.to_string())??;
     #[cfg(not(windows))]

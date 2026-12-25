@@ -4,6 +4,11 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.10.0-test.12
+
+- Windows: the clips you drag stay sharp and clear all the way. Windows made them faded and see-through, and hung a small plus below the mouse; both are gone.
+- The dragged clip no longer disappears for a moment when you start, and its empty place in the list shows no icon.
+
 ## 0.10.0-test.11
 
 - Your camera recordings can no longer disappear when Clipper can't read its list for a moment.

@@ -9,12 +9,12 @@
 /// (main, OLE) thread while the mouse button is still held. Returns true when the
 /// files were dropped somewhere that took them (copy or link), false when cancelled.
 #[cfg(windows)]
-pub fn drag_files(hwnd: isize, paths: &[std::path::PathBuf], pic: Option<&crate::drag_pic::Pic>) -> Result<bool, String> {
+pub fn drag_files(hwnd: isize, paths: &[std::path::PathBuf], pic: Option<&crate::drag_pic::Pic>, ghost: Option<Ghost>) -> Result<bool, String> {
     use std::os::windows::ffi::OsStrExt;
     use windows::core::PCWSTR;
-    use windows::Win32::Foundation::HWND;
+    use windows::Win32::Foundation::{DRAGDROP_S_DROP, HWND};
     use windows::Win32::System::Com::IDataObject;
-    use windows::Win32::System::Ole::{OleInitialize, DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_NONE};
+    use windows::Win32::System::Ole::{DoDragDrop, IDropSource, OleInitialize, DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_NONE};
     use windows::Win32::UI::Shell::Common::ITEMIDLIST;
     use windows::Win32::UI::Shell::{ILFree, SHCreateShellItemArrayFromIDLists, SHDoDragDrop, SHParseDisplayName, BHID_DataObject};
     unsafe {
@@ -35,19 +35,139 @@ pub fn drag_files(hwnd: isize, paths: &[std::path::PathBuf], pic: Option<&crate:
         let result = (|| {
             let items = SHCreateShellItemArrayFromIDLists(&list)?;
             let data: IDataObject = items.BindToHandler(None, &BHID_DataObject)?;
-            if let Some(e) = pic.and_then(|p| set_picture(&data, p).err()) {
-                crate::clog!("ERROR drag picture: {e}"); // Explorer's own picture then
+            // With our own card there (`ghost`) the shell draws nothing. Otherwise it shows this picture, in its own way.
+            if ghost.is_none() {
+                if let Some(e) = pic.and_then(|p| set_picture(&data, p).err()) {
+                    crate::clog!("ERROR drag picture: {e}"); // Explorer's own picture then
+                }
             }
             show_picture_over(HWND(hwnd as _));
-            // No own drop source: the shell's default one also draws the drag picture.
             DRAGGING.store(true, std::sync::atomic::Ordering::Relaxed);
-            let r = SHDoDragDrop(Some(HWND(hwnd as _)), &data, None, DROPEFFECT_COPY | DROPEFFECT_LINK);
+            let r = if ghost.is_some() {
+                // The shell's own drop source would hang a faint "+" below the mouse, that trails behind it.
+                let mut effect = DROPEFFECT_NONE;
+                let r = DoDragDrop(&data, &IDropSource::from(Source), DROPEFFECT_COPY | DROPEFFECT_LINK, &mut effect);
+                if r == DRAGDROP_S_DROP { Ok(effect) } else { r.ok().map(|_| DROPEFFECT_NONE) }
+            } else {
+                // The shell's drop source also draws the drag picture.
+                SHDoDragDrop(Some(HWND(hwnd as _)), &data, None, DROPEFFECT_COPY | DROPEFFECT_LINK)
+            };
             DRAGGING.store(false, std::sync::atomic::Ordering::Relaxed);
             r
         })();
         free(&pidls);
         result.map(|effect| effect != DROPEFFECT_NONE).map_err(|e| e.to_string())
     }
+}
+
+/// Our side of the drag: a plain mouse pointer where the files can go, the "not allowed" one elsewhere.
+#[cfg(windows)]
+#[windows::core::implement(windows::Win32::System::Ole::IDropSource)]
+struct Source;
+
+#[cfg(windows)]
+#[allow(non_snake_case)]
+impl windows::Win32::System::Ole::IDropSource_Impl for Source_Impl {
+    fn QueryContinueDrag(&self, escape: windows::core::BOOL, keys: windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS) -> windows::core::HRESULT {
+        use windows::Win32::Foundation::{DRAGDROP_S_CANCEL, DRAGDROP_S_DROP, S_OK};
+        use windows::Win32::System::SystemServices::MK_LBUTTON;
+        if escape.as_bool() { DRAGDROP_S_CANCEL } else if keys.0 & MK_LBUTTON.0 == 0 { DRAGDROP_S_DROP } else { S_OK }
+    }
+    fn GiveFeedback(&self, effect: windows::Win32::System::Ole::DROPEFFECT) -> windows::core::HRESULT {
+        use windows::Win32::System::Ole::DROPEFFECT_NONE;
+        use windows::Win32::UI::WindowsAndMessaging::{LoadCursorW, SetCursor, IDC_ARROW, IDC_NO};
+        unsafe { SetCursor(LoadCursorW(None, if effect == DROPEFFECT_NONE { IDC_NO } else { IDC_ARROW }).ok()); }
+        windows::Win32::Foundation::S_OK
+    }
+}
+
+/// The dragged card, in a window of our own that follows the mouse. The shell can draw a picture too, but it fades
+/// a big one out towards its edges and makes it see-through, and there is no way to turn that off (owner, 2026-12-25).
+/// Mouse and drop go straight through the window. Dropping the value takes it away a moment later: the page's
+/// cards are there by then when the drag ended over Clipper.
+#[cfg(windows)]
+pub struct Ghost(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+#[cfg(windows)]
+impl Drop for Ghost {
+    fn drop(&mut self) { self.0.store(true, std::sync::atomic::Ordering::Relaxed); }
+}
+
+#[cfg(windows)]
+impl Ghost {
+    /// Returns when the card is on the screen; None when Windows doesn't make the window.
+    pub fn show(pic: &crate::drag_pic::Pic) -> Option<Self> {
+        use std::sync::atomic::Ordering::Relaxed;
+        use windows::Win32::Foundation::POINT;
+        use windows::Win32::Graphics::Dwm::DwmFlush;
+        use windows::Win32::UI::WindowsAndMessaging::{DestroyWindow, DispatchMessageW, GetCursorPos, PeekMessageW, SetWindowPos,
+            MSG, PM_REMOVE, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER};
+        let end = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (pic, over) = (crate::drag_pic::Pic { w: pic.w, h: pic.h, px: pic.px.clone(), hot: pic.hot }, end.clone());
+        // Its own thread: the drag keeps the window's thread, and this follows the mouse with every frame.
+        std::thread::spawn(move || unsafe {
+            let mut at = POINT::default();
+            let _ = GetCursorPos(&mut at);
+            let w = match ghost_window(&pic, at) {
+                Ok(w) => w,
+                Err(e) => { crate::clog!("ERROR drag card: {e}"); let _ = tx.send(false); return }
+            };
+            let _ = DwmFlush();
+            let _ = tx.send(true);
+            let mut left = None;
+            loop {
+                let mut m = MSG::default();
+                while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() { DispatchMessageW(&m); }
+                if over.load(Relaxed) {
+                    let t = *left.get_or_insert_with(std::time::Instant::now);
+                    if t.elapsed().as_millis() >= 70 { break }
+                } else {
+                    let mut now = at;
+                    if GetCursorPos(&mut now).is_ok() && now != at {
+                        at = now;
+                        let _ = SetWindowPos(w, None, at.x - pic.hot.0, at.y - pic.hot.1, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+                    }
+                }
+                // Until the next frame of the screen.
+                let t = std::time::Instant::now();
+                if DwmFlush().is_err() || t.elapsed().as_micros() < 500 { std::thread::sleep(std::time::Duration::from_millis(4)); }
+            }
+            let _ = DestroyWindow(w);
+        });
+        // A guard first: it also ends the thread when the answer comes too late.
+        let ghost = Ghost(end);
+        rx.recv_timeout(std::time::Duration::from_millis(400)).unwrap_or(false).then_some(ghost)
+    }
+}
+
+/// The window of `Ghost`, shown with the mouse `at` the picture's hot spot.
+#[cfg(windows)]
+unsafe fn ghost_window(pic: &crate::drag_pic::Pic, at: windows::Win32::Foundation::POINT) -> windows::core::Result<windows::Win32::Foundation::HWND> {
+    use windows::core::w;
+    use windows::Win32::Foundation::{COLORREF, POINT, SIZE};
+    use windows::Win32::Graphics::Gdi::{CreateCompatibleDC, DeleteDC, DeleteObject, SelectObject, AC_SRC_ALPHA, AC_SRC_OVER, BLENDFUNCTION};
+    use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, ShowWindow, UpdateLayeredWindow, SW_SHOWNOACTIVATE, ULW_ALPHA,
+        WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP};
+    let spot = POINT { x: at.x - pic.hot.0, y: at.y - pic.hot.1 };
+    let hwnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+        w!("Static"), w!("Clipper drag"), WS_POPUP, spot.x, spot.y, pic.w, pic.h, None, None, None, None)?;
+    let r = bitmap(pic).and_then(|bmp| {
+        let dc = CreateCompatibleDC(None);
+        let old = SelectObject(dc, bmp.into());
+        let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8 };
+        let r = UpdateLayeredWindow(hwnd, None, Some(&spot), Some(&SIZE { cx: pic.w, cy: pic.h }), Some(dc), Some(&POINT::default()), COLORREF(0), Some(&blend), ULW_ALPHA);
+        SelectObject(dc, old);
+        let _ = DeleteDC(dc);
+        let _ = DeleteObject(bmp.into());
+        r
+    });
+    if let Err(e) = r {
+        let _ = DestroyWindow(hwnd);
+        return Err(e);
+    }
+    let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+    Ok(hwnd)
 }
 
 /// Windows draws the drag picture only over windows that ask for it, and Tauri's drop target doesn't: over
@@ -155,14 +275,10 @@ pub fn cursor_in(hwnd: isize) -> Option<(f64, f64)> {
     }
 }
 
-/// Our own picture instead of the one Explorer shows for these files.
+/// The picture as a Windows bitmap (32 bits, premultiplied).
 #[cfg(windows)]
-unsafe fn set_picture(data: &windows::Win32::System::Com::IDataObject, pic: &crate::drag_pic::Pic) -> windows::core::Result<()> {
-    use windows::Win32::Foundation::{COLORREF, POINT, SIZE};
-    use windows::Win32::Graphics::Gdi::{CreateDIBSection, DeleteObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS};
-    use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
-    use windows::Win32::UI::Shell::{CLSID_DragDropHelper, IDragSourceHelper, SHDRAGIMAGE};
-    let helper: IDragSourceHelper = CoCreateInstance(&CLSID_DragDropHelper, None, CLSCTX_INPROC_SERVER)?;
+unsafe fn bitmap(pic: &crate::drag_pic::Pic) -> windows::core::Result<windows::Win32::Graphics::Gdi::HBITMAP> {
+    use windows::Win32::Graphics::Gdi::{CreateDIBSection, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS};
     let info = BITMAPINFO {
         bmiHeader: BITMAPINFOHEADER {
             biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
@@ -178,6 +294,18 @@ unsafe fn set_picture(data: &windows::Win32::System::Com::IDataObject, pic: &cra
     let mut bits = std::ptr::null_mut();
     let bitmap = CreateDIBSection(None, &info, DIB_RGB_COLORS, &mut bits, None, 0)?;
     std::ptr::copy_nonoverlapping(pic.px.as_ptr(), bits as *mut u8, pic.px.len());
+    Ok(bitmap)
+}
+
+/// Our own picture instead of the one Explorer shows for these files.
+#[cfg(windows)]
+unsafe fn set_picture(data: &windows::Win32::System::Com::IDataObject, pic: &crate::drag_pic::Pic) -> windows::core::Result<()> {
+    use windows::Win32::Foundation::{COLORREF, POINT, SIZE};
+    use windows::Win32::Graphics::Gdi::DeleteObject;
+    use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
+    use windows::Win32::UI::Shell::{CLSID_DragDropHelper, IDragSourceHelper, SHDRAGIMAGE};
+    let helper: IDragSourceHelper = CoCreateInstance(&CLSID_DragDropHelper, None, CLSCTX_INPROC_SERVER)?;
+    let bitmap = bitmap(pic)?;
     let image = SHDRAGIMAGE {
         sizeDragImage: SIZE { cx: pic.w, cy: pic.h },
         ptOffset: POINT { x: pic.hot.0, y: pic.hot.1 },
