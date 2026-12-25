@@ -9,6 +9,8 @@ body.editor-mode #set-view, body.editor-mode .set-head .head-switch { display:no
 #mo-gear svg { width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round; }
 #mo-gear .dot { display:none; }
 .su-role { margin-top:10px; }
+/* Nothing to save: no empty bar under the settings. */
+body.editor-mode .set-foot:not(.dirty) { display:none; }
 
 .mo-top { display:flex; align-items:center; gap:10px; min-height:var(--h-md); margin-bottom:12px; }
 .mo-top h1 { margin:0; font-size:20px; font-weight:700; }
