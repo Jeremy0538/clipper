@@ -555,6 +555,15 @@ label.set { cursor:pointer; }
 #games { max-height:none; }
 #games .set, #apps-list .set { min-height:48px; }
 .keybtn { flex:0 1 300px; min-width:120px; font-variant-numeric:tabular-nums; }
+.keywrap { position:relative; display:flex; flex:0 1 300px; min-width:120px; }
+.keywrap > .keybtn { flex:1; }
+.keywrap.has-key > .keybtn { padding-left:32px; padding-right:32px; }
+.keywrap > .key-x { position:absolute; top:0; bottom:0; right:5px; margin:auto; display:none; place-items:center; width:24px; height:24px; min-height:0; padding:0; border-color:transparent; background:transparent; color:var(--dim); --bc:transparent; }
+.keywrap.has-key > .key-x { display:grid; }
+.keywrap > .key-x:hover { color:var(--fg); background:var(--ctl-hover); }
+.keywrap > .key-x svg { width:10px; height:10px; fill:none; stroke:currentColor; stroke-width:1.4; stroke-linecap:round; }
+.keywrap > .keybtn.listening + .key-x { display:none; }
+.cards .set > .keywrap { flex:none; width:100%; }
 .keybtn.listening, .keybtn.listening:hover:not(:disabled) { background:var(--accent); border-color:var(--accent); color:var(--on-accent); --bc:var(--accent); }
 #report-status { color:var(--dim); font-size:12.5px; }
 
