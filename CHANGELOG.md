@@ -4,6 +4,13 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.11.0-test.4
+
+- Editor mode: many more transitions, with a direction, shown with your own clips. On the timeline a transition is a block you can make longer or shorter.
+- Editor mode: a new Effects tab with colours, sharper, dark edges, cinema bars, shaking and mirroring.
+- Editor mode: hide a spot in the picture, such as a name, and let it move along.
+- Editor mode: freeze the picture for a moment.
+
 ## 0.11.0-test.3
 
 - Editor mode: make all clips equally loud with one choice.
