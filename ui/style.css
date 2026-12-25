@@ -999,7 +999,7 @@ details[open]::details-content { height:auto; }
 .ed-under .ed-scroll { flex-direction:row; flex-wrap:wrap; align-items:center; gap:6px 18px; padding:8px 16px; }
 .ed-under .ed-side :is(h3, .set small) { display:none; }
 .ed-under .ed-side .group { display:flex; flex-wrap:wrap; gap:4px 18px; overflow:visible; border:0; border-radius:0; background:none; --bc:transparent; }
-.ed-under .ed-side .group .set { min-height:0; padding:0; border:0; gap:10px; }
+.ed-under .ed-side .group .set { min-height:0; padding:0; border:0; --bc:transparent; gap:10px; }
 .ed-under .ed-side #ed-export { width:auto; margin-left:auto; padding:0 20px; }
 .ed-under .ed-side #ed-keys-box { display:none; }
 
