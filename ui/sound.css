@@ -1,0 +1,65 @@
+/* The editor's sound (sound.js and the sound-*.js files). */
+.tl-c { --au-band:26px; }
+.tl-c.main .tl-strip { bottom:var(--au-band); }
+.tl-wave { color:rgb(255 255 255 / .82); }
+.tl-c.main .tl-wave { height:var(--au-band); background-blend-mode:normal; }
+.tl-c.audio .tl-wave { color:color-mix(in srgb, var(--ok) 55%, var(--fg)); }
+.tl-wave canvas { position:absolute; top:0; height:100%; pointer-events:none; }
+/* The Sound tab: the timeline shows sound instead of pictures. */
+.au-on .tl-c:is(.main, .video) .tl-wave { display:block; height:100%; background-color:color-mix(in srgb, var(--accent) 26%, #101216); }
+.au-on .tl-zooms { opacity:0; pointer-events:none; }
+.au-say { min-height:2.9em; }
+/* One choice out of a few: a bar with parts. */
+#st-panel .au-chips .st-chips { display:flex; gap:0; padding:3px; border-radius:var(--r); background:color-mix(in srgb, var(--fg) 9%, var(--surface)); }
+#st-panel .au-chips .st-chips button { flex:1 1 auto; min-width:0; height:26px; padding:0 3px; border-color:transparent; --bc:transparent; border-radius:var(--r-sm); background:none; font-size:12.5px; }
+#st-panel .au-chips .st-chips button:hover:not(:disabled) { background:color-mix(in srgb, var(--fg) 8%, transparent); }
+#st-panel .au-chips .st-chips button.on { color:var(--accent); background:color-mix(in srgb, var(--fg) 15%, var(--surface)); }
+#st-panel > [data-au] { margin-bottom:16px; }
+#st-panel > [data-au] ~ [data-au] { margin:18px 0 0; }
+
+/* The volume line */
+.au-line { position:absolute; left:0; right:0; bottom:0; height:100%; pointer-events:none; }
+.tl-c.main .au-line { height:var(--au-band); }
+.tl-c.video:not(.main) .au-line { display:none; }
+.au-on .tl-c:is(.main, .video) .au-line { display:block; height:100%; }
+.au-line svg { position:absolute; inset:0; width:100%; height:100%; overflow:visible; }
+.au-line polyline { fill:none; vector-effect:non-scaling-stroke; }
+/* Only on the clip that is selected: the rest stays quiet. */
+.tl-c:not(.sel) .au-line { display:none !important; }
+.au-line .see { stroke:#fff; stroke-width:2; filter:drop-shadow(0 0 1px #000) drop-shadow(0 0 1px #000); }
+.tl-zooms { pointer-events:none; } .tl-zoom { pointer-events:auto; } .au-on .tl-zoom { pointer-events:none; }   /* the empty part lay over the line */
+.au-line .hit { stroke:transparent; stroke-width:11; pointer-events:stroke; cursor:ns-resize; }
+.au-line svg:has(.hit:is(:hover, .held)) .see { stroke-width:3; }
+#st-tl .au-pt { position:absolute; width:11px; height:11px; margin:-5.5px 0 0 -5.5px; padding:0; border:2px solid #101216; border-radius:50%; background:var(--boost); pointer-events:auto; cursor:grab; z-index:3; }
+#st-tl .au-pt:is(:hover, .held, :focus-visible) { scale:1.3; background:var(--boost); }
+.au-line output, .au-grip output { position:absolute; top:2px; translate:-50% 0; min-width:44px; padding:1px 5px; border-radius:var(--r-sm); background:rgb(0 0 0 / .8); color:#fff; font-size:11px; font-weight:600; line-height:1.5; text-align:center; font-variant-numeric:tabular-nums; white-space:nowrap; opacity:0; pointer-events:none; }
+.au-line:has(.held) output { opacity:1; }
+
+/* Fading in and out */
+.tl-c:has(.au-grip):not(.au-tight) .tl-name { left:24px; max-width:calc(100% - 36px); }
+.au-grip { position:absolute; top:3px; width:14px; height:14px; border-radius:50%; background:#fff; box-shadow:0 0 0 1.5px rgb(0 0 0 / .65); cursor:ew-resize; z-index:4; opacity:0; transition:opacity .12s, scale .12s; }
+.tl-c:is(:hover, .sel) .au-grip { opacity:1; }
+.au-grip:is(:hover, .held) { scale:1.15; }
+.au-tight .au-grip { display:none; }
+.au-grip output { top:-1px; }
+.au-grip.fin output { left:18px; translate:0; } .au-grip.fout output { right:18px; translate:0; }
+.au-grip.held output { opacity:1; }
+.au-slope { position:absolute; top:0; height:100%; background:rgb(0 0 0 / .5); pointer-events:none; }
+.au-slope.fin { left:0; clip-path:polygon(0 0, 100% 0, 0 100%); } .au-slope.fout { right:0; clip-path:polygon(0 0, 100% 0, 100% 100%); }
+
+/* The meter */
+/* Out of the row's own sums: the play buttons stay in the middle. */
+.st-transport .spacer:has(#au-meter) { position:relative; align-self:stretch; }
+#au-meter { position:absolute; right:calc(var(--h) + 16px); top:calc(50% - 5px); width:min(120px, 100% - var(--h) - 16px); height:10px; background:var(--track); overflow:hidden; -webkit-mask:repeating-linear-gradient(90deg, #000 0 8px, transparent 8px 10px); mask:repeating-linear-gradient(90deg, #000 0 8px, transparent 8px 10px); }   /* in blocks */
+#au-meter u { position:absolute; top:0; bottom:0; background:color-mix(in srgb, var(--ok) 34%, transparent); }
+#au-meter i { position:absolute; left:0; top:0; bottom:0; width:0; background:var(--boost); transition:background-color .12s; }
+#au-meter.good i { background:var(--ok); }
+#au-meter.loud i { background:var(--danger); }
+
+/* Volume per kind */
+.au-row { display:grid; grid-template-columns:minmax(0, 1fr) auto auto; align-items:end; gap:4px; }
+.au-row .st-row { padding-right:4px; transition:opacity .15s; }
+.au-row.off .st-row { opacity:.45; }
+.au-row button { width:var(--h-sm); height:var(--h-sm); padding:0; }
+.au-row button.on { background:color-mix(in srgb, var(--accent) 16%, var(--surface)); border-color:var(--accent); --bc:var(--accent); }
+.au-mute .cross, .au-mute.on .wave { display:none; } .au-mute.on .cross { display:inline; }

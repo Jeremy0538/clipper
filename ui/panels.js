@@ -22,6 +22,7 @@ function stTab(k, same) {
   panel.replaceChildren(...PANELS[k]());
   panel.scrollTop = 0;
   if (!same && old !== now) slideIn(panel, now > old ? 1 : -1);
+  auFresh();
 }
 const hint = (t) => mk("p", "hint", t);
 function panelMarks() {
@@ -84,7 +85,8 @@ function filesPanel(sound) {
     e.onkeydown = (ev) => { if (ev.key === "Enter") mediaLayer(k, st.t, 0); };
     grid.append(e);
   }
-  return [add, hint(sound ? T("Music or a sound. It goes under your clips, at the line.") : T("They lie over your clips. Drop one between two clips to make it a piece of its own.")), grid];
+  const v = [add, hint(sound ? T("Music or a sound. It goes under your clips, at the line.") : T("They lie over your clips. Drop one between two clips to make it a piece of its own.")), grid];
+  return sound ? auPanel(v) : v;
 }
 
 // ---------- right ----------
@@ -142,7 +144,7 @@ function volumeBlock(i) {
       v.push(btn(T("Back to one volume"), () => stEdit(() => { delete i.tv; }), "small"));
     }
   }
-  return block(T("Sound"), ...v);
+  return block(T("Sound"), ...v, ...auExtra([i]));
 }
 const fadeBlock = (i) => block(T("Fade"), ...[["fin", T("In")], ["fout", T("Out")]].map(([k, name]) => slider(name, { min: 0, max: Math.min(180, i.len), step: 5, get: () => val(i, k), set: (x) => { i[k] = x; }, fmt: (x) => (x ? secsText(x) : T("Off")), key: k + i.id })));
 function moreBlock(i) {
@@ -288,7 +290,7 @@ function cutPanel() {
 function manyPanel() {
   const v = [...st.sel].map(findItem).filter((i) => i && stMedia(i)?.tracks?.length);
   return [mk("h2", "", TP(st.sel.size, "{n} thing selected", "{n} things selected")),
-    v.length ? block(T("Sound"), slider(T("Volume"), { min: 0, max: 300, get: () => val(v[0], "vol") * 100, set: (x) => { for (const i of v) i.vol = x / 100; }, fmt: pctText, key: "vols", tick: 100 })) : "",
+    v.length ? block(T("Sound"), slider(T("Volume"), { min: 0, max: 300, get: () => val(v[0], "vol") * 100, set: (x) => { for (const i of v) i.vol = x / 100; }, fmt: pctText, key: "vols", tick: 100 }), ...auExtra(v)) : "",
     btn(T("Delete"), stDelete, "danger wide")].filter(Boolean);
 }
 

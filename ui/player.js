@@ -150,11 +150,11 @@ function follow(el, i, local, run) {
 }
 // An item's sound: the clip's own mix, or every source with its own volume.
 function sound(r, i, local, run, gain) {
-  const m = stMedia(i), vol = val(i, "vol") * gain;
-  if (!i.tv) { if (r.tracks) { for (const t of r.tracks.values()) dropMedia(t.el); r.tracks = null; } r.el.muted = vol <= 0; setVol(r, vol); return; }
+  const m = stMedia(i), { vol: own, tv } = auMix(i, true), vol = own * auAt(i, local) * gain;
+  if (!tv) { if (r.tracks) { for (const t of r.tracks.values()) dropMedia(t.el); r.tracks = null; } r.el.muted = vol <= 0; if (!auPlay(r, vol)) setVol(r, vol); return; }
   r.el.muted = true;
   r.tracks = r.tracks || new Map();
-  for (const k of Object.keys(i.tv)) {
+  for (const k of Object.keys(tv)) {
     let t = r.tracks.get(k);
     if (!t) {
       t = { el: null, gain: null };
@@ -162,7 +162,7 @@ function sound(r, i, local, run, gain) {
       invoke("project_track", { path: m.path, index: +k }).then((f) => { if (recs.get(r.id) === r && r.tracks?.get(k) === t) { t.el = document.createElement("audio"); loadInto(t.el, videoSrc(f)); } }, (e) => uiLog("track: " + e));
     }
     if (!t.el) continue;
-    setVol(t, i.tv[k] * vol);
+    if (!auPlay(t, tv[k] * vol)) setVol(t, tv[k] * vol);
     follow(t.el, i, local, run);
     if (run && Math.abs(t.el.currentTime - r.el.currentTime) > .12 && !t.el.seeking && r.el.readyState > 2) t.el.currentTime = r.el.currentTime;
   }

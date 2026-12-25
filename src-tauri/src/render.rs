@@ -76,6 +76,9 @@ pub struct Item {
     vol: f64,
     /// Volume per sound track, instead of the clip's own mix.
     tv: Option<BTreeMap<usize, f64>>,
+    /// Louder and softer along the item (ui/sound.js `auEnv`): second in the item and the square
+    /// root of the volume, straight lines between them.
+    env: Vec<(f64, f64)>,
     x: f64,
     y: f64,
     s: f64,
@@ -97,7 +100,7 @@ pub struct Item {
 
 impl Default for Item {
     fn default() -> Self {
-        Self { m: String::new(), from: 0.0, len: 0, speed: 1.0, vol: 1.0, tv: None, x: 0.5, y: 0.5, s: 1.0, rot: 0.0, crop: [0.0; 4], op: 1.0,
+        Self { m: String::new(), from: 0.0, len: 0, speed: 1.0, vol: 1.0, tv: None, env: vec![], x: 0.5, y: 0.5, s: 1.0, rot: 0.0, crop: [0.0; 4], op: 1.0,
             fin: 0, fout: 0, zooms: vec![], trans: None, at: 0, lane: 0, png: None }
     }
 }
@@ -121,6 +124,7 @@ pub fn parse(v: &serde_json::Value) -> Result<Project> {
         ensure!(i.len > 0 && i.at >= 0 && [i.from, i.speed, i.vol, i.x, i.y, i.s, i.rot, i.op].iter().all(|n| n.is_finite()), "bad numbers");
         i.speed = i.speed.clamp(0.1, 10.0);
         i.vol = i.vol.clamp(0.0, 10.0);
+        ensure!(i.env.len() <= 4000 && i.env.iter().all(|p| p.0.is_finite() && (0.0..=10.0).contains(&p.1)) && i.env.windows(2).all(|w| w[0].0 <= w[1].0), "bad volume line");
         i.s = i.s.clamp(0.02, 20.0);
         i.from = i.from.max(0.0);
         for c in &mut i.crop { *c = c.clamp(0.0, 0.95) }
@@ -370,6 +374,9 @@ struct Sound {
     speed: f64,
     /// Track and volume.
     tracks: Vec<(usize, f64)>,
+    /// Volume along the time, and how many frames this sound starts before its item.
+    env: Vec<(f64, f64)>,
+    lead: i64,
     at: i64,
     len: i64,
     fin: i64,
@@ -388,12 +395,14 @@ fn sounds(p: &Project) -> Vec<Sound> {
         let short = ((before as f64 - i.from / i.speed * 60.0).ceil() as i64).clamp(0, before);
         let before = before - short;
         if !tracks.is_empty() {
-            v.push(Sound { path: m.path.clone(), from: (i.from - before as f64 / 60.0 * i.speed).max(0.0), speed: i.speed, tracks, at: at - before, len: i.len + before + after,
+            v.push(Sound { path: m.path.clone(), from: (i.from - before as f64 / 60.0 * i.speed).max(0.0), speed: i.speed, tracks, env: i.env.clone(), lead: before, at: at - before, len: i.len + before + after,
                 fin: i.fin.max(edge.0), fout: i.fout.max(edge.1) });
         }
     };
     for (k, i) in p.items.iter().enumerate() {
-        let (a, b) = (p.overlap(k), p.overlap(k + 1));
+        // A hard cut goes over in two frames: no tick, and where a clip was only split you hear nothing.
+        let soft = |k: usize| if k > 0 && k < p.items.len() && p.trans(k).is_none() { 2 } else { p.overlap(k) };
+        let (a, b) = (soft(k), soft(k + 1));
         let half = |k: usize| p.trans(k).filter(|(t, _)| matches!(*t, "black" | "white")).map_or(0, |t| t.1 / 2);
         add(i, p.start(k), a / 2, b / 2, (a.max(half(k)), b.max(half(k + 1))));
     }
@@ -408,6 +417,27 @@ fn tempo(mut s: f64) -> String {
     v
 }
 
+/// Two channels. One channel (a microphone, the camera) goes to both as it is, as in the preview;
+/// ffmpeg by itself makes it 3 dB softer.
+pub const STEREO: &str = "aformat=sample_fmts=fltp:channel_layouts=mono|stereo,pan=stereo|FL=FL+FC|FR=FR+FC";
+
+/// The volume line as a filter, for a sound that starts `lead` seconds before its item. In small
+/// frames, or the volume goes up in steps that you hear.
+fn volume_line(env: &[(f64, f64)], lead: f64) -> String {
+    // Halved again and again: ffmpeg refuses a sum of more than about a hundred parts.
+    fn part(p: &[(f64, f64)], lead: f64) -> String {
+        if p.len() > 2 {
+            let m = p.len() / 2;
+            return format!("if(lt(t,{:.4}),{},{})", p[m].0 + lead, part(&p[..=m], lead), part(&p[m..], lead));
+        }
+        let ((t0, a), (t1, b)) = (p[0], p[p.len() - 1]);
+        if (b - a).abs() < 1e-5 { return format!("{a:.4}") }
+        format!("{a:.4}{:+.4}*clip((t-{:.4})/{:.4},0,1)", b - a, t0 + lead, (t1 - t0).max(0.001))
+    }
+    if env.is_empty() { return String::new() }
+    format!(",asetnsamples=n=128:p=0,volume='pow({},2)':eval=frame", part(env, lead))
+}
+
 fn sound_graph(list: &[Sound], total: i64) -> Graph {
     let mut g = Graph::default();
     for (k, s) in list.iter().enumerate() {
@@ -417,7 +447,7 @@ fn sound_graph(list: &[Sound], total: i64) -> Graph {
         g.input(vec!["-vn".into(), "-ss".into(), format!("{ss:.5}"), "-t".into(), format!("{:.5}", long + 0.5), "-i".into(), s.path.clone()]);
         let mut ins = String::new();
         for (j, (t, vol)) in s.tracks.iter().enumerate() {
-            g.chains.push(format!("[{k}:a:{t}]aresample=48000:async=1:first_pts=0,aformat=sample_fmts=fltp:channel_layouts=stereo,volume={vol:.4}[t{k}_{j}]"));
+            g.chains.push(format!("[{k}:a:{t}]aresample=48000:async=1:first_pts=0,{STEREO},volume={vol:.4}[t{k}_{j}]"));
             ins += &format!("[t{k}_{j}]");
         }
         let mix = if s.tracks.len() > 1 { format!("{ins}amix=inputs={}:normalize=0:dropout_transition=0,", s.tracks.len()) } else { ins };
@@ -425,7 +455,7 @@ fn sound_graph(list: &[Sound], total: i64) -> Graph {
         let mut f = String::new();
         if s.fin > 0 { f += &format!(",afade=t=in:st=0:d={:.5}:curve=tri", secs(s.fin)) }
         if s.fout > 0 { f += &format!(",afade=t=out:st={:.5}:d={:.5}:curve=tri", secs(s.len - s.fout), secs(s.fout)) }
-        g.chains.push(format!("{mix}atrim=start={:.5}:duration={long:.5},asetpts=PTS-STARTPTS,{}apad=whole_len={samples},atrim=end_sample={samples}{f},adelay={}S:all=1[s{k}]", s.from - ss, tempo(s.speed), s.at * SPF));
+        g.chains.push(format!("{mix}atrim=start={:.5}:duration={long:.5},asetpts=PTS-STARTPTS,{}apad=whole_len={samples},atrim=end_sample={samples}{}{f},adelay={}S:all=1[s{k}]", s.from - ss, tempo(s.speed), volume_line(&s.env, secs(s.lead)), s.at * SPF));
     }
     let ins: String = (0..list.len()).map(|k| format!("[s{k}]")).collect();
     let all = total * SPF;
@@ -580,6 +610,20 @@ mod tests {
         assert_eq!(p.trans(2), Some(("slide", 20)));
         assert_eq!(v.iter().filter(|s| s.b.is_some()).count(), 2);
         assert_eq!(v.last().unwrap(), &Piece { at: 240, len: 20, a: None, b: None });
+    }
+
+    #[test]
+    fn sound_follows_its_line_and_cuts_are_soft() {
+        assert_eq!(volume_line(&[], 0.0), "");
+        assert_eq!(volume_line(&[(1.0, 1.0), (1.5, 0.5)], 0.5), ",asetnsamples=n=128:p=0,volume='pow(1.0000-0.5000*clip((t-1.5000)/0.5000,0,1),2)':eval=frame");
+        assert!(volume_line(&[(0.0, 1.0), (1.0, 0.5), (2.0, 0.5)], 0.0).contains("pow(if(lt(t,1.0000),1.0000-0.5000*clip((t-0.0000)/1.0000,0,1),0.5000),2)"));
+        let p = project(json!([{ "m": "a", "len": 60 }, { "m": "a", "in": 1.0, "len": 60, "env": [[0.0, 1.0], [1.0, 0.0]] }]), json!([]));
+        let v = sounds(&p);
+        assert_eq!((v[0].at, v[0].len, v[0].fin, v[0].fout), (0, 61, 0, 2));
+        assert_eq!((v[1].at, v[1].len, v[1].lead, v[1].fin, v[1].fout), (59, 61, 1, 2, 0));
+        for bad in [json!([[1.0, 1.0], [0.0, 1.0]]), json!([[0.0, 99.0]])] {
+            assert!(parse(&json!({ "w": 100, "h": 100, "media": { "a": { "path": "a", "kind": "video", "dur": 4.0, "w": 9, "h": 9 } }, "items": [{ "m": "a", "len": 9, "env": bad }] })).is_err());
+        }
     }
 
     #[test]

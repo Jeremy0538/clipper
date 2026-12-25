@@ -3119,7 +3119,7 @@ pub fn run() {
             editor_mode::set_editor_mode, editor_mode::editor_firewall, editor_mode::inbox_state, editor_mode::inbox_friend, editor_mode::inbox_seen,
             editor_mode::inbox_open, editor_mode::outbox_state, project::project_list, project::project_load, project::project_save, project::project_delete, project::project_copy, project::project_pack, project::project_unpack, project::project_fonts,
             project::project_versions, project::project_version, project::project_import, project::project_cam, project::project_cam_done, project::project_cam_left, project::project_probe, project::project_strip,
-            project::project_wave, project::project_track, project::project_text, project::project_export, project::project_export_stop, project::project_reveal,
+            project::project_wave, project::project_loud, project::project_track, project::project_text, project::project_export, project::project_export_stop, project::project_reveal,
             editor_mode::editor_pair, editor_mode::editor_name, editor_mode::editor_unpair,
             editor_mode::send_to_editor, editor_mode::outbox_cancel, editor_mode::outbox_retry,
             editor_mode::videos_state, editor_mode::video_send, editor_mode::video_cancel, editor_mode::video_upload, editor_mode::video_uploaded

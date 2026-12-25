@@ -39,7 +39,7 @@ function tlDraw(anim) {
     const name = tlLabel(i);
     if (e.name !== name) { e.querySelector(".tl-name").textContent = e.name = name; }
     e.classList.toggle("gone", !!stMedia(i)?.gone);
-    tlFillZooms(e, i);
+    tlFillZooms(e, i); for (const f of au.marks) f(e, i);
     if (move && fresh) e.animate([{ opacity: 0, transform: "scale(.9)" }, { opacity: 1, transform: "none" }], { duration: 180, easing: EASE });
     else if (move && old && (Math.abs(old.left - left) > .5 || Math.abs(old.top - top) > .5)) e.animate([{ transform: `translate(${old.left - left}px,${old.top - top}px)` }, { transform: "none" }], { duration: 220, easing: EASE });
   };
@@ -124,7 +124,7 @@ function tlPicturesNow() {
     }
     if (wave && m.tracks?.length) {
       const f = artOf(m, "wave");
-      if (f) { wave.style.backgroundImage = `url("${convertFileSrc(f)}")`; wave.style.backgroundSize = `${m.dur * per}px 100%`; wave.style.backgroundPosition = `${-val(i, "in") * per}px 0`; wave.style.opacity = Math.min(1, .35 + .4 * val(i, "vol")); }
+      if (f) auWave(wave, i, f, per, from - e.at.left, to - e.at.left, e.at.w);
     }
   }
   tmRun("pics");

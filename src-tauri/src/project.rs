@@ -430,6 +430,29 @@ pub async fn project_wave(state: State<'_, AppState>, path: String) -> Result<St
     Ok(out.to_string_lossy().into_owned())
 }
 
+/// How loud a sound track is, ten times a second (LUFS over the last 0.4 s). The page works out
+/// the loudness of the part that is used (ui/sound.js `auLufs`), so a file is measured once.
+#[tauri::command]
+pub async fn project_loud(state: State<'_, AppState>, path: String, index: usize) -> Result<Vec<f64>, String> {
+    let p = checked(&state, &path)?;
+    let out = cached(&state, &p, &format!("loud{index}"), "json")?;
+    if let Some(v) = std::fs::read(&out).ok().and_then(|b| serde_json::from_slice(&b).ok()) { return Ok(v) }
+    let mut c = tools::command(&tools_of(&state).await?.ffmpeg);
+    c.args(["-hide_banner", "-v", "error", "-vn", "-i"]).arg(&p)
+        .args(["-map", &format!("0:a:{index}"), "-af", &format!("aresample=48000,{},ebur128=metadata=1:framelog=quiet,ametadata=print:key=lavfi.r128.M:file=-", render::STEREO), "-f", "null", "-"]);
+    let _turn = PICTURES_AT_ONCE.acquire().await.map_err(|e| e.to_string())?;
+    let r = editor::run(c).await.map_err(|e| format!("{e:#}"))?;
+    let v = loud_values(&String::from_utf8_lossy(&r.stdout));
+    let _ = std::fs::write(&out, serde_json::to_vec(&v).unwrap_or_default());
+    Ok(v)
+}
+
+/// Silence is "-inf" or "nan" in some ffmpegs, and JSON has neither.
+fn loud_values(text: &str) -> Vec<f64> {
+    text.lines().filter_map(|l| l.trim().strip_prefix("lavfi.r128.M="))
+        .map(|x| x.parse::<f64>().ok().filter(|x| x.is_finite()).map_or(-120.0, |x| (x.max(-120.0) * 10.0).round() / 10.0)).collect()
+}
+
 /// Each sound track as its own file, for the preview with a volume per source.
 #[tauri::command]
 pub async fn project_track(state: State<'_, AppState>, path: String, index: usize) -> Result<String, String> {
@@ -751,6 +774,11 @@ mod tests {
         assert!(!d.join("evil.mp4").exists() && !d.join("projects/evil.mp4").exists());
         assert!(std::fs::read_dir(to.join("media")).unwrap().flatten().all(|e| e.path().extension().is_some_and(|x| x == "mp4")));
         std::fs::remove_dir_all(&d).unwrap();
+    }
+    #[test]
+    fn loudness_is_read() {
+        let t = "frame:0    pts:0       pts_time:0\nlavfi.r128.M=-120.691\nframe:1    pts:4800    pts_time:0.1\r\nlavfi.r128.M=-31.748\r\nlavfi.r128.M=-inf\n";
+        assert_eq!(loud_values(t), [-120.0, -31.7, -120.0]);
     }
     #[test]
     fn ids_stay_inside() {
