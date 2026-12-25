@@ -109,7 +109,14 @@ body.tm-dragging, body.tm-dragging * { cursor:ew-resize !important; }
 .tl-zoom.tm-moves { background:linear-gradient(90deg, var(--boost), color-mix(in srgb, var(--boost) 45%, var(--accent))); }
 
 /* ---------- 19j: the whole video in a strip ---------- */
-/* (19j) */
+#tm-map { --at:0px; flex:none; position:relative; height:22px; background:var(--surface-2); border-top:1px solid var(--line); overflow:hidden; cursor:pointer; touch-action:none; }
+#tm-map.fits { display:none; }
+#tm-map canvas { display:block; width:100%; height:100%; }
+#tm-map i { position:absolute; top:1px; bottom:1px; box-sizing:border-box; border:1.5px solid var(--accent); border-radius:4px; background:color-mix(in srgb, var(--accent) 12%, transparent); cursor:grab; }
+#tm-map i:hover { background:color-mix(in srgb, var(--accent) 22%, transparent); }
+#tm-map.on, #tm-map.on i { cursor:grabbing; }
+#tm-map::after { content:""; position:absolute; left:-1px; top:0; bottom:0; width:2px; background:var(--fg); transform:translateX(var(--at)); pointer-events:none; }
+#st-tl.tm-mapped::-webkit-scrollbar:horizontal { height:0; }
 
 /* ---------- 19k: off without deleting ---------- */
 /* (19k) */

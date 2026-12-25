@@ -900,7 +900,73 @@ $("st-frame").addEventListener("pointerdown", (e) => {
 TM.draw.push(() => { for (const [id, e] of tlEls) { const i = findItem(id); for (const b of e.querySelectorAll(".tl-zoom")) b.classList.toggle("tm-moves", !!i?.zooms?.[b.dataset.zoom]?.to); } });
 
 // ---------- 19j: the whole video in a strip ----------
-// (19j)
+// The whole video in one thin strip under the timeline, with a window around what you see above it.
+const tmMap = mk("div"), tmMapPic = mk("canvas"), tmMapWin = mk("i");
+tmMap.id = "tm-map"; tmMap.append(tmMapPic, tmMapWin); tmMap.setAttribute("aria-hidden", "true");
+$("st-tl").after(tmMap);
+$("st-tl").classList.add("tm-mapped");
+// The strip shows as much as the timeline can scroll to, so the window is always the right size.
+const tmMapEnd = () => Math.max(total(), (tlBox.scrollLeft + tlBox.clientWidth - TL.pad) / st.pps, 1);
+function tmMapDraw() {
+  if (!st.doc) return;
+  // Everything fits already: then the strip has nothing to add.
+  const fits = total() * st.pps <= tlBox.clientWidth - 2 * TL.pad + 1;
+  if (tmMap.classList.toggle("fits", fits) !== tmMapDraw.was) { tmMapDraw.was = fits; if (window.laFit) laFit(); }
+  const w = tmMap.clientWidth, h = tmMap.clientHeight, d = devicePixelRatio || 1;
+  if (!w) return;
+  tmMapPic.width = w * d; tmMapPic.height = h * d;
+  const g = tmMapPic.getContext("2d"), css = getComputedStyle(document.body), col = (n) => css.getPropertyValue(n), k = w / tmMapEnd(), s = starts();
+  g.scale(d, d);
+  const bar = (at, len, y, hh, c, a = 1) => { g.globalAlpha = a; g.fillStyle = c; g.fillRect(at * k, y, Math.max(1, len * k - .75), hh); };
+  st.doc.items.forEach((i, n) => bar(s[n], i.len, 8, h - 12, st.sel.has(i.id) ? col("--accent") : stMedia(i)?.gone ? col("--danger") : col("--fg"), st.sel.has(i.id) ? 1 : stMedia(i)?.gone ? .9 : n % 2 ? .3 : .42));
+  for (const l of st.doc.layers) { const snd = isSound(l); bar(l.at, l.len, snd ? h - 3 : 4, 2, st.sel.has(l.id) ? col("--accent") : col("--fg"), st.sel.has(l.id) ? 1 : .55); }
+  for (const m of st.doc.marks || []) { g.globalAlpha = 1; g.fillStyle = col("--accent"); g.fillRect(m.at * k - 1, 0, 3, 4); }
+  tmMapSee();
+}
+function tmMapSee() {
+  if (!st.doc) return;
+  const k = tmMap.clientWidth / tmMapEnd(), a = Math.max(0, (tlBox.scrollLeft - TL.pad) / st.pps), b = Math.min(tmMapEnd(), (tlBox.scrollLeft + tlBox.clientWidth - TL.pad) / st.pps);
+  tmMapWin.style.left = a * k + "px"; tmMapWin.style.width = Math.max(8, (b - a) * k) + "px";
+  tmMap.style.setProperty("--at", st.t * k + "px");
+}
+let tmMapFrame = 0;
+const tmMapSoon = () => { cancelAnimationFrame(tmMapFrame); tmMapFrame = requestAnimationFrame(tmMapDraw); };
+TM.draw.push(tmMapSoon);
+let tmMapSel = "";
+TM.tick.push(() => { const s = [...st.sel].join(); if (s !== tmMapSel) { tmMapSel = s; tmMapSoon(); } else tmMapSee(); });
+$("st-tl").addEventListener("scroll", tmMapSee, { passive: true });
+new ResizeObserver(tmMapSoon).observe(tmMap);
+tmMap.addEventListener("pointerdown", (e) => {
+  if (e.button !== 0 || !st.doc) return;
+  const r = tmMap.getBoundingClientRect(), k = r.width / tmMapEnd(), x0 = tlBox.scrollLeft, on = e.target === tmMapWin;
+  // Beside the window: it jumps there first.
+  if (!on) tlBox.scrollLeft = tlX((e.clientX - r.left) / k) - tlBox.clientWidth / 2;
+  const from = on ? x0 : tlBox.scrollLeft;
+  tmMap.setPointerCapture(e.pointerId); tmMap.classList.add("on");
+  tmMap.onpointermove = (v) => { tlBox.scrollLeft = from + (v.clientX - e.clientX) / k * st.pps; };
+  tmMap.onpointerup = tmMap.onpointercancel = () => { tmMap.onpointermove = tmMap.onpointerup = null; tmMap.classList.remove("on"); };
+  e.preventDefault();
+});
+tmMap.addEventListener("wheel", (e) => { e.preventDefault(); tlBox.scrollLeft += e.deltaY || e.deltaX; }, { passive: false });
+// The middle button takes hold of the timeline itself.
+TM.down.push((e) => {
+  if (e.button !== 1) return false;
+  const x = tlBox.scrollLeft, y = tlBox.scrollTop;
+  document.body.classList.add("tm-dragging");
+  const move = (v) => { tlBox.scrollLeft = x - v.clientX + e.clientX; tlBox.scrollTop = y - v.clientY + e.clientY; }, up = () => { removeEventListener("pointermove", move, true); removeEventListener("pointerup", up, true); removeEventListener("pointercancel", up, true); document.body.classList.remove("tm-dragging"); };
+  addEventListener("pointermove", move, true); addEventListener("pointerup", up, true); addEventListener("pointercancel", up, true);
+  return true;
+});
+$("st-tl").addEventListener("mousedown", (e) => { if (e.button === 1) e.preventDefault(); });   // no scroll cross
+// 0: everything in view, and once more: back to how close you were.
+let tmWas = 0;
+function tmFitToggle() {
+  if (Math.abs(st.pps - fitPps()) > 1e-6 || !tmWas) { tmWas = st.pps; return tlFit(); }
+  const f = tmWas / st.pps; tmWas = 0; tlZoom(f);
+}
+TM.keys["0"] = tmFitToggle;
+TM.menu.push((c) => (c.i || c.cut ? [] : [{ g: 65, label: T("Everything in view"), key: "0", click: tmFitToggle }]));
+TM.list.push([K("Everything in view / back"), "0"]);
 
 // ---------- 19k: off without deleting ----------
 // (19k)
