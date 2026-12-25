@@ -119,7 +119,7 @@ let lastKey = "", lastAt = 0;
 // Every change goes through here. `key`: a slider that is still moving is one step of Undo.
 // `ripple`: the main track moved, and what was put on a clip goes along with it.
 function stEdit(fn, { ripple = false, key = "", anim = true } = {}) {
-  const same = key && key === lastKey && Date.now() - lastAt < 900;
+  const same = key && key === lastKey && Date.now() - lastAt < 900, redo = st.redo;
   if (!same) { st.undo.push(shot()); if (st.undo.length > 200) st.undo.shift(); st.redo = []; }
   lastKey = key; lastAt = Date.now();
   let hold = [];
@@ -143,6 +143,8 @@ function stEdit(fn, { ripple = false, key = "", anim = true } = {}) {
     if (gone.size) st.doc.layers = st.doc.layers.filter((l) => !gone.has(l.id));
   }
   stTidy();
+  // Nothing changed: no step of Undo, and Redo stays.
+  if (!same && st.undo.at(-1) === shot()) { st.undo.pop(); st.redo = redo; lastKey = ""; }
   stSave();
   stRefresh(anim);
 }
