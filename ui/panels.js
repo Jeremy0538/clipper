@@ -2,8 +2,6 @@
 // right, the box around it in the picture, and Help.
 const TABS = [["clips", K("Clips")], ["text", K("Text")], ["photos", K("Photos")], ["sound", K("Sound")], ["trans", K("Transitions")], ["camera", K("Camera")], ["help", K("Help")]];
 const TAB_ICON = { clips: "clips", text: "text", photos: "photo", sound: "sound", trans: "trans", camera: "camera", help: "help" };
-const TRANS = [["fade", K("Fade over")], ["black", K("Through black")], ["white", K("White flash")], ["slide", K("Slide")], ["wipe", K("Wipe")]];
-const transName = (k) => T((TRANS.find((x) => x[0] === k) || TRANS[0])[1]);
 const COLORS = ["#ffffff", "#000000", "#ffd43b", "#ff922b", "#ff4d4f", "#f06595", "#b16cea", "#4dabf7", "#38d9a9", "#94d82d"];
 const PRESETS = [
   [K("Title"), { font: "Anton", size: .16, color: "#ffffff", line: "#000000", y: .5 }], [K("Subtitle"), { font: "Poppins", size: .06, color: "#ffffff", box: "#000000", y: .86 }],
@@ -61,13 +59,7 @@ const PANELS = {
   },
   photos: () => filesPanel(false),
   sound: () => filesPanel(true),
-  trans() {
-    const grid = mk("div", "st-grid");
-    const one = (k, name) => { const b = mk("button", "st-tr"), pic = mk("i", "tr-pic " + (k || "none")); pic.append(mk("u"), mk("u")); b.append(pic, mk("span", "", name)); b.onclick = () => setTrans(k); return b; };
-    grid.append(one("", T("None")), ...TRANS.map(([k, n]) => one(k, T(n))));
-    const all = mk("button", "wide", T("Fade between all clips")); all.onclick = () => setTrans("fade", true);
-    return [hint(T("Goes between the two clips nearest to the line. Or click a + between two clips first.")), grid, all];
-  },
+  trans: () => fxPanel(),
   camera: () => camPanel(),
   help: () => helpPanel(),
 };
@@ -279,13 +271,6 @@ function textPanel(i) {
       swatches(T("Color"), i.color, set("color")), swatches(T("Edge"), i.line, set("line"), true), swatches(T("Box behind it"), i.box, set("box"), true)),
     block(T("Font"), fonts, own), block(T("Place"), placeGrid(i), slider(T("Turn"), { min: -45, max: 45, get: () => val(i, "rot"), set: (x) => { i.rot = x; }, fmt: (x) => x + "°", key: "rot" + i.id, tick: 0 }),
       chips(T("Lines"), [["left", T("Left")], ["center", T("Middle")], ["right", T("Right")]], i.align, set("align"))), fadeBlock(i)];
-}
-function cutPanel() {
-  const k = transPlace(st.cut), i = st.doc.items[k], most = Math.min(180, st.doc.items[k - 1].len, i.len);
-  const v = [mk("h2", "", T("Transition")), hint(T("Between these two clips."))];
-  v.push(block("", chips("", [["", T("None")], ...TRANS.map(([a, n]) => [a, T(n)])], i.trans?.kind || "", (x) => setTrans(x))));
-  if (i.trans) v.push(block("", slider(T("How long"), { min: 6, max: Math.max(6, most), step: 2, get: () => Math.min(most, i.trans.len), set: (x) => { i.trans.len = x; }, fmt: secsText, key: "tr" + i.id }), btn(T("Use this one everywhere"), () => stEdit(() => { for (const x of st.doc.items.slice(1)) x.trans = { ...i.trans }; }), "wide")));
-  return v;
 }
 function manyPanel() {
   const v = [...st.sel].map(findItem).filter((i) => i && stMedia(i)?.tracks?.length);

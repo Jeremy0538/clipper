@@ -5,7 +5,7 @@
 //   doc.layers  texts, photos, videos and sounds on top (`at`, `lane`)
 const FPS = 60;
 const TEXT_FONTS = ["Poppins", "Archivo Black", "Anton", "Bebas Neue", "Bangers", "Luckiest Guy", "Permanent Marker", "Press Start 2P"];
-const OVERLAPS = ["fade", "slide", "wipe"];
+const OVERLAPS = ["fade", "blur", "slide", "cover", "wipe", "whip", "circle"];
 const st = { id: null, doc: null, t: 0, playing: false, sel: new Set(), cut: null, pps: 1.2, undo: [], redo: [], tab: "clips", fresh: new Set() };
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const stUid = () => Math.random().toString(36).slice(2, 10);
@@ -30,7 +30,7 @@ function transOf(k) {
   const a = st.doc.items[k - 1], b = st.doc.items[k];
   if (!a || !b?.trans) return null;
   const len = Math.floor(Math.min(b.trans.len, a.len, b.len) / 2) * 2;
-  return len >= 2 ? { kind: b.trans.kind, len } : null;
+  return len >= 2 ? { ...b.trans, len } : null;
 }
 const overlapOf = (k) => { const t = transOf(k); return t && OVERLAPS.includes(t.kind) ? t.len : 0; };
 // How long an item can be with what is left in its file.
@@ -84,7 +84,7 @@ function recFor(i) {
   else if (kind === "image") { el = document.createElement("img"); el.src = convertFileSrc(src); el.alt = ""; el.draggable = false; el.onload = el.onerror = () => { if (!st.playing) requestAnimationFrame(stDraw); }; }
   if (el && kind !== "audio") wrap.append(el);
   wrap.append(veil);
-  if (kind !== "audio") $("st-view").append(wrap);
+  if (kind !== "audio") (inMain(i.id) ? fxBox() : $("st-view")).append(wrap);
   r = { id: i.id, wrap, veil, el, kind, src, tracks: null, gain: null, on: false, seen: false, stale: false, used: 0 };
   if (kind === "video") el.addEventListener("seeked", () => { if (r.stale) r.stale = false; else if (r.on) r.seen = true; });
   recs.set(i.id, r);
@@ -203,6 +203,7 @@ function lay(r, i, local) {
     const css = `left:${pct(q.x - l * w, W)};top:${pct(q.y - t * h, H)};width:${pct(w, W)};height:${pct(h, H)};clip-path:inset(${t * 100}% ${rr * 100}% ${b * 100}% ${l * 100}%);`
       + (val(i, "rot") ? `transform-origin:${pct(l * w + q.w / 2, w)} ${pct(t * h + q.h / 2, h)};rotate:${val(i, "rot")}deg` : "");
     if (r.css !== css) r.el.style.cssText = r.css = css;
+    window.lookDraw?.(r, i, local);
   }
 }
 
@@ -224,9 +225,9 @@ function at(t) {
 function veilOf(i, local) {
   const k = st.doc.items.indexOf(i), a = transOf(k), b = transOf(k + 1);
   let c = "#000", p = fadeAt(i.len, val(i, "fin"), val(i, "fout"), local), v = p;
-  const half = (x) => (x && !OVERLAPS.includes(x.kind) ? x.len / 2 : 0);
-  if (half(a)) { const q = clamp(local / half(a), 0, 1); v *= q; if (q < p) { p = q; c = a.kind === "white" ? "#fff" : "#000"; } }
-  if (half(b)) { const q = clamp((i.len - local) / half(b), 0, 1); v *= q; if (q < p) { p = q; c = b.kind === "white" ? "#fff" : "#000"; } }
+  const half = (x) => (x && FX_DIPS.includes(x.kind) ? x.len / 2 : 0);
+  if (half(a)) { const q = clamp(local / half(a), 0, 1); v *= q; if (q < p) { p = q; c = fxColor(a); } }
+  if (half(b)) { const q = clamp((i.len - local) / half(b), 0, 1); v *= q; if (q < p) { p = q; c = fxColor(b); } }
   return { c, p, v };
 }
 
@@ -254,11 +255,8 @@ function stDraw() {
       const zm = e.main ? zoomAt(i, e.local) : null, w = r.wrap.style;
       w.zIndex = z + 1;
       w.transformOrigin = zm ? `${zm.x * 100}% ${zm.y * 100}%` : "";
-      const slide = e.kind === "slide" ? (1 - e.p) * 100 : e.out === "slide" ? -e.q * 100 : 0;
-      w.translate = slide ? `${slide}% 0` : "";
       w.scale = zm ? zm.s : "";
-      w.opacity = e.main ? (e.kind === "fade" ? e.p : 1) : val(i, "op") * fade;
-      w.clipPath = e.kind === "wipe" ? `inset(0 0 0 ${(1 - e.p) * 100}%)` : "";
+      if (!e.main) w.opacity = val(i, "op") * fade;   // of a clip: fxDraw
       r.wrap.classList.toggle("base", !!e.main);
       r.veil.style.background = veil ? veil.c : ""; r.veil.style.opacity = veil ? 1 - veil.p : 0;
       if (!window.fxDraw) w.clipPath = clipOf(zm, e.kind === "wipe" ? 1 - e.p : 0);   // effects.js has a frame for it
@@ -270,6 +268,7 @@ function stDraw() {
       if (has) sound(r, i, e.local, run, e.vol * (veil ? veil.v : fade)); else r.el.muted = true;
     }
   });
+  fxDraw(now, Math.floor(t + 1e-6));
   // The main picture that was there stays until the new one has something to show.
   const mains = now.filter((e) => e.main && e.r), ready = mains.filter((e) => seen(e.r));
   for (const e of now) if (e.r && e.r.kind !== "audio") e.r.wrap.style.visibility = seen(e.r) ? "visible" : "hidden";

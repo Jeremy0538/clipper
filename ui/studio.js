@@ -383,15 +383,6 @@ async function importFiles(sound) {
   } catch (err) { say(err); }
 }
 const transPlace = (id) => { const k = st.doc.items.findIndex((i) => i.id === id); return k > 0 ? k : 0; };
-function setTrans(kind, everywhere) {
-  let k = st.cut ? transPlace(st.cut) : clamp(cutNear(st.t), 1, st.doc.items.length - 1);
-  if (st.doc.items.length < 2) return moSay(T("A transition goes between two clips. Put a second clip on the timeline first."));
-  const len = st.doc.items[k].trans?.len || 30, v = everywhere ? st.doc.items.slice(1) : [st.doc.items[k]];
-  stEdit(() => { for (const i of v) if (kind) i.trans = { kind, len }; else delete i.trans; });
-  st.sel.clear(); st.cut = st.doc.items[k].id;
-  tlMarks(); stButtons(); inspect();
-  if (kind && !everywhere) { stSeek(starts()[k] - len / 2 - 20); st.stopAt = starts()[k] + len / 2 + 20; stPlay(); }
-}
 
 // ---------- keys ----------
 addEventListener("keydown", (e) => {
@@ -411,6 +402,7 @@ addEventListener("keydown", (e) => {
   if (e.key === " ") return go(() => (st.playing ? stPause() : stPlay()));
   if (e.key === "Delete" || e.key === "Backspace") return go(stDelete);
   if (k === "s") return go(stSplit);
+  if (k === "t") return go(fxPress);
   if (k === "q") return go(() => stTrimTo(true));
   if (k === "w") return go(() => stTrimTo(false));
   if (e.key === "ArrowLeft" || e.key === "ArrowRight") return go(() => { stPause(); stSeek(st.t + (e.key === "ArrowLeft" ? -1 : 1) * (e.shiftKey ? FPS : 1)); tlShow(st.t); });

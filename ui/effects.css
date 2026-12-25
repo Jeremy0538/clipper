@@ -1,0 +1,35 @@
+/* Transitions (0.11). */
+#fx-main { position:absolute; inset:0; z-index:0; isolation:isolate; }
+.fx-one { position:absolute; inset:0; overflow:hidden; pointer-events:none; }
+.fx-white { position:absolute; inset:0; z-index:90; background:#fff; opacity:0; pointer-events:none; }
+.fx-defs { position:absolute; }
+
+/* Choosing one */
+.fx-list { display:grid; gap:8px; }
+.fx-list h3 { margin:6px 0 0; font-size:12.5px; font-weight:700; color:var(--dim); }
+.fx-grid { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:6px; }
+.fx-tile { height:auto; min-width:0; flex-direction:column; gap:5px; padding:4px 3px 5px; font-size:11px; letter-spacing:-.02em; font-weight:600; touch-action:none; cursor:grab; }
+.fx-tile > span:last-child { max-width:calc(100% + 4px); margin-inline:-2px; } .fx-tile span { max-width:100%; overflow:hidden; text-overflow:ellipsis; line-height:1.3; }
+.fx-tile.on, .fx-tile.on:hover:not(:disabled) { background:color-mix(in srgb, var(--accent) 16%, var(--surface)); border-color:var(--accent); --bc:var(--accent); }
+.fx-pic { position:relative; display:block; width:100%; aspect-ratio:16/9; border-radius:calc(var(--r) - 5px); overflow:hidden; background:#000; }
+.fx-pic u { position:absolute; inset:0; }
+.fx-pic .a { background:color-mix(in srgb, var(--accent) 80%, #000); }
+.fx-pic .b { background:color-mix(in srgb, var(--boost) 85%, #000); }
+/* The picture of a kind. On the tile it makes way for the moving one. */
+.fx-ico .f { fill:currentColor; }
+.fx-ico .w { stroke-width:3; }
+.fx-pic > .fx-ico { position:absolute; z-index:95; inset:0; width:100%; height:100%; padding:14% 0; background:var(--surface-2); color:var(--fg); transition:opacity .15s; }
+.fx-pic.go > .fx-ico { opacity:0; }
+.fx-tile.on .fx-pic > .fx-ico { color:var(--accent); }
+.fx-narrow button { gap:6px; }
+.fx-narrow .fx-ico { width:16px; height:16px; }
+.tl-cut.on > .fx-ico { width:14px; height:14px; stroke-width:2.2; }
+.tl-cut.on > .fx-ico .w { stroke-width:3.2; }
+.fx-dirs { display:grid; grid-template-columns:repeat(4, 1fr); gap:6px; }
+.fx-dirs button { min-width:0; padding:0; }
+.fx-dirs button.on, .fx-dirs button.on:hover:not(:disabled) { background:color-mix(in srgb, var(--accent) 16%, var(--surface)); border-color:var(--accent); --bc:var(--accent); }
+.fx-narrow { display:none; }
+@media (max-width:900px) { .fx-narrow { display:grid; } .fx-wide { display:none; } .fx-grid { grid-template-columns:repeat(2, minmax(0, 1fr)); } }
+/* Panels and settings in one place (layout.css): the same. */
+.la-b .fx-narrow { display:grid; } .la-b .fx-wide { display:none; }
+@media (max-aspect-ratio:1/1) and (min-width:761px) { .fx-grid { grid-template-columns:repeat(2, minmax(0, 1fr)); } }
