@@ -1087,13 +1087,11 @@ function flyPile(list, cards, at, zoom) {
   addEventListener("pointermove", move); addEventListener("pointerup", up); addEventListener("pointercancel", up);
   return {
     landed,
-    // The system's picture is there, at the same spot: the page's goes a moment later, all at once.
+    // The picture outside the page is there, at the same spot (on Windows a window of our own, drag.rs): the page's can go.
     handOver() {
       if (over) return;
       stop();
-      const hide = () => { if (!this.flying) for (const f of fly) f.d.classList.add("hold"); };
-      // Windows says so just before its picture is there, Linux just after.
-      if (window.CLIPPER_I18N?.linux) hide(); else requestAnimationFrame(() => requestAnimationFrame(hide));
+      if (!this.flying) for (const f of fly) f.d.classList.add("hold");
     },
     // Let go over Clipper (`spot`: where, as parts of the window) or before the drag began: every card flies back to its place.
     async home(spot) {
