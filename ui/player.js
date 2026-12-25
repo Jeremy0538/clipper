@@ -335,6 +335,7 @@ function stPlay() {
 let actxRest = 0;
 const stQuiet = () => { clearTimeout(actxRest); actxRest = setTimeout(() => actx?.suspend(), 400); };   // lets go of the sound output
 function stPause() {
+  st.stopAt = null;   // only for the look at a new transition
   if (!st.playing) return;
   st.playing = false;
   stQuiet();
