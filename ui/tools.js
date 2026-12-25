@@ -502,7 +502,127 @@ TM.menu.push((c) => {
 });
 
 // ---------- 19f: markers ----------
-// (19f)
+// Chapters: a flag with a name, in the ruler. They go along with the clip under them. A chapter goes on
+// until the next one, or until its own `end`.
+TM.keep.push("marks");
+const tmMarks = () => st.doc?.marks || [];
+// stEdit: a marker goes along with the clip it is on.
+function tmHold(hold, s) {
+  for (const l of tmMarks()) { const k = st.doc.items.findIndex((i, n) => l.at >= s[n] && l.at < s[n + 1]); if (k >= 0) hold.push({ l, id: st.doc.items[k].id, off: l.at - s[k] });
+    // The end goes along with the clip that it is in. Without that clip the chapter goes on until the next one.
+    const e = l.end ? st.doc.items.findIndex((i, n) => l.end > s[n] && l.end <= s[n + 1]) : -1;
+    if (e >= 0) hold.push({ l: { set at(v) { l.end = v; }, lost() { delete l.end; } }, id: st.doc.items[e].id, off: l.end - s[e] }); }
+}
+const tmFlags = mk("div");
+tmTop.append(tmFlags);
+function tmMark(t = Math.round(st.t), open) {
+  const had = tmMarks().find((m) => Math.abs(m.at - t) <= 3);
+  if (had) return tmMarkBox(had);
+  // With a chosen piece (I and O), and the line in it, the chapter is that piece.
+  const r = typeof tmHas === "function" && tmHas() && t >= st.range.a && t <= st.range.b ? st.range : null, m = { id: stUid(), at: Math.round(r ? r.a : t), text: "", ...(r ? { end: Math.round(r.b) } : {}) };
+  stEdit(() => { st.doc.marks = [...tmMarks(), m].sort((a, b) => a.at - b.at); });
+  if (open) tmMarkBox(m); else moSay(T("Chapter put down. Press M again to give it a name."));
+}
+const tmMarkOf = (id) => tmMarks().find((m) => m.id === id);
+// Where a chapter ends: its own end, else the next one or the end of the video.
+const tmMarkEnd = (m) => Math.min(m.end || 1e9, tmMarks().find((x) => x.at > m.at)?.at ?? 1e9, total());
+const tmMarkAt = (t) => tmMarks().findLast((m) => m.at < t);
+// "Up to here", for the chapter the line is in (also after its end: then it gets longer).
+function tmMarkStop(t = Math.round(st.t)) {
+  const m = tmMarkAt(t);
+  if (!m || t - m.at < 6) return moSay(T("Start a chapter first (M)."));
+  stEdit(() => { tmMarkOf(m.id).end = t; });
+  moSay(TF("This chapter goes from {a} to {b}.", { a: stTime(m.at), b: stTime(t) }));
+}
+function tmMarkBox(m) {
+  const id = m.id, e = tmFlags.querySelector(`[data-mark="${id}"]`), r = e?.getBoundingClientRect() || tlBox.getBoundingClientRect(), inp = mk("input");
+  inp.type = "text"; inp.maxLength = 80; inp.value = m.text; inp.placeholder = T("For example: the shark"); inp.setAttribute("aria-label", T("Name of the chapter")); inp.spellcheck = false;
+  inp.oninput = () => stEdit(() => { tmMarkOf(id).text = inp.value; }, { key: "mark" + id, anim: false });
+  inp.onkeydown = (ev) => { if (ev.key === "Enter") closeShare(); };
+  const foot = mk("div", "tm-foot"), when = mk("p", "tm-when"), next = btn(T("Until the next one"), () => { stEdit(() => { delete tmMarkOf(id).end; }); show(); });
+  const show = () => { const x = tmMarkOf(id); when.replaceChildren(mk("span", "", TF("From {a} to {b}", { a: stTime(x.at), b: stTime(tmMarkEnd(x)) })), ...(x.end ? [next] : [])); };
+  show();
+  foot.append(btn(T("Remove chapter"), () => { closeShare(); stEdit(() => { st.doc.marks = tmMarks().filter((x) => x.id !== id); }); }, "danger"), btn(T("Done"), closeShare));
+  const box = tmBox(0, 0, "tm-mark-box", inp, when, mk("p", "", T("Drag the end of the bar, or put the line there and press Shift+M.")), mk("p", "", T("YouTube wants three chapters of ten seconds or more, with a name.")), foot);
+  tmPlace(box, r.left, r.top - box.offsetHeight - 6);
+  inp.focus({ preventScroll: true });
+}
+function tmMarksDraw() {
+  tmFlags.replaceChildren(...tmMarks().flatMap((m) => {
+    const to = tmMarkEnd(m), bar = mk("div", "tm-chap" + (m.end ? " own" : "")), end = mk("i", "tm-chap-e");
+    bar.style.left = tlX(m.at) + "px"; bar.style.width = Math.max(0, (to - m.at) * st.pps) + "px";
+    end.dataset.end = m.id; end.title = T("Drag: where the chapter ends"); bar.append(end);
+    const b = mk("button", "tm-flag" + (m.text ? " text" : ""));
+    b.dataset.mark = m.id; b.style.left = tlX(m.at) + "px";
+    b.append(mk("span", "", m.text)); b.title = m.text || T("Chapter"); b.setAttribute("aria-label", `${b.title} ${stTime(m.at)}`);
+    b.onclick = (e) => { if (e.detail) return; stSeek(m.at); tmMarkBox(m); };   // the keyboard; the mouse goes through `down`
+    return [bar, b];
+  }));
+  // A long text stops where the chapter ends.
+  for (const b of tmFlags.querySelectorAll(".tm-flag")) b.style.maxWidth = Math.max(12, Math.min(180, parseFloat(b.previousSibling.style.width) - 10)) + "px";
+}
+TM.draw.push(tmMarksDraw);
+TM.tidy.push(() => {
+  if (!st.doc.marks) return;
+  for (const m of st.doc.marks) m.at = clamp(Math.round(m.at), 0, Math.max(0, total() - 1));
+  st.doc.marks.sort((a, b) => a.at - b.at);
+  // An end that is past the next chapter, or before its own start, is no end.
+  for (const m of st.doc.marks) if ("end" in m) { m.end = Math.round(m.end); if (!(m.end - m.at >= 6) || m.end >= (st.doc.marks.find((x) => x.at > m.at)?.at ?? total())) delete m.end; }
+  if (!st.doc.marks.length) delete st.doc.marks;
+});
+TM.snaps.push((not) => tmMarks().flatMap((m) => [...(m.id !== not ? [m.at] : []), ...(m.end && not !== "end" + m.id && m.id !== not ? [m.end] : [])]));
+TM.down.push((e) => {
+  const id = e.target.dataset?.end, m = id && tmMarkOf(id);
+  if (!m || e.button !== 0) return false;
+  const at0 = tmMarkEnd(m), top = Math.min(total(), tmMarks().find((x) => x.at > m.at)?.at ?? 1e9);
+  closeShare();
+  return tmDrag(e, { fn: (dx) => { const s = snapTo(at0 + dx, "end" + id), x = tmMarkOf(id); snapLine(s); x.end = clamp(Math.round(s ?? at0 + dx), x.at + 6, top); st.t = Math.min(x.end, total() - 1); }, click: () => stSeek(at0 - 1) });
+});
+TM.down.push((e) => {
+  const b = e.target.closest(".tm-flag");
+  if (!b || e.button !== 0) return false;
+  const id = b.dataset.mark, at0 = tmMarkOf(id).at, end0 = tmMarkOf(id).end;
+  closeShare();
+  return tmDrag(e, {
+    fn: (dx) => { const s = snapTo(at0 + dx, id); snapLine(s); const m = tmMarkOf(id); m.at = clamp(Math.round(s ?? at0 + dx), 0, total() - 1); if (end0) m.end = end0 + m.at - at0; st.t = m.at; },
+    click: () => { stSeek(at0); setTimeout(() => tmMarkOf(id) && tmMarkBox(tmMarkOf(id)), 0); },
+  });
+});
+{
+  const b = tmButton("tm-mark", '<path d="M6 21V4M6 4.5h11l-2.5 4 2.5 4H6"/>', K("Chapter"), K("Start a chapter at the line (M)"), (e) => { e.stopPropagation(); if (total()) tmMark(undefined, true); });
+  TM.tick.push(() => { b.disabled = !total(); });
+}
+const tmMarkGo = (by) => { const t = Math.round(st.t), v = tmMarks().map((m) => m.at).filter((x) => (by < 0 ? x < t : x > t)); if (v.length) { stPause(); stSeek(by < 0 ? Math.max(...v) : Math.min(...v)); tlShow(st.t); } };
+Object.assign(TM.keys, { m: (e) => { if (!e.repeat && total()) tmMark(); }, "shift+m": (e) => { if (!e.repeat && total()) tmMarkStop(); }, "shift+arrowup": () => tmMarkGo(-1), "shift+arrowdown": () => tmMarkGo(1) });
+TM.menu.push((c) => (c.cut ? [] : [{ g: 33, label: T("Chapter starts here"), key: "M", off: !total(), click: () => tmMark(c.t, true) },
+  ...(tmMarkAt(c.t) ? [{ g: 34, label: T("Chapter ends here"), key: "Shift+M", click: () => tmMarkStop(Math.round(c.t)) }] : []),
+  ...(!c.i && tmMarks().length ? [{ g: 63, label: T("To the chapter before"), key: "Shift+↑", click: () => tmMarkGo(-1) }, { g: 64, label: T("To the next chapter"), key: "Shift+↓", click: () => tmMarkGo(1) }] : [])]));
+TM.list.push([K("Start a chapter"), "M"], [K("End the chapter"), "Shift+M"]);
+// Chapters for under the video on YouTube: the flags with a name, else the clips. The first is at
+// 0:00, there are three or more, and each lasts ten seconds at least (support.google.com/youtube/answer/9884579).
+function tmChapters(d) {
+  const len = Math.max(0, d.items.reduce((a, i) => a + i.len, 0)), v = [], hour = len >= 3600 * FPS;
+  let from = (d.marks || []).filter((m) => m.text.trim()).flatMap((m, n, all) => { const next = all[n + 1]?.at ?? len, end = m.end || next; return [{ at: m.at, text: m.text.trim() }, ...(next - end >= 10 * FPS ? [{ at: end, text: T("In between") }] : [])]; }), at = 0;   // YouTube only knows where one starts
+  if (!from.length) from = d.items.map((i) => { const m = d.media[i.m], x = { at, text: [m?.name, m?.who].filter(Boolean).join(" · ") }; at += i.len; return x; });
+  if (from[0]?.at >= 10 * FPS) from.unshift({ at: 0, text: T("Start") });
+  for (const x of from) {
+    const sec = v.length ? Math.floor(x.at / FPS) : 0;
+    if (v.length && (sec - v[v.length - 1].sec < 10 || x.text === v[v.length - 1].text)) continue;
+    v.push({ sec, text: x.text });
+  }
+  while (v.length && len / FPS - v[v.length - 1].sec < 10) v.pop();
+  const two = (n) => String(n).padStart(2, "0");
+  return v.length < 3 ? "" : v.map((x) => `${hour ? `${Math.floor(x.sec / 3600)}:${two(Math.floor(x.sec / 60) % 60)}` : Math.floor(x.sec / 60)}:${two(x.sec % 60)} ${x.text}`).join("\n");
+}
+async function tmCopyChapters(d) {
+  const text = tmChapters(d);
+  if (!text) return moSay(T("YouTube wants three chapters of ten seconds or more, with a name."));
+  try { await navigator.clipboard.writeText(text); moSay(T("Chapters copied. Paste them under your video on YouTube.")); } catch (err) { say(err); }
+}
+let tmMade = null;
+TM.out.push([95, (d) => { tmMade = JSON.parse(JSON.stringify({ items: d.items, media: d.media, marks: d.marks })); }]);
+TM.done.push(() => { const text = tmMade && tmChapters(tmMade); $("tm-chapters")?.remove(); if (!text) return; const b = btn(T("Copy the chapters"), () => tmCopyChapters(tmMade)); b.id = "tm-chapters"; b.title = text; $("tm-done").append(b); });
+TM.menu.push((c) => (c.i || c.cut ? [] : [{ g: 70, label: T("Copy chapters for YouTube"), off: !total(), click: () => tmCopyChapters(st.doc) }]));
 
 // ---------- 19g: moving a cut, another moment ----------
 // (19g)

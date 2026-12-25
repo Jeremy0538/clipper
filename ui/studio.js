@@ -132,6 +132,7 @@ function stEdit(fn, { ripple = false, key = "", anim = true } = {}) {
       const i = st.doc.items[k];
       hold.push({ l, id: i.id, off: l.at - s[k], inside: l.at + l.len <= s[k + 1], was: { m: i.m, in: val(i, "in"), speed: val(i, "speed"), len: i.len } });
     }
+    tmHold(hold, s);
   }
   fn();
   if (ripple) {
@@ -141,6 +142,8 @@ function stEdit(fn, { ripple = false, key = "", anim = true } = {}) {
       if (k >= 0) { if (!stayWith(l, st.doc.items[k], s[k], off, was, inside)) gone.add(l.id); } else if (inside) gone.add(l.id);
     }
     if (gone.size) st.doc.layers = st.doc.layers.filter((l) => !gone.has(l.id));
+    for (const h of hold) if (!findItem(h.id)) h.l.lost?.();
+    if (st.doc.marks) { const off = new Set(hold.filter((h) => !findItem(h.id)).map((h) => h.l.id)); st.doc.marks = st.doc.marks.filter((m) => !off.has(m.id)); }
   }
   stTidy();
   // Nothing changed: no step of Undo, and Redo stays.
