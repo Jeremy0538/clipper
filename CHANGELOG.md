@@ -4,6 +4,15 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.11.0-test.2
+
+- Editor mode: right-click on the timeline for everything you can do there.
+- Editor mode: J, K and L play back, stop and play faster. I and O choose a piece, Delete takes it out.
+- Editor mode: a magnet you can turn off, chapters (M), and a brush that copies the settings of a clip to others.
+- Editor mode: slow down one moment in a clip, and let a zoom move along.
+- Editor mode: switch a clip off without deleting it (D), and replace a clip while its settings stay.
+- Before you export, Clipper checks your video for forgotten pieces and clips without sound.
+
 ## 0.11.0-test.1
 
 - Editor mode: drag the timeline higher or lower, and the side panels wider, smaller or shut. Double-click puts them back.
