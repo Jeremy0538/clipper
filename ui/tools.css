@@ -106,7 +106,7 @@ body.tm-dragging, body.tm-dragging * { cursor:ew-resize !important; }
 .tl-wave > i { position:absolute; top:0; bottom:0; }
 
 /* ---------- 19i: a zoom that moves ---------- */
-/* (19i) */
+.tl-zoom.tm-moves { background:linear-gradient(90deg, var(--boost), color-mix(in srgb, var(--boost) 45%, var(--accent))); }
 
 /* ---------- 19j: the whole video in a strip ---------- */
 /* (19j) */

@@ -870,7 +870,34 @@ TM.out.push([20, (d) => {
 }]);
 
 // ---------- 19i: a zoom that moves ----------
-// (19i)
+// A zoom that moves: `to` = { x, y, s } is where it ends. player.js and render.rs do the sums.
+let tmEnd = false;
+const tmZoomShow = (i, z) => stSeek(tmStart(i) + (z.to && tmEnd ? z.at + z.len - Math.max(2, Math.min(z.ease, z.len / 2)) : z.at + Math.min(z.ease, Math.floor(z.len / 2))));
+(TM.panel.zoom ||= []).push((i, k) => {
+  const z = i.zooms[k], id = i.id, now = () => findItem(id).zooms[k];
+  const v = [chips(T("While zoomed in"), [[0, T("Stand still")], [1, T("Move along")]], z.to ? 1 : 0, (on) => {
+    tmEnd = !!on;
+    stEdit(() => { const q = now(); if (on) q.to = q.to || { x: q.x, y: q.y, s: q.s }; else delete q.to; });
+    if (on) moSay(T("Now click in the video on what you want to see at the end."));
+    tmZoomShow(findItem(id), now());
+  })];
+  if (z.to) v.push(chips(T("What you set now"), [[0, T("Start of the zoom")], [1, T("End of the zoom")]], tmEnd ? 1 : 0, (end) => { tmEnd = !!end; inspect(); tmZoomShow(findItem(id), now()); }),
+    tmEnd ? slider(T("How close at the end"), { min: 110, max: 500, step: 5, get: () => now().to.s * 100, set: (x) => { now().to.s = x / 100; }, fmt: (x) => (x / 100).toLocaleString(LOC(), { maximumFractionDigits: 1 }) + "×", key: "zt" + id + k }) : null);
+  return v;
+});
+// A click in the video, while the end is what you set: what is under the mouse goes to the middle there.
+$("st-frame").addEventListener("pointerdown", (e) => {
+  const i = st.doc && only(), k = st.zoom, z = i && k != null && i.zooms?.[k];
+  if (e.button !== 0 || !z?.to) return;
+  if (!tmEnd) { setTimeout(() => { const n = findItem(i.id); if (n?.zooms?.[k]) tmZoomShow(n, n.zooms[k]); }, 0); return; }
+  e.stopImmediatePropagation(); e.preventDefault(); stPause();
+  const r = $("st-frame").getBoundingClientRect(), now = zoomAt(i, Math.floor(st.t) - tmStart(i)) || { s: 1, x: .5, y: .5 };
+  const to = (p, f) => { const src = f * (1 - 1 / now.s) + p / now.s; return clamp((src - .5 / z.to.s) / (1 - 1 / z.to.s), 0, 1); };
+  const x = to((e.clientX - r.left) / r.width, now.x), y = to((e.clientY - r.top) / r.height, now.y);
+  stEdit(() => { Object.assign(findItem(i.id).zooms[k].to, { x, y }); });
+  tmZoomShow(findItem(i.id), findItem(i.id).zooms[k]);
+}, true);
+TM.draw.push(() => { for (const [id, e] of tlEls) { const i = findItem(id); for (const b of e.querySelectorAll(".tl-zoom")) b.classList.toggle("tm-moves", !!i?.zooms?.[b.dataset.zoom]?.to); } });
 
 // ---------- 19j: the whole video in a strip ----------
 // (19j)

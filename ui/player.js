@@ -178,7 +178,8 @@ function zoomAt(i, local) {
   for (const z of i.zooms || []) {
     if (local < z.at || local >= z.at + z.len) continue;
     const e = clamp(z.ease, 1, Math.max(1, Math.floor(z.len / 2))), p = clamp(Math.min((local - z.at) / e, (z.at + z.len - local) / e), 0, 1);
-    return { s: 1 + (z.s - 1) * p * p * (3 - 2 * p), x: z.x, y: z.y };
+    const to = z.to || z, g = clamp((local - z.at) / Math.max(1, z.len - 1), 0, 1), q = g * g * (3 - 2 * g), go = (k) => z[k] + (to[k] - z[k]) * q;
+    return { s: 1 + (go("s") - 1) * p * p * (3 - 2 * p), x: go("x"), y: go("y") };
   }
   return null;
 }
