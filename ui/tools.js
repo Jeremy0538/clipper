@@ -277,7 +277,102 @@ TM.menu.push((c) => (c.i || c.cut ? [] : [{ g: 60, label: T("Play around the lin
 TM.list.push([K("Back, stop, forward; again is faster"), "J", "|", "K", "|", "L"], [K("Cut before / after the line"), "↑", "|", "↓"]);
 
 // ---------- 19b: a piece of the timeline ----------
-// (19b)
+// A piece of the timeline: I is where it starts, O where it ends. Throw it away, or export only that.
+const tmHas = () => st.range && st.range.b - st.range.a >= 6;
+function tmRange(a, b) {
+  a = clamp(Math.round(a), 0, total()); b = clamp(Math.round(b), 0, total());
+  if (!st.range) select(null);
+  st.range = { a: Math.min(a, b), b: Math.max(a, b) };
+  tmRangeDraw();
+}
+const tmIn = () => tmRange(st.t, st.range && st.range.b > st.t ? st.range.b : total());
+const tmOutHere = () => tmRange(st.range && st.range.a < st.t ? st.range.a : 0, st.t);
+const tmRangeOff = () => { const had = !!st.range; st.range = null; tmRangeDraw(); return had; };
+const tmBand = mk("div", "tm-band"), tmShade = mk("div", "tm-shade");
+{
+  const go = mk("button", "tm-cutout"), x = mk("button", "tm-x");
+  x.innerHTML = '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>';
+  go.innerHTML = '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M9.5 7V4.5h5V7M7 7l1 13h8l1-13"/></svg><span></span>';
+  go.onclick = () => tmCutOut(); x.onclick = tmRangeOff;
+  tmBand.append(mk("i", "tm-l"), mk("i", "tm-r")); tmShade.append(mk("span")); tmShade.lastChild.append(go, x);
+  tmTop.append(tmBand); tmOver.append(tmShade);
+}
+function tmRangeDraw() {
+  const r = st.range, on = !!st.doc && !!r;
+  tmBand.classList.toggle("on", on); tmShade.classList.toggle("on", on);
+  if (!on) return;
+  r.b = Math.min(r.b, total()); r.a = Math.min(r.a, r.b);
+  const w = (r.b - r.a) * st.pps, [go, x] = tmShade.querySelectorAll("button");
+  for (const e of [tmBand, tmShade]) { e.style.left = tlX(r.a) + "px"; e.style.width = w + "px"; }
+  tmShade.style.setProperty("--mid", tlTop("main") + TL.main / 2 - 24 + "px");
+  // Long music plays on, so the red stops above it.
+  const hit = st.doc.layers.filter((l) => isSound(l) && l.at < r.b && l.at + l.len > r.a), low = Math.max(0, ...hit.filter((l) => !tmMusic(l)).map((l) => tlTop(l))), top = Math.min(...hit.filter(tmMusic).map((l) => tlTop(l)));
+  tmShade.style.bottom = "auto"; tmShade.style.height = top < Infinity && top > low ? top - 26 + "px" : "calc(100% - 24px)";
+  go.lastChild.textContent = TF("Cut out {time}", { time: secsText(r.b - r.a) }); go.title = T("Throw this piece away and close the gap (Delete)"); go.disabled = !tmHas();
+  x.title = T("Forget this piece (Esc)"); x.setAttribute("aria-label", x.title);
+  tmShade.classList.toggle("tight", w < 170);
+}
+// Everything between the two ends goes, also of texts and photos; long music stays where it is.
+function tmCutOut() {
+  if (!tmHas()) return;
+  const { a, b } = st.range, key = "cutout" + Date.now(), side = (l) => !tmMusic(l);
+  stPause();
+  stEdit(() => { for (const t of [a, b]) {
+    const m = itemAt(t);
+    if (m && t - m.at >= 6 && m.at + m.i.len - t >= 6) cutItem(m.i, t - m.at);
+    for (const l of [...st.doc.layers]) if (side(l) && t - l.at >= 6 && l.at + l.len - t >= 6) cutItem(l, t - l.at);
+  } }, { key, anim: false });
+  const s = starts(), mid = (at, len) => at + len / 2 > a && at + len / 2 < b;
+  const gone = new Set([...st.doc.items.filter((i, k) => mid(s[k], i.len)), ...st.doc.layers.filter((l) => side(l) && mid(l.at, l.len))].map((i) => i.id));
+  st.range = null;
+  stEdit(() => { st.doc.items = st.doc.items.filter((i) => !gone.has(i.id)); st.doc.layers = st.doc.layers.filter((l) => !gone.has(l.id)); st.sel.clear(); st.t = a; }, { ripple: true, key });
+  lastKey = ""; tlShow(st.t);
+}
+TM.draw.push(tmRangeDraw);
+TM.esc.push(tmRangeOff);
+TM.snaps.push(() => (st.range ? [st.range.a, st.range.b] : []));
+TM.keys.i = tmIn; TM.keys.o = tmOutHere;
+TM.keys.delete = TM.keys.backspace = () => (tmHas() && !st.sel.size && !st.cut ? tmCutOut() : false);
+TM.down.push((e) => {
+  if (e.button !== 0) return false;
+  const end = e.target.classList.contains("tm-l") ? "a" : e.target.classList.contains("tm-r") ? "b" : null, top = e.clientY - tlBox.getBoundingClientRect().top < TL.ruler;
+  if (!end && !(top && e.shiftKey)) return false;
+  stPause();
+  const at = (v) => { const f = clamp(tlFrame(v.clientX), 0, total()), k = st.range; st.range = null; const s = snapTo(f); st.range = k; snapLine(s); return s ?? f; };
+  const still = end ? st.range[end === "a" ? "b" : "a"] : at(e);
+  const move = (v) => { const f = at(v); tmRange(still, f); stSeek(f >= still ? f - 1 : f); };
+  const up = () => { removeEventListener("pointermove", move, true); removeEventListener("pointerup", up, true); removeEventListener("pointercancel", up, true); snapLine(null); if (!tmHas()) tmRangeOff(); };
+  addEventListener("pointermove", move, true); addEventListener("pointerup", up, true); addEventListener("pointercancel", up, true);
+  return true;
+});
+TM.menu.push((c) => (c.cut ? [] : [...(c.i ? [] : [{ g: 30, label: T("Start of a piece"), key: "I", off: !total(), click: tmIn }, { g: 31, label: T("End of the piece"), key: "O", off: !total(), click: tmOutHere }]), ...(tmHas() ? [{ g: 32, label: T("Throw the chosen piece away"), key: c.i ? "" : "Del", danger: true, click: tmCutOut }] : [])]));
+TM.list.push([K("Start / end of a piece"), "I", "|", "O"]);
+// Only that piece as a video.
+let tmOnly = false;
+TM.ask.push(() => {
+  const old = $("tm-only"); old?.remove(); tmOnly = false;
+  if (!tmHas()) return;
+  const { a, b } = st.range, l = mk("label", "st-choice"), c = mk("input"), s = mk("span");
+  l.id = "tm-only"; c.type = "checkbox";
+  s.append(mk("b", "", T("Only the chosen piece")), mk("small", "", TF("From {a} to {b}.", { a: stTime(a), b: stTime(b) })));
+  c.onchange = () => { tmOnly = c.checked; $("ex-len").textContent = stTime(tmOnly ? b - a : total()); };
+  l.append(c, s); $("tm-ask").prepend(l);
+});
+TM.out.push([90, (d) => {
+  if (!tmOnly || !tmHas()) return;
+  const { a, b } = st.range, isPic = (i) => !i.m || d.media[i.m].kind === "image";
+  // Off the front and the end of one thing; a zoom that has begun already goes on from there.
+  const cut = (i, front, back) => {
+    if (front > 0) { if (!isPic(i)) i.in = val(i, "in") + front / FPS * val(i, "speed"); for (const z of i.zooms || []) z.at -= front; i.fin = 0; }
+    if (back > 0) i.fout = 0;
+    i.len -= Math.max(0, front) + Math.max(0, back);
+    return i.len > 0;
+  };
+  let at = 0, first = true;
+  d.items = d.items.filter((i) => { const s = at; at += i.len; if (at <= a || s >= b) return false; const ok = cut(i, a - s, at - b); if (first) delete i.trans; first = false; return ok; });
+  d.layers = d.layers.filter((l) => { const s = l.at, e = s + l.len; if (e <= a || s >= b) return false; l.at = Math.max(0, s - a); return cut(l, a - s, e - b); });
+  if (d.marks) d.marks = d.marks.filter((m) => m.at >= a && m.at < b).map((m) => ({ ...m, at: m.at - a, ...(m.end ? { end: Math.min(m.end, b) - a } : {}) }));
+}]);
 
 // ---------- 19d: the magnet ----------
 // (19d)

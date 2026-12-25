@@ -23,7 +23,22 @@ body.tm-dragging, body.tm-dragging * { cursor:ew-resize !important; }
 #st-time[data-rate]:not([data-rate=""])::after { content:attr(data-rate); position:absolute; left:calc(100% + 8px); top:50%; translate:0 -50%; padding:1px 6px; border-radius:4px; background:var(--accent); color:var(--on-accent); font-size:12px; font-weight:700; }
 
 /* ---------- 19b: a piece of the timeline ---------- */
-/* (19b) */
+.tm-band, .tm-shade { position:absolute; display:none; }
+:is(.tm-band, .tm-shade).on { display:block; }
+.tm-shade { top:24px; bottom:0; background:repeating-linear-gradient(135deg, color-mix(in srgb, var(--danger) 34%, transparent) 0 7px, color-mix(in srgb, var(--danger) 16%, transparent) 7px 14px); border:solid var(--danger); border-width:0 1px; box-sizing:border-box; }
+.tm-band { top:0; height:24px; box-sizing:border-box; background:linear-gradient(var(--danger), var(--danger)) 0 100% / 100% 3px no-repeat; }
+.tm-band > i { position:absolute; top:0; bottom:0; z-index:1; width:10px; border-radius:3px; background:var(--danger); cursor:ew-resize; pointer-events:auto; }
+.tm-band > .tm-l { left:-1px; } .tm-band > .tm-r { right:-1px; }
+.tm-band > i::after { content:""; position:absolute; inset:0 -5px; }
+.tm-band > i::before { content:""; position:absolute; left:4px; top:7px; bottom:7px; width:2px; border-radius:1px; background:#fff; }
+/* The button lies on the clips, so the times above them stay readable. */
+.tm-shade > span { position:absolute; left:50%; top:var(--mid); translate:-50% -50%; display:flex; gap:2px; pointer-events:auto; }
+.tm-shade.tight > span { left:calc(100% + 6px); translate:0 -50%; }
+.tm-shade button { display:flex; align-items:center; gap:6px; height:28px; padding:0 10px; border:0; --bc:transparent; font-size:12.5px; font-weight:700; white-space:nowrap; border-radius:var(--r) 0 0 var(--r); background:color-mix(in srgb, var(--danger) 62%, #fff); color:#2a0505; font-variant-numeric:tabular-nums; }
+.tm-shade button:hover:not(:disabled) { background:color-mix(in srgb, var(--danger) 46%, #fff); }
+.tm-shade button svg.ico { width:15px; height:15px; stroke-width:2.1; }
+.tm-shade .tm-x { width:28px; padding:0; justify-content:center; border-radius:0 var(--r) var(--r) 0; }
+#tm-ask:not(:empty) { display:flex; flex-direction:column; gap:8px; }
 
 /* ---------- 19d: the magnet ---------- */
 /* (19d) */
