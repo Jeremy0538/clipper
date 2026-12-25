@@ -45,6 +45,7 @@ function room(i) {
 // Drawn on a canvas in the video's own size; the export uses this very picture.
 const textCache = new Map();
 function drawText(l) {
+  if (l.hide) return hideDraw(l);
   const key = JSON.stringify([l.text, l.font, l.size, l.color, l.line, l.box, l.align, l.x, l.y, l.rot, st.doc.w, st.doc.h, document.fonts.check(`40px "${l.font}"`)]);
   const had = textCache.get(l.id);
   if (had?.key === key) return had;

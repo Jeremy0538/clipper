@@ -58,7 +58,7 @@ const PANELS = {
     }));
     return [hint(T("Click a style. The text appears at the line, and you type on the right.")), grid];
   },
-  photos: () => filesPanel(false),
+  photos: () => [...filesPanel(false), ...(PANELS.effects ? [] : hidePanel())],
   sound: () => filesPanel(true),
   trans: () => fxPanel(),
   camera: () => camPanel(),
@@ -186,7 +186,7 @@ function placeFirst(v) {
 }
 function itemPanel(i) {
   const m = stMedia(i), main = inMain(i.id);
-  if (!m) return textPanel(i);
+  if (!m) return window.hideSettings?.(i) || textPanel(i);
   const head = mk("div", "st-title");
   head.append(mk("h2", "", tlLabel(i)), mk("small", "", [m.made ? fmtWhen(m.made) : "", secsText(i.len)].filter(Boolean).join(" · ")));
   if (m.gone) return [head, hint(T("This file can't be found any more. Delete it here, or ask your friend to send it again."))];

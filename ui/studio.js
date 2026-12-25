@@ -246,6 +246,7 @@ function cutItem(i, n) {
   }
   i.len = n;
   if (main) st.doc.items.splice(st.doc.items.indexOf(i) + 1, 0, b); else { b.at = i.at + n; st.doc.layers.push(b); }
+  if (i.path) b.path = i.path.map((q) => ({ ...q, t: q.t - n }));
   return b;
 }
 function stSplit() {
@@ -291,6 +292,7 @@ function trimItem(i, a, b) {
   if (!img && a) i.in = Math.max(0, val(i, "in") + a / FPS * sp);
   if (a && i.zooms) i.zooms = i.zooms.filter((z) => z.at + z.len - a >= 12).map((z) => ({ ...z, at: Math.max(0, z.at - a), len: z.len - Math.max(0, a - z.at) }));
   i.len = clamp(i.len - a - b, 6, room(i));
+  for (const q of i.path || []) q.t -= a;
   return a;
 }
 let board = [];   // `md`: the file's entry, for pasting into another video

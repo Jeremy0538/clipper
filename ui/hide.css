@@ -1,0 +1,7 @@
+/* The box that hides something (0.11) */
+.st-w > .fx-hide { position:absolute; overflow:hidden; }
+.fx-hide i { position:absolute; inset:0; }
+.fx-hide.black { background:#000; }
+.fx-hide-svg { position:absolute; }
+.fx-hide-go { display:grid; grid-template-columns:1fr 1fr; gap:6px; }
+.fx-hide-go button { min-width:0; }
