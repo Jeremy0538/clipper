@@ -1068,6 +1068,7 @@
  "Ready to put on YouTube. Open Clipper.": "Klaar om op YouTube te zetten. Open Clipper.",
  "Another video is still on its way to {name}": "Er is nog een andere video onderweg naar {name}",
  "The camera was unplugged or another program took it.": "De camera is losgehaald of een ander programma heeft hem overgenomen.",
+ "Place in the video": "Plek in de video",
  "Windows doesn't let Clipper use the camera. Turn it on in Windows: Settings → Privacy → Camera, and also for the microphone.": "Clipper mag de camera van Windows niet gebruiken. Zet dat aan in Windows: Instellingen → Privacy → Camera, en ook voor de microfoon.",
  "No camera or no microphone found. Plug it in and try again.": "Geen camera of microfoon gevonden. Sluit hem aan en probeer het opnieuw.",
  "The camera doesn't start. Another program, like Discord, may be using it. Turn it off there and try again.": "De camera start niet. Misschien gebruikt een ander programma hem, zoals Discord. Zet hem daar uit en probeer het opnieuw.",
