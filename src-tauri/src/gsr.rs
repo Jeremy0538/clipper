@@ -456,9 +456,10 @@ impl Gsr {
         *p = None;
         drop(p);
         clog!("ERROR gpu-screen-recorder stopped by itself ({status:?})");
-        self.emit(Event::Disconnected);
+        // Before the event: whoever hears it may start again right away.
         self.buffer.store(false, Ordering::SeqCst);
         self.recording.store(false, Ordering::SeqCst);
+        self.emit(Event::Disconnected);
     }
 
     async fn ask(&self, name: &str, data: Value) -> Result<Value> {

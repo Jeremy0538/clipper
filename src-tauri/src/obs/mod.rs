@@ -233,9 +233,9 @@ impl ObsManager {
             crate::clog!("Visual C++ runtime install: {result:?}");
             why = match result {
                 Ok(vcruntime::Outcome::Installed) => None,
-                Ok(vcruntime::Outcome::NeedsRestart) => Some("Restart Windows to finish installing it.".to_string()),
-                Ok(vcruntime::Outcome::Failed(r)) => Some(format!("Clipper could not install it: {r}.")),
-                Err(e) => Some(format!("Clipper could not install it: {e:#}.")),
+                Ok(vcruntime::Outcome::NeedsRestart) => Some(crate::i18n::t("Restart Windows to finish installing it.")),
+                Ok(vcruntime::Outcome::Failed(r)) => Some(crate::i18n::tf("Clipper could not install it: {error}.", &[("error", &r)])),
+                Err(e) => Some(crate::i18n::tf("Clipper could not install it: {error}.", &[("error", &format!("{e:#}"))])),
             };
             let now = vcruntime::installed();
             if !vcruntime::too_old(now) {
@@ -243,12 +243,10 @@ impl ObsManager {
                 return;
             }
         }
-        report(format!(
-            "error: OBS needs a newer Microsoft Visual C++ Runtime (this PC has {}). {}Install it from {} and Clipper goes on by itself.",
-            vcruntime::show(have),
-            why.map(|w| w + " ").unwrap_or_default(),
-            vcruntime::URL
-        ));
+        report(format!("error: {}", crate::i18n::tf(
+            "OBS needs a newer Microsoft Visual C++ Runtime (this PC has {version}). {why}Install it from {url} and Clipper goes on by itself.",
+            &[("version", &vcruntime::show(have)), ("why", &why.map(|w| w + " ").unwrap_or_default()), ("url", &vcruntime::URL)],
+        )));
         while vcruntime::too_old(vcruntime::installed()) {
             if self.quitting.load(Ordering::SeqCst) {
                 return;

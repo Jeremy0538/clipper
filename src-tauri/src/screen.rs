@@ -13,6 +13,10 @@ use anyhow::{Context, Result};
 use serde::Serialize;
 use serde_json::json;
 
+// English here (they are compared); `modes::shown` translates them.
+pub const SCREEN_GONE: &str = crate::i18n::k("The screen chosen in Settings is not connected; choose another one");
+pub const NO_MONITORS: &str = crate::i18n::k("No monitors found");
+
 pub const SCREEN_SCENE: &str = "Screen";
 pub const ALL: &str = "all";
 pub const PRIMARY: &str = "primary";
@@ -130,10 +134,10 @@ pub async fn prepare(obs: &ObsClient, choice: &str, audio_inputs: &[&str], (cw, 
     if chosen.is_empty() {
         // A screen picked by hand that is gone: never record another one instead.
         anyhow::ensure!(choice == ALL || choice == PRIMARY || choice == FOCUSED,
-            "The screen chosen in Settings is not connected; choose another one");
+            SCREEN_GONE);
         chosen = monitors.iter().take(1).collect();
     }
-    anyhow::ensure!(!chosen.is_empty(), "No monitors found");
+    anyhow::ensure!(!chosen.is_empty(), NO_MONITORS);
     let min_x = chosen.iter().map(|m| m.x).min().unwrap();
     let min_y = chosen.iter().map(|m| m.y).min().unwrap();
     let full_w = chosen.iter().map(|m| (m.x - min_x) as u32 + m.w).max().unwrap();

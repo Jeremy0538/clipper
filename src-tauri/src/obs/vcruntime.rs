@@ -199,7 +199,7 @@ mod win {
             };
             if let Err(e) = ShellExecuteExW(&mut info) {
                 if e.code() == ERROR_CANCELLED.to_hresult() {
-                    return Ok(Outcome::Failed("Windows asked for permission and it was declined".into()));
+                    return Ok(Outcome::Failed(crate::i18n::t("Windows asked for permission and it was declined")));
                 }
                 bail!("could not start the installer: {e}");
             }

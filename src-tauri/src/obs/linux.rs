@@ -48,7 +48,7 @@ impl ObsManager {
                     }
                 }
                 _ => {
-                    report("error: Clipper needs gpu-screen-recorder to record. Install it and Clipper goes on by itself.".into());
+                    report(format!("error: {}", crate::i18n::t("Clipper needs gpu-screen-recorder to record. Install it and Clipper goes on by itself.")));
                     tokio::select! {
                         _ = tokio::time::sleep(Duration::from_secs(10)) => {}
                         _ = self.retry.notified() => {}
@@ -101,7 +101,7 @@ impl ObsManager {
             Target::Game(pid) => hypr::screen_of(&[*pid]).or_else(|| hypr::pick(&screens, "primary")),
             Target::Screen(choice) => hypr::pick(&screens, choice),
         }
-        .with_context(|| if screens.is_empty() { "No monitors found" } else { "The screen chosen in Settings is not connected; choose another one" })
+        .with_context(|| if screens.is_empty() { crate::screen::NO_MONITORS } else { crate::screen::SCREEN_GONE })
     }
 
     pub fn gsr_setup(&self) -> Result<gsr::Setup> {

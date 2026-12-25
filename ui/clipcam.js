@@ -78,6 +78,7 @@ function ecSync() {
   ecArea.classList.toggle("hidden", !ecShown());
   $("ed-cam-on").checked = ec.on;
   if (!ecShown()) ecv.pause(); else ecFit();
+  edDraw();
 }
 async function clipCamOpen(path, stale) {
   clipCamClose();
@@ -86,7 +87,6 @@ async function clipCamOpen(path, stale) {
   Object.assign(ec, { cam, path, on: true });
   ecv.src = videoSrc(cam.file);
   ecSync();
-  ecTick();
 }
 function clipCamClose() {
   if (!ec.cam) return;
@@ -95,11 +95,11 @@ function clipCamClose() {
   ecDrop(false);
   ecSync();
 }
-// Follows the clip: the same moment while it plays, is paused or is scrubbed.
-function ecTick() {
-  if (!ec.cam) return;
-  requestAnimationFrame(ecTick);
-  if (!ec.on || $("view-editor").classList.contains("hidden") || ecv.readyState < 1) return;
+// Follows the clip: the same moment while it plays, is paused or is scrubbed (editor.js tick).
+// A jump at a time: when it has landed, the next draw goes on to the newest spot.
+for (const e of ["loadedmetadata", "seeked", "play", "pause"]) ecv.addEventListener(e, edDraw);
+function ecFollow() {
+  if (!ec.cam || !ec.on || ecv.readyState < 1) return;
   const t = (ed.shownTime ?? edv.currentTime) - ec.cam.offset, there = t >= 0 && t <= ecv.duration;
   ecBox.classList.toggle("away", !there);
   const v = there ? edv.style.opacity || "1" : "";

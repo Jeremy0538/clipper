@@ -449,7 +449,7 @@ fn act(app: &tauri::AppHandle, slot: Slot) {
         Slot::Record => {
             tauri::async_runtime::spawn(async move {
                 if let Err(e) = crate::modes::toggle_recording(&app).await {
-                    crate::report_error_t(&app, "Recording: {error}", &[("error", &e)]);
+                    crate::report_error_t(&app, "Recording: {error}", &[("error", &crate::modes::shown(&e))]);
                 }
             });
         }
@@ -457,7 +457,7 @@ fn act(app: &tauri::AppHandle, slot: Slot) {
             tauri::async_runtime::spawn(async move {
                 let on = !tauri::Manager::state::<crate::AppState>(&app).user.lock().await.clipping_enabled;
                 if let Err(e) = crate::modes::set_clipping_enabled(&app, on).await {
-                    crate::report_error_t(&app, "Clipping: {error}", &[("error", &e)]);
+                    crate::report_error_t(&app, "Clipping: {error}", &[("error", &crate::modes::shown(&e))]);
                 }
                 // The page's switches follow (as after the tray item).
                 let _ = tauri::Emitter::emit(&app, "settings-changed", ());
@@ -468,7 +468,7 @@ fn act(app: &tauri::AppHandle, slot: Slot) {
                 let running = tauri::Manager::state::<crate::AppState>(&app).status.lock().await.buffer;
                 let r = if running { crate::modes::stop_clipping(&app).await } else { crate::modes::start_clipping(&app).await };
                 if let Err(e) = r {
-                    crate::report_error_t(&app, "Clipping: {error}", &[("error", &e)]);
+                    crate::report_error_t(&app, "Clipping: {error}", &[("error", &crate::modes::shown(&e))]);
                 }
             });
         }

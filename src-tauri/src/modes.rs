@@ -162,7 +162,7 @@ pub async fn start_replay_buffer(app: &AppHandle) -> Result<(), String> {
         return Ok(());
     };
     let msg = format!("{e:#}");
-    if msg.contains("not connected") || msg.contains("did not answer") || msg.contains("connection closed") {
+    if retry_later(&msg) {
         return Err(msg);
     }
     let running = crate::recorder::buffer_active(&st.obs).await.unwrap_or(false);
@@ -199,12 +199,41 @@ pub async fn start_replay_buffer(app: &AppHandle) -> Result<(), String> {
 
 /// The error of a start that switched to CPU encoding (OBS restarts): not a
 /// failure to report, the start is tried again once OBS is back.
-pub const CPU_FALLBACK: &str = "The GPU encoder didn't start, so Clipper switched to CPU encoding. Start clipping again in a moment.";
+pub const CPU_FALLBACK: &str = crate::i18n::k("The GPU encoder didn't start, so Clipper switched to CPU encoding. Start clipping again in a moment.");
 /// The same for HDR clips: the AV1 encoder didn't start, OBS restarts with H.264.
-pub const HDR_FALLBACK: &str = "Your graphics card couldn't record HDR (AV1), so Clipper turned HDR clips off. Start clipping again in a moment.";
+pub const HDR_FALLBACK: &str = crate::i18n::k("Your graphics card couldn't record HDR (AV1), so Clipper turned HDR clips off. Start clipping again in a moment.");
 /// A start that failed only because Clipper switched encoders (OBS restarts and the start is tried again).
 pub fn is_fallback(e: &str) -> bool {
     e == CPU_FALLBACK || e == HDR_FALLBACK
+}
+
+/// OBS isn't ready to answer (still starting, code 207 = "not ready") or is gone: nothing is wrong
+/// with the encoder, and the same start works a moment later.
+pub fn retry_later(e: &str) -> bool {
+    ["not connected", "did not answer", "connection closed", "(code 207)"].iter().any(|s| e.contains(s))
+}
+
+/// A failed start or recording as the user reads it: in their language, without OBS's own words
+/// for "not ready yet".
+pub fn shown(e: &str) -> String {
+    if retry_later(e) && e != crate::screen::SCREEN_GONE {
+        clog!("shown as not ready: {e}");
+        return crate::i18n::t("The recorder isn't ready yet. Try again in a moment.");
+    }
+    crate::i18n::t(e)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_recorder_that_is_not_ready_is_tried_again() {
+        // A tester's log, 2026-11-13: this turned clipping off and the GPU encoder too.
+        assert!(super::retry_later("StartReplayBuffer failed (code 207): OBS is not ready to perform the request."));
+        assert!(super::retry_later("OBS is not connected") && super::retry_later("StartReplayBuffer: OBS did not answer"));
+        assert!(!super::retry_later("StartReplayBuffer failed (code 702): "));
+        assert!(!super::retry_later(super::CPU_FALLBACK));
+        assert_eq!(super::shown(crate::screen::SCREEN_GONE), crate::screen::SCREEN_GONE);
+    }
 }
 
 /// "Stop clipping" by hand: stays stopped until Start clipping, the next game

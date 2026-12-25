@@ -643,7 +643,7 @@ async fn get_status(state: tauri::State<'_, AppState>) -> Result<Status, String>
 
 #[tauri::command]
 async fn start_buffer(app: AppHandle) -> Result<(), String> {
-    modes::start_clipping(&app).await.map_err(|e| { clog!("start clipping: {e}"); e })
+    modes::start_clipping(&app).await.map_err(|e| { clog!("start clipping: {e}"); modes::shown(&e) })
 }
 
 #[tauri::command]
@@ -672,7 +672,7 @@ pub enum RecLead {
 
 #[tauri::command]
 async fn toggle_recording(app: AppHandle) -> Result<(), String> {
-    modes::toggle_recording(&app).await.map_err(|e| { clog!("recording: {e}"); e })
+    modes::toggle_recording(&app).await.map_err(|e| { clog!("recording: {e}"); modes::shown(&e) })
 }
 
 #[tauri::command]
@@ -1784,7 +1784,7 @@ async fn fit_for_share(app: &AppHandle, path: &str, max_mb: Option<f64>, progres
         path: info.path.clone(), start: 0.0, end: info.duration, target_mb,
         camera: cam.as_ref().map(|c| c.0), cam: cam.as_ref().map(|c| c.1.clone()), ..Default::default()
     };
-    let failed = |e: anyhow::Error| { clog!("ERROR share export: {e:#}"); format!("Could not make the copy: {e:#}") };
+    let failed = |e: anyhow::Error| { clog!("ERROR share export: {e:#}"); i18n::tf("Could not make the copy: {error}", &[("error", &format!("{e:#}"))]) };
     let progress: std::sync::Arc<dyn Fn(u32) + Send + Sync> = std::sync::Arc::new(progress);
     let tell = || { let p = progress.clone(); move |pc| p(pc) };
     let mut out = editor::export(&tools, &out_dir, &info, &req(fit), tell()).await.map_err(failed)?;
@@ -2061,7 +2061,7 @@ async fn recover_leftovers(app: AppHandle, started: std::time::SystemTime) {
 #[tauri::command]
 async fn pick_folder(app: AppHandle, start: Option<String>) -> Result<Option<String>, String> {
     use tauri_plugin_dialog::DialogExt;
-    let mut d = app.dialog().file().set_title("Choose a folder for your clips");
+    let mut d = app.dialog().file().set_title(i18n::t("Choose a folder for your clips"));
     if let Some(s) = start.filter(|s| std::path::Path::new(s).is_dir()) {
         d = d.set_directory(s);
     }
@@ -2076,8 +2076,8 @@ async fn pick_pictures(app: AppHandle) -> Result<Vec<String>, String> {
     let st = app.state::<AppState>();
     let shots = st.clips_dir().join(clips::SCREENSHOTS);
     let start = if shots.is_dir() { shots } else { st.clips_dir() };
-    let d = app.dialog().file().set_title("Add pictures to the report")
-        .add_filter("Pictures", &["png", "jpg", "jpeg", "gif", "webp"]).set_directory(start);
+    let d = app.dialog().file().set_title(i18n::t("Add pictures to the report"))
+        .add_filter(i18n::t("Pictures"), &["png", "jpg", "jpeg", "gif", "webp"]).set_directory(start);
     let picked = tauri::async_runtime::spawn_blocking(move || d.blocking_pick_files()).await.map_err(|e| e.to_string())?;
     Ok(picked.unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()).map(|p| p.to_string_lossy().into_owned()).collect())
 }
@@ -2152,13 +2152,12 @@ async fn change_clips_dir(app: &AppHandle, path: &str, move_clips: bool) -> Resu
     // target_for picked "<folder>\Clipper" without looking inside it: never claim
     // (and later size-limit) a folder of someone else's files.
     if !path.is_empty() && !same && !clips::is_ours(&new) && !clips::is_empty(&new) {
-        return Err(format!("{} already has other files in it; pick another folder", new.display()));
+        return Err(i18n::tf("{folder} already has other files in it; pick another folder", &[("folder", &new.display())]));
     }
     if move_clips && !same && !clips::is_ours(&old) {
-        return Err(format!(
-            "Clipper can't move the clips out of {}: it doesn't know that folder as its own. \
-             Untick \"Move my clips there too\" and move them yourself.",
-            old.display()
+        return Err(i18n::tf(
+            "Clipper can't move the clips out of {folder}: it doesn't know that folder as its own. Untick “Move my clips to the new folder” and move them yourself.",
+            &[("folder", &old.display())],
         ));
     }
     std::fs::create_dir_all(&new).map_err(|e| i18n::tf("Can't use {folder}: {error}", &[("folder", &new.display()), ("error", &e)]))?;
@@ -2504,6 +2503,18 @@ async fn editor_thumbs_dense(app: AppHandle) -> Result<Vec<(f64, String)>, Strin
     .ok_or("stopped")?;
     clog!("editor: {} filmstrip images in {:.1} s", th.len(), t0.elapsed().as_secs_f64());
     Ok(th)
+}
+
+/// The sound wave of a long clip (a short one's comes from the sound the page has anyway):
+/// the loudest sample per 1/200 s as 16-bit numbers.
+#[tauri::command]
+async fn editor_peaks(app: AppHandle, path: String, index: usize) -> Result<tauri::ipc::Response, String> {
+    let st = app.state::<AppState>();
+    let file = st.editor.lock().await.as_ref().filter(|i| i.path == path)
+        .and_then(|i| i.sources.iter().find(|t| t.index == index)).map(|t| t.file.clone()).ok_or("No such track")?;
+    let tools = tools_for(&app).await?;
+    let peaks = editor_job(&st, async move { editor::peaks(&tools, std::path::Path::new(&file)).await }).await.ok_or("stopped")?.map_err(|e| format!("{e:#}"))?;
+    Ok(tauri::ipc::Response::new(peaks))
 }
 
 /// One extracted audio track as raw bytes (decoded by WebAudio in the editor).
@@ -3043,7 +3054,7 @@ fn remote_action(app: &AppHandle, args: &[String]) -> bool {
                 let _ = app.emit("settings-changed", ());
             }
             _ => if let Err(e) = modes::toggle_recording(&app).await {
-                report_error_t(&app, "Recording: {error}", &[("error", &e)]);
+                report_error_t(&app, "Recording: {error}", &[("error", &modes::shown(&e))]);
             }
         }
     });
@@ -3099,7 +3110,7 @@ pub fn run() {
             remove_custom_game, set_meters,
             delete_clip, hold_delete, reveal_clip, open_clips_folder, game_icons,
             check_update, install_update, set_theme, set_accent, set_clip_len, set_game_override,
-            pick_pictures, editor_open, editor_export, editor_close, editor_track, editor_thumbs, editor_thumbs_dense, editor_frame, ui_log, set_frame_color,
+            pick_pictures, editor_open, editor_export, editor_close, editor_track, editor_peaks, editor_thumbs, editor_thumbs_dense, editor_frame, ui_log, set_frame_color,
             screenshot, rename_clip, set_favorite, set_storage_limit, combine_clips, finish_setup,
             report_github, share_clip, pick_folder, set_clips_dir, whats_new, changelog_all,
             set_clipping_enabled, set_clip_mode, set_hdr, toast_action, set_toast_kind, page_ready, set_ui_scale, set_share_mb, shared_sizes, set_language, prepare_share, start_clip_drag, set_simple_settings, setting_defaults,
@@ -3314,7 +3325,7 @@ pub fn run() {
                         let app = app.clone();
                         tauri::async_runtime::spawn(async move {
                             if let Err(e) = modes::toggle_recording(&app).await {
-                                report_error_t(&app, "Recording: {error}", &[("error", &e)]);
+                                report_error_t(&app, "Recording: {error}", &[("error", &modes::shown(&e))]);
                             }
                         });
                     }
@@ -3422,7 +3433,7 @@ pub fn run() {
                 tauri::async_runtime::spawn(async move {
                     tokio::time::sleep(std::time::Duration::from_secs(2)).await;
                     notify::info(&h, i18n::k("Clipper installed"), i18n::t("The downloaded file can go"));
-                    let _ = h.emit("error", "Clipper is installed: start it from the Start menu or desktop from now on. The downloaded file can be deleted.");
+                    let _ = h.emit("error", i18n::t("Clipper is installed: start it from the Start menu or desktop from now on. The downloaded file can be deleted."));
                 });
             }
 
