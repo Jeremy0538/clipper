@@ -224,6 +224,8 @@ async function cancelSettings() {
         await run("set_game_override", { name, settings: o.per_game?.[name] || {} });
     let keys = [["clip", "hotkey"], ["record", "record_hotkey"], ["screenshot", "screenshot_hotkey"], ["short", "short_hotkey"], ["long", "long_hotkey"],
       ["master", "master_hotkey"], ["buffer", "buffer_hotkey"]].filter(([, k]) => JSON.stringify(now[k]) !== JSON.stringify(o[k]));
+    // Two keys that changed places can never go back one by one: free them first.
+    if (keys.length > 1) for (const [which] of keys) await run("set_hotkey", { hotkey: { code: "", shift: false, ctrl: false, alt: false }, which });
     for (let round = 0; keys.length && round < keys.length + 1; round++) {
       const left = [];
       for (const [which, key] of keys) {
