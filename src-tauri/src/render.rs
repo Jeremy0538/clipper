@@ -222,10 +222,13 @@ fn shift(frames: i64) -> String {
 
 /// Fades of a stream whose first frame is frame `first` of the item.
 fn fades(i: &[(bool, i64, i64, &str)], first: i64) -> String {
+    // Inside a transition a clip starts before its own begin, and ffmpeg's fade makes everything
+    // before time 0 black (or doesn't fade at all): then all times go up.
+    let up = (-first).max(0);
     let on: Vec<String> = i.iter().filter(|f| f.2 > 0)
-        .map(|(into, st, len, how)| format!("fade=t={}:st={:.5}:d={:.5}:{how}", if *into { "in" } else { "out" }, *st as f64 / 60.0, *len as f64 / 60.0)).collect();
+        .map(|(into, st, len, how)| format!("fade=t={}:st={:.5}:d={:.5}:{how}", if *into { "in" } else { "out" }, (st + up) as f64 / 60.0, *len as f64 / 60.0)).collect();
     if on.is_empty() { return String::new() }
-    format!(",{},{},{}", shift(first), on.join(","), shift(-first))
+    format!(",{},{},{}", shift(first + up), on.join(","), shift(-first - up))
 }
 
 /// ffmpeg inputs and filters of one piece.
@@ -467,7 +470,9 @@ pub async fn export(tools: &Tools, p: &Project, work: &Path, out: &Path, height:
                 let file = work.join(format!("{k:04}.mp4"));
                 let mut c = ffmpeg(tools, &graph(p, s, h), &work.join(format!("{k:04}.txt")))?;
                 c.args(video_args(encoder, Rate::Quality)).args(["-pix_fmt", "yuv420p", "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
-                    "-color_range", "tv", "-frames:v", &s.len.to_string(), "-r", "60", "-video_track_timescale", "60000", "-f", "mp4"]).arg(&file);
+                    "-color_range", "tv", "-frames:v", &s.len.to_string(), "-r", "60", "-video_track_timescale", "60000",
+                    // Or its length is kept in whole milliseconds, and the picture runs ahead of the sound a little more after every cut.
+                    "-movie_timescale", "60000", "-f", "mp4"]).arg(&file);
                 let had = AtomicI64::new(0);
                 let r = run_with_progress(c, s.len as f64 / 60.0, &|pct| {
                     let now = s.len * pct as i64 / 100;
@@ -536,6 +541,15 @@ mod tests {
             "a": { "path": "a.mp4", "kind": "video", "dur": 4.0, "w": 640, "h": 360, "tracks": ["Mix"] },
             "b": { "path": "b.mp4", "kind": "video", "dur": 4.0, "w": 860, "h": 360, "tracks": ["Mix"] },
             "p": { "path": "p.png", "kind": "image", "w": 100, "h": 100 } } })).unwrap()
+    }
+
+    #[test]
+    fn fades_never_start_before_zero() {
+        let out = [(false, 100, 20, "c=black")];
+        assert!(fades(&out, 0).contains("fade=t=out:st=1.66667:d=0.33333:c=black"));
+        let v = fades(&out, -20);
+        assert!(v.contains("fade=t=out:st=2.00000:d=0.33333:c=black") && !v.contains("-20"), "{v}");
+        assert!(fades(&out, 30).contains(&shift(30)));
     }
 
     #[test]
