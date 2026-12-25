@@ -99,9 +99,12 @@
         <div id="st-stage"><div id="st-frame"><div id="st-view"></div><i id="st-mid-x"></i><i id="st-mid-y"></i><div id="st-pick"><b id="st-size"></b></div></div>
           <p id="st-empty" class="hidden">Click a clip on the left to start.</p></div>
         <div class="st-transport"><span id="st-time" data-no-t></span><span class="spacer"></span>
-          <button id="st-prev-f" class="icon-btn" title="One frame back (←)" aria-label="One frame back"><svg class="ico" viewBox="0 0 24 24"><path d="M17 6l-7 6 7 6V6Z"/><path d="M7 6v12"/></svg></button>
-          <button id="st-play" class="primary play" title="Play (Space)"><svg class="ico" viewBox="0 0 24 24"><path class="i-play" d="M8 5.5v13l10.5-6.5L8 5.5Z"/><path class="i-pause" d="M8 5v14M16 5v14"/></svg></button>
-          <button id="st-next-f" class="icon-btn" title="One frame forward (→)" aria-label="One frame forward"><svg class="ico" viewBox="0 0 24 24"><path d="M7 6l7 6-7 6V6Z"/><path d="M17 6v12"/></svg></button>
+          <button id="st-prev-c" class="icon-btn pk pk-cut" title="Previous cut" aria-label="Previous cut"><svg class="ico" viewBox="0 0 24 24"><path class="line" d="M11 6l-6 6 6 6M18.5 6l-6 6 6 6"/></svg></button>
+          <button id="st-prev-f" class="icon-btn pk" title="One frame back (←). Hold it to go fast." aria-label="One frame back"><svg class="ico" viewBox="0 0 24 24"><path d="M12.6 6.3v11.4L4.7 12z"/><path class="bar" d="M17.7 6.3v11.4"/></svg></button>
+          <button id="st-play" class="primary play pk" title="Play (Space)"><svg class="ico" viewBox="0 0 24 24"><path class="i-play" d="M7.9 5.6v12.8L18.5 12z"/><path class="i-pause" d="M8.2 6.8v10.4M15.8 6.8v10.4"/></svg></button>
+          <button id="st-next-f" class="icon-btn pk" title="One frame forward (→). Hold it to go fast." aria-label="One frame forward"><svg class="ico" viewBox="0 0 24 24"><path d="M11.4 6.3v11.4l7.9-5.7z"/><path class="bar" d="M6.3 6.3v11.4"/></svg></button>
+          <button id="st-next-c" class="icon-btn pk pk-cut" title="Next cut" aria-label="Next cut"><svg class="ico" viewBox="0 0 24 24"><path class="line" d="M13 6l6 6-6 6M5.5 6l6 6-6 6"/></svg></button>
+          <script defer src="playkeys.js"></script>
           <span class="spacer"></span><button id="st-full" class="icon-btn" title="Full screen" aria-label="Full screen"><svg class="ico" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button></div>
       </section>
       <aside class="st-right" id="st-right"><div id="st-inspect"></div></aside>
@@ -156,9 +159,11 @@
       <div class="ed-main">
         <div id="ed-stage"><video id="ed-video" muted playsinline preload="auto"></video><canvas id="ed-scrub"></canvas><div id="ed-cam-area" class="hidden"><div id="ed-cam" class="cam-box" tabindex="0" role="group" aria-label="Your camera" title="Drag to move it, the corner makes it bigger"><video id="ed-cam-video" muted playsinline preload="auto"></video><i class="cam-size"></i></div></div></div>
         <div class="ed-transport">
-          <button id="ed-frame-back" class="icon-btn" title="One frame back (,)"><svg class="ico" viewBox="0 0 24 24"><path d="M17 6l-7 6 7 6V6Z"/><path d="M7 6v12"/></svg></button>
-          <button id="ed-play" class="primary play" title="Play (Space)"><svg class="ico" viewBox="0 0 24 24"><path class="i-play" d="M8 5.5v13l10.5-6.5L8 5.5Z"/><path class="i-pause" d="M8 5v14M16 5v14"/></svg></button>
-          <button id="ed-frame-fwd" class="icon-btn" title="One frame forward (.)"><svg class="ico" viewBox="0 0 24 24"><path d="M7 6l7 6-7 6V6Z"/><path d="M17 6v12"/></svg></button>
+          <button id="ed-prev-c" class="icon-btn pk pk-cut" title="Previous cut" aria-label="Previous cut"><svg class="ico" viewBox="0 0 24 24"><path class="line" d="M11 6l-6 6 6 6M18.5 6l-6 6 6 6"/></svg></button>
+          <button id="ed-frame-back" class="icon-btn pk" title="One frame back (,). Hold it to go fast."><svg class="ico" viewBox="0 0 24 24"><path d="M12.6 6.3v11.4L4.7 12z"/><path class="bar" d="M17.7 6.3v11.4"/></svg></button>
+          <button id="ed-play" class="primary play pk" title="Play (Space)"><svg class="ico" viewBox="0 0 24 24"><path class="i-play" d="M7.9 5.6v12.8L18.5 12z"/><path class="i-pause" d="M8.2 6.8v10.4M15.8 6.8v10.4"/></svg></button>
+          <button id="ed-frame-fwd" class="icon-btn pk" title="One frame forward (.). Hold it to go fast."><svg class="ico" viewBox="0 0 24 24"><path d="M11.4 6.3v11.4l7.9-5.7z"/><path class="bar" d="M6.3 6.3v11.4"/></svg></button>
+          <button id="ed-next-c" class="icon-btn pk pk-cut" title="Next cut" aria-label="Next cut"><svg class="ico" viewBox="0 0 24 24"><path class="line" d="M13 6l6 6-6 6M5.5 6l6 6-6 6"/></svg></button>
           <span id="ed-time">0:00.0</span>
           <span class="spacer"></span>
           <span class="ed-len">Length <b id="ed-length"></b></span>

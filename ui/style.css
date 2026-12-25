@@ -718,10 +718,21 @@ body.in-setup #tab-settings, body.in-setup .dock .mid, body.in-setup .dock .mid 
 #ed-scrub { display:none; pointer-events:none; }
 #ed-scrub.on { display:block; }
 .ed-transport { flex:none; display:flex; align-items:center; gap:8px; }
-.ed-transport .play { width:var(--h-lg); height:var(--h-lg); padding:0; }   /* same shape as the buttons beside it, one size up */
-.play .i-play { fill:currentColor; stroke:none; }
+/* The play keys (both editors): one size, and solid pictures that are all equally high. */
+/* The play keys: grey blocks of one size without an edge. Only the play picture has the colour. */
+button.pk { width:var(--h-lg); height:var(--h-lg); padding:0; border-color:transparent; --bc:transparent; color:var(--fg); background:color-mix(in srgb, var(--fg) 11%, var(--surface)); }
+button.pk:hover:not(:disabled) { background:color-mix(in srgb, var(--fg) 18%, var(--surface)); }
+button.pk.play { color:var(--accent); }
+.pk .line { fill:none; stroke-width:2.6; }
+.pk.held svg.ico { color:var(--accent); }
+/* Too little room: the two for the cuts go first. */
+.st-transport, .ed-transport { container-type:inline-size; }
+@container (width < 410px) { .st-transport .pk-cut { display:none; } }
+@container (width < 620px) { .ed-transport .pk-cut { display:none; } }
+.pk svg.ico { width:24px; height:24px; fill:currentColor; stroke-width:1.6; }
+.pk .bar { stroke-width:2.6; }
 .play .i-pause, .play.playing .i-play { display:none; }
-.play.playing .i-pause { display:inline; }
+.play.playing .i-pause { display:inline; stroke-width:3.6; }
 /* Play pressed, the video still loading: the button breathes until the picture moves. */
 .play.waiting { animation:play-wait 1s ease-in-out infinite; }
 @keyframes play-wait { 50% { opacity:.55; } }

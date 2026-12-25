@@ -117,10 +117,10 @@
 .st-transport { flex:none; display:flex; align-items:center; gap:8px; }
 .st-transport .spacer { flex:1 1 0; }
 .st-transport button { width:var(--h); height:var(--h); padding:0; }
-.st-transport #st-play { width:var(--h-lg); height:var(--h-lg); }
+.st-transport .pk { width:var(--h-lg); height:var(--h-lg); }
 #st-time { flex:1 1 0; color:var(--dim); font-size:13px; font-variant-numeric:tabular-nums; white-space:nowrap; }
 #st-time + .spacer { display:none; }
-#st-next-f + .spacer { flex:1 1 0; display:block; }
+.pk ~ .spacer { flex:1 1 0; display:block; }
 .st-transport #st-full { margin-left:calc(-8px - var(--h)); }
 
 /* Settings of what is selected */
