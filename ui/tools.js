@@ -390,8 +390,116 @@ TM.loose = () => !tmMagnet || (tmCtrl && !!(tlDrag || document.querySelector(".t
 }
 TM.list.push([K("Magnet on / off"), "N"]);
 
-// ---------- 19e: pasting settings, another clip ----------
-// (19e)
+// ---------- 19e: the brush, another clip ----------
+// The brush: gives what you changed on one clip to other clips. While it is on, the bar above the
+// timeline shows what goes along, and a click on a clip gives it that. Esc stops.
+const tmSame = (i) => !!i.m && !isSound(i);
+const TM_SVG = (p) => `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${p}</svg>`;
+// [name of the setting, text, fields, fits on, at first on, changed on this clip, picture]
+const TM_GIVE = [
+  ["vol", K("Volume"), ["vol", "tv"], (i) => !!stMedia(i)?.tracks?.length, true, (i) => (i.vol ?? 1) !== 1 || !!i.tv, '<path d="M4 9.5v5h3.500L12 18.500v-13L7.500 9.500zM15.500 9a4 4 0 0 1 0 6M18 6.500a8 8 0 0 1 0 11"/>'],
+  ["pic", K("Size and place"), ["s", "x", "y", "rot", "crop", "op"], tmSame, true, (i) => tmSame(i) && ["s", "x", "y", "rot", "crop", "op"].some((f) => i[f] !== undefined), '<path d="M4 9V4h5M20 15v5h-5M4 4l6 6M20 20l-6-6"/>'],
+  ["fx", K("Clip effects"), ["fx"], tmSame, true, (i) => !!i.fx, '<path d="M5 19L15 9M13 7l4 4M18 3v4M16 5h4M7 5v3M5.500 6.500h3"/>'],
+  ["fade", K("Fading"), ["fin", "fout"], () => true, true, (i) => !!(i.fin || i.fout), '<path d="M3 18L9 6h6l6 12z"/>'],
+  ["look", K("Look"), ["font", "size", "color", "line", "box", "align"], (i) => !i.m, true, (i) => !i.m, '<path d="M5 6V4.500h14V6M12 4.500v15M9 19.500h6"/>'],
+  ["place", K("Place"), ["x", "y", "rot"], (i) => !i.m, false, (i) => !i.m, '<path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/>'],
+  ["zoom", K("Zooms"), ["zooms"], (i) => inMain(i.id), false, (i, main) => main && !!i.zooms?.length, '<circle cx="11" cy="11" r="6"/><path d="M15.500 15.500L20 20M11 8.500v5M8.500 11h5"/>'],
+  ["speed", K("Speed"), ["speed"], (i) => !!i.m && stMedia(i).kind !== "image", false, (i) => (i.speed ?? 1) !== 1, '<circle cx="12" cy="13" r="7.500"/><path d="M12 13l3.500-3.500M9.500 2.500h5"/>'],
+  ["trans", K("Transition"), ["trans"], (i) => inMain(i.id), false, (i, main) => main && !!i.trans, '<path d="M4 6l8 6-8 6zM20 6l-8 6 8 6z"/>'],
+];
+let tmBrush = null;   // { id, video, from, main, parts }: the clip it comes from, as it was then
+const tmGives = () => JSON.parse(localStorage.getItem("clipper-brush") || "{}");
+const tmParts = () => { const on = tmGives(); return tmBrush.parts.filter(([k, , , , std]) => on[k] ?? std); };
+function tmPasteTo(list, parts) {
+  const from = tmBrush.from, seen = new Set();
+  stEdit(() => {
+    for (const i of list) for (const [k, , fields, may] of parts) {
+      if (!may(i) || (k === "trans" && !st.doc.items.indexOf(i))) continue;
+      seen.add(i.id);
+      // The volume per sound only when this clip has those sounds.
+      if (k === "vol" && from.tv && !(stMedia(i).tracks.length > Math.max(...Object.keys(from.tv)))) { i.vol = from.vol ?? 1; continue; }
+      if (k === "speed") { const len = i.len * val(i, "speed") / val(from, "speed"); i.speed = val(from, "speed"); i.len = clamp(Math.round(len), 6, room(i)); continue; }
+      for (const q of fields) if (from[q] === undefined) delete i[q]; else i[q] = JSON.parse(JSON.stringify(from[q]));
+    }
+  }, { ripple: true });
+  if (!seen.size) return moSay(T("Nothing here can take these settings."));
+  for (const id of seen) tlEls.get(id)?.animate([{ filter: "brightness(1.7)" }, { filter: "none" }], { duration: 380, easing: "ease-out" });
+  moSay(TP(seen.size, "The settings are on {n} thing.", "The settings are on {n} things."));
+}
+const tmBar = mk("div");
+tmBar.id = "tm-brush";
+function tmBrushOff() {
+  if (!tmBrush) return false;
+  tmBrush = null; tmBar.remove(); document.body.classList.remove("tm-brushing"); tmBrushDraw();
+  return true;
+}
+function tmBrushOn(i = only()) {
+  if (tmBrushOff()) return;
+  if (!i) return moSay(T("First click the clip that is right, then the brush."));
+  const main = inMain(i.id), parts = TM_GIVE.filter((p) => p[5](i, main));
+  if (!parts.length) return moSay(T("Nothing has been changed on this clip yet, so there is nothing to give to other clips."));
+  tmRangeOff?.(); stPause();
+  tmBrush = { id: i.id, video: st.id, from: JSON.parse(JSON.stringify(i)), main, parts };
+  const on = tmGives(), all = mk("button", "", main ? T("On all clips") : T("On all like this")), done = mk("button", "primary", T("Done")), box = mk("div", "tm-gives");
+  box.append(...parts.map(([k, name, , , std, , pic]) => {
+    const b = mk("button"), show = () => { const y = tmGives()[k] ?? std; b.classList.toggle("on", y); b.setAttribute("aria-pressed", String(y)); all.disabled = !tmParts().length; };
+    b.innerHTML = TM_SVG(pic); b.append(mk("span", "", T(name))); b.dataset.part = k; b.title = T(name); b.setAttribute("aria-label", T(name));
+    b.onclick = () => { const v = tmGives(); v[k] = !(v[k] ?? std); localStorage.setItem("clipper-brush", JSON.stringify(v)); show(); };
+    b.classList.toggle("on", on[k] ?? std); b.setAttribute("aria-pressed", String(on[k] ?? std));
+    return b;
+  }));
+  all.disabled = !tmParts().length;
+  all.onclick = () => { const f = tmBrush, like = f.main ? st.doc.items : st.doc.layers.filter((l) => !l.m === !f.from.m && (!l.m || isSound(l) === isSound(f.from))); tmPasteTo(like.filter((l) => l.id !== f.id), tmParts()); };
+  done.onclick = tmBrushOff;
+  const lead = mk("b", "tm-lead"); lead.innerHTML = TM_SVG(TM_PIC[23]); lead.append(mk("span", "", T("Click a clip")));
+  tmBar.replaceChildren(lead, box, all, done);
+  $("tm-tools").parentElement.append(tmBar);
+  document.body.classList.add("tm-brushing"); tmBrushDraw();
+}
+function tmBrushDraw() {
+  if (tmBrush && tmBrush.video !== st.id) return tmBrushOff();
+  for (const [id, e] of tlEls) e.classList.toggle("tm-from", tmBrush?.id === id);
+}
+TM.draw.push(tmBrushDraw);
+TM.esc.push(tmBrushOff);
+TM.down.push((e) => {
+  const c = tmBrush && e.button === 0 && e.target.closest(".tl-c");
+  if (!c) return false;
+  if (c.dataset.id === tmBrush.id) return true;
+  const parts = tmParts();
+  if (parts.length) tmPasteTo([findItem(c.dataset.id)], parts); else moSay(T("Switch on at least one thing above the timeline."));
+  return true;
+});
+tmButton("tm-give", TM_PIC[23], K("Brush"), K("Give the settings of this clip to other clips (Alt+V)"), () => tmBrushOn());
+TM.keys["alt+v"] = () => tmBrushOn();
+// Another clip in the same place: length, volume, zooms and texts stay.
+async function tmReplace(i, c) {
+  let m = Object.keys(st.doc.media).find((k) => st.doc.media[k].clip === c.id);
+  if (!m) { const p = await probeClip(c).catch((e) => (say(e), null)); if (!p || !st.doc) return; m = stUid(); st.doc.media[m] = p; }
+  if (!st.doc.known.includes(c.id)) st.doc.known.push(c.id);
+  i = findItem(i.id);
+  if (!i) return;
+  const len = i.len;
+  stEdit(() => {
+    if (i.tv && !(st.doc.media[m].tracks.length > Math.max(...Object.keys(i.tv)))) delete i.tv;
+    delete i.slow; i.m = m; i.in = 0; i.len = Math.min(len, room(i));
+  }, { ripple: true });
+  moSay(i.len < len ? T("Replaced. The new clip is shorter, so the rest moved up.") : T("Replaced. The settings stayed the same."));
+}
+function tmReplaceBox(i, x, y) {
+  const all = (mo.data ? moClips() : []).filter((c) => (!st.doc.month || monthOf(c) === st.doc.month) && c.id !== stMedia(i).clip).sort((a, b) => a.made - b.made), list = mk("div", "tm-clips");
+  if (!all.length) return moSay(T("There is no other clip in this month."));
+  const used = new Set(st.doc.items.map((q) => stMedia(q)?.clip));
+  list.append(...all.map((c) => { const b = mk("button", "tm-clip"), s = mk("span"); s.append(mk("b", "", `${c.game} · ${c.who}`), mk("small", "", used.has(c.id) ? T("Already in the video") : fmtWhen(c.made))); b.append(moThumb(c, false), s); b.onclick = () => { closeShare(); tmReplace(i, c); }; return b; }));
+  const box = tmBox(x, y, "tm-other", mk("h3", "", T("Replace it with")), list);
+  tmPlace(box, x, y); list.firstChild.focus({ preventScroll: true });
+}
+TM.menu.push((c) => {
+  if (!c.i) return [];
+  const spot = () => { const r = tlEls.get(c.i.id)?.getBoundingClientRect(), b = tlBox.getBoundingClientRect(); return [clamp(r ? r.left + 20 : 0, b.left + 8, b.right - 280), b.top - 60]; };
+  return [{ g: 23, label: T("Give settings to other clips"), key: "Alt+V", click: () => { tmBrushOff(); tmBrushOn(c.i); } },
+    ...(c.main && st.sel.size < 2 && stMedia(c.i)?.kind === "video" ? [{ g: 42, label: T("Replace with another clip…"), click: () => tmReplaceBox(c.i, ...spot()) }] : [])];
+});
 
 // ---------- 19f: markers ----------
 // (19f)

@@ -45,7 +45,28 @@ body.tm-dragging, body.tm-dragging * { cursor:ew-resize !important; }
 #tm-snap.on { color:var(--accent); background:color-mix(in srgb, var(--accent) 14%, transparent); border-color:color-mix(in srgb, var(--accent) 45%, transparent); --bc:transparent; }
 
 /* ---------- 19e: pasting settings, another clip ---------- */
-/* (19e) */
+/* The brush: while it is on, its own bar lies over the buttons above the timeline. */
+#tm-give { order:3; }
+#tm-brush { position:absolute; inset:0; z-index:3; display:flex; align-items:center; gap:6px; padding:0 12px; background:var(--surface-2); container-type:inline-size; }
+#tm-brush .tm-lead { display:flex; align-items:center; gap:7px; margin-right:4px; font-size:13px; white-space:nowrap; color:var(--accent); }
+#tm-brush .tm-gives { flex:1; min-width:0; display:flex; gap:6px; overflow-x:auto; scrollbar-width:none; }
+#tm-brush button { flex:none; padding:0 11px; }
+#tm-brush .tm-gives button { gap:7px; color:var(--dim); }
+#tm-brush .tm-gives button > span { max-width:none; padding:0; }
+#tm-brush .tm-gives button.on { color:var(--fg); background:color-mix(in srgb, var(--accent) 20%, var(--surface)); border-color:var(--accent); --bc:var(--accent); }
+@container (width < 900px) { #tm-brush .tm-lead span { display:none; } }
+@container (width < 720px) { #tm-brush .tm-gives button { width:var(--h-md); padding:0 !important; } #tm-brush .tm-gives button > span { display:none; } }
+.tl-c.tm-from::after { box-shadow:inset 0 0 0 2px var(--fg); }
+.tm-brushing .tl-c, .tm-brushing .tl-c * { cursor:copy !important; }
+.tm-foot { display:flex; gap:6px; margin-top:5px; }
+.tm-box .tm-foot button { flex:1; justify-content:center; padding:0 8px; height:var(--h-md); font-size:13px; white-space:nowrap; background:var(--ctl); border-color:var(--ctl-border); --bc:var(--ctl-border); }
+.tm-box .tm-foot button.primary { background:var(--accent); color:var(--on-accent); border-color:transparent; --bc:transparent; }
+.tm-clips { display:flex; flex-direction:column; gap:2px; max-height:min(300px, 50vh); overflow:auto; margin:0 -6px; }
+.tm-box .tm-clip { justify-content:flex-start; gap:10px; padding:5px 6px; min-height:50px; }
+.tm-clip .thumb { flex:none; width:72px; aspect-ratio:16/9; border-radius:4px; overflow:hidden; }
+.tm-clip .thumb > :not(img) { display:none; }
+.tm-clip > span { display:flex; flex-direction:column; gap:2px; min-width:0; }
+.tm-clip b { font-size:13px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 
 /* ---------- 19f: markers ---------- */
 /* (19f) */
