@@ -3,15 +3,12 @@
 <head>
 <meta charset="utf-8">
 <title>Clipper toast</title>
-<link rel="stylesheet" href="toast.css">
+<link rel="stylesheet" href="toast.css"><link rel="stylesheet" href="toast-card.css">
 </head>
 <body>
-  <div class="card" id="card">
-    <!-- A clip's picture, a game's icon, or the Clipper logo (rendered by scripts/icons.sh). -->
-    <div class="pic" id="pic"><span class="frame"><img id="img" src="logo.png" alt=""><span class="flash-cover"></span></span><span class="dur" id="dur"></span><i class="badge" id="badge"></i></div>
-    <div class="text"><div class="t" id="t"></div><div class="d" id="d"></div><div class="acts" id="acts"></div></div>
-  </div>
+  <div class="toast-card" id="card"></div>   <!-- filled in by toast-card.js -->
 <script src="accent.js"></script>
+<script src="toast-card.js"></script>
 <script src="toast.js"></script>
 </body>
 </html>

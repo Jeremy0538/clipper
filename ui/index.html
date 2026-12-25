@@ -78,6 +78,7 @@
       <div id="mo-grid"></div>
     </div>
   </main>
+  <link rel="stylesheet" href="toast-card.css"><link rel="stylesheet" href="toast-kinds.css"><script defer src="toast-card.js"></script><script defer src="toast-kinds.js"></script>
   <div id="mo-player" class="hidden" role="dialog" aria-label="Clip"><video id="mo-video" controls playsinline></video>
     <div class="mo-p-bar"><button id="mo-prev">Previous</button><span id="mo-p-name"></span><button id="mo-p-next">Next</button><button id="mo-close">Close</button></div></div>
   <div id="mo-msg" role="status"></div>
@@ -527,12 +528,12 @@
         <div class="set"><label class="set-text" for="opt-sound"><b>Sound when a clip is saved</b></label><input type="checkbox" class="switch" id="opt-sound"></div>
         <div data-find="toast message melding" class="set"><label class="set-text" for="opt-toast"><b>Pop-up notifications</b><small>A small message in the corner when clipping turns on, a clip is saved or something goes wrong.</small></label><input type="checkbox" class="switch" id="opt-toast"></div>
         <div data-find="kinds soorten melding" class="set sub" id="toast-kinds"><div class="set-text"><b>Show pop-ups for</b><small>Updates and "still running" messages always show.</small></div>
-          <div class="checks">
-            <label><input type="checkbox" data-kind="saved"> Clip, recording or screenshot saved</label>
-            <label><input type="checkbox" data-kind="game"> Game detected</label>
-            <label><input type="checkbox" data-kind="clipping"> Clipping on/off, recording started</label>
-            <label><input type="checkbox" data-kind="problems"> Problems</label>
-            <label><input type="checkbox" data-kind="other"> Other (storage limit, …)</label>
+          <div class="tk">
+            <label class="tk-row"><span class="tk-pop" inert><span data-pop="saved"></span></span><span><b>Clips</b><small>Saved clips, recordings and screenshots</small></span><input type="checkbox" class="switch" data-kind="saved"></label>
+            <label class="tk-row"><span class="tk-pop" inert><span data-pop="game"></span></span><span><b>Games</b><small>A game is found</small></span><input type="checkbox" class="switch" data-kind="game"></label>
+            <label class="tk-row"><span class="tk-pop" inert><span data-pop="clipping"></span></span><span><b>On and off</b><small>Clipping or a recording starts or stops</small></span><input type="checkbox" class="switch" data-kind="clipping"></label>
+            <label class="tk-row"><span class="tk-pop" inert><span data-pop="problems"></span></span><span><b>Problems</b><small>When Clipper can't record</small></span><input type="checkbox" class="switch" data-kind="problems"></label>
+            <label class="tk-row"><span class="tk-pop" inert><span data-pop="other"></span></span><span><b>Other messages</b><small>Like the storage limit</small></span><input type="checkbox" class="switch" data-kind="other"></label>
           </div></div>
       </div>
     </section>

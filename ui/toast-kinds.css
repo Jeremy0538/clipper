@@ -1,0 +1,13 @@
+/* Settings → Notifications: an example of the pop-up with every kind (toast-kinds.js). */
+#toast-kinds { flex-wrap:wrap; gap:0 16px; padding-bottom:6px; }
+#toast-kinds > .set-text { flex-basis:100%; }
+.tk { flex-basis:100%; display:grid; margin-top:8px; }
+.tk-row { display:grid; grid-template-columns:232px minmax(0, 1fr) auto; align-items:center; gap:18px; min-height:74px; padding:7px 0; box-sizing:border-box; border-top:1px solid var(--line); cursor:pointer; }
+.tk-row :is(b, small) { display:block; line-height:1.4; }
+.tk-row small { color:var(--dim); font-size:12.5px; }
+.tk-pop { height:56px; overflow:hidden; transition:opacity .15s; pointer-events:none; }
+.tk-pop .toast-card { --card:var(--surface-2); zoom:.68; margin:0; opacity:1; box-shadow:none; }
+.tk-pop .badge { transform:none; }
+.tk-pop .badge svg path { stroke-dashoffset:0; }
+.tk-row:not(:has(:checked)) .tk-pop { opacity:.38; filter:grayscale(1); }
+@media (max-width:560px) { .tk-row { grid-template-columns:minmax(0, 1fr) auto; gap:8px 12px; } .tk-pop { grid-row:2; grid-column:1 / -1; } }
