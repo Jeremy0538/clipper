@@ -6,6 +6,7 @@ const I = {
   order: '<path d="M4 7h10M4 12h7M4 17h4"/><path d="M17.5 6v12m0 0-3-3m3 3 3-3"/>', plus: '<path d="M12 5v14M5 12h14"/>', minus: '<path d="M5 12h14"/>',
   text: '<path d="M5 6.5V5h14v1.5M12 5v14M9 19h6"/>', photo: '<rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="m4 16 4.5-4.5 4 4 2.5-2.5 5 5"/><circle cx="15.5" cy="9.5" r="1.3"/>',
   sound: '<path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/>', trans: '<path d="M4 6l8 6-8 6V6ZM20 6l-8 6 8 6V6Z"/>',
+  wand: '<path d="M4 20 14.5 9.5M17 3v4M15 5h4M20 11v3M18.500 12.5h3M9 3v3M7.500 4.5h3"/>',
   clips: '<rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M10 9.5v5l4.5-2.5L10 9.5Z"/>', help: '<circle cx="12" cy="12" r="8.5"/><path d="M9.7 9.6a2.4 2.4 0 1 1 3.4 2.3c-.8.4-1.1.9-1.1 1.7M12 16.6v.1"/>',
   zoom: '<circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5M10.5 8v5M8 10.5h5"/>', camera: '<rect x="3.5" y="7" width="12" height="10" rx="2"/><path d="m15.5 11 5-3v8l-5-3"/>',
 };

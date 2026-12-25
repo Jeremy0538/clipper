@@ -9,6 +9,7 @@ const PRESETS = [
   [K("Tidy"), { font: "Archivo Black", size: .1, color: "#000000", box: "#ffffff", y: .5 }], [K("Marker"), { font: "Permanent Marker", size: .11, color: "#ff4d4f", y: .3 }],
   [K("Gaming"), { font: "Press Start 2P", size: .06, color: "#94d82d", line: "#000000", y: .2 }], [K("Tall"), { font: "Bebas Neue", size: .15, color: "#ffffff", y: .5 }],
 ];
+TABS.splice(5, 0, ["effects", K("Effects")]); TAB_ICON.effects = "wand";   // look.js
 
 // ---------- left ----------
 $("st-tabs").append(...TABS.map(([k, name]) => { const b = mk("button", ""); b.type = "button"; b.dataset.tab = k; b.innerHTML = ico(TAB_ICON[k]) + "<span></span>"; b.onclick = () => { if (laShared() && (st.sel.size || st.cut)) select(null); stTab(k); }; b.lastChild.textContent = T(name); return b; }));
@@ -61,6 +62,7 @@ const PANELS = {
   sound: () => filesPanel(true),
   trans: () => fxPanel(),
   camera: () => camPanel(),
+  effects: () => lookPanel(),
   help: () => helpPanel(),
 };
 function filesPanel(sound) {
@@ -202,6 +204,7 @@ function itemPanel(i) {
     const fill = rectOf({ ...i, s: 1 }, m), full = Math.max(st.doc.w / fill.w, st.doc.h / fill.h);
     if (main && full > 1.01) v.push(block(T("Picture"), chips("", [[1, T("Black bars")], [full, T("Fill the screen")]], Math.abs(val(i, "s") - full) < .01 ? full : val(i, "s") === 1 ? 1 : -1, (s) => stEdit(() => { i.s = s; i.x = i.y = .5; }))));
     if (!main) v.push(block(T("Place"), placeGrid(i), slider(T("See-through"), { min: 0, max: 90, get: () => 100 - val(i, "op") * 100, set: (x) => { i.op = 1 - x / 100; }, fmt: pctText, key: "op" + i.id })));
+    v.push(lookBlock(i));
     v.push(moreBlock(i));
     if (!m.clip || !main) v.push(btn(main ? T("Lay it over the clips") : T("Make it a piece of its own"), () => swapTrack(i, main), "wide"));
   }
