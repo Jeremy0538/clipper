@@ -102,13 +102,6 @@ function inspect() {
   if (key !== shown) for (const [n, e] of [...box.children].entries()) if (motionOk()) e.animate([{ opacity: 0, transform: "translateX(12px)" }, { opacity: 1, transform: "none" }], { duration: 200, delay: Math.min(n, 6) * 18, easing: EASE, fill: "backwards" });
   shown = key;
 }
-function keysList() {
-  const d = mk("dl", "ed-keys");
-  for (const [k, t] of [["Space", T("Play / pause")], ["S", T("Split at the line")], ["Q / W", T("Cut off what is before / after the line")], ["Del", T("Delete")], ["Ctrl+Z", T("Undo")], ["Ctrl+C / V", T("Copy / paste")], ["← / →", T("One frame")], ["+ / −", T("Zoom the timeline")]]) {
-    const a = mk("dt"); a.append(...k.split(" / ").flatMap((x, n) => (n ? [" / ", mk("kbd", "", x)] : [mk("kbd", "", x)]))); d.append(a, mk("dd", "", t));
-  }
-  return d;
-}
 function slider(label, { min, max, step = 1, get, set, fmt, key, tick }) {
   const row = mk("label", "st-row"), head = mk("span", "", label), out = mk("output"), r = mk("input");
   r.type = "range"; Object.assign(r, { min, max, step, value: get() });
