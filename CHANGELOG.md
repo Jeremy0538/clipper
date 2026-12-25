@@ -18,6 +18,16 @@ them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 - Finished videos stay in the list when you choose another clips folder.
 - With a new editor, you can send clips again that the previous editor already had.
 - The camera video of a deleted clip is always cleaned up.
+- Settings → Notifications shows an example of every pop-up, so you see what you turn on or off.
+- Settings → Editor is tidier: "You are the editor" and "Others are the editor" fold in and out, and the firewall only asks for attention when it stops clips.
+- A small cross next to a key takes it away. Cancel in Settings also puts back two keys that you swapped.
+- Dragging clips out of Clipper stays sharp, with neat corners all the way.
+- Editor mode: drag several texts, pictures or sounds at once, and Ctrl+A selects those too.
+- Editor mode: pictures you add together come one after the other, and one Undo takes them all away.
+- Editor mode: the preview of zooms and fades looks the same as the exported video.
+- Editor mode: export says at once when a clip can't be found any more.
+- Editor mode: "Open a project file" is at the top, and a clip that is already in a video is no longer called new.
+- Dutch: about 60 texts are clearer.
 
 ## 0.10.0-test.10
 

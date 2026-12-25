@@ -63,7 +63,7 @@ friendsDraw = function () {
 $("fr-code").onclick = () => { frCode = true; friendsDraw(); };
 // Windows Firewall only shows when it stops the clips.
 const frWall = wallShow;
-wallShow = function (ok) { frWall(ok); $("in-wall").textContent = T("Fix it"); $("fr-wall").classList.toggle("hidden", !!ok); };
+wallShow = function (ok) { frWall(ok); $("in-wall").textContent = T("Allow…"); $("fr-wall").classList.toggle("hidden", !!ok); };
 const frOut = outDraw;
 outDraw = function () { frOut(); frHeads(); };
 const frPage = editorPage;

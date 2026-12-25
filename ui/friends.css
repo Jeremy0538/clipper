@@ -29,4 +29,4 @@
 .fr-x svg { width:15px; height:15px; }
 .fr-more { grid-column:1 / -1; justify-self:start; }
 #fr-code { flex:none; }
-@media (max-width:620px) { #fr-asking .set, #fr-me-in > .set { flex-wrap:wrap; } #fr-asking .set-text, #fr-me-in > .set > .set-text { flex-basis:100%; } }
+@media (max-width:760px) { #fr-asking .set, #fr-me-in > .set { flex-wrap:wrap; } #fr-asking .set-text, #fr-me-in > .set > .set-text { flex-basis:100%; } }
