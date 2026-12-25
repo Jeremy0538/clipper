@@ -478,6 +478,8 @@ function exHide() {
 }
 $("st-export").onclick = () => {
   stPause();
+  const gone = st.doc.items.concat(st.doc.layers).filter((i) => stMedia(i)?.gone).length;
+  if (gone) return moSay(TP(gone, "{n} clip can't be found any more. It is marked red on the timeline.", "{n} clips can't be found any more. They are marked red on the timeline."));
   $("ex-len").textContent = stTime(total()); $("ex-name").textContent = st.doc.name;
   exShow("ask");
   $("ex-go").focus();
