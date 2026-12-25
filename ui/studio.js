@@ -232,7 +232,8 @@ function splitAt() {
 function cutItem(i, n) {
   const main = inMain(i.id), b = JSON.parse(JSON.stringify(i));
   b.id = stUid(); b.len = i.len - n;
-  if (i.m && stMedia(i).kind !== "image") b.in = val(i, "in") + n / FPS * val(i, "speed");
+  if (i.m && stMedia(i).kind !== "image") b.in = srcTime(i, n);
+  if (i.slow) tmCutSlow(i, b, n);
   b.fin = 0; i.fout = 0;
   if (i.zooms) { b.zooms = i.zooms.filter((z) => z.at + z.len > n).map((z) => ({ ...z, at: Math.max(0, z.at - n), len: z.at < n ? z.at + z.len - n : z.len })); i.zooms = i.zooms.filter((z) => z.at < n); }
   delete b.trans;
@@ -284,6 +285,7 @@ function trimItem(i, a, b) {
   const img = !i.m || stMedia(i).kind === "image", sp = val(i, "speed");
   if (!img) a = Math.max(a, -Math.floor(val(i, "in") / sp * FPS));
   a = Math.min(a, i.len - 6);
+  if (i.slow && a) tmTrimSlow(i, a);
   if (!img && a) i.in = Math.max(0, val(i, "in") + a / FPS * sp);
   if (a && i.zooms) i.zooms = i.zooms.filter((z) => z.at + z.len - a >= 12).map((z) => ({ ...z, at: Math.max(0, z.at - a), len: z.len - Math.max(0, a - z.at) }));
   i.len = clamp(i.len - a - b, 6, room(i));

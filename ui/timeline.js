@@ -108,12 +108,12 @@ function tlPicturesNow() {
       else {
         const v = artOf(m, "strip");
         if (v) {
-          const [file, n, every] = v, a = Math.max(0, Math.floor((from - e.at.left) / tw)), b = Math.min(Math.ceil(e.at.w / tw), Math.ceil((to - e.at.left) / tw)), key = [file, a, b, per, val(i, "in")].join();
+          const [file, n, every] = v, a = Math.max(0, Math.floor((from - e.at.left) / tw)), b = Math.min(Math.ceil(e.at.w / tw), Math.ceil((to - e.at.left) / tw)), key = [file, a, b, per, val(i, "in"), JSON.stringify(i.slow)].join();
           if (strip.key !== key) {
             strip.key = key;
             const url = `url("${convertFileSrc(file)}")`, tiles = [];
             for (let k = a; k < b; k++) {
-              const t = mk("i"), f = clamp(Math.floor((val(i, "in") + (k + .5) * tw / per) / every), 0, n - 1);
+              const t = mk("i"), f = clamp(Math.floor(srcTime(i, (k + .5) * tw / st.pps) / every), 0, n - 1);
               t.style.cssText = `left:${k * tw}px;width:${tw + .5}px;background-image:${url};background-size:${n * tw}px 100%;background-position:${-f * tw}px 0`;
               tiles.push(t);
             }

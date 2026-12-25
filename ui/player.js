@@ -37,6 +37,7 @@ const overlapOf = (k) => { const t = transOf(k); return t && OVERLAPS.includes(t
 function room(i) {
   const m = stMedia(i);
   if (!m || m.kind === "image") return 1e7;
+  if (i.slow) return Math.max(6, Math.floor(tmLocal({ ...i, len: 1e6 }, m.dur) + .001));
   return Math.max(6, Math.floor((m.dur - val(i, "in")) / val(i, "speed") * FPS + .001));
 }
 
@@ -133,7 +134,7 @@ function setVol(v, x) {
 }
 
 // Where an item is in its own time, and where its file should be.
-const srcTime = (i, local) => val(i, "in") + local / FPS * val(i, "speed");
+const srcTime = (i, local) => (i.slow ? tmSrc(i, local) : val(i, "in") + local / FPS * val(i, "speed"));
 function follow(el, i, local, run) {
   const m = stMedia(i), want = srcTime(i, local), t = clamp(want, 0, Math.max(0, m.dur - .05)), inside = Math.abs(t - want) < .001;
   const rate = clamp(tmSpeed(i, local) * (st.rate || 1), .0625, 16);
@@ -315,7 +316,7 @@ function stFrame(ts) {
     stuck = 0; $("st-play").classList.remove("waiting");
     st.t += dt * FPS * (st.rate || 1);
     if (ready && !el.paused) {
-      const err = (el.currentTime - val(main.i, "in")) / val(main.i, "speed") * FPS - (st.t - starts()[st.doc.items.indexOf(main.i)]);
+      const err = (main.i.slow ? tmLocal(main.i, el.currentTime) : (el.currentTime - val(main.i, "in")) / val(main.i, "speed") * FPS) - (st.t - starts()[st.doc.items.indexOf(main.i)]);
       if (Math.abs(err) > 45) el.currentTime = srcTime(main.i, st.t - starts()[st.doc.items.indexOf(main.i)]);
       else if (Math.abs(err) > 1.5) st.t += err * .25;
     }

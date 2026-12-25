@@ -706,7 +706,168 @@ TM.menu.push((c) => (c.i && st.sel.size < 2 && c.i.m && ["video", "audio"].inclu
 } }] : []));
 
 // ---------- 19h: slow moments ----------
-// (19h)
+// A slow (or fast) moment inside a clip: `i.slow` = [{ at, len, s }] in frames of the clip, like zooms.
+// It goes there and back in three small steps on each side, so the export can make it out of pieces
+// with one speed each. A block may stick out of the clip after a cut; the picture stays the same.
+const tmEase = (len) => Math.max(1, Math.min(5, Math.floor(len / 9)));
+// Steps inside a block: [from, to, speed].
+function tmSteps(z) {
+  const e = tmEase(z.len), v = [], f = (j) => 1 + (z.s - 1) * j / 4;
+  for (let j = 1; j < 4; j++) v.push([(j - 1) * e, j * e, f(j)]);
+  v.push([3 * e, z.len - 3 * e, z.s]);
+  for (let j = 3; j > 0; j--) v.push([z.len - j * e, z.len - (j - 1) * e, f(j)]);
+  return v;
+}
+const tmGrow = (z, u) => tmSteps(z).reduce((a, [p, q, f]) => a + clamp(u - p, 0, q - p) * (f - 1), 0);
+const tmSrc = (i, local) => val(i, "in") + (local + i.slow.reduce((a, z) => a + tmGrow(z, local - z.at) - tmGrow(z, -z.at), 0)) / FPS * val(i, "speed");
+// The other way round: at which frame of the clip is this moment of the file?
+function tmLocal(i, src) {
+  let a = -1e6, b = 1e6;
+  for (let n = 0; n < 50; n++) { const m = (a + b) / 2; if (tmSrc(i, m) < src) a = m; else b = m; }
+  return b;
+}
+TM.speed = (i, local) => { for (const z of i.slow) for (const [p, q, f] of tmSteps(z)) if (local - z.at >= p && local - z.at < q) return f * val(i, "speed"); return val(i, "speed"); };
+function tmCutSlow(i, b, n) { b.slow = b.slow.map((z) => ({ ...z, at: z.at - n })); }
+// Before trimItem adds `a` at the normal speed to `in`: what the slow moment makes different goes in first.
+function tmTrimSlow(i, a) { i.in = srcTime(i, a) - a / FPS * val(i, "speed"); for (const z of i.slow) z.at -= a; }
+// A change of the slow moments: the clip keeps its last picture, and zooms, texts and markers stay at theirs.
+function tmReslow(id, fn, key = "slow" + Date.now()) {
+  const i = findItem(id), main = inMain(id), s = tmStart(i), where = (n) => (i.slow ? tmSrc(i, n) : srcTime(i, n)), end = where(i.len);
+  const zs = (i.zooms || []).map((z) => [z, where(z.at), where(z.at + z.len)]);
+  // The friend's camera that belongs to this clip slows down with it.
+  const cams = main ? st.doc.layers.filter((l) => stMedia(l)?.camera_of && stMedia(l).camera_of === stMedia(i).clip && val(l, "speed") === val(i, "speed") && l.at < s + i.len && l.at + l.len > s).map((l) => [l, where(l.at - s), where(l.at + l.len - s)]) : [];
+  const on = main ? [...st.doc.layers.filter((l) => !cams.some((c) => c[0] === l) && !tmMusic(l)), ...(st.doc.marks || []).flatMap((m) => [m, ...(m.end ? [{ get at() { return m.end; }, set at(v) { m.end = v; } }] : [])])].filter((l) => l.at >= s && l.at < s + i.len).map((l) => [l, where(l.at - s)]) : [];
+  stEdit(() => {
+    fn(i);
+    if (!i.slow?.length) delete i.slow;
+    const back = (x) => (i.slow ? tmLocal(i, x) : (x - val(i, "in")) / val(i, "speed") * FPS);
+    i.len = Math.max(6, Math.round(back(end)));
+    for (const [z, a, b] of zs) { z.at = Math.round(back(a)); z.len = Math.max(12, Math.round(back(b)) - z.at); }
+    for (const x of on) x[1] = back(x[1]);
+    for (const x of cams) { x[1] = Math.round(back(x[1])); x[2] = Math.round(back(x[2])); }
+  }, { ripple: true, key, anim: false });
+  if (on.length + cams.length) stEdit(() => {
+    for (const [l, n] of on) l.at = Math.round(s + n);
+    for (const [l, a, b] of cams) { l.at = s + a; l.len = b - a; if (i.slow) l.slow = i.slow.map((z) => ({ ...z, at: z.at - a })); else delete l.slow; }
+  }, { key, anim: false });
+}
+TM.tidy.push(() => {
+  for (const [k, i] of st.doc.items.entries()) if (i.slow) {
+    // Not under a fade or a transition: there the picture belongs to two clips.
+    const lead = Math.max(val(i, "fin"), k ? i.trans?.len || 0 : 0), tail = Math.max(val(i, "fout"), st.doc.items[k + 1]?.trans?.len || 0);
+    i.slow = i.slow.filter((z) => z.at < i.len && z.at + z.len > 0 && !(lead && z.at < lead && z.at + z.len < lead + 18) && !(tail && z.at > i.len - tail - 18));
+    for (const z of i.slow) { if (lead && z.at < lead) { z.len -= lead - z.at; z.at = lead; } if (tail && z.at + z.len > i.len - tail) z.len = i.len - tail - z.at; }
+    if (!i.slow.length) delete i.slow;
+  }
+  for (const l of st.doc.layers) if (l.slow) { l.slow = l.slow.filter((z) => z.at < l.len && z.at + z.len > 0); if (!l.slow.length) delete l.slow; }
+});
+const tmSlowRoom = (i, z) => { const o = i.slow.filter((x) => x !== z); return [Math.max(0, ...o.filter((x) => x.at < z.at).map((x) => x.at + x.len)), Math.min(i.len, ...o.filter((x) => x.at > z.at).map((x) => x.at))]; };
+function tmSlowAdd(id) {
+  const i = findItem(id), k = st.doc.items.indexOf(i), tail = Math.max(val(i, "fout"), st.doc.items[k + 1]?.trans?.len || 0), lead = Math.max(val(i, "fin"), k > 0 ? i.trans?.len || 0 : 0);
+  const n = Math.max(lead, Math.round(st.t) - tmStart(i)), end = Math.min(i.len - tail, ...(i.slow || []).filter((z) => z.at > n).map((z) => z.at)), long = Math.min(FPS, end - n);
+  if (long < 18 || (i.slow || []).some((z) => n >= z.at && n < z.at + z.len)) return moSay(T("There is no room for it here. Move the line to the moment itself first."));
+  // One second of the clip at half speed.
+  tmReslow(id, (c) => { const z = { at: n, len: 36, s: .5 }; tmFill(z, long); c.slow = [...(c.slow || []), z].sort((a, b) => a.at - b.at); st.slow = z.at; });
+  select(id); st.slow = n; inspect(); tmSlowDraw();
+  stSeek(tmStart(findItem(id)) + n);
+}
+// As long as it takes to show `long` frames of the clip at this speed.
+function tmFill(z, long) { z.len = 18; while (z.len + tmGrow(z, z.len) < long && z.len < 36000) z.len++; }
+const tmSlowOf = (i) => (i?.slow && inMain(i.id) ? i.slow.find((z) => z.at === st.slow) : undefined);
+function tmSlowDraw() {
+  for (const [id, e] of tlEls) {
+    const i = findItem(id), box = e.querySelector(".tm-slows");
+    if (!i?.slow || !inMain(id)) { box?.remove(); continue; }
+    const b = box || mk("div", "tm-slows");
+    b.replaceChildren(...i.slow.map((z) => { const d = mk("div", "tm-slow" + (st.sel.has(id) && st.slow === z.at ? " on" : "")); d.dataset.slow = z.at; d.style.left = z.at * st.pps + "px"; d.style.width = Math.max(10, z.len * st.pps) + "px"; d.title = T("Drag to move, drag the end to make it longer"); d.classList.toggle("tight", z.len * st.pps < 58); const s = mk("span", "", tmTimes(z.s)); s.insertAdjacentHTML("afterbegin", `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${TM_PIC[40]}</svg>`); d.append(s, mk("i")); return d; }));
+    if (!box) e.append(b);
+  }
+}
+const tmTimes = (s) => ({ .25: "¼×", .5: "½×" })[s] || s.toLocaleString(LOC()) + "×";
+TM.draw.push(tmSlowDraw);
+// The sound wave of a clip with such a moment: in pieces, stretched like the sound is.
+TM.pics.push(() => {
+  if (typeof auWave === "function") return;   // sound.js draws the wave itself, with srcTime
+  for (const [id, e] of tlEls) {
+    const i = findItem(id), m = i && stMedia(i), wave = e.querySelector(".tl-wave"), f = i?.slow && wave && m && !m.gone && art.get("wave" + m.path)?.v, key = f && JSON.stringify([i.in, i.len, i.speed, i.slow, st.pps, f]);
+    if (!f) { if (wave?.key) { wave.replaceChildren(); wave.key = ""; } continue; }
+    wave.style.backgroundImage = "none";
+    if (wave.key === key) continue;
+    wave.key = key;
+    wave.replaceChildren(...tmPieces(i).map(([a, b, sp]) => { const w = mk("i"), per = FPS / sp * st.pps; w.style.cssText = `left:${a * st.pps}px;width:${(b - a) * st.pps + .5}px;background:url("${convertFileSrc(f)}") ${-srcTime(i, a) * per}px 0 / ${m.dur * per}px 100% no-repeat`; return w; }));
+  }
+});
+TM.down.push((e) => {
+  const b = e.target.closest(".tm-slow");
+  if (!b || e.button !== 0) return false;
+  const id = b.closest(".tl-c").dataset.id, i = findItem(id), at = +b.dataset.slow, end = e.target.tagName === "I", key = "slow" + Date.now(), z0 = { ...i.slow.find((z) => z.at === at) }, [lo, hi] = tmSlowRoom(i, i.slow.find((z) => z.at === at));
+  if (!st.sel.has(id) || st.sel.size > 1) select(id);
+  st.slow = at; st.zoom = null; tmSlowDraw(); inspect();
+  // Its own way of dragging: moving it changes how long the clip is, so every move starts from the first state.
+  const was = shot(), x0 = e.clientX; let moved = false;
+  stPause();
+  const move = (v) => {
+    if (!moved && Math.abs(v.clientX - x0) < 4) return;
+    moved = true; document.body.classList.add("tm-dragging");
+    const by = Math.round((v.clientX - x0) / st.pps), old = JSON.parse(was);
+    [st.doc.items, st.doc.layers] = old; tmKept(old[2]); lastAt = Date.now();
+    tmReslow(id, (c) => { const z = c.slow.find((x) => x.at === at); if (end) z.len = clamp(z0.len + by, 18, Math.max(18, hi - z0.at)); else { z.at = clamp(z0.at + by, lo, Math.max(lo, hi - z0.len)); st.slow = z.at; } }, key);
+    const n = findItem(id), z = tmSlowOf(n);
+    if (z) stSeek(tmStart(n) + (end ? z.at + z.len - 1 : z.at));
+  };
+  const up = () => { removeEventListener("pointermove", move, true); removeEventListener("pointerup", up, true); removeEventListener("pointercancel", up, true); document.body.classList.remove("tm-dragging"); lastKey = ""; if (!moved) stSeek(tmStart(findItem(id)) + at); inspect(); };
+  addEventListener("pointermove", move, true); addEventListener("pointerup", up, true); addEventListener("pointercancel", up, true);
+  return true;
+});
+(TM.panel.speed ||= []).push((i) => {
+  if (stMedia(i).kind === "image" || i.still || !inMain(i.id)) return null;
+  const z = tmSlowOf(i), id = i.id;
+  if (!z) return block("", btn(T("Slow moment here"), () => tmSlowAdd(id), "wide"));
+  const long = z.len + tmGrow(z, z.len);
+  return block(T("This moment"), chips("", [[.25, "¼×"], [.5, "½×"], [2, "2×"], [4, "4×"]], z.s, (s) => tmReslow(id, (c) => { const x = tmSlowOf(c); x.s = s; tmFill(x, long); })),
+    btn(T("Back to the normal speed"), () => tmReslow(id, (c) => { c.slow = c.slow.filter((x) => x.at !== st.slow); }), "small"));
+});
+TM.keys.delete = TM.keys.backspace = ((was) => (e) => { const i = only(), z = i && tmSlowOf(i); if (z && !(typeof tmHas === "function" && tmHas())) { tmReslow(i.id, (c) => { c.slow = c.slow.filter((x) => x.at !== st.slow); }); st.slow = null; return; } return was ? was(e) : false; })(TM.keys.delete);
+TM.esc.push(() => { const had = tmSlowOf(only()); st.slow = null; if (had) { tmSlowDraw(); inspect(); } return !!had; });
+TM.menu.push((c) => (c.main && st.sel.size < 2 && stMedia(c.i)?.kind === "video" && !c.i.still ? [{ g: 40, label: T("Slow moment here"), click: () => tmSlowAdd(c.i.id) }] : []));
+// Pieces with one speed each: [from, to, speed].
+function tmPieces(i) {
+  const at = new Set([0, i.len]);
+  for (const z of i.slow) for (const [p, q] of tmSteps(z)) for (const x of [z.at + p, z.at + q]) if (x > 0 && x < i.len) at.add(x);
+  const v = [...at].sort((a, b) => a - b);
+  return v.slice(1).map((b, k) => [v[k], b, tmSpeed(i, v[k])]);
+}
+// The export: such a clip becomes a row of clips with one speed each, and its sound lies under them in
+// three parts per moment, so there is no seam in it.
+TM.out.push([20, (d) => {
+  const items = [], layers = []; let at = 0;
+  const over = (k) => { const a = d.items[k - 1], b = d.items[k], t = a && b?.trans; return t ? { len: Math.floor(Math.min(t.len, a.len, b.len) / 2) * 2, mix: OVERLAPS.includes(t.kind) } : { len: 0 }; };
+  // `s`: where it is on the timeline; `a`, `b`: the transitions at its two ends.
+  const split = (i, s, a, b, put) => {
+    const parts = tmPieces(i), m = d.media[i.m];
+    parts.forEach(([from, to, sp], n) => {
+      const p = { ...i, id: `${i.id}-${n}`, in: tmSrc(i, from), len: to - from, speed: sp, vol: 0, fin: n ? 0 : val(i, "fin"), fout: n < parts.length - 1 ? 0 : val(i, "fout") };
+      delete p.slow; delete p.tv; if (n) delete p.trans;
+      if (i.zooms) p.zooms = i.zooms.filter((z) => z.at < to && z.at + z.len > from).map((z) => ({ ...z, at: z.at - from }));
+      put(p, s + from);
+    });
+    if (!m?.tracks?.length) return;
+    d.media[i.m + "-snd"] = { ...m, kind: "audio" };
+    const cuts = [0, ...i.slow.flatMap((z) => [z.at, z.at + z.len]), i.len].filter((x, n, v) => x >= 0 && x <= i.len && v.indexOf(x) === n).sort((x, y) => x - y);
+    cuts.slice(1).forEach((to, n) => {
+      const from = cuts[n], first = !n, last = n === cuts.length - 2, before = first && a.mix ? Math.min(a.len / 2, Math.floor(val(i, "in") / val(i, "speed") * FPS)) : 0, after = last && b.mix ? b.len / 2 : 0;
+      const l = { id: `${i.id}-s${n}`, m: i.m + "-snd", at: s + from - before, lane: 0, in: tmSrc(i, from - before), len: to - from + before + after, vol: val(i, "vol"),
+        fin: first ? Math.max(val(i, "fin"), a.mix ? a.len : a.len / 2) : 0, fout: last ? Math.max(val(i, "fout"), b.mix ? b.len : b.len / 2) : 0 };
+      l.speed = (tmSrc(i, to) - tmSrc(i, from)) * FPS / (to - from);
+      if (i.tv) l.tv = i.tv;
+      layers.push(l);
+    });
+  };
+  d.items.forEach((i, k) => { if (i.slow) split(i, at, over(k), over(k + 1), (p) => items.push(p)); else items.push(i); at += i.len; });
+  for (const l of d.layers) if (l.slow) split(l, l.at, { len: 0 }, { len: 0 }, (p, n) => layers.push({ ...p, at: n })); else layers.push(l);
+  d.layers = layers;
+  d.items = items;
+}]);
 
 // ---------- 19i: a zoom that moves ----------
 // (19i)
