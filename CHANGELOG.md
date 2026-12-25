@@ -4,6 +4,14 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.11.0-test.3
+
+- Editor mode: make all clips equally loud with one choice.
+- Editor mode: drag the volume on the clip itself, and fade sound in or out with a grip.
+- Editor mode: a sound meter, and a volume for all game sound, Discord and microphones at once.
+- Editor mode: music goes down by itself when somebody talks, and can run on to the end of the video.
+- Editor mode: take the sound loose from a clip.
+
 ## 0.11.0-test.2
 
 - Editor mode: right-click on the timeline for everything you can do there.
