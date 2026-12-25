@@ -129,7 +129,7 @@ const btn = (text, click, cls = "") => { const b = mk("button", cls, text); b.on
 const live = (i) => (v, k) => { i[k] = v; };
 function volumeBlock(i) {
   const m = stMedia(i);
-  if (!m?.tracks?.length) return null;
+  if (!m?.tracks?.length || i.still) return null;
   const v = [slider(T("Volume"), { min: 0, max: 300, get: () => val(i, "vol") * 100, set: (x) => { i.vol = x / 100; }, fmt: pctText, key: "vol" + i.id, tick: 100 })];
   if (m.tracks.length > 1 && /^mix$/i.test(m.tracks[0])) {
     if (!i.tv) v.push(btn(T("Volume per sound"), () => { stEdit(() => { i.tv = Object.fromEntries(m.tracks.slice(1).map((_, k) => [k + 1, 1])); }); }, "small"));
@@ -201,6 +201,8 @@ function itemPanel(i) {
   }, { ripple: main }))));
   v.push(...tmPanel("speed", i), fadeBlock(i));
   if (m.kind !== "audio") {
+    // A frozen picture has no sound (volumeBlock gave null) and no speed.
+    if (i.still) v.splice(v.indexOf(null), 2, stillBlock(i)); else v.push(stillBlock(i));
     const fill = rectOf({ ...i, s: 1 }, m), full = Math.max(st.doc.w / fill.w, st.doc.h / fill.h);
     if (main && full > 1.01) v.push(block(T("Picture"), chips("", [[1, T("Black bars")], [full, T("Fill the screen")]], Math.abs(val(i, "s") - full) < .01 ? full : val(i, "s") === 1 ? 1 : -1, (s) => stEdit(() => { i.s = s; i.x = i.y = .5; }))));
     if (!main) v.push(block(T("Place"), placeGrid(i), slider(T("See-through"), { min: 0, max: 90, get: () => 100 - val(i, "op") * 100, set: (x) => { i.op = 1 - x / 100; }, fmt: pctText, key: "op" + i.id })));

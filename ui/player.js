@@ -35,6 +35,7 @@ function transOf(k) {
 const overlapOf = (k) => { const t = transOf(k); return t && OVERLAPS.includes(t.kind) ? t.len : 0; };
 // How long an item can be with what is left in its file.
 function room(i) {
+  if (i.still) return 1e7;
   const m = stMedia(i);
   if (!m || m.kind === "image") return 1e7;
   if (i.slow) return Math.max(6, Math.floor(tmLocal({ ...i, len: 1e6 }, m.dur) + .001));
@@ -137,6 +138,7 @@ function setVol(v, x) {
 // Where an item is in its own time, and where its file should be.
 const srcTime = (i, local) => (i.slow ? tmSrc(i, local) : val(i, "in") + local / FPS * val(i, "speed"));
 function follow(el, i, local, run) {
+  if (i.still) local = run = 0;   // a frozen picture stays at its one moment
   const m = stMedia(i), want = srcTime(i, local), t = clamp(want, 0, Math.max(0, m.dur - .05)), inside = Math.abs(t - want) < .001;
   const rate = clamp(tmSpeed(i, local) * (st.rate || 1), .0625, 16);
   if (el.playbackRate !== rate) el.playbackRate = el.defaultPlaybackRate = rate;

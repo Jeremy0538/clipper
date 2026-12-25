@@ -245,6 +245,7 @@ function cutItem(i, n) {
     for (const l of st.doc.layers.filter((l) => isCam(l) && t - l.at >= 6 && l.at + l.len - t >= 6)) cutItem(l, t - l.at);
   }
   i.len = n;
+  if (i.still) b.in = i.in;
   if (main) st.doc.items.splice(st.doc.items.indexOf(i) + 1, 0, b); else { b.at = i.at + n; st.doc.layers.push(b); }
   if (i.path) b.path = i.path.map((q) => ({ ...q, t: q.t - n }));
   return b;
@@ -285,7 +286,7 @@ function stTrimTo(left) {
 }
 // Takes frames off the front and the end (negative: gives them back).
 function trimItem(i, a, b) {
-  const img = !i.m || stMedia(i).kind === "image", sp = val(i, "speed");
+  const img = !i.m || i.still || stMedia(i).kind === "image", sp = val(i, "speed");
   if (!img) a = Math.max(a, -Math.floor(val(i, "in") / sp * FPS));
   a = Math.min(a, i.len - 6);
   if (i.slow && a) tmTrimSlow(i, a);
