@@ -375,7 +375,20 @@ TM.out.push([90, (d) => {
 }]);
 
 // ---------- 19d: the magnet ----------
-// (19d)
+// The magnet: edges stick to each other. Off for good with the button, off for a moment with Ctrl.
+let tmMagnet = localStorage.getItem("clipper-magnet") !== "off", tmCtrl = false;
+addEventListener("pointermove", (e) => { tmCtrl = e.ctrlKey; }, true);
+TM.loose = () => !tmMagnet || (tmCtrl && !!(tlDrag || document.querySelector(".tm-dragging, .st-ghost")));
+{
+  const b = tmButton("tm-snap", '<path d="M5 4v8a7 7 0 0 0 14 0V4h-4.5v8a2.5 2.5 0 0 1-5 0V4H5Z"/><path d="M5 8h4.5M14.5 8H19"/>', K("Magnet"), K("Edges stick to each other (N). Hold Ctrl while you drag to switch it off for a moment."), () => {
+    tmMagnet = !tmMagnet; localStorage.setItem("clipper-magnet", tmMagnet ? "on" : "off"); show();
+    moSay(tmMagnet ? T("Magnet on: edges stick to each other.") : T("Magnet off: you can put everything exactly where you want."));
+  });
+  const show = () => { b.classList.toggle("on", tmMagnet); b.setAttribute("aria-pressed", String(tmMagnet)); };
+  show();
+  TM.keys.n = (e) => { if (!e.repeat) b.click(); };
+}
+TM.list.push([K("Magnet on / off"), "N"]);
 
 // ---------- 19e: pasting settings, another clip ----------
 // (19e)
