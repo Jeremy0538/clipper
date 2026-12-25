@@ -120,6 +120,8 @@
  "Clipper heard nothing from your microphone.": "Clipper hoorde niets van je microfoon.",
  "Clipper heard nothing on any microphone. Is it muted, or did you talk during the test? Try again.": "Clipper hoorde niets op geen enkele microfoon. Staat hij gedempt, of heb je tijdens de test niet gepraat? Probeer het opnieuw.",
  "Clipper heard nothing. Check the device above (or use \"Find my microphone\") and try again.": "Clipper hoorde niets. Controleer het apparaat hierboven (of gebruik \"Mijn microfoon zoeken\") en probeer het opnieuw.",
+ "Drag inwards: it fades in": "Sleep naar binnen: begint zacht",
+ "Drag inwards: it fades out": "Sleep naar binnen: eindigt zacht",
  "Clipper installed": "Clipper geïnstalleerd",
  "Clipper is always clipping your screen (the dot at the bottom is green).": "Clipper clipt altijd je scherm (het bolletje onderaan is groen).",
  "Clipper is always clipping: your game while one runs, otherwise your screen (the dot at the bottom is green).": "Clipper clipt altijd: je game als er een draait, anders je scherm (het bolletje onderaan is groen).",
