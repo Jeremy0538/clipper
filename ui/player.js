@@ -121,7 +121,7 @@ function dropRec(id) {
   r.wrap.remove();
 }
 function setVol(v, x) {
-  x = clamp(x, 0, 4);
+  x = clamp(x, 0, 10);
   if (x > 1.001 && !v.gain && v.el.crossOrigin) {
     try {
       actx = actx || new AudioContext();
@@ -180,7 +180,12 @@ function zoomAt(i, local) {
   }
   return null;
 }
-const fadeAt = (len, fin, fout, local) => Math.min(fin > 0 ? clamp(local / fin, 0, 1) : 1, fout > 0 ? clamp((len - local) / fout, 0, 1) : 1);
+const fadeAt = (len, fin, fout, local) => (fin > 0 ? clamp(local / fin, 0, 1) : 1) * (fout > 0 ? clamp((len - local) / fout, 0, 1) : 1);
+// The export zooms first and slides or wipes after that: this cuts the bigger picture off where it leaves the video.
+function clipOf(zm, wipe) {
+  const { x, y, s } = zm || { x: 0, y: 0, s: 1 }, side = (o, edge) => 100 * (o + (edge - o) / s);
+  return zm || wipe ? `inset(${side(y, 0)}% ${100 - side(x, 1)}% ${100 - side(y, 1)}% ${side(x, wipe)}%)` : "";
+}
 
 let scale = 1;   // px on screen per px of the video
 const pct = (v, of) => (100 * v / of) + "%";
@@ -253,6 +258,7 @@ function stDraw() {
       w.clipPath = e.kind === "wipe" ? `inset(0 0 0 ${(1 - e.p) * 100}%)` : "";
       r.wrap.classList.toggle("base", !!e.main);
       r.veil.style.background = veil ? veil.c : ""; r.veil.style.opacity = veil ? 1 - veil.p : 0;
+      if (!window.fxDraw) w.clipPath = clipOf(zm, e.kind === "wipe" ? 1 - e.p : 0);   // effects.js has a frame for it
     }
     if (r.kind === "video" || r.kind === "audio") {
       e.rec = r;
