@@ -65,6 +65,8 @@ struct Data {
     /// The editor hasn't heard the new name yet, or which videos are on YouTube.
     renamed: bool,
     uploaded: Vec<String>,
+    /// The editor before the link was removed: what was sent went to that one.
+    last: String,
 }
 
 /// What is happening now; not kept.
@@ -154,6 +156,9 @@ impl Outbox {
     pub fn pair(&self, id: String, name: &str) {
         let mut d = self.data();
         d.name = name.trim().chars().take(40).collect();
+        // Another editor has none of the clips the one before got.
+        let before = d.editor.as_ref().map(|e| e.id.clone()).unwrap_or_else(|| d.last.clone());
+        if !self.videos && !before.is_empty() && before != id { d.items.retain(|i| i.state != State::Sent) }
         d.editor = Some(Editor { id, gate: Gate::Waiting, check: if self.videos { String::new() } else { share_p2p::new_check() } });
         self.save(d);
         self.wake.notify_one();
@@ -190,7 +195,7 @@ impl Outbox {
             self.cancel(id);
         }
         let mut d = self.data();
-        d.editor = None;
+        if let Some(e) = d.editor.take() { d.last = e.id }
         self.save(d);
         self.waiting("");
         self.wake.notify_one();
@@ -699,6 +704,24 @@ mod tests {
         until("arrived", || { a.out.poke(); sent(&a.out) == 1 }).await;
         let v = e.inbox.view();
         assert_eq!(share_p2p::sha_of(Path::new(&v.clips[0].path)).unwrap(), sha);
+    }
+
+    #[test]
+    fn another_editor_can_get_the_same_clips() {
+        let d = TempDir::new("outbox-editors");
+        let o = Outbox::new(&d, helpers());
+        let p = d.join("x.mp4");
+        std::fs::write(&p, b"x").unwrap();
+        o.pair("one".into(), "Sem");
+        o.add(&p, "Portal".into(), 1).unwrap();
+        o.data().items[0].state = State::Sent;
+        o.unpair();
+        o.pair("one".into(), "Sem");
+        assert_eq!(o.view().items.len(), 1); // the same one still has it
+        o.unpair();
+        let o = Outbox::new(&d, helpers());
+        o.pair("two".into(), "Sem");
+        assert!(o.view().items.is_empty() && o.add(&p, "Portal".into(), 1).unwrap());
     }
 
     #[test]

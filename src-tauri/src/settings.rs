@@ -117,6 +117,10 @@ pub struct UserSettings {
     /// Where friends' clips go ("" until someone becomes the editor).
     #[serde(default)]
     pub inbox_dir: String,
+    /// Where the editor's finished videos go ("" until there is an editor): stays the same
+    /// when the clips folder changes.
+    #[serde(default)]
+    pub videos_dir: String,
     /// Your camera next to the clips while Discord shows it (0.10; `camera.rs`). Opt-in.
     #[serde(default)]
     pub clip_camera: bool,
@@ -215,7 +219,7 @@ fn english() -> String {
 
 impl Default for UserSettings {
     fn default() -> Self {
-        Self { hotkey: Hotkey::default(), record_hotkey: Hotkey::default_record(), screenshot_hotkey: Hotkey::default_screenshot(), storage_limit_gb: 0.0, buffer_secs: 120, sound: true, toast: true, toast_off: vec![], auto_clip: true, clipping_enabled: true, clip_mode: None, master_hotkey: Hotkey::none(), buffer_hotkey: Hotkey::none(), audio: AudioSettings::default(), disabled_games: vec![], custom_games: vec![], autostart: true, autostart_tray: true, close_to_tray: true, hide_titlebar: false, test_builds: false, per_game: Default::default(), short_hotkey: Hotkey::none(), short_secs: 15, long_hotkey: Hotkey::none(), long_secs: 300, theme: "system".into(), accent: "blue".into(), accent_color: "#ff5fa2".into(), language: "system".into(), simple_settings: true, ui_scale: 0.0, share_mb: 0, screen_monitor: "primary".into(), quality: "balanced".into(), hdr: false, setup_done: false, clips_dir: String::new(), last_version: String::new(), old_clips_dirs: vec![], minecraft_split: true, editor_mode: false, receive_clips: false, inbox_dir: String::new(), clip_camera: false, camera_place: Default::default(), camera_share: false, camera_id: String::new(), camera_name: String::new(), camera_asked: false, before_editor: None }
+        Self { hotkey: Hotkey::default(), record_hotkey: Hotkey::default_record(), screenshot_hotkey: Hotkey::default_screenshot(), storage_limit_gb: 0.0, buffer_secs: 120, sound: true, toast: true, toast_off: vec![], auto_clip: true, clipping_enabled: true, clip_mode: None, master_hotkey: Hotkey::none(), buffer_hotkey: Hotkey::none(), audio: AudioSettings::default(), disabled_games: vec![], custom_games: vec![], autostart: true, autostart_tray: true, close_to_tray: true, hide_titlebar: false, test_builds: false, per_game: Default::default(), short_hotkey: Hotkey::none(), short_secs: 15, long_hotkey: Hotkey::none(), long_secs: 300, theme: "system".into(), accent: "blue".into(), accent_color: "#ff5fa2".into(), language: "system".into(), simple_settings: true, ui_scale: 0.0, share_mb: 0, screen_monitor: "primary".into(), quality: "balanced".into(), hdr: false, setup_done: false, clips_dir: String::new(), last_version: String::new(), old_clips_dirs: vec![], minecraft_split: true, editor_mode: false, receive_clips: false, inbox_dir: String::new(), videos_dir: String::new(), clip_camera: false, camera_place: Default::default(), camera_share: false, camera_id: String::new(), camera_name: String::new(), camera_asked: false, before_editor: None }
     }
 }
 

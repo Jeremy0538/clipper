@@ -4,6 +4,21 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.10.0-test.11
+
+- Your camera recordings can no longer disappear when Clipper can't read its list for a moment.
+- Turning off "Your camera with your clips" stops the camera at once, also in the middle of a game.
+- Editor mode: a friend's camera stays in step with the game when you trim, split or change the speed of a clip.
+- Editor mode: closing the editor after a failed save tries again, and warns you before anything is lost.
+- Editor mode: pasting something from another video works.
+- Editor mode: a zoom you cut away stays away, new clips never land on the timeline twice, and a clip that can't be opened no longer holds up playing.
+- Editor mode: upright phone photos keep their shape.
+- Editor mode: the firewall notice goes away for Windows user names with letters like é or ö.
+- Editor mode: exporting checks the free space on every drive it uses.
+- Finished videos stay in the list when you choose another clips folder.
+- With a new editor, you can send clips again that the previous editor already had.
+- The camera video of a deleted clip is always cleaned up.
+
 ## 0.10.0-test.10
 
 - Editor: a paused clip no longer keeps your processor busy.

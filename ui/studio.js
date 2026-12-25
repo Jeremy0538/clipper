@@ -26,7 +26,7 @@ async function studioOpen(id, month) {
     let doc = await invoke("project_load", { id });
     const isNew = !doc;
     if (isNew) doc = blank(TF("Compilation of {month}", { month: monthName(month) }), month);
-    Object.assign(st, { id, doc, t: 0, undo: [], redo: [], cut: null, zoom: null, tab: "clips", fresh: new Set(), saveState: "" });
+    Object.assign(st, { id, doc, t: 0, undo: [], redo: [], cut: null, zoom: null, tab: "clips", fresh: new Set(), saveState: "", leaveBad: false });
     doc.layers ||= []; doc.known ||= [];
     st.sel.clear(); tlEls.clear(); $("st-lanes").replaceChildren();
     $("st-name").value = doc.name;
@@ -50,11 +50,12 @@ async function takeNew() {
   const add = moClips().filter((c) => monthOf(c) === doc.month && !doc.known.includes(c.id)).sort((a, b) => a.made - b.made);
   if (!add.length) return 0;
   const had = doc.items.length > 0, [probes, cams] = await Promise.all([Promise.all(add.map((c) => probeClip(c).catch(() => null))), Promise.all(add.map(probeCam))]);
-  if (st.doc !== doc) return 0;
+  // Another round (a clip came in meanwhile) may have put them in already.
+  if (st.doc !== doc || !add.some((c, k) => probes[k] && !doc.known.includes(c.id))) return 0;
   let n = 0;
   const put = [];
   stEdit(() => { add.forEach((c, k) => {
-    if (!probes[k]) return;
+    if (!probes[k] || doc.known.includes(c.id)) return;
     const m = stUid(), item = { id: stUid(), m, in: 0, len: Math.max(6, Math.floor(probes[k].dur * FPS)) };
     doc.media[m] = probes[k]; doc.known.push(c.id);
     const before = doc.items.findIndex((i) => (stMedia(i).made || 0) > c.made);
@@ -73,6 +74,11 @@ async function studioClose() {
   if (!st.doc) return;
   stPause();
   await camClose();
+  await stSaveNow();
+  if (st.saveState === "bad" && !st.leaveBad) {
+    st.leaveBad = true;
+    return moSay(T("Your last changes aren't saved. Try again in a moment, or go back once more to leave without them."));
+  }
   const v = $("view-studio");
   if (motionOk() && !v.classList.contains("hidden")) { v.classList.add("leaving"); await new Promise((r) => setTimeout(r, 150)); v.classList.remove("leaving"); }
   await stSaveNow();
@@ -84,14 +90,14 @@ async function studioClose() {
 
 let saveTimer = 0, saving = null;
 function stSave() {
-  st.saveState = "busy"; savedText();
+  st.saveState = "busy"; st.leaveBad = false; savedText();
   clearTimeout(saveTimer);
   saveTimer = setTimeout(stSaveNow, 350);
 }
 async function stSaveNow() {
   clearTimeout(saveTimer);
   if (saving) await saving;
-  if (st.saveState !== "busy" || !st.doc) return;
+  if (!["busy", "bad"].includes(st.saveState) || !st.doc) return;   // "bad": the last try failed, so again
   st.saveState = "";
   const data = JSON.parse(JSON.stringify(st.doc));
   for (const m of Object.values(data.media)) delete m.gone;
@@ -122,21 +128,41 @@ function stEdit(fn, { ripple = false, key = "", anim = true } = {}) {
     for (const l of st.doc.layers) {
       if (isSound(l) && l.len > 15 * FPS) continue;   // music stays where it is
       const k = st.doc.items.findIndex((i, n) => l.at >= s[n] && l.at < s[n + 1]);
-      if (k >= 0) hold.push({ l, id: st.doc.items[k].id, off: l.at - s[k], inside: l.at + l.len <= s[k + 1] });
+      if (k < 0) continue;
+      const i = st.doc.items[k];
+      hold.push({ l, id: i.id, off: l.at - s[k], inside: l.at + l.len <= s[k + 1], was: { m: i.m, in: val(i, "in"), speed: val(i, "speed"), len: i.len } });
     }
   }
   fn();
   if (ripple) {
     const s = starts(), gone = new Set();
-    for (const { l, id, off, inside } of hold) {
+    for (const { l, id, off, inside, was } of hold) {
       const k = st.doc.items.findIndex((i) => i.id === id);
-      if (k >= 0) l.at = s[k] + off; else if (inside) gone.add(l.id);
+      if (k >= 0) { if (!follow(l, st.doc.items[k], s[k], off, was, inside)) gone.add(l.id); } else if (inside) gone.add(l.id);
     }
     if (gone.size) st.doc.layers = st.doc.layers.filter((l) => !gone.has(l.id));
   }
   stTidy();
   stSave();
   stRefresh(anim);
+}
+const isCam = (l) => !!stMedia(l)?.camera_of;
+// What lies on a clip stays with its moment in that clip, also when the clip's front, end or
+// speed changed (`was`: how the clip was). A friend's camera is cut along with it, or his face
+// would run behind the game. False: nothing of the camera is left.
+function follow(l, i, start, off, was, inside) {
+  if (!i.m || i.m !== was.m || stMedia(i).kind === "image") { l.at = start + off; return true; }
+  const speed = val(i, "speed"), k = was.speed / speed, front = (was.in - val(i, "in")) / speed * FPS;   // frames given back at the front
+  let at = Math.round(off * k + front);
+  if (!isCam(l)) { l.at = start + Math.max(0, at); return true; }
+  const end = Math.abs(off + l.len - was.len) <= 1;   // it stops where the clip does
+  if (k !== 1) { l.speed = clamp(val(l, "speed") / k, .1, 10); l.len = Math.round(l.len * k); }
+  const own = val(l, "speed"), cut = at < 0 ? -at : at > 0 && off === 0 ? -Math.min(at, Math.floor(val(l, "in") / own * FPS)) : 0;
+  if (cut) { l.in = Math.max(0, val(l, "in") + cut / FPS * own); l.len -= cut; at += cut; }
+  if (end && i.len > at + l.len) l.len = Math.min(i.len - at, room(l));
+  if (inside || end) l.len = Math.min(l.len, i.len - at);
+  l.at = start + at;
+  return l.len >= 6;
 }
 function stTidy() {
   for (const i of st.doc.items) if (i.zooms) i.zooms = i.zooms.filter((z) => z.at < i.len - 6).map((z) => ({ ...z, len: Math.min(z.len, i.len - z.at) }));
@@ -203,6 +229,11 @@ function cutItem(i, n) {
   b.fin = 0; i.fout = 0;
   if (i.zooms) { b.zooms = i.zooms.filter((z) => z.at + z.len > n).map((z) => ({ ...z, at: Math.max(0, z.at - n), len: z.at < n ? z.at + z.len - n : z.len })); i.zooms = i.zooms.filter((z) => z.at < n); }
   delete b.trans;
+  // The camera on it is cut there too, so each half keeps its own.
+  if (main) {
+    const t = starts()[st.doc.items.indexOf(i)] + n;
+    for (const l of st.doc.layers.filter((l) => isCam(l) && t - l.at >= 6 && l.at + l.len - t >= 6)) cutItem(l, t - l.at);
+  }
   i.len = n;
   if (main) st.doc.items.splice(st.doc.items.indexOf(i) + 1, 0, b); else { b.at = i.at + n; st.doc.layers.push(b); }
   return b;
@@ -237,6 +268,7 @@ function stTrimTo(left) {
   if (!m) return;
   const n = Math.round(st.t) - m.at;
   if (left ? n < 1 || m.i.len - n < 6 : n < 6) return;
+  st.zoom = null;
   stEdit(() => trimItem(m.i, left ? n : 0, left ? 0 : m.i.len - n), { ripple: true });
   if (left) stSeek(m.at);
 }
@@ -246,16 +278,17 @@ function trimItem(i, a, b) {
   if (!img) a = Math.max(a, -Math.floor(val(i, "in") / sp * FPS));
   a = Math.min(a, i.len - 6);
   if (!img && a) i.in = Math.max(0, val(i, "in") + a / FPS * sp);
-  for (const z of i.zooms || []) z.at = Math.max(0, z.at - a);
+  if (a && i.zooms) i.zooms = i.zooms.filter((z) => z.at + z.len - a >= 12).map((z) => ({ ...z, at: Math.max(0, z.at - a), len: z.len - Math.max(0, a - z.at) }));
   i.len = clamp(i.len - a - b, 6, room(i));
   return a;
 }
-let board = [];
+let board = [];   // `md`: the file's entry, for pasting into another video
+const forBoard = (i) => ({ i: JSON.parse(JSON.stringify(i)), md: i.m ? JSON.parse(JSON.stringify(st.doc.media[i.m])) : null });
 function stCopy(cut) {
   const s = starts();
-  board = st.doc.items.filter((i) => st.sel.has(i.id)).map((i) => ({ i: JSON.parse(JSON.stringify(i)), main: true }));
+  board = st.doc.items.filter((i) => st.sel.has(i.id)).map((i) => ({ ...forBoard(i), main: true }));
   const from = Math.min(...st.doc.layers.filter((l) => st.sel.has(l.id)).map((l) => l.at), ...st.doc.items.map((i, k) => (st.sel.has(i.id) ? s[k] : 1e9)));
-  board.push(...st.doc.layers.filter((l) => st.sel.has(l.id)).map((l) => ({ i: JSON.parse(JSON.stringify(l)), off: l.at - from })));
+  board.push(...st.doc.layers.filter((l) => st.sel.has(l.id)).map((l) => ({ ...forBoard(l), off: l.at - from })));
   if (!board.length) return;
   if (cut) stDelete(); else moSay(TP(board.length, "Copied. Ctrl+V puts it at the line.", "{n} things copied. Ctrl+V puts them at the line."));
 }
@@ -268,6 +301,7 @@ function cutNear(t) {
 function stPaste() {
   if (!board.length) return;
   const t = Math.round(st.t), k = cutNear(t), fresh = board.map((b) => ({ ...b, i: { ...JSON.parse(JSON.stringify(b.i)), id: stUid() } }));
+  for (const b of fresh) if (b.md && !st.doc.media[b.i.m]) st.doc.media[b.i.m] = { ...b.md };
   stEdit(() => {
     st.doc.items.splice(k, 0, ...fresh.filter((b) => b.main).map((b) => b.i));
     const at0 = fresh.some((b) => b.main) ? starts()[k] : t;

@@ -1160,5 +1160,6 @@
  "{name} is not a picture": "{name} is geen afbeelding",
  "{name} is gone": "{name} is weg",
  "{name} is bigger than 10 MB": "{name} is groter dan 10 MB",
- "Could not download the update": "Kon de update niet downloaden"
+ "Could not download the update": "Kon de update niet downloaden",
+ "Your last changes aren't saved. Try again in a moment, or go back once more to leave without them.": "Je laatste wijzigingen zijn niet opgeslagen. Probeer het zo opnieuw, of ga nog een keer terug om zonder die wijzigingen te stoppen."
 }

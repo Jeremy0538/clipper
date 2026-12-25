@@ -537,6 +537,21 @@ pub fn small_png(b: &[u8]) -> Option<Vec<u8>> {
     Some(out.into_inner())
 }
 
+/// Whether two folders share their free space.
+pub fn same_drive(a: &Path, b: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        let drive = |p: &Path| p.components().next().map(|c| c.as_os_str().to_ascii_lowercase());
+        drive(a) == drive(b)
+    }
+    #[cfg(not(windows))]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let dev = |p: &Path| std::fs::metadata(p).ok().map(|m| m.dev());
+        dev(a) == dev(b)
+    }
+}
+
 /// Bytes free for this user on the drive of `dir`.
 pub fn free_space(dir: &Path) -> Option<u64> {
     #[cfg(windows)]

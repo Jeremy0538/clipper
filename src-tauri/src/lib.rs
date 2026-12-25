@@ -3242,6 +3242,7 @@ pub fn run() {
             let user_clipping = user.clipping_on();
             project::clean(&data_dir);
             let sharing = editor_mode::setup(&handle, &data_dir, &clips_dir, &user)?;
+            if sharing.keep_videos_dir(&mut user) { let _ = user.save(&settings_file); }
             editor_mode::apply_keys(&user); // a bad key is dropped, not a reason to fail the start
             hotkey::start(handle.clone());
             #[allow(unused_mut)]

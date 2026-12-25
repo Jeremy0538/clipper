@@ -295,16 +295,19 @@ function stDraw() {
 
 // ---------- playing ----------
 // The clock follows the main clip's video, so picture and sound can't drift apart.
-let last = 0, stuck = 0;
+let last = 0, stuck = 0, gaveUp = null;   // gaveUp: the clip that never came
 function stFrame(ts) {
   if (!st.playing) return;
   const dt = Math.min(100, ts - last) / 1000; last = ts;
   const main = st.now?.find((e) => e.main && e.rec && !e.kind), el = main?.rec.el;
-  if (el && (el.seeking || el.readyState < 3) && stuck < 3) { stuck += dt; $("st-play").classList.toggle("waiting", stuck > .3); }
+  const ready = el && !el.error && !el.seeking && el.readyState >= 3;
+  if (ready) gaveUp = null;
+  // A clip that can't be opened doesn't hold up the rest: at most 3 s, once.
+  if (el && !ready && !el.error && gaveUp !== main.i.id) { stuck += dt; if (stuck >= 3) gaveUp = main.i.id; $("st-play").classList.toggle("waiting", stuck > .3); }
   else {
     stuck = 0; $("st-play").classList.remove("waiting");
     st.t += dt * FPS;
-    if (el && !el.paused) {
+    if (ready && !el.paused) {
       const err = (el.currentTime - val(main.i, "in")) / val(main.i, "speed") * FPS - (st.t - starts()[st.doc.items.indexOf(main.i)]);
       if (Math.abs(err) > 45) el.currentTime = srcTime(main.i, st.t - starts()[st.doc.items.indexOf(main.i)]);
       else if (Math.abs(err) > 1.5) st.t += err * .25;
@@ -322,7 +325,7 @@ function stFrame(ts) {
 function stPlay() {
   if (!st.doc || !total()) return;
   if (st.t >= total() - 2) st.t = 0;
-  st.playing = true; last = performance.now(); stuck = 0;
+  st.playing = true; last = performance.now(); stuck = 0; gaveUp = null;
   clearTimeout(actxRest);
   actx?.resume();
   $("st-play").classList.add("playing"); $("st-play").title = T("Pause (Space)");

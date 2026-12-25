@@ -70,7 +70,8 @@ pub fn setup(app: &AppHandle, data_dir: &std::path::Path, clips_dir: &std::path:
     let editor = outbox.view().editor;
     let (h, me) = (app.clone(), std::sync::Arc::new(std::sync::OnceLock::<(std::sync::Weak<inbox::Inbox>, std::sync::atomic::AtomicUsize)>::new()));
     let me2 = me.clone();
-    let videos_in = inbox::Inbox::new(&vdir, clips_dir.parent().unwrap_or(clips_dir).join("Clipper YouTube"), editor.is_some(), move |progress| {
+    let to = if user.videos_dir.is_empty() { clips_dir.parent().unwrap_or(clips_dir).join("Clipper YouTube") } else { PathBuf::from(&user.videos_dir) };
+    let videos_in = inbox::Inbox::new(&vdir, to, editor.is_some(), move |progress| {
         if !progress {
             if let Some((i, n)) = me2.get().and_then(|(w, n)| Some((w.upgrade()?, n))) {
                 let v = i.view().clips;
@@ -99,6 +100,15 @@ pub fn setup(app: &AppHandle, data_dir: &std::path::Path, clips_dir: &std::path:
         listen(app, node.clone(), data_dir.to_path_buf());
     }
     Ok(Sharing { inbox, outbox, node, videos_in, videos_out })
+}
+
+impl Sharing {
+    /// From the first editor on, the finished videos keep their folder. True: something to save.
+    pub fn keep_videos_dir(&self, user: &mut crate::UserSettings) -> bool {
+        let keep = user.videos_dir.is_empty() && self.outbox.view().editor.is_some();
+        if keep { user.videos_dir = self.videos_in.dir().to_string_lossy().into_owned() }
+        keep
+    }
 }
 
 /// Lets friends reach this PC; tries again until there is a network. Also fetches ffmpeg,
@@ -279,6 +289,9 @@ pub fn editor_pair(state: State<'_, AppState>, code: String, name: String) -> Re
     state.sharing.outbox.pair(id.to_string(), &name);
     state.sharing.videos_in.trust(&id.to_string());
     reachable(state.sharing.node.clone());
+    let mut u = state.user.blocking_lock();
+    if state.sharing.keep_videos_dir(&mut u) { u.save(&state.settings_file).map_err(|e| e.to_string())? }
+    drop(u);
     crate::clog!("editor: code entered, asking to send clips");
     Ok(())
 }

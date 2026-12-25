@@ -442,9 +442,10 @@ pub async fn export(tools: &Tools, p: &Project, work: &Path, out: &Path, height:
     let (total, h) = (p.len(), if height == 0 { p.h } else { height as i64 & !1 });
     let w = even(p.w as f64 * h as f64 / p.h as f64);
     let t0 = std::time::Instant::now();
-    // Twice the video for a moment (pieces and the result), at about 60 Mbit/s.
-    let need = (total / FPS) as u64 * 15_000_000;
-    if crate::inbox::free_space(out.parent().unwrap_or(work)).is_some_and(|f| f < need) {
+    // Twice the video for a moment, at about 60 Mbit/s: the pieces in `work`, the result in `out`.
+    let (once, to) = ((total / FPS) as u64 * 7_500_000, out.parent().unwrap_or(work));
+    let need = if crate::inbox::same_drive(work, to) { once * 2 } else { once };
+    if [work, to].into_iter().any(|d| crate::inbox::free_space(d).is_some_and(|f| f < need)) {
         bail!("{}", crate::i18n::t("There is not enough room on your drive. Delete something first."));
     }
     let gpu = crate::gpu::detect().ffmpeg_encoder();

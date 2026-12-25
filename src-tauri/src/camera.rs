@@ -55,13 +55,28 @@ static LOCK: Mutex<()> = Mutex::new(());
 impl Cams {
     pub fn new(data_dir: &Path) -> Self { Self(data_dir.to_path_buf()) }
     pub fn dir(&self) -> PathBuf { self.0.join("camera") }
-    fn load(&self) -> HashMap<String, Cam> { crate::inbox::load_json(&self.0.join("camera.json")) }
+    fn load(&self) -> HashMap<String, Cam> { self.read().unwrap_or_default() }
+    /// None: the list is there but another program holds it. Then nothing may be written over it,
+    /// and no camera may be taken for one without a clip.
+    fn read(&self) -> Option<HashMap<String, Cam>> {
+        let file = self.0.join("camera.json");
+        for _ in 0..5 {
+            match std::fs::read(&file) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => std::thread::sleep(std::time::Duration::from_millis(100)),
+                _ => return Some(crate::inbox::load_json(&file)),
+            }
+        }
+        crate::clog!("ERROR camera.json can't be read now; left as it is");
+        None
+    }
     fn change<T>(&self, f: impl FnOnce(&mut HashMap<String, Cam>) -> T) -> T {
         let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let mut m = self.load();
+        let read = self.read();
+        let ok = read.is_some();
+        let mut m = read.unwrap_or_default();
         let before = m.clone();
         let r = f(&mut m);
-        if m != before { crate::inbox::save_json(&self.0.join("camera.json"), &m) }
+        if ok && m != before { crate::inbox::save_json(&self.0.join("camera.json"), &m) }
         r
     }
     pub fn all(&self) -> HashMap<String, Cam> { self.load() }
@@ -91,11 +106,16 @@ impl Cams {
     /// `keep`: files that still go to the editor.
     pub fn clean(&self, keep: &[PathBuf]) {
         let gone = self.change(|m| {
-            let gone: Vec<String> = m.keys().filter(|k| { let p = Path::new(k); !p.exists() && p.parent().is_some_and(|d| d.is_dir()) }).cloned().collect();
+            // An emptied game folder is removed too: then the clips folder above it says the drive is there.
+            let there = |p: &Path| p.parent().is_some_and(|d| d.is_dir() || d.parent().is_some_and(crate::clips::is_ours));
+            let gone: Vec<String> = m.keys().filter(|k| { let p = Path::new(k); !p.exists() && there(p) }).cloned().collect();
             for k in &gone { m.remove(k); }
             gone.len()
         });
-        let used: Vec<PathBuf> = self.load().into_values().map(|c| c.file).collect();
+        // The list was damaged once: which files belong to a clip isn't known any more, so all stay.
+        if self.0.join("camera.broken.json").exists() { return }
+        let Some(used) = self.read() else { return };
+        let used: Vec<PathBuf> = used.into_values().map(|c| c.file).collect();
         for f in std::fs::read_dir(self.dir()).into_iter().flatten().flatten().map(|f| f.path()) {
             if !used.contains(&f) && !keep.contains(&f) { let _ = std::fs::remove_file(f); }
         }
@@ -243,6 +263,11 @@ mod ring {
     /// Clipper quits: nothing of the camera stays in memory.
     pub fn forget_all() { let _ = std::fs::remove_dir_all(ring_dir()); }
 
+    /// The user turned the camera off: nothing of it may end up with a clip any more.
+    pub(super) fn forget_now() {
+        for p in RING.lock().unwrap().drain(..) { let _ = std::fs::remove_file(p.file); }
+    }
+
     /// Called every tick. The buffer is off: what it held goes, after clips being stored had their
     /// time. All of it at once: a game closed right after a save must not take the start away.
     pub(super) fn forget_when_off(buffer: bool) {
@@ -250,7 +275,7 @@ mod ring {
         let mut off = OFF.lock().unwrap();
         if buffer { *off = None; return }
         if clock() - *off.get_or_insert_with(clock) < SPARE { return }
-        for p in RING.lock().unwrap().drain(..) { let _ = std::fs::remove_file(p.file); }
+        forget_now();
     }
 
     pub(super) fn set_state(app: &AppHandle, s: &'static str) {
@@ -399,7 +424,8 @@ mod linux {
             tokio::time::sleep(Duration::from_secs(2)).await;
             let buffer = st.status.lock().await.buffer;
             forget_when_off(buffer);
-            let want = { st.user.lock().await.clip_camera } && buffer;
+            let wanted = { st.user.lock().await.clip_camera };
+            let want = wanted && buffer;
             let chosen = { st.user.lock().await.camera_id.clone() };
             let look = if want { tauri::async_runtime::spawn_blocking(move || look(&chosen)).await.unwrap_or(Look::Nothing) } else { Look::Nothing };
             // It stopped by itself: the camera went away, or the encoder doesn't work.
@@ -417,6 +443,7 @@ mod linux {
             if on.as_ref().is_some_and(|r| Some(&r.device) != dev.as_ref()) {
                 stop(on.take().unwrap()).await;
             }
+            if !wanted { forget_now() }
             retry = retry.saturating_sub(1);
             // Twice in a row: Discord opens every camera for a moment to list them.
             if on.is_none() && dev.is_some() && dev == seen && retry == 0 {
@@ -625,11 +652,12 @@ mod looking_along {
                 if now != discord { clog!("camera: Discord {}", if now { "is running" } else { "isn't running" }) }
                 discord = now;
             }
-            let go = buffer && discord;
+            let go = wanted && buffer && discord;
             if !go { if let Some(r) = on.take() { stop(r).await } }
             if !buffer { discord = false }
             forget_when_off(buffer);
             if !wanted {
+                forget_now();
                 let old = std::mem::take(&mut watches);
                 if !old.is_empty() { let _ = slow(move || { drop(old); Ok(()) }).await; }
                 (seen, retry) = (0, 0);
@@ -756,5 +784,32 @@ mod tests {
         std::fs::remove_file(&b).unwrap();
         c.clean(&[]);
         assert!(!file.exists() && c.all().is_empty());
+    }
+
+    #[test]
+    fn no_camera_goes_by_mistake() {
+        let t = crate::testutil::TempDir::new("cams-stay");
+        let c = Cams::new(&t);
+        let (clips, cam) = (t.join("Clips"), |n: &str| c.dir().join(n));
+        for d in [&clips.join("Portal"), &c.dir()] { std::fs::create_dir_all(d).unwrap(); }
+        let clip = clips.join("Portal").join("a.mp4");
+        for f in [&clip, &cam("1.mp4")] { std::fs::write(f, "x").unwrap(); }
+        c.set(&clip, Cam { file: cam("1.mp4"), offset: 0.0, place: None });
+        // The drive with the clips is gone: nothing goes.
+        std::fs::remove_dir_all(&clips).unwrap();
+        c.clean(&[]);
+        assert!(cam("1.mp4").exists());
+        // The clips folder is there, the emptied game folder isn't: the clip was deleted.
+        std::fs::create_dir_all(&clips).unwrap();
+        crate::clips::mark(&clips).unwrap();
+        c.clean(&[]);
+        assert!(!cam("1.mp4").exists());
+        // A list that can't be read says nothing about the files, now and after the next save.
+        std::fs::write(cam("2.mp4"), "x").unwrap();
+        std::fs::write(t.join("camera.json"), "{ damaged").unwrap();
+        c.clean(&[]);
+        c.set(&clips.join("b.mp4"), Cam { file: cam("3.mp4"), offset: 0.0, place: None });
+        c.clean(&[]);
+        assert!(cam("2.mp4").exists());
     }
 }
