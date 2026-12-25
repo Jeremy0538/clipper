@@ -1040,6 +1040,9 @@ function flyPile(list, cards, at, zoom) {
   const place = (el) => { const r = el?.isConnected && el.getBoundingClientRect(); return r && r.width && r.bottom > 0 && r.top < innerHeight ? { x: r.left, y: r.top, s: r.width / W } : null; };
   const aim = (i) => { const k = Math.min(i, 2); return { x: mx - W / 2 - step * k, y: my - H * .82 - step * k, s: 1 }; };
   const css = (p) => `translate(${p.x}px,${p.y}px) scale(${p.s})`;
+  // The page scales a card's picture, corners and edge included: divided by that scale they look right on screen.
+  // `t`: 0 on the card (11 px round at the top, straight below, no edge) … 1 in the pile (12 px round, with edge and shadow).
+  const look = (s, t) => { const k = Math.min(1, t * 1.6), top = (11 + k) / s + "px", low = 12 * k / s + "px"; return { borderRadius: `${top} ${top} ${low} ${low}`, boxShadow: `0 0 0 ${2 * k / s}px var(--accent), 0 ${8 * k / s}px ${22 * k / s}px rgba(0,0,0,${.4 * k})` }; };
   const extra = [];   // what only the pile has: the shade behind, the play button, the count
   const fly = cards.slice(0, 6).map((el, i) => {
     const d = mk("div", "drag-fly"), img = el?.querySelector(".thumb img"), from = place(el);
@@ -1072,6 +1075,7 @@ function flyPile(list, cards, at, zoom) {
         const to = aim(f.i), a = f.from || to;
         f.p = { x: a.x + (to.x - a.x) * e, y: a.y + (to.y - a.y) * e, s: a.s + (to.s - a.s) * e };
         f.d.style.transform = css(f.p);
+        Object.assign(f.d.style, look(f.p.s, f.from ? e : 1));
       }
       if (k === 1) done(true);
       if (!over) raf = requestAnimationFrame(frame);
@@ -1106,7 +1110,7 @@ function flyPile(list, cards, at, zoom) {
         // A clip that isn't in view goes out where it is.
         if (!to) { d.animate([{ transform: css(f.p) }, { transform: css({ x: f.p.x + W * .2, y: f.p.y + H * .2, s: .6 }) }], opts); await fade(d, 0, 200).finished; return; }
         if (f.i > 2) fade(d, .92, 120);
-        await d.animate([{ transform: css(f.p) }, { transform: css(to) }], opts).finished;
+        await d.animate([{ transform: css(f.p), ...look(f.p.s, 1) }, { transform: css(to), ...look(to.s, 0) }], opts).finished;
         back(f.el);
         await fade(d, 0, 140).finished;
       }));
