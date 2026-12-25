@@ -192,7 +192,7 @@ function itemPanel(i) {
   if (main) v.push(zoomBlock(i));
   if (!main && m.kind === "video") v.push(placeBlock(i));
   v.push(volumeBlock(i));
-  if (m.kind !== "image") v.push(block(T("Speed"), chips("", [[.25, "¼×"], [.5, "½×"], [1, T("Normal")], [1.5, "1,5×"], [2, "2×"], [4, "4×"]], val(i, "speed"), (s) => stEdit(() => {
+  if (m.kind !== "image") v.push(block(T("Speed"), chips("", [[.25, "¼×"], [.5, "½×"], [1, T("Normal")], [1.5, `${(1.5).toLocaleString(LOC())}×`], [2, "2×"], [4, "4×"]], val(i, "speed"), (s) => stEdit(() => {
     const len = i.len * val(i, "speed") / s;
     for (const z of i.zooms || []) { z.at = Math.round(z.at * val(i, "speed") / s); z.len = Math.round(z.len * val(i, "speed") / s); }
     i.speed = s; i.len = clamp(Math.round(len), 6, room(i));
