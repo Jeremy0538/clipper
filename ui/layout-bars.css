@@ -1,0 +1,10 @@
+/* The bar above the timeline folds texts away (layout-bars.js). */
+.st-tools button { gap:0; flex:none; }
+.st-tools button:has(> span):not(.icon-btn, .iconbtn) { padding-inline:10px 13px; transition:padding .18s cubic-bezier(.2,.8,.2,1); }
+.st-tools button > span { max-width:170px; padding-left:7px; overflow:hidden; line-height:1.4; transition:max-width .18s cubic-bezier(.2,.8,.2,1), padding .18s cubic-bezier(.2,.8,.2,1), opacity .14s; }
+.st-tools button.ic:has(> span) { padding-inline:7px; }
+.st-tools button.ic > span { max-width:0; padding-left:0; opacity:0; }
+.st-tools.nofx button, .st-tools.nofx button > span { transition:none !important; }
+.st-tools #st-fit { display:inline-flex; }
+/* Marker and Magnet (tools.css) join in; there they are always pictures only below 1180 px. */
+@media (max-width:1180px) { .st-tools #tm-tools button > span { display:inline; } .st-tools #tm-tools button { width:auto; padding-inline:10px 13px; } .st-tools #tm-tools button.ic { padding-inline:7px; } }
