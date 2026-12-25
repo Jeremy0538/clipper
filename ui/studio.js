@@ -366,7 +366,11 @@ async function importFiles(sound) {
   try {
     const v = await invoke("project_import", { id: st.id, sound });
     if (!v?.length || !st.doc) return;
-    for (const m of v) { const k = stUid(); st.doc.media[k] = { ...m, added: true }; mediaLayer(k, st.t, 0); }
+    // One after the other, and one step of Undo.
+    const steps = st.undo.length;
+    let t = st.t;
+    for (const m of v) { const k = stUid(); st.doc.media[k] = { ...m, added: true }; t += mediaLayer(k, t, 0).len; }
+    st.undo.length = Math.min(st.undo.length, steps + 1);
     stTab(st.tab, true);
   } catch (err) { say(err); }
 }
