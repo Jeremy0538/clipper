@@ -508,10 +508,11 @@ TM.keep.push("marks");
 const tmMarks = () => st.doc?.marks || [];
 // stEdit: a marker goes along with the clip it is on.
 function tmHold(hold, s) {
-  for (const l of tmMarks()) { const k = st.doc.items.findIndex((i, n) => l.at >= s[n] && l.at < s[n + 1]); if (k >= 0) hold.push({ l, id: st.doc.items[k].id, off: l.at - s[k] });
+  const was = (i) => ({ m: i.m, in: val(i, "in"), speed: val(i, "speed"), len: i.len });
+  for (const l of tmMarks()) { const k = st.doc.items.findIndex((i, n) => l.at >= s[n] && l.at < s[n + 1]); if (k >= 0) hold.push({ l, id: st.doc.items[k].id, off: l.at - s[k], was: was(st.doc.items[k]) });
     // The end goes along with the clip that it is in. Without that clip the chapter goes on until the next one.
     const e = l.end ? st.doc.items.findIndex((i, n) => l.end > s[n] && l.end <= s[n + 1]) : -1;
-    if (e >= 0) hold.push({ l: { set at(v) { l.end = v; }, lost() { delete l.end; } }, id: st.doc.items[e].id, off: l.end - s[e] }); }
+    if (e >= 0) hold.push({ l: { set at(v) { l.end = v; }, lost() { delete l.end; } }, id: st.doc.items[e].id, off: l.end - s[e], was: was(st.doc.items[e]) }); }
 }
 const tmFlags = mk("div");
 tmTop.append(tmFlags);
