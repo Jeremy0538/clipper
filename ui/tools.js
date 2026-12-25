@@ -230,7 +230,51 @@ tmWhen(() => {
 });
 
 // ---------- 19a: playing with J, K and L ----------
-// (19a)
+// J, K, L: back, stop, forward; again is faster. Up and down go to the cut before and after.
+let tmBack = 0;
+function tmRate(r) { st.rate = r; $("st-time").dataset.rate = r === 1 || !r ? "" : (r < 0 ? "−" : "") + Math.abs(r) + "×"; }
+function tmForward() {
+  tmBack = 0;
+  if (st.playing) tmRate(Math.min(8, (st.rate || 1) * 2)); else { st.stopAt = null; stPlay(); tmRate(1); }
+}
+function tmBackward() {
+  if (tmBack) { tmBack = Math.min(8, tmBack * 2); return tmRate(-tmBack); }
+  stPause(); tmBack = 1; tmRate(-1);
+  let last = performance.now(), t = st.t;
+  const step = (now) => {
+    // Something else moved the line or started playing: that wins.
+    if (!tmBack || !st.doc || st.playing || Math.abs(st.t - t) > .01 || t <= 0) { tmBack = 0; if (!st.playing) { tmRate(1); if (st.doc) stSeek(st.t); } return; }
+    t = Math.max(0, t - Math.min(100, now - last) / 1000 * FPS * tmBack); last = now;
+    st.t = t; stDraw(); tlShow(t);
+    requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+const tmStop = () => { tmBack = 0; stPause(); tmRate(1); };
+const tmGo = (list, by) => { const t = Math.round(st.t), v = list.filter((x) => (by < 0 ? x < t : x > t)); if (!v.length) return; tmStop(); stSeek(by < 0 ? Math.max(...v) : Math.min(...v)); tlShow(st.t); };
+const tmCut = (by) => (/^range$/.test(document.activeElement?.type) ? false : tmGo(starts(), by));
+let tmRound = null;
+function tmAround() {
+  if (!total()) return;
+  tmStop();
+  const back = st.t, end = Math.min(total(), back + 60);
+  stSeek(back - 60); st.stopAt = end; stPlay(); tmRound = { back, end };
+}
+TM.tick.push(() => {
+  if (!st.playing && !tmBack && st.rate !== 1) tmRate(1);
+  if (st.playing || !tmRound) return;
+  const r = tmRound; tmRound = null;
+  if (st.stopAt === r.end) st.stopAt = null;
+  if (st.t >= r.end - 3) setTimeout(() => { if (st.doc && !st.playing) stSeek(r.back); }, 0);
+});
+const tmFrame = (by) => { tmStop(); stSeek(st.t + by); tlShow(st.t); };
+Object.assign(TM.keys, {
+  l: (e) => { if (!e.repeat) tmForward(); }, k: tmStop, j: (e) => { if (!e.repeat) tmBackward(); },
+  space: () => (tmBack ? tmStop() : false), arrowup: () => tmCut(-1), arrowdown: () => tmCut(1), "/": tmAround, f: () => $("st-full").click(),
+  ",": () => tmFrame(-1), ".": () => tmFrame(1),
+});
+TM.menu.push((c) => (c.i || c.cut ? [] : [{ g: 60, label: T("Play around the line"), key: "/", off: !total(), click: tmAround }, { g: 61, label: T("To the cut before"), key: "↑", click: () => tmCut(-1) }, { g: 62, label: T("To the next cut"), key: "↓", click: () => tmCut(1) }]));
+TM.list.push([K("Back, stop, forward; again is faster"), "J", "|", "K", "|", "L"], [K("Cut before / after the line"), "↑", "|", "↓"]);
 
 // ---------- 19b: a piece of the timeline ----------
 // (19b)

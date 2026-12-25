@@ -19,7 +19,8 @@ body.tm-dragging, body.tm-dragging * { cursor:ew-resize !important; }
 @media (max-width:1180px) { #tm-tools button > span { display:none; } #tm-tools button { width:var(--h-md); padding:0; } }
 
 /* ---------- 19a: playing with J, K and L ---------- */
-/* (19a) */
+#st-time { position:relative; }
+#st-time[data-rate]:not([data-rate=""])::after { content:attr(data-rate); position:absolute; left:calc(100% + 8px); top:50%; translate:0 -50%; padding:1px 6px; border-radius:4px; background:var(--accent); color:var(--on-accent); font-size:12px; font-weight:700; }
 
 /* ---------- 19b: a piece of the timeline ---------- */
 /* (19b) */
