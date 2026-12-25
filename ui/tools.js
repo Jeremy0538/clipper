@@ -625,7 +625,85 @@ TM.done.push(() => { const text = tmMade && tmChapters(tmMade); $("tm-chapters")
 TM.menu.push((c) => (c.i || c.cut ? [] : [{ g: 70, label: T("Copy chapters for YouTube"), off: !total(), click: () => tmCopyChapters(st.doc) }]));
 
 // ---------- 19g: moving a cut, another moment ----------
-// (19g)
+// Moving a cut: the clip before gets longer, the one after shorter, the video stays as long as it was.
+function tmRoll(id, by) {
+  const k = st.doc.items.findIndex((i) => i.id === id), a = st.doc.items[k - 1], b = st.doc.items[k];
+  if (!a || !b) return 0;
+  const pic = !b.m || stMedia(b).kind === "image", sp = val(b, "speed");
+  by = clamp(by, Math.max(6 - a.len, pic ? -1e9 : -Math.floor(val(b, "in") / sp * FPS)), Math.min(b.len - 6, room(a) - a.len));
+  if (!by) return 0;
+  trimItem(a, 0, -by); trimItem(b, by, 0);
+  return by;
+}
+// While a cut moves: the last picture before it and the first one after it, side by side above the timeline.
+function tmPair(at) {
+  const box = mk("div", "tm-pair"), two = [T("Last picture"), T("First picture")].map((name) => { const f = mk("figure"); f.append(mk("figcaption", "", name)); box.append(f); return f; });
+  const see = (f, i, t) => {
+    const m = stMedia(i);
+    if (!m) return;
+    if (!f.v) { f.v = mk(m.kind === "image" ? "img" : "video"); f.v.muted = true; f.v.src = (m.kind === "image" ? convertFileSrc : videoSrc)(m.path); f.prepend(f.v); f.v.onloadedmetadata = f.v.onseeked = () => { if (Math.abs(f.v.currentTime - f.t) > .008) f.v.currentTime = f.t; }; }
+    f.t = Math.min(t, (m.dur || 1e9) - .01);
+    if (m.kind !== "image" && f.v.readyState && !f.v.seeking) f.v.onseeked();
+  };
+  return { box, show(a, b) {
+    see(two[0], a, srcTime(a, a.len - 1)); see(two[1], b, srcTime(b, 0));
+    if (!box.isConnected) document.body.append(box);
+    const r = tlBox.getBoundingClientRect(), w = box.offsetWidth;
+    box.style.left = clamp(r.left + tlX(at()) - tlBox.scrollLeft - w / 2, 8, innerWidth - w - 8) + "px"; box.style.top = r.top - box.offsetHeight - 6 + "px";
+  }, off() { box.remove(); for (const f of two) f.v?.removeAttribute("src"); } };
+}
+// Another moment of the same file, in the same place and as long as it was.
+function tmSlide(id, by) {
+  const i = findItem(id), m = stMedia(i);
+  if (!m || m.kind === "image") return 0;
+  const most = Math.max(0, m.dur - (srcTime(i, i.len) - val(i, "in"))), was = val(i, "in");
+  i.in = clamp(was - by / FPS * val(i, "speed"), 0, most);
+  return i.in - was;
+}
+const tmFull = (i) => { const m = stMedia(i); return !m || m.kind === "image" || m.dur - (srcTime(i, i.len) - val(i, "in")) < .02; };
+let tmSlip = null;   // the clip that a plain drag slides, chosen in the menu
+const tmSlipOff = () => { const had = !!tmSlip; tmSlip = null; tmSlipDraw(); return had; };
+function tmSlipDraw() { for (const [id, e] of tlEls) e.classList.toggle("tm-slip", id === tmSlip); }
+function tmNoRoom() { moSay(T("All of this clip is on the timeline already. Make it shorter first, then you can choose another moment.")); }
+TM.down.push((e) => {
+  if (e.button !== 0) return false;
+  const cut = e.target.closest(".tl-cut"), el = e.target.closest(".tl-c");
+  if (cut) {
+    const id = cut.dataset.cut, k = st.doc.items.findIndex((i) => i.id === id), at = starts()[k], pair = tmPair(() => starts()[k]);
+    return tmDrag(e, {
+      fn: (dx) => { const s = snapTo(at + dx), by = tmRoll(id, Math.round((s ?? at + dx) - at)); snapLine(at + by); st.t = at + by; pair.show(st.doc.items[k - 1], st.doc.items[k]); },
+      end: pair.off,
+      click: () => cut.click(),
+    });
+  }
+  if (!el) { tmSlipOff(); return false; }
+  const i = findItem(el.dataset.id), mine = tmSlip === i.id;
+  if (!mine) tmSlipOff();
+  if (!(e.altKey || mine) || e.ctrlKey || e.shiftKey || e.target.closest(".h-l, .h-r, .tl-zoom, .tm-slow") || !i.m || stMedia(i).kind === "image") return false;
+  if (!st.sel.has(i.id) || st.sel.size > 1) select(i.id);
+  if (tmFull(i)) { tmNoRoom(); return true; }
+  const s = tmStart(i), tip = mk("b", "tm-tip"), stay = st.t >= s && st.t < s + i.len ? st.t : s;
+  return tmDrag(e, {
+    fn: (dx) => { const by = tmSlide(i.id, dx); tip.textContent = `${by < 0 ? "−" : "+"}${secsText(Math.abs(by) * FPS)}`; if (!tip.isConnected) tmOver.append(tip); tip.style.left = tlX(s + i.len / 2) + "px"; tip.style.top = tlTop(findItem(i.id)) - 4 + "px"; st.t = stay; },
+    end: () => { tip.remove(); tmSlipDraw(); },
+  });
+});
+TM.esc.push(tmSlipOff);
+TM.draw.push(() => { if (tmSlip && !findItem(tmSlip)) tmSlip = null; tmSlipDraw(); for (const b of document.querySelectorAll(".tl-cut")) b.title += "\n" + T("Drag it to move the cut"); });
+// One frame at a time: a text or sound moves, a clip shows a moment earlier or later.
+function tmNudge(by) {
+  const v = [...st.sel].map(findItem).filter(Boolean);
+  if (!v.length) return false;
+  const main = v.filter((i) => inMain(i.id)), rest = v.filter((i) => !inMain(i.id));
+  if (!rest.length && main.every(tmFull)) return tmNoRoom();
+  if (rest.length) by = Math.max(by, -Math.min(...rest.map((l) => l.at)));
+  stEdit(() => { for (const l of rest) l.at += by; if (!rest.length) for (const i of main) tmSlide(i.id, -by); }, { key: "nudge" + v[0].id, anim: false });
+}
+Object.assign(TM.keys, { "alt+arrowleft": () => tmNudge(-1), "alt+arrowright": () => tmNudge(1), "alt+shift+arrowleft": () => tmNudge(-10), "alt+shift+arrowright": () => tmNudge(10) });
+TM.menu.push((c) => (c.i && st.sel.size < 2 && c.i.m && ["video", "audio"].includes(stMedia(c.i)?.kind) ? [{ g: 41, label: T("Choose another moment"), key: T("Alt+drag"), click: () => {
+  if (tmFull(c.i)) return tmNoRoom();
+  tmSlip = c.i.id; tmSlipDraw(); moSay(T("Drag the clip to the left or right: you see another moment, in the same place. Click beside it when it is right."));
+} }] : []));
 
 // ---------- 19h: slow moments ----------
 // (19h)
