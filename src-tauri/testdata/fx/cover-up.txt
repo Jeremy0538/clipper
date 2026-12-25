@@ -1,0 +1,1 @@
+color=black:s=1720x720:r=60,trim=end_frame=40,setsar=1,format=yuv420p,setparams=colorspace=bt709:range=tv[k];[k][a]overlay=y='-216.000*(st(0,clip((t*60/40),0,1))*ld(0)*(3-2*ld(0)))'[ka];[ka][b]overlay=y='-720*((st(0,clip((t*60/40),0,1))*ld(0)*(3-2*ld(0)))-1)'[v0]
