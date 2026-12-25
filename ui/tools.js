@@ -969,7 +969,81 @@ TM.menu.push((c) => (c.i || c.cut ? [] : [{ g: 65, label: T("Everything in view"
 TM.list.push([K("Everything in view / back"), "0"]);
 
 // ---------- 19k: off without deleting ----------
-// (19k)
+// Off without deleting. A text, photo or sound stays in its place (`off`); a clip steps aside
+// (`doc.aside`), the video closes up, and a small button on that spot brings it back.
+TM.keep.push("aside");
+const tmAside = () => st.doc?.aside || [];
+let tmLast = null;
+function tmOff(ids = [...st.sel]) {
+  const v = ids.map(findItem).filter(Boolean);
+  if (!v.length) return tmLast && tmAside().some((a) => a.i.id === tmLast) ? tmOn(tmLast) : false;
+  const main = v.filter((i) => inMain(i.id)), rest = v.filter((i) => !inMain(i.id)), all = rest.length && rest.every((l) => l.off);
+  if (main.length === st.doc.items.length) return moSay(T("This is the only clip left, so it stays on."));
+  const s = starts(), t = main.length ? s[st.doc.items.indexOf(main[0])] : st.t;
+  stEdit(() => {
+    for (const l of rest) if (all) delete l.off; else l.off = 1;
+    for (const i of main) {
+      const k = st.doc.items.indexOf(i), at = starts()[k];
+      const on = st.doc.layers.filter((l) => !tmMusic(l) && !rest.includes(l) && l.at >= at && l.at + l.len <= at + i.len);
+      st.doc.layers = st.doc.layers.filter((l) => !on.includes(l));
+      // What only starts on it stays; back on, it goes to where it was.
+      const stay = st.doc.layers.filter((l) => l.at >= at && l.at < at + i.len && !tmMusic(l)).map((l) => [l.id, l.at, at]);
+      // `next`: the clip it stood before. When that one steps aside too, this one points past it.
+      st.doc.aside = [...tmAside().map((a) => (a.next === i.id ? { ...a, next: st.doc.items[k + 1]?.id || null } : a)), { i, next: st.doc.items[k + 1]?.id || null, on: on.map((l) => ({ ...l, at: l.at - at })), stay }];
+      st.doc.items.splice(k, 1);
+      tmLast = i.id;
+    }
+    st.sel.clear(); for (const l of rest) st.sel.add(l.id);
+    st.t = t;
+  }, { ripple: !!main.length });
+  if (main.length) moSay(TP(main.length, "The clip is off. The button on that spot, or D, brings it back.", "{n} clips are off. The button on that spot brings them back."));
+}
+function tmOn(id) {
+  const a = tmAside().find((x) => x.i.id === id);
+  if (!a) return false;
+  if (!st.doc.media[a.i.m]) return moSay(T("The file of this clip isn't in this project any more."));
+  const old = (a.stay || []).filter(([q, was, from]) => findItem(q)?.at === was && from === starts()[Math.max(0, st.doc.items.findIndex((i) => i.id === a.next))]);
+  stEdit(() => {
+    const n = st.doc.items.findIndex((i) => i.id === a.next), k = n < 0 ? st.doc.items.length : n;
+    // What stood before the same clip and comes after this one, now stands behind it.
+    st.doc.items.splice(k, 0, a.i);
+    const at = starts()[k];
+    st.doc.aside = tmAside().filter((x) => x !== a).map((x, q, all) => (x.next === a.next && all.indexOf(x) < tmAside().indexOf(a) ? { ...x, next: a.i.id } : x));
+    tmPut = a.on.map((l) => ({ ...l, at: at + l.at }));
+  }, { ripple: true, key: "on" + id });
+  stEdit(() => { st.doc.layers.push(...tmPut); for (const [q, was] of old) if (findItem(q)) findItem(q).at = was; st.sel.clear(); st.sel.add(id); }, { key: "on" + id });
+  lastKey = ""; stSeek(tmStart(findItem(id))); tlShow(st.t);
+}
+let tmPut = [];
+const tmOffs = mk("div");
+tmOffs.id = "tm-offs"; $("st-tl-in").append(tmOffs);
+tmOffs.onpointerdown = (e) => { if (!e.button) e.stopPropagation(); };   // else the timeline takes the click
+const TM_EYE = '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12C5 7.8 8.3 5.8 12 5.8s7 2 9.5 6.2c-2.5 4.2-5.8 6.2-9.5 6.2S5 16.2 2.5 12Z"/><circle cx="12" cy="12" r="2.8" fill="currentColor"/><path d="M4.5 3.5l15 17"/></svg>';
+function tmAsideDraw() {
+  const s = starts(), by = new Map();
+  for (const a of tmAside()) { const n = st.doc.items.findIndex((i) => i.id === a.next), k = n < 0 ? st.doc.items.length : n; by.set(k, [...(by.get(k) || []), a]); }
+  tmOffs.replaceChildren(...[...by].map(([k, v]) => {
+    const b = mk("button", "tm-off"), name = TP(v.length, "{n} off", "{n} off", {});
+    b.innerHTML = `<b>${TM_EYE}${v.length > 1 ? v.length : ""}</b>`;
+    const t = st.doc.items[k]?.trans; if (t) b.style.translate = Math.max(24, t.len * st.pps) / 2 + 2 + "px 0";   // next to the block of a transition
+    b.style.left = tlX(s[k]) + "px"; b.style.top = tlTop("main") + "px"; b.title = [name, ...v.map((a) => tlLabel(a.i))].join("\n"); b.setAttribute("aria-label", b.title.replace("\n", ": "));
+    b.onclick = (e) => { e.stopPropagation(); const r = b.getBoundingClientRect(); const m = tmMenu(r.left, r.top, v.flatMap((a) => [{ label: TF("Switch on: {name}", { name: tlLabel(a.i) }), sub: secsText(a.i.len), click: () => tmOn(a.i.id) }]).concat(null, { label: TP(v.length, "Throw it away for good", "Throw them away for good"), danger: true, click: () => stEdit(() => { st.doc.aside = tmAside().filter((x) => !v.includes(x)); }) })); tmPlace(m, r.left, r.top - m.offsetHeight - 4); };
+    return b;
+  }));
+  for (const [id, e] of tlEls) e.classList.toggle("tm-isoff", !!findItem(id)?.off);
+}
+TM.draw.push(tmAsideDraw);
+TM.tidy.push(() => {
+  if (!st.doc.aside) return;
+  // Back on the timeline through Undo or an older version: then it isn't aside any more.
+  const ids = new Set(st.doc.items.map((i) => i.id));
+  st.doc.aside = st.doc.aside.filter((a) => !ids.has(a.i.id));
+  if (!st.doc.aside.length) delete st.doc.aside;
+});
+TM.keys.d = (e) => { if (!e.repeat) return tmOff(); };
+TM.out.push([10, (d) => { d.layers = d.layers.filter((l) => !l.off); delete d.aside; }]);
+TM.menu.push((c) => (c.i ? [{ g: 43, label: c.i.off ? T("Switch on") : T("Switch off, but keep it"), key: "D", click: () => tmOff() }] : []));
+TM.list.push([K("Switch off / on"), "D"]);
 
 // ---------- 19l: checking the video ----------
 // (19l)

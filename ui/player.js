@@ -22,7 +22,7 @@ function starts() {
   return v;
 }
 const mainLen = () => st.doc.items.reduce((a, i) => a + i.len, 0);
-const total = () => Math.max(mainLen(), ...st.doc.layers.map((l) => l.at + l.len));
+const total = () => Math.max(mainLen(), ...st.doc.layers.map((l) => (l.off ? 0 : l.at + l.len)));
 const findItem = (id) => st.doc.items.find((i) => i.id === id) || st.doc.layers.find((l) => l.id === id);
 const inMain = (id) => st.doc.items.some((i) => i.id === id);
 // The transition into item k, as render.rs `trans`: an even length both clips can carry.
@@ -217,7 +217,7 @@ function at(t) {
     else if (b && t >= s[k + 1] - b) { e.out = items[k + 1].trans.kind; e.q = (t - s[k + 1] + b) / (2 * b); e.vol = 1 - e.q; }
     v.push(e);
   });
-  for (const l of [...st.doc.layers].sort((a, b) => a.lane - b.lane)) if (t >= l.at && t < l.at + l.len) v.push({ i: l, local: t - l.at, p: 1, vol: 1 });
+  for (const l of [...st.doc.layers].sort((a, b) => a.lane - b.lane)) if (!l.off && t >= l.at && t < l.at + l.len) v.push({ i: l, local: t - l.at, p: 1, vol: 1 });
   return v;
 }
 // "Through black" and "flash": half before the cut, half after it.
@@ -279,7 +279,7 @@ function stDraw() {
   // What comes next is loaded and waits on its first picture.
   const s = starts(), soon = 2.5 * FPS;
   const next = items.filter((i, k) => s[k] > t && s[k] - t < soon && !(items[k - 1]?.m === i.m && Math.abs(srcTime(items[k - 1], items[k - 1].len) - val(i, "in")) < .02))
-    .map((i) => [i, -overlapOf(items.indexOf(i)) / 2]).concat(st.doc.layers.filter((l) => l.at > t && l.at - t < soon).map((l) => [l, 0]));
+    .map((i) => [i, -overlapOf(items.indexOf(i)) / 2]).concat(st.doc.layers.filter((l) => !l.off && l.at > t && l.at - t < soon).map((l) => [l, 0]));
   for (const [i, local] of next) {
     if (need.has(i.id) || stMedia(i)?.gone || need.size > 7) continue;
     const r = recFor(i);
