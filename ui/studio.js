@@ -519,7 +519,7 @@ $("ex-go").onclick = async () => {
     for (const l of data.layers) if (!l.m) { const t = drawText(l); l.png = [await invoke("project_text", { id: st.id, layer: l.id, png: t.canvas.toDataURL("image/png") }), t.x, t.y]; } else await frameExport(l);
     await auExport(data);
     await stSaveNow();
-    exFile = await invoke("project_export", { data, height: +document.querySelector("input[name=ex-size]:checked").value });
+    exFile = await invoke("project_export", { id: st.id, data, height: +document.querySelector("input[name=ex-size]:checked").value });
     exShow("done"); tmRun("done");
     const v = $("st-ex-v"); v.removeAttribute("poster"); v.src = videoSrc(exFile);
     // A video that fades in starts black: show a picture from a second in until it plays.

@@ -135,6 +135,8 @@ function moBlock(m, list, current) {
   head.append(mk("div", "mo-count", list.length ? TP(list.length, "{n} clip", "{n} clips") : T("No clips yet. They come in by themselves.")));
   const tags = mk("div", "mo-tags");
   if (fresh) tags.append(mk("span", "mo-tag new", TF("{n} new", { n: fresh })));
+  const video = mo.videos.find((v) => v.id === m);
+  if (video) { tags.append(vidTag(video)); b.oncontextmenu = (e) => vidMenu(e, video); }
   if (used) tags.append(mk("span", "mo-tag", TF("{n} already used", { n: used })));
   if (list.length) tags.append(mk("span", "mo-who", [...new Set(list.map((c) => c.who))].join(", ")));
   head.append(tags);
@@ -197,6 +199,7 @@ function moNext(now, months) {
   text.append(mk("b", "", v ? TF("Go on with the video of {month}", { month: monthName(m) }) : TF("Make the video of {month}", { month: monthName(m) })),
     mk("small", "", v ? (left ? TP(left, "{n} clip isn't in it yet", "{n} clips aren't in it yet") : TF("Last changed {when}", { when: fmtWhen(v.modified) })) : TP(left, "{n} clip is ready", "{n} clips are ready")));
   go.onclick = () => studioOpen(m, m);
+  box.oncontextmenu = v ? (e) => vidMenu(e, v) : null;
   box.replaceChildren(text, go);
 }
 // Copies, and videos that don't belong to a month.
@@ -206,8 +209,13 @@ function moOthers() {
   list.replaceChildren(...v.map((x) => {
     const b = mk("button", "mo-other"), s = mk("span");
     s.append(mk("b", "", x.name), mk("small", "", TF("Last changed {when}", { when: fmtWhen(x.modified) })));
-    b.append(s, mk("span", "mo-n", stTime(x.len))); b.onclick = () => studioOpen(x.id, "");
-    return b;
+    b.append(s, vidTag(x), mk("span", "mo-n", stTime(x.len))); b.onclick = () => studioOpen(x.id, "");
+    const row = mk("div", "mo-row"), more = mk("button", "icon iconbtn");
+    more.innerHTML = $("st-more").innerHTML; more.title = T("More"); more.setAttribute("aria-label", T("More")); more.setAttribute("aria-haspopup", "menu");
+    more.onclick = (e) => { e.stopPropagation(); vidMenu(e, x, more); };
+    row.oncontextmenu = (e) => vidMenu(e, x);
+    row.append(b, more);
+    return row;
   }));
 }
 function moCard(c) {
@@ -244,6 +252,7 @@ function moLeave() {
   $("view-months").scrollTop = 0;
 }
 $("mo-back").onclick = moLeave;
+$("mo-make").oncontextmenu = (e) => { const v = mo.videos.find((x) => x.id === mo.month); if (v) vidMenu(e, v); };
 $("mo-make").onclick = () => studioOpen(mo.month, mo.month);
 listen("projects", () => { if (!st.doc && editorOn()) moLoad(); });
 $("mo-folder").onclick = () => invoke("inbox_open", { month: mo.month }).catch(say);

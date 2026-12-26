@@ -86,8 +86,14 @@ small.wrong { color:var(--danger); }
 #mo-next small { color:var(--dim); font-size:13px; }
 #mo-next button { height:var(--h-lg); padding:0 20px; font-size:14.5px; }
 #mo-others-h { margin:24px 0 10px; font-size:15px; }
-#mo-others { display:grid; gap:8px; }
+#mo-others { display:grid; gap:8px; grid-template-columns:minmax(0, 1fr); }
 .mo-other { height:auto; justify-content:space-between; padding:10px 16px; text-align:left; background:var(--surface); border-color:var(--line); --bc:var(--line); }
+.mo-row { position:relative; }
+.mo-row .mo-other { width:100%; gap:10px; padding-right:58px; }
+.mo-other > span:first-child { flex:1; min-width:0; }
+.mo-other :is(b, small) { overflow:hidden; text-overflow:ellipsis; }
+.mo-row > .iconbtn { position:absolute; right:12px; top:50%; translate:0 -50%; }
+.vm-name input { width:100%; }
 .mo-other :is(b, small) { display:block; line-height:1.4; }
 .mo-other small, .mo-other .mo-n { color:var(--dim); font-weight:500; font-size:12.5px; }
 

@@ -39,6 +39,23 @@ pub struct Entry {
     len: i64,
     /// Ids of friends' clips on the timeline.
     clips: Vec<String>,
+    /// The last exported video, while the file is there; `fresh`: nothing changed on the timeline since.
+    file: String,
+    fresh: bool,
+}
+
+/// What a video looks like, without its name and what the editor only remembers.
+fn looks(v: &Value) -> String {
+    use sha2::{Digest, Sha256};
+    let mut v = v.clone();
+    if let Some(o) = v.as_object_mut() { for k in ["name", "month", "known"] { o.remove(k); } }
+    Sha256::digest(v.to_string().as_bytes()).iter().take(12).map(|b| format!("{b:02x}")).collect()
+}
+/// `exported.json` in the project's folder: which file it became, and how it looked then.
+fn exported(dir: &Path, v: &Value) -> (String, bool) {
+    let e: Value = std::fs::read(dir.join("exported.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let file = e["file"].as_str().filter(|f| Path::new(f).is_file()).unwrap_or("");
+    (file.into(), !file.is_empty() && e["looks"] == looks(v).as_str())
 }
 
 fn entry(id: &str, v: &Value, modified: u64) -> Entry {
@@ -51,6 +68,7 @@ fn entry(id: &str, v: &Value, modified: u64) -> Entry {
     Entry {
         id: id.into(), name: v["name"].as_str().unwrap_or(id).into(), month: v["month"].as_str().unwrap_or("").into(), modified,
         len: v["items"].as_array().into_iter().flatten().filter_map(|i| i["len"].as_i64()).sum(), clips,
+        file: String::new(), fresh: false,
     }
 }
 
@@ -110,7 +128,9 @@ fn list(data_dir: &Path) -> Vec<Entry> {
         .filter_map(|e| {
             let (id, dir) = (e.file_name().into_string().ok()?, e.path());
             dir_of(data_dir, &id).ok()?;
-            Some(entry(&id, &load(&dir)?, secs(&dir.join("project.json"))))
+            let v = load(&dir)?;
+            let (file, fresh) = exported(&dir, &v);
+            Some(Entry { file, fresh, ..entry(&id, &v, secs(&dir.join("project.json"))) })
         }).collect();
     v.sort_by(|a, b| b.modified.cmp(&a.modified));
     v
@@ -183,6 +203,18 @@ pub fn project_delete(app: AppHandle, state: State<'_, AppState>, id: String) ->
     let dir = dir_of(&state.obs.data_dir, &id)?;
     let bin = state.obs.data_dir.join("projects-removed");
     std::fs::create_dir_all(&bin).and_then(|_| std::fs::rename(&dir, bin.join(format!("{id}-{}", inbox::now())))).map_err(|e| e.to_string())?;
+    changed(&app);
+    Ok(())
+}
+
+#[tauri::command(async)]
+pub fn project_rename(app: AppHandle, state: State<'_, AppState>, id: String, name: String) -> Result<(), String> {
+    let name = name.trim();
+    if name.is_empty() { return Ok(()) }
+    let dir = dir_of(&state.obs.data_dir, &id)?;
+    let mut v = load(&dir).ok_or("no project")?;
+    v["name"] = name.into();
+    save(&dir, &v, inbox::now())?;
     changed(&app);
     Ok(())
 }
@@ -491,8 +523,10 @@ fn rendering() -> bool {
 
 /// `data` is the project as it is on screen, texts already drawn. Gives the finished file.
 #[tauri::command]
-pub async fn project_export(app: AppHandle, state: State<'_, AppState>, data: Value, height: u32) -> Result<String, String> {
+pub async fn project_export(app: AppHandle, state: State<'_, AppState>, id: String, data: Value, height: u32) -> Result<String, String> {
     if rendering() { return Err(i18n::t("A video is being exported already")) }
+    let dir = dir_of(&state.obs.data_dir, &id)?;
+    let look = load(&dir).map(|v| looks(&v));
     let p = render::parse(&data).map_err(|e| format!("{e:#}"))?;
     for m in p.media_used() { checked(&state, m)?; }
     let tools = tools_of(&state).await?;
@@ -508,7 +542,12 @@ pub async fn project_export(app: AppHandle, state: State<'_, AppState>, data: Va
     let r = task.await;
     let _ = std::fs::remove_dir_all(&work);
     match r {
-        Ok(Ok(())) => Ok(out.to_string_lossy().into_owned()),
+        Ok(Ok(())) => {
+            let file = out.to_string_lossy().into_owned();
+            let _ = std::fs::write(dir.join("exported.json"), serde_json::json!({ "file": file, "looks": look }).to_string());
+            changed(&app);
+            Ok(file)
+        }
         Ok(Err(e)) => { crate::clog!("ERROR export: {e:#}"); Err(i18n::tf("Exporting didn't work: {error}", &[("error", &format!("{e:#}"))])) }
         Err(_) => { crate::clog!("export stopped"); Err(String::new()) }
     }
@@ -714,6 +753,18 @@ mod tests {
         assert_eq!(versions(&dir).len(), 2);
         let l = list(&d);
         assert_eq!((l[0].name.as_str(), l[0].clips.clone(), l[0].len), ("five", vec!["sha1".to_string()], 120));
+        // Exported: a new name changes nothing, another timeline does, and a file that is gone isn't an export.
+        let (out, v) = (d.join("out.mp4"), load(&dir).unwrap());
+        std::fs::write(&out, b"x").unwrap();
+        std::fs::write(dir.join("exported.json"), serde_json::json!({ "file": out, "looks": looks(&v) }).to_string()).unwrap();
+        save(&dir, &doc("other name"), 9001).unwrap();
+        assert!(list(&d)[0].fresh);
+        let mut longer = doc("five"); longer["items"][0]["len"] = 150.into();
+        save(&dir, &longer, 9002).unwrap();
+        assert!(!list(&d)[0].fresh && !list(&d)[0].file.is_empty());
+        std::fs::remove_file(&out).unwrap();
+        assert!(list(&d)[0].file.is_empty());
+        save(&dir, &doc("five"), 9003).unwrap();
         // Something that can't be exported never replaces something that can.
         assert!(save(&dir, &serde_json::json!({ "items": [{ "m": "zz" }] }), 9001).is_err());
         assert_eq!(load(&dir).unwrap()["name"], "five");

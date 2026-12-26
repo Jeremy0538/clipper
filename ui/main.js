@@ -843,6 +843,8 @@ new MutationObserver((list) => {
 }).observe(document.body, { childList: true });
 document.addEventListener("click", (e) => { if (!e.target.closest(".share-menu")) closeShare(); });
 window.addEventListener("keydown", (e) => { if (e.key === "Escape") closeShare(); });
+// The browser's own menu (Back, Refresh, Print) only where you can copy or paste text.
+document.addEventListener("contextmenu", (e) => { if (!e.target.closest?.("input, textarea, .mo-code, .check-out")) e.preventDefault(); });
 
 // The size Copy uses (Settings → General → Copy button); null = the original file.
 function shareDefault() {

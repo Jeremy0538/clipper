@@ -2072,5 +2072,18 @@
  "Did it go wrong? Click {Reset}.": "Ging het mis? Klik op {Reset}.",
  "Alternate my last ones": "Afwisselen met mijn laatste",
  "Hold to compare": "Vergelijken (ingedrukt houden)",
- "Hold the button {Hold to compare} to compare.": "Houd de knop {Hold to compare} ingedrukt om te vergelijken."
+ "Hold the button {Hold to compare} to compare.": "Houd de knop {Hold to compare} ingedrukt om te vergelijken.",
+ "Not exported yet": "Nog niet geëxporteerd",
+ "Changed after exporting": "Gewijzigd na het exporteren",
+ "Exported": "Geëxporteerd",
+ "On YouTube": "Op YouTube",
+ "Sent": "Verstuurd",
+ "Not sent": "Niet verstuurd",
+ "Sending {pct}%": "Versturen {pct}%",
+ "Send": "Versturen",
+ "Export it first.": "Exporteer hem eerst.",
+ "Send to {name}": "Naar {name} sturen",
+ "Without your latest changes.": "Zonder je laatste wijzigingen.",
+ "Rename": "Naam wijzigen",
+ "Show the exported video": "Geëxporteerde video tonen"
 }
