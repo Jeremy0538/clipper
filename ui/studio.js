@@ -447,6 +447,7 @@ $("st-more").onclick = (e) => { e.stopPropagation(); const a = e.currentTarget; 
   { label: T("Save as one file"), sub: T("With all clips in it, for another PC or to keep."), click: async () => {
     try { await stSaveNow(); if (await invoke("project_pack", { id: st.id })) moSay(T("The project file is ready.")); } catch (err) { say(err); }
   } },
+  ...pnMenu(),
   { label: T("Delete this video"), sub: T("Your clips stay. Only the timeline goes."), danger: true, click: () => stMenu(a, [
     { label: T("Yes, delete this video"), danger: true, click: async () => { const id = st.id; clearTimeout(saveTimer); st.saveState = ""; if (saving) await saving; stClosePlayer(); st.doc = null; await invoke("project_delete", { id }).catch(say); showView("months"); moLoad(); } },
     { label: T("No, keep it"), click: () => {} }]) },

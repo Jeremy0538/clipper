@@ -271,7 +271,7 @@ function moPlay(i) {
   $("mo-p-name").textContent = `${c.game} · ${c.who} · ${fmtWhen(c.made)}`;
   $("mo-prev").disabled = i === 0; $("mo-p-next").disabled = i === mo.list.length - 1;
   v.play().catch(() => {});
-  v.focus({ preventScroll: true });
+  (v.pbFocus || (() => v.focus({ preventScroll: true })))();
 }
 function moStop() {
   if (mo.playing < 0) return;

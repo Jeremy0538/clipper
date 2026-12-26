@@ -424,7 +424,7 @@ body.moving-clips #clips, body.moving-clips #lib { opacity:.35; pointer-events:n
 .share-menu button:hover:not(:disabled) { background:var(--ctl-hover); }
 .share-menu button.share-opt { flex-direction:row; align-items:center; justify-content:space-between; gap:14px; width:100%; }
 .share-opt > span { display:flex; flex-direction:column; gap:3px; }
-.share-opt small .ready { font-style:normal; font-weight:600; font-size:11px; margin-left:6px; padding:1px 6px; border-radius:999px;
+.share-opt small .ready { font-style:normal; font-weight:600; font-size:11px; margin-left:6px; padding:1px 6px; border-radius:var(--r-sm);
   color:var(--ok); background:color-mix(in srgb, var(--ok) 15%, transparent); }
 
 /* ---------- settings ---------- */
@@ -536,7 +536,7 @@ details.diag summary { cursor:pointer; font-size:13px; font-weight:600; color:va
 .slider output { width:52px; text-align:right; color:var(--dim); font-variant-numeric:tabular-nums; }
 .len-slider output { width:62px; color:var(--fg); font-weight:600; }
 .len-picks { display:flex; flex-wrap:wrap; gap:6px; margin-top:6px; }
-.len-picks button { height:24px; padding:0 9px; font-size:12px; border-radius:6px; }
+.len-picks button { height:24px; padding:0 9px; font-size:12px; border-radius:var(--r-sm); }
 .len-picks button.on { background:var(--accent); border-color:var(--accent); color:var(--on-accent); --bc:var(--accent); }
 #audio-apps .set { border-top:0; border-bottom:1px solid var(--line); }
 #audio-apps .set .meter { flex:0 0 90px; min-width:0; }
@@ -615,7 +615,7 @@ body.in-setup #tab-settings, body.in-setup .dock .mid, body.in-setup .dock .mid 
 .choice:has(input:checked) { border-color:var(--accent); background:color-mix(in srgb, var(--accent) 9%, var(--surface)); --bc:var(--accent); }
 .choice input { width:16px; height:16px; margin:0; }
 .choice small { grid-column:2; color:var(--dim); font-size:12.5px; margin-top:2px; }
-.choice em { font-style:normal; font-weight:600; font-size:11px; color:var(--on-accent); background:var(--accent); border-radius:999px; padding:1px 7px; margin-left:6px; }
+.choice em { font-style:normal; font-weight:600; font-size:11px; color:var(--on-accent); background:var(--accent); border-radius:var(--r-sm); padding:1px 7px; margin-left:6px; }
 /* Language: two buttons with a flag. Compact in Settings, cards in the setup guide. */
 .lang-pick { display:inline-flex; gap:2px; padding:2px; background:var(--surface); border:1px solid var(--line); border-radius:var(--r); flex-shrink:0; --bc:var(--line); }
 .lang-opt { display:inline-flex; align-items:center; gap:7px; padding:5px 11px; border:0; border-radius:var(--in-ctl); background:transparent;
@@ -718,10 +718,21 @@ body.in-setup #tab-settings, body.in-setup .dock .mid, body.in-setup .dock .mid 
 #ed-scrub { display:none; pointer-events:none; }
 #ed-scrub.on { display:block; }
 .ed-transport { flex:none; display:flex; align-items:center; gap:8px; }
-.ed-transport .play { width:var(--h-lg); height:var(--h-lg); padding:0; }   /* same shape as the buttons beside it, one size up */
-.play .i-play { fill:currentColor; stroke:none; }
+/* The play keys (both editors): one size, and solid pictures that are all equally high. */
+/* The play keys: grey blocks of one size without an edge. Only the play picture has the colour. */
+button.pk { width:var(--h-lg); height:var(--h-lg); padding:0; border-color:transparent; --bc:transparent; color:var(--fg); background:color-mix(in srgb, var(--fg) 11%, var(--surface)); }
+button.pk:hover:not(:disabled) { background:color-mix(in srgb, var(--fg) 18%, var(--surface)); }
+button.pk.play { color:var(--accent); }
+.pk .line { fill:none; stroke-width:2.6; }
+.pk.held svg.ico { color:var(--accent); }
+/* Too little room: the two for the cuts go first. */
+.st-transport, .ed-transport { container-type:inline-size; }
+@container (width < 410px) { .st-transport .pk-cut { display:none; } }
+@container (width < 620px) { .ed-transport .pk-cut { display:none; } }
+.pk svg.ico { width:24px; height:24px; fill:currentColor; stroke-width:1.6; }
+.pk .bar { stroke-width:2.6; }
 .play .i-pause, .play.playing .i-play { display:none; }
-.play.playing .i-pause { display:inline; }
+.play.playing .i-pause { display:inline; stroke-width:3.6; }
 /* Play pressed, the video still loading: the button breathes until the picture moves. */
 .play.waiting { animation:play-wait 1s ease-in-out infinite; }
 @keyframes play-wait { 50% { opacity:.55; } }
@@ -762,7 +773,14 @@ body.in-setup #tab-settings, body.in-setup .dock .mid, body.in-setup .dock .mid 
 .ed-group { display:flex; align-items:center; gap:6px; padding:4px 4px 4px 10px; background:var(--surface); border:1px solid var(--line); border-radius:var(--r-lg); --bc:var(--line); }
 .ed-group > span { color:var(--dim); font-size:13px; font-weight:600; margin-right:4px; }
 .ed-group button { height:var(--h-md); padding:0 10px; font-size:13px; border-radius:var(--in-tight); }
-.ed-side { flex:none; width:300px; overflow:hidden; display:flex; flex-direction:column; border-left:1px solid var(--line); background:var(--surface-2); }
+/* A group is 38 px high, so it has a control's corners and its buttons the ones that fit inside. */
+.ed-group { padding:2px 2px 2px 10px; border-radius:var(--r); } .ed-group button { border-radius:var(--in-ctl); }
+/* Narrow: first the names of the groups go, then the room in the buttons. */
+.ed-main { container-type:inline-size; }
+@container (max-width:1130px) { .ed-group > span { display:none; } .ed-group { padding-left:2px; } }
+@container (max-width:690px) { .ed-tools { gap:6px; } .ed-group { gap:3px; } .ed-group button { padding:0 7px; } .ed-group .iconbtn { width:28px; padding:0; } .ed-len { display:none; } }
+.ed-side .set:has(> #ed-cam-drop) { flex-wrap:wrap; } .ed-side .set:has(> #ed-cam-drop) > .set-text { flex:1 1 120px; }
+.ed-side { flex:none; width:clamp(236px, 26vw, 300px); overflow:hidden; display:flex; flex-direction:column; border-left:1px solid var(--line); background:var(--surface-2); }
 /* The panel stays whole; only its content scrolls and fades at the edges. */
 .ed-scroll { flex:1 1 auto; min-height:0; overflow:auto; padding:14px 16px 16px; display:flex; flex-direction:column; gap:8px; }
 .ed-scroll > * { flex:none; }
@@ -794,11 +812,6 @@ button.wide { width:100%; height:var(--h-lg); }
 #ed-keys-box summary::before { content:""; width:6px; height:6px; border:solid currentColor; border-width:0 2px 2px 0; transform:rotate(-45deg); transition:transform .2s ease-out; margin:0 2px; }
 #ed-keys-box[open] summary::before { transform:rotate(45deg); }
 #ed-keys-box summary:hover { color:var(--fg); }
-#ed-keys-box .ed-keys { margin-top:8px; }
-.ed-keys { display:grid; grid-template-columns:auto 1fr; gap:4px 12px; margin:0; font-size:12.5px; color:var(--dim); }
-.ed-keys dt { color:var(--fg); white-space:nowrap; }
-.ed-keys kbd { font-size:11.5px; padding:0 5px; }
-.ed-keys dd { margin:0; }
 
 /* Game/app icons: clip cards, filter chips, the games list */
 .clip .name-row { display:flex; align-items:center; gap:6px; min-width:0; }
@@ -976,16 +989,19 @@ details[open]::details-content { height:auto; }
 .mode-menu .mode-switch span { display:flex; flex-direction:column; gap:2px; }
 .mode-menu .mode-switch small { font-size:12.5px; color:var(--dim); }
 
-/* Editor on a window taller than wide (a vertical screen) or narrow (≤ 760 px): the video gets its
-   16:9 shape at full width with the controls right under it, and the side panel
-   (tracks, save) moves below instead of beside. */
-@media (max-aspect-ratio: 1/1), (max-width: 760px) {
-  .ed-body { flex-direction:column; overflow-y:auto; }
-  .ed-main { flex:none; }
-  #ed-stage { flex:none; aspect-ratio:16 / 9; }
-  .ed-side { flex:none; width:auto; overflow:visible; border-left:0; border-top:1px solid var(--line); }
-  .ed-scroll { overflow:visible; }
-}
+/* Saving as one row under the tools (layout-quick.js), and the picture takes what is left, so
+   nothing has to be scrolled for. */
+#view-editor { scrollbar-gutter:auto; overflow:hidden; }
+.ed-under .ed-body { flex-direction:column; }
+.ed-under .ed-main { flex:0 1 auto; min-height:0; padding-bottom:10px; }
+.ed-under #ed-stage { flex:0 1 calc((100vw - 32px) * 9 / 16); }
+.ed-under .ed-side { width:auto; max-height:45%; border-left:0; border-top:1px solid var(--line); }
+.ed-under .ed-scroll { flex-direction:row; flex-wrap:wrap; align-items:center; gap:6px 18px; padding:8px 16px; }
+.ed-under .ed-side :is(h3, .set small) { display:none; }
+.ed-under .ed-side .group { display:flex; flex-wrap:wrap; gap:4px 18px; overflow:visible; border:0; border-radius:0; background:none; --bc:transparent; }
+.ed-under .ed-side .group .set { min-height:0; padding:0; border:0; --bc:transparent; gap:10px; }
+.ed-under .ed-side #ed-export { width:auto; margin-left:auto; padding:0 20px; }
+.ed-under .ed-side #ed-keys-box { display:none; }
 
 /* The gear next to the folder button, in the same style. */
 /* Settings: a plain icon, unlike the bordered Select / folder buttons. */
@@ -1021,11 +1037,7 @@ button.trash.armed, button.danger.armed { animation:arm .18s ease-out; }
   .settings .set > select, .settings .set > .select-btn, .settings .set > input[type=text], .settings .set > .meter, .settings .set > .slider { flex:1 1 240px; }
 }
 @media (max-width: 760px) {
-  /* Editor: stacked like on a vertical screen (see above); the time stays on one line. */
   #ed-time { white-space:nowrap; }
-  .ed-len { display:none; }   /* the length is on the timeline too */
-  .ed-group > span { display:none; }
-  .ed-group { padding-left:4px; }
 }
 
 /* Your camera over a clip (clipcam.js): the editor's box, and the place picker. */

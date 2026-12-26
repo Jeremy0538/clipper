@@ -1,0 +1,11 @@
+/* The timeline's height (layout-tl.js): the edge above it, and rows that fill it. */
+.st-tools { position:relative; }
+#tl-grip { position:absolute; left:0; right:0; top:-5px; z-index:9; height:9px; cursor:ns-resize; touch-action:none; outline:0; }
+#tl-grip::before { content:""; position:absolute; left:0; right:0; top:4px; height:2px; background:var(--accent); opacity:0; transition:opacity .15s; }
+#tl-grip::after { content:""; position:absolute; left:calc(50% - 20px); top:3px; width:40px; height:4px; border-radius:2px; background:var(--ctl-border); transition:background-color .15s; }
+#tl-grip:is(:hover, .on, :focus-visible)::before { opacity:1; }
+#tl-grip:is(:hover, .on, :focus-visible)::after { background:var(--accent); }
+.tl-c { height:var(--tl-lane, 36px); }
+.tl-c.main, #st-main-bg { height:var(--tl-main, 62px); }
+.tl-c.text .tl-name { left:8px; top:50%; max-width:calc(100% - 16px); padding:0 2px; translate:0 -50%; }
+.low .tl-c:not(.main) { border-radius:var(--r-sm); }

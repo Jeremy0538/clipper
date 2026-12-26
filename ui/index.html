@@ -80,7 +80,7 @@
   </main>
   <link rel="stylesheet" href="toast-card.css"><link rel="stylesheet" href="toast-kinds.css"><script defer src="toast-card.js"></script><script defer src="toast-kinds.js"></script>
   <div id="mo-player" class="hidden" role="dialog" aria-label="Clip"><video id="mo-video" controls playsinline></video>
-    <div class="mo-p-bar"><button id="mo-prev">Previous</button><span id="mo-p-name"></span><button id="mo-p-next">Next</button><button id="mo-close">Close</button></div></div>
+    <div class="mo-p-bar"><button id="mo-prev" title="Previous" aria-label="Previous"></button><span id="mo-p-name"></span><button id="mo-p-next" title="Next" aria-label="Next"></button><button id="mo-close">Close</button></div></div>
   <div id="mo-msg" role="status"></div>
 
   <main id="view-studio" class="view hidden">
@@ -99,9 +99,12 @@
         <div id="st-stage"><div id="st-frame"><div id="st-view"></div><i id="st-mid-x"></i><i id="st-mid-y"></i><div id="st-pick"><b id="st-size"></b></div></div>
           <p id="st-empty" class="hidden">Click a clip on the left to start.</p></div>
         <div class="st-transport"><span id="st-time" data-no-t></span><span class="spacer"></span>
-          <button id="st-prev-f" class="icon-btn" title="One frame back (←)" aria-label="One frame back"><svg class="ico" viewBox="0 0 24 24"><path d="M17 6l-7 6 7 6V6Z"/><path d="M7 6v12"/></svg></button>
-          <button id="st-play" class="primary play" title="Play (Space)"><svg class="ico" viewBox="0 0 24 24"><path class="i-play" d="M8 5.5v13l10.5-6.5L8 5.5Z"/><path class="i-pause" d="M8 5v14M16 5v14"/></svg></button>
-          <button id="st-next-f" class="icon-btn" title="One frame forward (→)" aria-label="One frame forward"><svg class="ico" viewBox="0 0 24 24"><path d="M7 6l7 6-7 6V6Z"/><path d="M17 6v12"/></svg></button>
+          <button id="st-prev-c" class="icon-btn pk pk-cut" title="Previous cut" aria-label="Previous cut"><svg class="ico" viewBox="0 0 24 24"><path class="line" d="M11 6l-6 6 6 6M18.5 6l-6 6 6 6"/></svg></button>
+          <button id="st-prev-f" class="icon-btn pk" title="One frame back (←). Hold it to go fast." aria-label="One frame back"><svg class="ico" viewBox="0 0 24 24"><path d="M12.6 6.3v11.4L4.7 12z"/><path class="bar" d="M17.7 6.3v11.4"/></svg></button>
+          <button id="st-play" class="primary play pk" title="Play (Space)"><svg class="ico" viewBox="0 0 24 24"><path class="i-play" d="M7.9 5.6v12.8L18.5 12z"/><path class="i-pause" d="M8.2 6.8v10.4M15.8 6.8v10.4"/></svg></button>
+          <button id="st-next-f" class="icon-btn pk" title="One frame forward (→). Hold it to go fast." aria-label="One frame forward"><svg class="ico" viewBox="0 0 24 24"><path d="M11.4 6.3v11.4l7.9-5.7z"/><path class="bar" d="M6.3 6.3v11.4"/></svg></button>
+          <button id="st-next-c" class="icon-btn pk pk-cut" title="Next cut" aria-label="Next cut"><svg class="ico" viewBox="0 0 24 24"><path class="line" d="M13 6l6 6-6 6M5.5 6l6 6-6 6"/></svg></button>
+          <script defer src="playkeys.js"></script>
           <span class="spacer"></span><button id="st-full" class="icon-btn" title="Full screen" aria-label="Full screen"><svg class="ico" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button></div>
       </section>
       <aside class="st-right" id="st-right"><div id="st-inspect"></div></aside>
@@ -112,7 +115,7 @@
       <button id="st-copy" title="Put a copy next to it (Ctrl+C, Ctrl+V)"><span>Duplicate</span></button>
       <button id="st-sort" title="Put all clips in the order they were made"><span>In order</span></button>
       <span class="spacer"></span>
-      <button id="st-fit">Show all</button>
+      <button id="st-fit" title="Show all"><span>Show all</span></button>
       <button id="st-out" class="icon-btn" title="Zoom out on the timeline (-)" aria-label="Zoom out"></button>
       <button id="st-in" class="icon-btn" title="Zoom in on the timeline (+)" aria-label="Zoom in"></button>
     </div>
@@ -147,6 +150,8 @@
         <button id="ed-next" class="icon-btn" title="Next (newer) clip (Ctrl+→)"><svg class="ico" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
       </div>
       <div class="ed-right"><span id="ed-status"></span>
+        <button id="ed-undo" class="icon-btn" title="Undo (Ctrl+Z)" aria-label="Undo"><svg class="ico" viewBox="0 0 24 24"><path d="M9 5 4.5 9.5 9 14"/><path d="M5 9.5h9a5 5 0 0 1 0 10h-3"/></svg></button>
+        <button id="ed-redo" class="icon-btn" title="Redo (Ctrl+Y)" aria-label="Redo"><svg class="ico" viewBox="0 0 24 24"><path d="m15 5 4.5 4.5L15 14"/><path d="M19 9.5h-9a5 5 0 0 0 0 10h3"/></svg></button>
         <button id="ed-send" class="iconbtn send-btn"></button>
         <button id="ed-delete" class="danger iconbtn trash" aria-label="Delete" title="Move this clip to the recycle bin and go to the next one (Shift+click: no question)"><svg class="ico" viewBox="0 0 24 24"><path d="M3.5 6.5h17"/><path d="M8.5 6.5V5a1.5 1.5 0 0 1 1.5-1.5h4A1.5 1.5 0 0 1 15.5 5v1.5"/><path d="M5.5 6.5l.9 12.6a2 2 0 0 0 2 1.9h7.2a2 2 0 0 0 2-1.9l.9-12.6"/><path d="M10 11v5.5M14 11v5.5"/></svg></button></div>
     </div>
@@ -154,9 +159,11 @@
       <div class="ed-main">
         <div id="ed-stage"><video id="ed-video" muted playsinline preload="auto"></video><canvas id="ed-scrub"></canvas><div id="ed-cam-area" class="hidden"><div id="ed-cam" class="cam-box" tabindex="0" role="group" aria-label="Your camera" title="Drag to move it, the corner makes it bigger"><video id="ed-cam-video" muted playsinline preload="auto"></video><i class="cam-size"></i></div></div></div>
         <div class="ed-transport">
-          <button id="ed-frame-back" class="icon-btn" title="One frame back (,)"><svg class="ico" viewBox="0 0 24 24"><path d="M17 6l-7 6 7 6V6Z"/><path d="M7 6v12"/></svg></button>
-          <button id="ed-play" class="primary play" title="Play (Space)"><svg class="ico" viewBox="0 0 24 24"><path class="i-play" d="M8 5.5v13l10.5-6.5L8 5.5Z"/><path class="i-pause" d="M8 5v14M16 5v14"/></svg></button>
-          <button id="ed-frame-fwd" class="icon-btn" title="One frame forward (.)"><svg class="ico" viewBox="0 0 24 24"><path d="M7 6l7 6-7 6V6Z"/><path d="M17 6v12"/></svg></button>
+          <button id="ed-prev-c" class="icon-btn pk pk-cut" title="Previous cut" aria-label="Previous cut"><svg class="ico" viewBox="0 0 24 24"><path class="line" d="M11 6l-6 6 6 6M18.5 6l-6 6 6 6"/></svg></button>
+          <button id="ed-frame-back" class="icon-btn pk" title="One frame back (,). Hold it to go fast."><svg class="ico" viewBox="0 0 24 24"><path d="M12.6 6.3v11.4L4.7 12z"/><path class="bar" d="M17.7 6.3v11.4"/></svg></button>
+          <button id="ed-play" class="primary play pk" title="Play (Space)"><svg class="ico" viewBox="0 0 24 24"><path class="i-play" d="M7.9 5.6v12.8L18.5 12z"/><path class="i-pause" d="M8.2 6.8v10.4M15.8 6.8v10.4"/></svg></button>
+          <button id="ed-frame-fwd" class="icon-btn pk" title="One frame forward (.). Hold it to go fast."><svg class="ico" viewBox="0 0 24 24"><path d="M11.4 6.3v11.4l7.9-5.7z"/><path class="bar" d="M6.3 6.3v11.4"/></svg></button>
+          <button id="ed-next-c" class="icon-btn pk pk-cut" title="Next cut" aria-label="Next cut"><svg class="ico" viewBox="0 0 24 24"><path class="line" d="M13 6l6 6-6 6M5.5 6l6 6-6 6"/></svg></button>
           <span id="ed-time">0:00.0</span>
           <span class="spacer"></span>
           <span class="ed-len">Length <b id="ed-length"></b></span>
@@ -179,10 +186,7 @@
             <button id="ed-set-end" title="End the clip at the playhead (O)">End here</button></div>
           <div class="ed-group"><span>Cut</span>
             <button id="ed-split" title="Split the clip at the playhead (S)">Split</button>
-            <button id="ed-remove" title="Cut out the part under the playhead, or bring it back (Delete)">Remove part</button></div>
-          <div class="ed-group"><span>History</span>
-            <button id="ed-undo" title="Undo (Ctrl+Z)">Undo</button>
-            <button id="ed-redo" title="Redo (Ctrl+Y)">Redo</button>
+            <button id="ed-remove" title="Cut out the part under the playhead, or bring it back (Delete)">Remove part</button>
             <button id="ed-reset" title="Back to the whole clip">Reset</button></div>
           <div class="ed-group ed-zoom"><span>Zoom</span>
             <button id="ed-zoom-out" class="iconbtn" title="Zoom out (−)" aria-label="Zoom out"><svg class="ico" viewBox="0 0 24 24"><path d="M6 12h12"/></svg></button>
@@ -206,10 +210,7 @@
         <button id="ed-export" class="primary wide">Save as new clip</button>
         <details id="ed-keys-box">
         <summary>Keyboard shortcuts</summary>
-        <dl class="ed-keys">
-          <dt><kbd>Space</kbd></dt><dd>Play / pause</dd><dt><kbd>I</kbd> <kbd>O</kbd></dt><dd>Start / end here</dd><dt><kbd>S</kbd></dt><dd>Split</dd><dt><kbd>Del</kbd></dt><dd>Remove part</dd>
-          <dt><kbd>,</kbd> <kbd>.</kbd></dt><dd>One frame</dd><dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>1 s (Shift: 5 s)</dd><dt><kbd>Ctrl</kbd>+<kbd>←</kbd> <kbd>→</kbd></dt><dd>Other clip</dd><dt><kbd>P</kbd></dt><dd>Screenshot</dd><dt><kbd>+</kbd> <kbd>−</kbd> <kbd>0</kbd></dt><dd>Zoom in / out / fit</dd>
-        </dl>
+        <div id="ed-keys"></div>
         </details>
       </div></aside>
     </div>
@@ -803,10 +804,15 @@
   <script src="i18n.js"></script>
   <script src="select.js"></script>
   <script src="accent.js"></script>
+  <link rel="stylesheet" href="keys.css"><script src="keys.js"></script>
   <script src="main.js"></script>
+  <link rel="stylesheet" href="layout-bars.css"><script src="layout-bars.js"></script>
   <script src="settings-view.js"></script>
+  <link rel="stylesheet" href="layout-panels.css"><script src="layout-panels.js"></script>
   <script src="send.js"></script>
+  <link rel="stylesheet" href="layout-tl.css"><script src="layout-tl.js"></script>
   <script src="library.js"></script>
+  <script src="layout-quick.js"></script>
   <script src="editor.js"></script>
   <script src="clipcam.js"></script>
   <script src="setup.js"></script>
@@ -816,6 +822,8 @@
   <script src="timeline.js"></script>
   <script src="studio.js"></script>
   <script src="panels.js"></script>
+  <link rel="stylesheet" href="layout.css"><script src="layout.js"></script>
   <script src="camera.js"></script>
+  <link rel="stylesheet" href="playbar.css"><script src="playbar.js"></script>
 </body>
 </html>

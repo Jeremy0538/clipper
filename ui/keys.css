@@ -1,0 +1,12 @@
+/* The lists of keyboard shortcuts (keys.js): loose blocks, what it does on the left, the keys on the right. */
+.keys, .keys dl { display:grid; gap:4px; margin:0; }
+.keys + .keys { margin-top:14px; }
+.keys h3, .ed-side .keys h3 { display:flex; align-items:center; gap:8px; height:32px; margin:0; padding:0 10px; border-radius:var(--r-sm); font-size:13.5px; font-weight:700; color:var(--fg); background:color-mix(in srgb, var(--accent) 26%, var(--surface)); }
+.keys h3 svg.ico { width:16px; height:16px; color:var(--accent); }
+.keys dl > div { display:grid; grid-template-columns:minmax(0, 1fr) 90px; gap:4px; min-height:28px; }
+.keys dt { display:flex; align-items:center; padding:4px 9px; border-radius:var(--r-sm); font-size:12.5px; line-height:1.3; background:color-mix(in srgb, var(--fg) 8%, var(--surface)); }
+.keys dd { display:flex; align-items:center; justify-content:center; gap:4px; margin:0; border-radius:var(--r-sm); background:color-mix(in srgb, var(--accent) 15%, var(--surface)); font-size:12px; }
+.keys dd i { font-style:normal; opacity:.5; }
+.keys kbd { display:block; padding:0; border:0; outline:0; box-shadow:none; background:none; font-size:inherit; font-weight:600; line-height:1; }
+.keys kbd svg.ico { display:block; width:13px; height:13px; stroke-width:2.2; }
+#ed-keys { margin-top:10px; }

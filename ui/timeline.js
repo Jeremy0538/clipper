@@ -25,6 +25,7 @@ function tlMake(i) {
 }
 function tlDraw(anim) {
   if (!st.doc) return;
+  tlRowsFit();
   const rows = tlRows(), s = starts(), step = TL.lane + TL.gap, lanes = $("st-lanes"), live = new Set(), move = anim && motionOk() && !tlDrag;
   $("st-tl-in").style.width = tlX(total()) + Math.max(200, tlBox.clientWidth * .5) + "px";
   $("st-tl-in").style.height = TL.ruler + (rows.up + rows.down) * step + TL.main + TL.gap + 8 + "px";

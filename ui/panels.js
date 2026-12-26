@@ -13,7 +13,7 @@ const PRESETS = [
 ];
 
 // ---------- left ----------
-$("st-tabs").append(...TABS.map(([k, name]) => { const b = mk("button", ""); b.type = "button"; b.dataset.tab = k; b.innerHTML = ico(TAB_ICON[k]) + "<span></span>"; b.onclick = () => { if (innerWidth <= 900 && (st.sel.size || st.cut)) select(null); stTab(k); }; b.lastChild.textContent = T(name); return b; }));
+$("st-tabs").append(...TABS.map(([k, name]) => { const b = mk("button", ""); b.type = "button"; b.dataset.tab = k; b.innerHTML = ico(TAB_ICON[k]) + "<span></span>"; b.onclick = () => { if (laShared() && (st.sel.size || st.cut)) select(null); stTab(k); }; b.lastChild.textContent = T(name); return b; }));
 function stTab(k, same) {
   const old = TABS.findIndex((t) => t[0] === st.tab), now = TABS.findIndex((t) => t[0] === k), panel = $("st-panel");
   if (k !== st.tab && st.tab === "camera") camClose();
@@ -95,19 +95,12 @@ function inspect() {
   // While a slider is held or a text is typed, its own controls stay.
   if (box.contains(document.activeElement) && box.contains(document.activeElement) && key === shown && /^(range|textarea)$/.test(document.activeElement.type)) return box.dispatchEvent(new Event("st-sync"));
   const open = key === shown && box.querySelector("details")?.open, top = key === shown ? box.scrollTop : 0;
-  box.replaceChildren(...(st.cut ? cutPanel() : i ? itemPanel(i) : st.sel.size ? manyPanel() : [mk("h2", "", T("Nothing selected")), hint(T("Click a clip or a text on the timeline to change it.")), keysList()]));
+  box.replaceChildren(...(st.cut ? cutPanel() : i ? itemPanel(i) : st.sel.size ? manyPanel() : [wholeVideo(), hint(T("Click a clip or a text on the timeline to change it.")), keysList()]));
   if (open && box.querySelector("details")) box.querySelector("details").open = true;
   box.scrollTop = top;
   document.body.classList.toggle("st-has-sel", !!(st.cut || st.sel.size));
   if (key !== shown) for (const [n, e] of [...box.children].entries()) if (motionOk()) e.animate([{ opacity: 0, transform: "translateX(12px)" }, { opacity: 1, transform: "none" }], { duration: 200, delay: Math.min(n, 6) * 18, easing: EASE, fill: "backwards" });
   shown = key;
-}
-function keysList() {
-  const d = mk("dl", "ed-keys");
-  for (const [k, t] of [["Space", T("Play / pause")], ["S", T("Split at the line")], ["Q / W", T("Cut off what is before / after the line")], ["Del", T("Delete")], ["Ctrl+Z", T("Undo")], ["Ctrl+C / V", T("Copy / paste")], ["← / →", T("One frame")], ["+ / −", T("Zoom the timeline")]]) {
-    const a = mk("dt"); a.append(...k.split(" / ").flatMap((x, n) => (n ? [" / ", mk("kbd", "", x)] : [mk("kbd", "", x)]))); d.append(a, mk("dd", "", t));
-  }
-  return d;
 }
 function slider(label, { min, max, step = 1, get, set, fmt, key, tick }) {
   const row = mk("label", "st-row"), head = mk("span", "", label), out = mk("output"), r = mk("input");
@@ -182,6 +175,18 @@ function zoomBlock(i) {
   return block(T("Zoom"), ...v, add);
 }
 const cur = (i, k) => i.zooms[k];
+// Nothing selected: how long the video is and how many clips are in it.
+function wholeVideo() {
+  const head = mk("div", "st-title"), n = st.doc.items.length;
+  head.append(mk("h2", "", T("Your whole video")), mk("small", "", [stTime(total()), TP(n, "{n} clip", "{n} clips")].join(" · ")));
+  return head;
+}
+// For a photo or camera the place is what you change most: right under its name.
+function placeFirst(v) {
+  const k = v.findIndex((b) => b.querySelector?.(".st-nine"));
+  if (k > 1) v.splice(1, 0, ...v.splice(k, 1));
+  return v;
+}
 function itemPanel(i) {
   const m = stMedia(i), main = inMain(i.id);
   if (!m) return textPanel(i);
@@ -205,7 +210,7 @@ function itemPanel(i) {
     v.push(moreBlock(i));
     if (!m.clip || !main) v.push(btn(main ? T("Lay it over the clips") : T("Make it a piece of its own"), () => swapTrack(i, main), "wide"));
   }
-  return v.filter(Boolean);
+  return placeFirst(v.filter(Boolean));
 }
 // From a layer to a piece on the main track and back.
 function swapTrack(i, main) {

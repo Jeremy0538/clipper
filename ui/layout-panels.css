@@ -1,0 +1,39 @@
+/* The side panels (layout-panels.js): their edges, and closed. */
+.st-body { grid-template-columns:80px var(--pn-l, 252px) minmax(0, 1fr) var(--pn-r, 272px); }
+@media (max-width:1020px) { .st-body { grid-template-columns:70px var(--pn-l, 216px) minmax(0, 1fr) var(--pn-r, 232px); } }
+@media (max-width:900px) { .st-body { grid-template-columns:60px var(--pn-l, 220px) minmax(0, 1fr); } #view-studio:not(.la) .pn-grip.r { display:none; } }
+#view-studio.la-a { grid-template-columns:var(--la-tabs) var(--pn-l, var(--la-panel)) minmax(0, 1fr) var(--pn-r, var(--la-right)); }
+#view-studio.la-b { grid-template-columns:var(--la-tabs) var(--pn-l, var(--la-panel)) minmax(0, 1fr); }
+#view-studio.la-u { grid-template-columns:var(--la-tabs) minmax(0, 1fr) var(--la-right) var(--pn-u, var(--la-pic)); }
+#view-studio:is(.la-b, .la-c, .la-u) .pn-grip.r, .la-c .pn-grip.l, .la-u .pn-fold { display:none; }
+
+.st-mid { position:relative; }
+.pn-grip { position:absolute; top:0; bottom:0; z-index:8; width:11px; cursor:ew-resize; touch-action:none; outline:0; }
+.pn-grip.l { left:-5px; }
+.pn-grip.r { right:-5px; }
+.pn-grip::before { content:""; position:absolute; left:4px; top:0; bottom:0; width:2px; background:var(--accent); opacity:0; transition:opacity .15s; }
+.pn-grip:is(:hover, .on, :focus-visible)::before { opacity:1; }
+.pn-fold { position:absolute; left:-2px; top:calc(50% - 20px); width:14px; height:40px; padding:0; border-radius:var(--r-sm); background:var(--surface-2); color:var(--dim); }
+.pn-fold svg { flex:none; width:13px; height:13px; stroke-width:2.4; }
+.pn-grip.r .pn-fold svg { rotate:180deg; }
+.pn-no-l .pn-grip.l svg { rotate:180deg; }
+.pn-no-r .pn-grip.r svg { rotate:0deg; }
+.pn-fold:hover { color:var(--fg); }
+.pn-edge .pn-fold { opacity:0; transition:opacity .15s; }
+.pn-edge :is(.st-mid:hover .pn-fold, .pn-fold:focus-visible, .pn-grip.on .pn-fold), .pn-edge.pn-no-l .pn-grip.l .pn-fold, .pn-edge.pn-no-r .pn-grip.r .pn-fold { opacity:1; }
+@media (hover:none) { .pn-edge .pn-fold { opacity:1; } }
+/* PN_FOLD = "panel" */
+.pn-panel:not(.pn-no-l) .pn-grip.l .pn-fold { left:-27px; top:8px; width:26px; height:26px; }
+.pn-panel:not(.pn-no-r) .pn-grip.r .pn-fold { left:12px; top:8px; width:26px; height:26px; }
+.pn-panel:not(.pn-no-l, .la-c, .la-u) .st-panel { padding-top:42px; }
+.pn-panel:not(.pn-no-l).la-b .st-right, .pn-panel:not(.pn-no-r, .la-c, .la-u) .st-right { padding-top:42px; }
+
+/* Closed. Only where it gives the picture more room. */
+.pn-no-l:not(.la-c, .la-u) { --pn-l:0px !important; }
+.pn-no-l:not(.la-c, .la-u) .st-panel { display:none; }
+#view-studio.la-b.pn-no-l .st-right { display:none; }
+.pn-no-r:not(.la-b, .la-c, .la-u) { --pn-r:10px !important; }
+.pn-no-r:not(.la-b, .la-c, .la-u) #st-inspect { display:none; }
+/* Something is selected while the settings are closed: here they are. */
+body.st-has-sel .pn-no-r .pn-grip.r .pn-fold { color:var(--on-accent); background:var(--accent); border-color:transparent; }
+@media (max-width:900px) { body.st-has-sel #view-studio.pn-no-l:not(.la) .st-right { display:none; } }

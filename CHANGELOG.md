@@ -4,6 +4,14 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.11.0-test.1
+
+- Editor mode: drag the timeline higher or lower, and the side panels wider, smaller or shut. Double-click puts them back.
+- Editor mode: the picture uses all the room there is, and the bars fold neatly in a small window.
+- The quick editor always fits in the window.
+- Play buttons are the same size everywhere, also under single videos, and the list of shortcuts is easier to read.
+- Export: a clip between a crossfade and a fade through black is no longer black, and after many cuts the picture stays in step with the sound.
+
 ## 0.10.0-test.12
 
 - Windows: the clips you drag stay sharp and clear all the way. Windows made them faded and see-through, and hung a small plus below the mouse; both are gone.

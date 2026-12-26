@@ -1,0 +1,37 @@
+/* The play keys under a loose video (playbar.js). */
+.pv { position:relative; display:flex; flex-direction:column; gap:8px; min-width:0; min-height:0; max-width:100%; }
+.pv > video { cursor:pointer; outline:none; }
+.pb { flex:none; display:grid; grid-template-columns:minmax(0, 1fr) auto minmax(0, 1fr); align-items:center; gap:4px 12px; }
+.pb-seek { grid-column:1/-1; width:100%; }
+:is(.pb-seek, .pb-vol) { appearance:none; height:20px; background:transparent; cursor:pointer; --fill:0%; }
+:is(.pb-seek, .pb-vol)::-webkit-slider-runnable-track { height:6px; border-radius:3px; background:linear-gradient(to right, var(--accent) var(--fill), var(--track) var(--fill)); }
+:is(.pb-seek, .pb-vol)::-webkit-slider-thumb { appearance:none; width:14px; height:14px; margin-top:-4px; border-radius:50%; background:var(--accent); box-shadow:0 1px 3px rgb(0 0 0 / .4); }
+.pb-seek:disabled { opacity:.4; cursor:default; }
+.pb-vol { width:84px; }
+.pb-l, .pb-r, .pb-keys { display:flex; align-items:center; gap:8px; min-width:0; }
+.pb-r { justify-content:flex-end; }
+.pb-l > span:first-child:not(.pb-time) { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600; line-height:1.4; }
+.pb-time { flex:none; opacity:.75; font-size:13px; font-variant-numeric:tabular-nums; white-space:nowrap; }
+/* The play keys: grey blocks of one size without an edge. Only the play picture has the colour. */
+button.pb-k { width:var(--h-lg); height:var(--h-lg); padding:0; border-color:transparent; --bc:transparent; color:var(--fg); background:color-mix(in srgb, var(--fg) 11%, var(--surface)); }
+button.pb-k:hover:not(:disabled) { background:color-mix(in srgb, var(--fg) 18%, var(--surface)); }
+button.pb-k.primary { color:var(--accent); }
+.pb-k svg.ico { width:24px; height:24px; fill:currentColor; stroke-width:1.6; }
+.pb-k .bar { stroke-width:2.6; }
+.pb-k path.on { stroke-width:3.6; }
+.pb :is(.pb-k, .pb-sound):not(.on) path.on, .pb :is(.pb-k, .pb-sound).on path.off { display:none; }
+#mo-player .pv { flex:0 1 auto; width:100%; max-height:100%; color:#fff; }
+#mo-player #mo-video { width:100%; max-height:none; flex:0 1 auto; object-fit:contain; }
+.st-dialog .pv { flex:0 1 auto; }
+.st-dialog .pv > video { max-height:calc(100vh - 376px); }
+@media (max-width:760px) {
+  /* The name gets a line of its own. */
+  #mo-player .pb { grid-template-areas:"seek seek seek" "l l l" "x keys r"; }
+  #mo-player .pb-seek { grid-area:seek; } #mo-player .pb-l { grid-area:l; justify-content:space-between; } #mo-player .pb-keys { grid-area:keys; } #mo-player .pb-r { grid-area:r; }
+  .pb-vol { display:none; }
+}
+/* Full screen: the keys stay under the video, always. They never lie over the picture. */
+.pv:fullscreen { gap:0; background:#000; color:var(--fg); }
+#mo-player .pv:fullscreen { color:var(--fg); }
+#mo-player .pv:fullscreen > #mo-video, .pv:fullscreen > video { flex:1 1 0; width:100%; min-height:0; max-height:none; border-radius:0; object-fit:contain; }
+.pv:fullscreen > .pb { padding:8px 24px 12px; background:var(--surface); }
