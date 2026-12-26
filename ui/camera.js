@@ -4,6 +4,39 @@
 const cam = { stream: null, rec: null, busy: false, id: "", from: 0, at: 0, tick: 0, over: localStorage.getItem("cam-over") === "1", queue: Promise.resolve(), done: null, turn: 0 };
 const CAM_TYPES = ["video/webm;codecs=h264,opus", "video/webm;codecs=vp8,opus", "video/webm"];
 
+// The chosen camera and microphone, and no other: as a mere wish ("ideal") the browser takes
+// another camera that fits the picture size better. One that is gone is left out.
+async function camOpen(cid, mid) {
+  const only = (id) => (id ? { deviceId: { exact: id } } : {});
+  const ways = [[cid, mid], [cid, ""], ["", mid], ["", ""]].filter(([c, m], i, all) => all.findIndex(([a, b]) => (a || "") === (c || "") && (b || "") === (m || "")) === i);
+  for (const [c, m] of ways) {
+    try {
+      const s = await navigator.mediaDevices.getUserMedia({
+        video: { ...only(c), width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 60 } },
+        audio: { ...only(m), echoCancellation: true, noiseSuppression: true },
+      });
+      if (cid && !c) localStorage.removeItem("cam-id");
+      if (mid && !m) localStorage.removeItem("cam-mic");
+      return s;
+    } catch (err) {
+      if (!["OverconstrainedError", "NotFoundError"].includes(err?.name) || !(c || m)) throw err;
+    }
+  }
+}
+// Another camera or microphone. If it doesn't start, the ones from before come back.
+async function camPick(key, id) {
+  const now = (kind) => cam.stream?.getTracks().find((t) => t.kind === kind)?.getSettings().deviceId || "";
+  const was = { "cam-id": now("video"), "cam-mic": now("audio") };
+  localStorage.setItem(key, id);
+  await camOn();
+  if (cam.stream || !cam.error || st.tab !== "camera" || !st.doc) return;
+  const why = cam.error;
+  for (const k in was) if (was[k]) localStorage.setItem(k, was[k]);
+  cam.error = "";
+  await camOn();
+  if (cam.stream) moSay(why);
+}
+
 async function camOn() {
   if (cam.busy) return;
   cam.busy = true;
@@ -12,10 +45,7 @@ async function camOn() {
   try {
     cam.stream?.getTracks().forEach((t) => t.stop());
     cam.stream = null;
-    const s = await navigator.mediaDevices.getUserMedia({
-      video: { ...(cid ? { deviceId: cid } : {}), width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 60 } },
-      audio: { ...(mid ? { deviceId: mid } : {}), echoCancellation: true, noiseSuppression: true },
-    });
+    const s = await camOpen(cid, mid);
     // The tab was left while Windows was still starting the camera.
     if (turn !== cam.turn || st.tab !== "camera" || !st.doc) { s.getTracks().forEach((t) => t.stop()); return; }
     cam.stream = s;
@@ -105,7 +135,7 @@ function camPanel() {
   const pick = (label, kind, key) => {
     const row = mk("label", "st-row"), s = mk("select"), now = cam.stream.getTracks().find((t) => t.kind === kind.slice(0, 5))?.getSettings().deviceId;
     for (const d of cam.all.filter((x) => x.kind === kind && !["default", "communications"].includes(x.deviceId))) s.add(new Option(d.label || label, d.deviceId, false, d.deviceId === now));
-    s.onchange = () => { localStorage.setItem(key, s.value); camOn(); };
+    s.onchange = () => camPick(key, s.value);
     s.disabled = !!cam.rec;
     row.append(mk("span", "", label), s);
     window.enhanceSelect?.(s);

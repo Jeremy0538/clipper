@@ -4,6 +4,11 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.10.0-test.17
+
+- Editor mode: choosing another camera or microphone in the Camera tab works now. It kept using the first one.
+- Editor mode: if the camera you choose does not start, the one from before comes back.
+
 ## 0.10.0-test.16
 
 - Editor mode: a new Help tab where you can search what you want to do. It shows you step by step where to click.
