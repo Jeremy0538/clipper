@@ -101,7 +101,7 @@ async function camStop() {
       if (st.doc !== doc) return;
       const k = stUid();
       doc.media[k] = { ...m, name: T("Camera"), added: true, cam: true };
-      if (cam.wasOver) { const l = mediaLayer(k, cam.at, 0); stEdit(() => camCorner(l)); } else addMain(k, cam.at);
+      if (cam.wasOver) { const l = mediaLayer(k, cam.at, 0); stEdit(() => { camCorner(l); const o = itemAt(l.at); if (o) tieTo(l, o.i); }); } else addMain(k, cam.at);
       moSay(cam.wasOver ? T("Your camera lies over the clips. Drag it in the video to where you want it.") : T("Your recording is a piece of the video now."));
     } catch (err) { say(err); }
     cam.saving = null;

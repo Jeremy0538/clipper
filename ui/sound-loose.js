@@ -14,10 +14,10 @@ document.addEventListener("DOMContentLoaded", () => au.extras.push({ at: 3, make
   if (!inMain(i.id) || !val(i, "vol")) return null;
   return btn(T("Loosen the sound from the clip"), () => {
     let k = Object.keys(st.doc.media).find((x) => st.doc.media[x].of === i.m);
-    const l = { id: stUid(), m: k || stUid(), of: i.id, at: starts()[st.doc.items.indexOf(i)], lane: 0, in: val(i, "in"), len: i.len };
+    const l = { id: stUid(), m: k || stUid(), of: i.id, at: starts()[st.doc.items.indexOf(i)], lane: 0, in: val(i, "in"), len: i.len, sync: { m: i.m, d: 0 } };
     for (const x of ["speed", "vol", "tv", "vp", "even", "fin", "fout"]) if (i[x] != null) l[x] = JSON.parse(JSON.stringify(i[x]));
     st.doc.media[l.m] ||= { ...m, kind: "audio", of: i.m };
     stEdit(() => { i.vol = 0; delete i.tv; delete i.vp; st.doc.layers.push(l); st.sel.clear(); st.sel.add(l.id); });
-    moSay(T("The sound is now under the clip. Drag its edges, or move it."));
+    moSay(T("The sound is now under the clip. Drag its edges to let it start earlier or go on longer."));
   }, "small");
 } }));

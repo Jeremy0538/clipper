@@ -191,6 +191,7 @@ function itemPanel(i) {
   head.append(mk("h2", "", tlLabel(i)), mk("small", "", [m.made ? fmtWhen(m.made) : "", secsText(i.len)].filter(Boolean).join(" · ")));
   if (m.gone) return [head, hint(T("This file can't be found any more. Delete it here, or ask your friend to send it again."))];
   const v = [head];
+  v.push(...tmPanel("place", i));
   if (main) v.push(zoomBlock(i), ...tmPanel("zoomed", i));
   if (!main && m.kind === "video") v.push(placeBlock(i));
   v.push(volumeBlock(i));
@@ -217,7 +218,7 @@ function swapTrack(i, main) {
   const at = main ? starts()[st.doc.items.indexOf(i)] : i.at, k = main ? 0 : cutNear(at);
   stEdit(() => {
     if (main) { st.doc.items = st.doc.items.filter((x) => x !== i); delete i.trans; delete i.zooms; Object.assign(i, { at, lane: 0, s: .4 }); st.doc.layers.push(i); }
-    else { st.doc.layers = st.doc.layers.filter((x) => x !== i); for (const q of ["at", "lane", "s", "x", "y", "op"]) delete i[q]; st.doc.items.splice(k, 0, i); }
+    else { st.doc.layers = st.doc.layers.filter((x) => x !== i); for (const q of ["at", "lane", "s", "x", "y", "op", "sync", "lock"]) delete i[q]; st.doc.items.splice(k, 0, i); }
     tlEls.get(i.id)?.remove(); tlEls.delete(i.id); dropRec(i.id);
   }, { ripple: true });
 }

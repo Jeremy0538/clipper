@@ -795,10 +795,10 @@ const HP_TOPICS = [
     pic: "over", also: ["shake", "mirror", "hide"] },
   { id: "shake", in: "fx", q: K("Let the picture shake"),
     w: "shake hit explosion impact schudden trillen klap knal ontploffing bewegen",
-    has: ["Shake at the line"],
+    has: ["Shake at this moment"],
     do: [
       [K("Put the line on the bang."), "#st-ruler", "moved"],
-      [K("Click {Effects} on the left, and {Shake at the line}."), "tab:effects > =Shake at the line", "edit"],
+      [K("Click {Effects} on the left, and {Shake at this moment}."), "tab:effects > =Shake at this moment", "edit"],
     ],
     also: ["look"] },
   { id: "mirror", in: "fx", q: K("Mirror the picture"),

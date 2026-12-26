@@ -126,19 +126,63 @@ function lookPanel() {
   more.append(...LOOK_MORE.map(([k, name, v]) => { const b = tile(T(name), { [k]: k === "sharp" ? 1 : v }, false, toggle((x) => x.fx?.[k], (x, on) => lookSet(x, k, on ? v : 0))); b.dataset.more = k; return b; }));
   const mirror = tile(T("Mirror"), {}, true, toggle((x) => x.flip, (x, on) => { if (on) x.flip = true; else delete x.flip; })); mirror.dataset.more = "flip";
   more.append(mirror);
-  const shake = btn(T("Shake at the line"), lookShake, "wide");
+  const shake = btn(T("Shake at this moment"), lookShake, "wide");
   setTimeout(lookMarks);
   return [hint(T("For the clip you picked, or the one at the line.")), block(T("Color"), grid), block(T("Extra"), more, shake), ...(window.hidePanel?.() || [])];
 }
-/** A knock from the line on, for a hit or an explosion. */
-function lookShake() {
-  const m = itemAt(Math.floor(st.t));
-  if (!m || !canLook(m.i)) return moSay(T("Put a clip on the timeline first."));
-  const t = +srcTime(m.i, Math.floor(st.t) - m.at).toFixed(4), was = (m.i.fx?.shakes || []).filter((s) => Math.abs(s.t - t) > .3);
-  stEdit(() => lookSet(m.i, "shakes", [...was, { t, len: 45, s: 1 }].sort((a, b) => a.t - b.t)));
-  if (innerWidth > 900) select(m.i.id);
-  stSeek(st.t - 15); st.stopAt = st.t + 75; stPlay();
+// ---------- the shake: a block of its own on the timeline ----------
+// st.zoom = "s0", "s1"…: that shake is the one you clicked, as a number is for a zoom.
+const shakeAtOf = (i, q) => (q.t - val(i, "in")) / val(i, "speed") * FPS;   // its first frame in the item
+const shakeOn = () => { const i = only(), n = /^s\d/.test(st.zoom) ? +st.zoom.slice(1) : -1; return i?.fx?.shakes?.[n] ? { i, n, q: i.fx.shakes[n] } : null; };
+const shakeEdit = (id, n, f) => { const i = findItem(id), w = (i.fx?.shakes || []).map((q) => ({ ...q })); if (w[n]) { f(w[n]); lookSet(i, "shakes", w); } };
+function shakeOff() { const { i, n } = shakeOn(); st.zoom = null; stEdit(() => { const x = findItem(i.id); lookSet(x, "shakes", x.fx.shakes.filter((_, k) => k !== n)); }); }
+function shakeBlocks(i) {
+  return (i.fx?.shakes || []).map((q, n) => {
+    const at = shakeAtOf(i, q), b = mk("div", "tl-zoom shake" + (st.zoom === "s" + n && st.sel.has(i.id) ? " on" : ""));
+    if (at + q.len <= 0 || at >= i.len) return "";
+    b.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h3l2.5-7 4 14 3.5-11 2 4h3"/></svg><i class="z-r"></i>';
+    b.dataset.shake = "s" + n; b.title = T("Shake: drag to move, drag the end to make it longer");
+    b.style.left = at * st.pps + "px"; b.style.width = Math.max(12, q.len * st.pps) + "px";
+    return b;
+  }).filter(Boolean);
 }
+function shakeDrag(d, by) {
+  const { i, base } = d, n = +st.zoom.slice(1), q = base.fx.shakes[n], a = Math.round(shakeAtOf(base, q)), end = a + q.len, skip = [a, end].map((x) => d.start + x);
+  const all = base.fx.shakes.filter((x) => x !== q).map((x) => [shakeAtOf(base, x), x.len]), lo = Math.max(0, ...all.filter((x) => x[0] < a).map((x) => x[0] + x[1])), hi = Math.min(i.len, ...all.filter((x) => x[0] > a).map((x) => x[0]));
+  const s = snapTo(d.start + (d.kind === "slen" ? end : a) + by, null, { skip });
+  if (s != null) by = Math.round(s - d.start - (d.kind === "slen" ? end : a));
+  snapLine(s);
+  let at = a;
+  shakeEdit(i.id, n, (x) => {
+    x.t = q.t; x.len = q.len;
+    if (d.kind === "slen") x.len = Math.round(clamp(q.len + by, 10, Math.max(10, hi - a)));
+    else { at = clamp(a + by, lo, Math.max(lo, hi - q.len)); x.t = +(val(i, "in") + at / FPS * val(i, "speed")).toFixed(4); }
+  });
+  tlFillZooms(d.el, i); stSeek(d.start + Math.round(at));
+}
+/** A knock from the line on, for a hit or an explosion: on what is selected there, else on the clip. */
+function lookShake() {
+  const now = Math.floor(st.t), sel = only(), m = sel && !inMain(sel.id) && canLook(sel) && now >= sel.at && now < sel.at + sel.len ? { i: sel, at: sel.at } : itemAt(now);
+  if (!m || !canLook(m.i)) return moSay(T("Put a clip on the timeline first."));
+  const n = now - m.at, t = +(val(m.i, "in") + n / FPS * val(m.i, "speed")).toFixed(4), was = (m.i.fx?.shakes || []).filter((q) => { const a = shakeAtOf(m.i, q); return n + 45 <= a || n >= a + q.len; });
+  const all = [...was, { t, len: 45, s: 1 }].sort((a, b) => a.t - b.t);
+  if (!st.sel.has(m.i.id) || st.sel.size > 1) select(m.i.id);
+  st.zoom = "s" + all.findIndex((q) => q.t === t);
+  stEdit(() => lookSet(m.i, "shakes", all));
+  stSeek(Math.max(0, st.t - 15)); st.stopAt = st.t + 75; stPlay();
+}
+/** On the right: only the shake you clicked on the timeline. A clip can have twenty of them. */
+function shakePanel(i) {
+  const on = shakeOn();
+  if (!on || on.i !== i) return null;
+  const { n, q } = on, at = Math.max(0, Math.round(shakeAtOf(i, q))), get = (k) => findItem(i.id)?.fx?.shakes?.[n]?.[k] ?? 0;
+  const c = mk("div", "st-zoomed on");
+  c.append(slider(T("How hard"), { min: 10, max: 300, get: () => get("s") * 100, set: (x) => shakeEdit(i.id, n, (w) => { w.s = x / 100; }), fmt: pctText, key: "fxsh" + n + i.id, tick: 100 }),
+    slider(T("How long"), { min: 10, max: Math.max(10, Math.min(240, i.len - at)), get: () => get("len"), set: (x) => shakeEdit(i.id, n, (w) => { w.len = x; }), fmt: secsText, key: "fxsl" + n + i.id }),
+    btn(T("Remove this shake"), shakeOff, "small"));
+  return block(TF("Shake at {time}", { time: stTime(tmStart(i) + at) }), c);
+}
+(TM.panel.place ||= []).push((i) => shakePanel(i));
 function lookMarks() {
   const v = st.doc ? lookOn() : [], mark = (b, on) => { b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on)); };
   for (const b of document.querySelectorAll("#st-panel [data-look]")) mark(b, v.length > 0 && v.every((i) => (i.fx?.look || "") === b.dataset.look));
@@ -155,7 +199,6 @@ function lookBlock(i) {
   if (fx.sharp) v.push(s(T("Sharper"), "sharp", 5, 100));
   if (fx.vig) v.push(s(T("Dark edges"), "vig", 10, 100));
   if (fx.bars && main) v.push(s(T("Film bars"), "bars", 2, 25));
-  if (main) (fx.shakes || []).forEach((q, n) => v.push(slider(TF("Shake at {time}", { time: stTime(starts()[st.doc.items.indexOf(i)] + Math.max(0, Math.round((q.t - val(i, "in")) / val(i, "speed") * FPS))) }), { min: 0, max: 200, get: () => (i.fx?.shakes?.[n]?.s ?? 0) * 100, set: (x) => { const w = [...(i.fx?.shakes || [])]; if (w[n]) { w[n] = { ...w[n], s: x / 100 }; lookSet(i, "shakes", w); } }, fmt: (x) => (x ? pctText(x) : T("Off")), key: "fxsh" + n + i.id })));
   const d = mk("details", "st-more"); d.append(mk("summary", "", T("Light and color")), s(T("Light"), "bri", -100, 100), s(T("Contrast"), "con", -50, 50), s(T("Color"), "sat", -100, 60), s(T("Warmer"), "warm", -100, 100));
   d.open = lookBlock.open || false; d.addEventListener("toggle", () => { lookBlock.open = d.open; });
   const hold = btn(T("Hold to see it without"), null, "wide"), off = (on) => { if (lookOff !== on) { lookOff = on; stDraw(); } };

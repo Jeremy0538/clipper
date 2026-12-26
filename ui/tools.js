@@ -623,7 +623,11 @@ function tmRoll(id, by) {
   const pic = !b.m || stMedia(b).kind === "image", sp = val(b, "speed");
   by = clamp(by, Math.max(6 - a.len, pic ? -1e9 : -Math.floor(val(b, "in") / sp * FPS)), Math.min(b.len - 6, room(a) - a.len));
   if (!by) return 0;
+  // Their cameras end and begin at the same cut.
+  const at = starts()[k], cams = st.doc.layers.filter((l) => !isSound(l) && tieOwner(l)), left = cams.filter((l) => tieOwner(l).i === a && Math.abs(l.at + l.len - at) <= 1), right = cams.filter((l) => tieOwner(l).i === b && Math.abs(l.at - at) <= 1);
   trimItem(a, 0, -by); trimItem(b, by, 0);
+  for (const l of left) trimItem(l, 0, -by);
+  for (const l of right) l.at += trimItem(l, by, 0);
   return by;
 }
 // While a cut moves: the last picture before it and the first one after it, side by side above the timeline.
@@ -648,7 +652,15 @@ function tmSlide(id, by) {
   const i = findItem(id), m = stMedia(i);
   if (!m || m.kind === "image") return 0;
   const most = Math.max(0, m.dur - (srcTime(i, i.len) - val(i, "in"))), was = val(i, "in");
+  const mine = inMain(id) ? st.doc.layers.filter((l) => tieOwner(l)?.i === i) : [];
   i.in = clamp(was - by / FPS * val(i, "speed"), 0, most);
+  // The camera and the loose sound show the other moment too.
+  for (const l of mine) {
+    const to = val(l, "in") + i.in - was, short = Math.ceil(Math.max(0, -to) / val(l, "speed") * FPS);
+    l.in = Math.max(0, to);
+    if (short) { l.at += short; l.len -= short; }
+    l.len = Math.max(6, Math.min(l.len, room(l)));
+  }
   return i.in - was;
 }
 const tmFull = (i) => { const m = stMedia(i); return !m || m.kind === "image" || m.dur - (srcTime(i, i.len) - val(i, "in")) < .02; };
@@ -673,6 +685,7 @@ TM.down.push((e) => {
   if (!mine) tmSlipOff();
   if (!(e.altKey || mine) || e.ctrlKey || e.shiftKey || e.target.closest(".h-l, .h-r, .tl-zoom, .tm-slow") || !i.m || stMedia(i).kind === "image") return false;
   if (!st.sel.has(i.id) || st.sel.size > 1) select(i.id);
+  if (!inMain(i.id) && tieLocked(i)) { tieSay(i); return true; }
   if (tmFull(i)) { tmNoRoom(); return true; }
   const s = tmStart(i), tip = mk("b", "tm-tip"), stay = st.t >= s && st.t < s + i.len ? st.t : s;
   return tmDrag(e, {
@@ -686,13 +699,15 @@ TM.draw.push(() => { if (tmSlip && !findItem(tmSlip)) tmSlip = null; tmSlipDraw(
 function tmNudge(by) {
   const v = [...st.sel].map(findItem).filter(Boolean);
   if (!v.length) return false;
-  const main = v.filter((i) => inMain(i.id)), rest = v.filter((i) => !inMain(i.id));
+  const main = v.filter((i) => inMain(i.id)), rest = v.filter((i) => !inMain(i.id) && !tieLocked(i));
+  if (!rest.length && !main.length) return tieSay(v[0]);
   if (!rest.length && main.every(tmFull)) return tmNoRoom();
   if (rest.length) by = Math.max(by, -Math.min(...rest.map((l) => l.at)));
   stEdit(() => { for (const l of rest) l.at += by; if (!rest.length) for (const i of main) tmSlide(i.id, -by); }, { key: "nudge" + v[0].id, anim: false });
 }
 Object.assign(TM.keys, { "alt+arrowleft": () => tmNudge(-1), "alt+arrowright": () => tmNudge(1), "alt+shift+arrowleft": () => tmNudge(-10), "alt+shift+arrowright": () => tmNudge(10) });
 TM.menu.push((c) => (c.i && st.sel.size < 2 && c.i.m && ["video", "audio"].includes(stMedia(c.i)?.kind) ? [{ g: 41, label: T("Choose another moment"), key: T("Alt+drag"), click: () => {
+  if (!c.main && tieLocked(c.i)) return tieSay(c.i);
   if (tmFull(c.i)) return tmNoRoom();
   tmSlip = c.i.id; tmSlipDraw(); moSay(T("Drag the clip to the left or right: you see another moment, in the same place. Click beside it when it is right."));
 } }] : []));
@@ -727,7 +742,7 @@ function tmReslow(id, fn, key = "slow" + Date.now()) {
   const i = findItem(id), main = inMain(id), s = tmStart(i), where = (n) => (i.slow ? tmSrc(i, n) : srcTime(i, n)), end = where(i.len);
   const zs = (i.zooms || []).map((z) => [z, where(z.at), where(z.at + z.len)]);
   // The friend's camera that belongs to this clip slows down with it.
-  const cams = main ? st.doc.layers.filter((l) => stMedia(l)?.camera_of && stMedia(l).camera_of === stMedia(i).clip && val(l, "speed") === val(i, "speed") && l.at < s + i.len && l.at + l.len > s).map((l) => [l, where(l.at - s), where(l.at + l.len - s)]) : [];
+  const cams = main ? st.doc.layers.filter((l) => (stMedia(l)?.camera_of && stMedia(l).camera_of === stMedia(i).clip || stMedia(l)?.of && tieOwner(l)?.i === i) && val(l, "speed") === val(i, "speed") && l.at < s + i.len && l.at + l.len > s).map((l) => [l, where(l.at - s), where(l.at + l.len - s)]) : [];
   const on = main ? [...st.doc.layers.filter((l) => !cams.some((c) => c[0] === l) && !tmMusic(l)), ...(st.doc.marks || []).flatMap((m) => [m, ...(m.end ? [{ get at() { return m.end; }, set at(v) { m.end = v; } }] : [])])].filter((l) => l.at >= s && l.at < s + i.len).map((l) => [l, where(l.at - s)]) : [];
   stEdit(() => {
     fn(i);

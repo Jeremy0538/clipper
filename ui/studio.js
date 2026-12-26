@@ -29,6 +29,7 @@ async function studioOpen(id, month) {
     if (isNew) doc = blank(TF("Compilation of {month}", { month: monthName(month) }), month);
     Object.assign(st, { id, doc, t: 0, undo: [], redo: [], cut: null, zoom: null, tab: "clips", fresh: new Set(), saveState: "", leaveBad: false });
     doc.layers ||= []; doc.known ||= [];
+    tieAll(doc);
     st.sel.clear(); tlEls.clear(); $("st-lanes").replaceChildren();
     $("st-name").value = doc.name;
     showView("studio");
@@ -127,20 +128,24 @@ function stEdit(fn, { ripple = false, key = "", anim = true } = {}) {
   if (ripple) {
     const s = starts();
     for (const l of st.doc.layers) {
-      if (isSound(l) && l.len > 15 * FPS && !stMedia(l).of) continue;   // music stays where it is
-      const k = st.doc.items.findIndex((i, n) => l.at >= s[n] && l.at < s[n + 1]);
+      const own = tieOwner(l);
+      if (!own && isSound(l) && l.len > 15 * FPS && !stMedia(l).of) continue;   // music stays where it is
+      const k = own ? st.doc.items.indexOf(own.i) : st.doc.items.findIndex((i, n) => l.at >= s[n] && l.at < s[n + 1]);
       if (k < 0) continue;
       const i = st.doc.items[k];
-      hold.push({ l, id: i.id, off: l.at - s[k], inside: l.at + l.len <= s[k + 1], was: { m: i.m, in: val(i, "in"), speed: val(i, "speed"), len: i.len } });
+      hold.push({ l, id: i.id, off: l.at - s[k], inside: l.at + l.len <= s[k + 1], tied: !!own && (isCam(l) || !!stMedia(l).of), was: { m: i.m, in: val(i, "in"), speed: val(i, "speed"), len: i.len } });
     }
     tmHold(hold, s);
+    hold.ids = new Set(st.doc.items.map((i) => i.id));
   }
   fn();
   if (ripple) {
     const s = starts(), gone = new Set();
-    for (const { l, id, off, inside, was } of hold) {
-      const k = st.doc.items.findIndex((i) => i.id === id);
-      if (k >= 0) { if (!stayWith(l, st.doc.items[k], s[k], off, was, inside)) gone.add(l.id); } else if (inside) gone.add(l.id);
+    for (const { l, id, off, inside, tied, was } of hold) {
+      const k = st.doc.items.findIndex((i) => i.id === id), next = st.doc.items[k + 1];
+      // Its clip was only split, and it lies on the second half: nothing moved.
+      if (k >= 0 && next && off >= st.doc.items[k].len && next.m === was.m && !hold.ids.has(next.id)) { l.at = s[k] + off; continue; }
+      if (k >= 0) { if (!stayWith(l, st.doc.items[k], s[k], off, was, inside)) gone.add(l.id); } else if (inside || tied) gone.add(l.id);
     }
     if (gone.size) st.doc.layers = st.doc.layers.filter((l) => !gone.has(l.id));
     for (const h of hold) if (!findItem(h.id)) h.l.lost?.();
@@ -160,10 +165,10 @@ function stayWith(l, i, start, off, was, inside) {
   if (!i.m || i.m !== was.m || stMedia(i).kind === "image") { l.at = start + off; return true; }
   const speed = val(i, "speed"), k = was.speed / speed, front = (was.in - val(i, "in")) / speed * FPS;   // frames given back at the front
   let at = Math.round(off * k + front);
-  if (!isCam(l)) { l.at = start + Math.max(0, at); return true; }
+  if (!tieCuts(l, k)) { l.at = start + Math.max(0, at); return true; }
   const end = Math.abs(off + l.len - was.len) <= 1;   // it stops where the clip does
   if (k !== 1) { l.speed = clamp(val(l, "speed") / k, .1, 10); l.len = Math.round(l.len * k); }
-  const own = val(l, "speed"), cut = at < 0 ? -at : at > 0 && off === 0 ? -Math.min(at, Math.floor(val(l, "in") / own * FPS)) : 0;
+  const own = val(l, "speed"), cut = off < 0 ? Math.max(0, -start - at) : at < 0 ? -at : at > 0 && off === 0 ? -Math.min(at, Math.floor(val(l, "in") / own * FPS)) : 0;   // off < 0: a loose sound that begins before its clip
   if (cut) { l.in = Math.max(0, val(l, "in") + cut / FPS * own); l.len -= cut; at += cut; }
   if (end && i.len > at + l.len) l.len = Math.min(i.len - at, room(l));
   if (inside || end) l.len = Math.min(l.len, i.len - at);
@@ -231,6 +236,7 @@ function splitAt() {
   return v;
 }
 // Item `i` ends after `n` frames; the rest is a new item behind it.
+const timed = (i) => !!i.m && stMedia(i).kind !== "image" && !i.still;   // a text or photo has no time of its own
 function cutItem(i, n) {
   const main = inMain(i.id), b = JSON.parse(JSON.stringify(i));
   b.id = stUid(); b.len = i.len - n;
@@ -242,12 +248,15 @@ function cutItem(i, n) {
   // The camera on it is cut there too, so each half keeps its own.
   if (main) {
     const t = starts()[st.doc.items.indexOf(i)] + n;
-    for (const l of st.doc.layers.filter((l) => isCam(l) && t - l.at >= 6 && l.at + l.len - t >= 6)) cutItem(l, t - l.at);
+    const mine = st.doc.layers.filter((l) => tieOwner(l)?.i === i), half = (l) => { if (l.of === i.id) l.of = b.id; };
+    for (const l of st.doc.layers.filter((l) => (isCam(l) || mine.includes(l)) && t - l.at >= 6 && l.at + l.len - t >= 6)) half(cutItem(l, t - l.at));
+    for (const l of mine) if (l.at >= t) half(l);
   }
   i.len = n;
   if (i.still) b.in = i.in;
   if (main) st.doc.items.splice(st.doc.items.indexOf(i) + 1, 0, b); else { b.at = i.at + n; st.doc.layers.push(b); }
   if (i.path) b.path = i.path.map((q) => ({ ...q, t: q.t - n }));
+  if (i.fx?.shakes && !timed(i)) { lookSet(b, "shakes", i.fx.shakes.filter((q) => q.t >= n / FPS).map((q) => ({ ...q, t: q.t - n / FPS }))); lookSet(i, "shakes", i.fx.shakes.filter((q) => q.t < n / FPS)); }
   return b;
 }
 function stSplit() {
@@ -261,6 +270,7 @@ function stSplit() {
   }, { ripple: true });
 }
 function stDelete() {
+  if (shakeOn()) return shakeOff();
   if (st.cut) { const i = findItem(st.cut); return stEdit(() => { delete i.trans; st.cut = null; }); }
   if (!st.sel.size) return;
   const gone = new Set(st.sel), before = st.doc.layers.length, layers = st.doc.layers.filter((l) => gone.has(l.id)).length;
@@ -294,6 +304,7 @@ function trimItem(i, a, b) {
   if (a && i.zooms) i.zooms = i.zooms.filter((z) => z.at + z.len - a >= 12).map((z) => ({ ...z, at: Math.max(0, z.at - a), len: z.len - Math.max(0, a - z.at) }));
   i.len = clamp(i.len - a - b, 6, room(i));
   for (const q of i.path || []) q.t -= a;
+  if (a && i.fx?.shakes && !timed(i)) lookSet(i, "shakes", i.fx.shakes.map((q) => ({ ...q, t: q.t - a / FPS })));
   return a;
 }
 let board = [];   // `md`: the file's entry, for pasting into another video
@@ -316,6 +327,11 @@ function stPaste() {
   if (!board.length) return;
   const t = Math.round(st.t), k = cutNear(t), fresh = board.map((b) => ({ ...b, i: { ...JSON.parse(JSON.stringify(b.i)), id: stUid() } }));
   for (const b of fresh) if (b.md && !st.doc.media[b.i.m]) st.doc.media[b.i.m] = { ...b.md };
+  // A camera without its clip can go anywhere; with it, both are the new ones.
+  for (const b of fresh) {
+    if (b.i.sync && !fresh.some((x) => x.main && x.i.m === b.i.sync.m)) b.i.lock = false;
+    if (b.i.of) b.i.of = fresh[board.findIndex((x) => x.i.id === b.i.of)]?.i.id || b.i.of;
+  }
   stEdit(() => {
     st.doc.items.splice(k, 0, ...fresh.filter((b) => b.main).map((b) => b.i));
     const at0 = fresh.some((b) => b.main) ? starts()[k] : t;
@@ -372,6 +388,7 @@ function putCamera(c, i, p) {   // inside the edit that puts the clip there, so 
   const m = stUid(), l = { id: stUid(), at: starts()[st.doc.items.indexOf(i)] + wait, lane: 0, m, in: skip, len };
   st.doc.media[m] = { path: c.camera_path, kind: "video", ...p, camera_of: c.id, name: TF("Camera of {name}", { name: c.who }) };
   st.doc.layers.push(l);
+  tieTo(l, i);
   camCorner(l);
 }
 async function importFiles(sound) {

@@ -67,7 +67,7 @@ function tlDraw(anim) {
   tlMarks(); tlPictures(); tlRuler(); tmRun("draw"); stTick();
 }
 function tlFillZooms(e, i) {
-  const box = e.querySelector(".tl-zooms"), key = JSON.stringify(i.zooms || []) + st.pps + st.zoom + st.sel.has(i.id);
+  const box = e.querySelector(".tl-zooms"), key = JSON.stringify([i.zooms, i.fx?.shakes, i.fx?.shakes && [i.in, i.speed, i.len]]) + st.pps + st.zoom + st.sel.has(i.id);
   if (box.key === key) return;
   box.key = key;
   box.replaceChildren(...(i.zooms || []).map((z, k) => {
@@ -75,7 +75,7 @@ function tlFillZooms(e, i) {
     b.innerHTML = ico("zoom") + '<i class="z-r"></i>'; b.dataset.zoom = k; b.title = T("Zoom: drag to move, drag the end to make it longer");
     b.style.left = z.at * st.pps + "px"; b.style.width = Math.max(8, z.len * st.pps) + "px";
     return b;
-  }));
+  }), ...shakeBlocks(i));
 }
 function tlMarks() {
   for (const [id, e] of tlEls) { e.classList.toggle("sel", st.sel.has(id)); e.classList.toggle("fresh", st.fresh.has(id)); const i = findItem(id); if (i) tlFillZooms(e, i); }
@@ -218,13 +218,14 @@ tlBox.addEventListener("pointerdown", (e) => {
   if (!c || y < TL.ruler) { if (!c || y < TL.ruler) { if (!c && !e.shiftKey && y >= TL.ruler) select(null); tlDrag = { kind: "seek" }; stSeek(tlFrame(e.clientX)); } }
   else {
     const i = findItem(c.dataset.id), z = e.target.closest(".tl-zoom"), main = inMain(i.id);
-    const kind = z ? (e.target.classList.contains("z-r") ? "zlen" : "zmove") : e.target.classList.contains("h-l") ? "left" : e.target.classList.contains("h-r") ? "right" : "move";
+    const kind = z?.dataset.shake ? (e.target.classList.contains("z-r") ? "slen" : "smove") : z ? (e.target.classList.contains("z-r") ? "zlen" : "zmove") : e.target.classList.contains("h-l") ? "left" : e.target.classList.contains("h-r") ? "right" : "move";
     if (e.ctrlKey || e.shiftKey) { select(i.id, true); return; }
-    if (z) { if (!st.sel.has(i.id) || st.sel.size > 1) select(i.id); st.zoom = +z.dataset.zoom; tlMarks(); inspect(); }
+    if (z) { if (!st.sel.has(i.id) || st.sel.size > 1) select(i.id); st.zoom = z.dataset.shake || +z.dataset.zoom; tlMarks(); inspect(); }
     else if (!st.sel.has(i.id) || kind !== "move") select(i.id);
     tlDrag = { kind, i, main, el: c, head: st.t, x: e.clientX, y: e.clientY, f0: tlFrame(e.clientX), start: main ? starts()[st.doc.items.indexOf(i)] : i.at, was: shot(), base: JSON.parse(JSON.stringify(i)), order: [...st.doc.items], moved: false };
     // Several clips selected: they all go along, in a stack under the mouse.
-    if (kind === "move" && !main) tlDrag.mates = st.doc.layers.filter((l) => l !== i && st.sel.has(l.id)).map((l) => ({ l, at: l.at }));
+    if (kind === "move" && !main) tlDrag.mates = st.doc.layers.filter((l) => l !== i && st.sel.has(l.id) && !tieLocked(l)).map((l) => ({ l, at: l.at }));
+    tlDrag.lock = kind === "move" && !main && tieLocked(i);
     tlDrag.group = kind === "move" && main && st.sel.size > 1 && st.sel.has(i.id) ? st.doc.items.filter((x) => st.sel.has(x.id)) : [i];
   }
   tlDrag.id = e.pointerId; tlDrag.last = e;
@@ -253,6 +254,7 @@ function tlMove(e) {
   if (!d.moved) { if (Math.abs(e.clientX - d.x) + Math.abs(e.clientY - d.y) < 4) return; d.moved = true; d.el.classList.add("drag"); if (d.kind === "move") tlLift(d); }
   const { i, base } = d;
   let by = Math.round(f - d.f0);
+  if (d.kind === "smove" || d.kind === "slen") return shakeDrag(d, by);
   if (d.kind === "zmove" || d.kind === "zlen") {
     const z = i.zooms[st.zoom], b = base.zooms[st.zoom], others = i.zooms.filter((x) => x !== z);
     const lo = Math.max(0, ...others.filter((x) => x.at < b.at).map((x) => x.at + x.len)), hi = Math.min(i.len, ...others.filter((x) => x.at > b.at).map((x) => x.at));
@@ -309,9 +311,10 @@ function tlMove(e) {
     }
     return;
   }
-  // A layer: along the time, and up or down to another lane.
+  // A layer: along the time, and up or down to another lane. Locked: only to another lane.
+  if (d.lock) { if (Math.abs(dx) > 12 && !d.said) { d.said = true; tieSay(i); } by = 0; }
   let at = Math.max(0, d.start + by);
-  const a = snapTo(at, i.id), b = snapTo(at + i.len, i.id), use = a != null && (b == null || Math.abs(a - at) <= Math.abs(b - at - i.len)) ? a : b;
+  const a = snapTo(at, i.id), b = snapTo(at + i.len, i.id), use = d.lock ? null : a != null && (b == null || Math.abs(a - at) <= Math.abs(b - at - i.len)) ? a : b;
   if (use != null) at = Math.round(use === a ? a : b - i.len);
   snapLine(use);
   i.at = Math.max(0, d.start - Math.min(d.start, ...d.mates.map((x) => x.at)), at);
@@ -387,7 +390,7 @@ function tlUp(e) {
   const to = d.el.getBoundingClientRect();
   if (motionOk() && d.kind === "move") d.el.animate([{ transform: `translate(${from.left - to.left}px,${from.top - to.top}px)` }, { transform: "none" }], { duration: 220, easing: EASE });
   landing();
-  if (d.main && d.kind !== "zmove" && d.kind !== "zlen") { const k = st.doc.items.findIndex((i) => i.id === d.i.id); if (k >= 0) stSeek(d.kind === "right" ? starts()[k + 1] - 1 : starts()[k]); }
+  if (d.main && !/^[zs]/.test(d.kind)) { const k = st.doc.items.findIndex((i) => i.id === d.i.id); if (k >= 0) stSeek(d.kind === "right" ? starts()[k + 1] - 1 : starts()[k]); }
 }
 tlBox.addEventListener("pointerup", tlUp);
 tlBox.addEventListener("pointercancel", tlUp);
