@@ -1,4 +1,4 @@
-// A box that hides a name or the chat (0.11): a layer without a file, over everything under it.
+// A box that hides a name or the chat (0.10): a layer without a file, over everything under it.
 //   { hide: "soft" | "blocks" | "black", x, y, w, h, amount, path?: [{ t, x, y }], text (its name) }
 //   x, y: the middle; w, h: parts of the video; path: where it is t frames after its start.
 // src-tauri/src/render.rs `hidden` makes the export with the same sums: change the two together.

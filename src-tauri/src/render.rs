@@ -63,7 +63,7 @@ struct ZoomEnd {
 pub struct Transition {
     kind: String,
     len: i64,
-    /// Which way it moves; without one it is from before 0.11.
+    /// Which way it moves; without one it is from an older version.
     dir: Option<String>,
     color: Option<String>,
 }

@@ -1,4 +1,4 @@
-//! Effects on a clip (0.11): color, dark edges, sharper, a shake; and the box that hides something.
+//! Effects on a clip (0.10): color, dark edges, sharper, a shake; and the box that hides something.
 //! ui/look.js and ui/hide.js show them in the preview with the same sums: change them together.
 
 use serde::Deserialize;

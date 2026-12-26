@@ -1,4 +1,4 @@
-// A frozen picture (0.11): a piece of the main track that shows one moment of its clip.
+// A frozen picture (0.10): a piece of the main track that shows one moment of its clip.
 //   { m, in, len, still: true, speed: .1, vol: 0 }: `in` is the moment. The speed is only for a
 //   Clipper that doesn't know `still` yet: it then plays very slowly instead of at full speed.
 function stillAdd() {
