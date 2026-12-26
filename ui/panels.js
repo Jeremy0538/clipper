@@ -60,9 +60,9 @@ const PANELS = {
   },
   photos: () => [...filesPanel(false), ...(PANELS.effects ? [] : hidePanel())],
   sound: () => filesPanel(true),
-  trans: () => fxPanel(),
+  trans: () => { const l = moveSel(); layFor = l?.id || ""; return l ? [hint(T("For what you picked. Click a cut between two clips for a transition.")), moveBlock(l)] : fxPanel(); },
   camera: () => camPanel(),
-  effects: () => lookPanel(),
+  effects: () => { lookFor = lookKind(); return lookPanel(); },
   help: () => helpPanel(),
 };
 function filesPanel(sound) {
@@ -96,8 +96,12 @@ function inspect() {
   box.scrollTop = top;
   document.body.classList.toggle("st-has-sel", !!(st.cut || st.sel.size));
   if (key !== shown) for (const [n, e] of [...box.children].entries()) if (motionOk()) e.animate([{ opacity: 0, transform: "translateX(12px)" }, { opacity: 1, transform: "none" }], { duration: 200, delay: Math.min(n, 6) * 18, easing: EASE, fill: "backwards" });
+  if (key !== shown && st.tab === "trans" && layFor !== (moveSel()?.id || "")) stTab("trans", true);
+  if (key !== shown && st.tab === "effects" && lookFor !== lookKind()) stTab("effects", true);
   shown = key;
 }
+let layFor = "", lookFor = "";   // what those tabs were made for
+const lookKind = () => { const i = st.doc && lookOn()[0]; return i && !i.m ? "text" : ""; };
 function slider(label, { min, max, step = 1, get, set, fmt, key, tick }) {
   const row = mk("label", "st-row"), head = mk("span", "", label), out = mk("output"), r = mk("input");
   r.type = "range"; Object.assign(r, { min, max, step, value: get() });
@@ -200,14 +204,14 @@ function itemPanel(i) {
     for (const z of [...(i.zooms || []), ...(i.slow || [])]) { z.at = Math.round(z.at * val(i, "speed") / s); z.len = Math.round(z.len * val(i, "speed") / s); }
     i.speed = s; i.len = clamp(Math.round(len), 6, room(i));
   }, { ripple: main }))));
-  v.push(...tmPanel("speed", i), fadeBlock(i));
+  v.push(...tmPanel("speed", i), main || m.kind === "audio" ? fadeBlock(i) : moveBlock(i));
   if (m.kind !== "audio") {
     // A frozen picture has no sound (volumeBlock gave null) and no speed.
     if (i.still) v.splice(v.indexOf(null), 2, stillBlock(i)); else v.push(stillBlock(i));
     const fill = rectOf({ ...i, s: 1 }, m), full = Math.max(st.doc.w / fill.w, st.doc.h / fill.h);
     if (main && full > 1.01) v.push(block(T("Picture"), chips("", [[1, T("Black bars")], [full, T("Fill the screen")]], Math.abs(val(i, "s") - full) < .01 ? full : val(i, "s") === 1 ? 1 : -1, (s) => stEdit(() => { i.s = s; i.x = i.y = .5; }))));
     if (!main) v.push(block(T("Place"), placeGrid(i), slider(T("See-through"), { min: 0, max: 90, get: () => 100 - val(i, "op") * 100, set: (x) => { i.op = 1 - x / 100; }, fmt: pctText, key: "op" + i.id })));
-    v.push(lookBlock(i));
+    v.push(frameBlock(i), lookBlock(i));
     v.push(moreBlock(i));
     if (!m.clip || !main) v.push(btn(main ? T("Lay it over the clips") : T("Make it a piece of its own"), () => swapTrack(i, main), "wide"));
   }
@@ -218,7 +222,7 @@ function swapTrack(i, main) {
   const at = main ? starts()[st.doc.items.indexOf(i)] : i.at, k = main ? 0 : cutNear(at);
   stEdit(() => {
     if (main) { st.doc.items = st.doc.items.filter((x) => x !== i); delete i.trans; delete i.zooms; Object.assign(i, { at, lane: 0, s: .4 }); st.doc.layers.push(i); }
-    else { st.doc.layers = st.doc.layers.filter((x) => x !== i); for (const q of ["at", "lane", "s", "x", "y", "op", "sync", "lock"]) delete i[q]; st.doc.items.splice(k, 0, i); }
+    else { st.doc.layers = st.doc.layers.filter((x) => x !== i); for (const q of ["at", "lane", "s", "x", "y", "op", "sync", "lock", "fxIn", "fxOut", "fxLoop", "moveAt"]) delete i[q]; if (i.frame) frameSet(i, null); st.doc.items.splice(k, 0, i); }
     tlEls.get(i.id)?.remove(); tlEls.delete(i.id); dropRec(i.id);
   }, { ripple: true });
 }
@@ -272,11 +276,11 @@ function textPanel(i) {
   fonts.append(...TEXT_FONTS.map((f) => { const b = mk("button", i.font === f ? "on" : "", f); b.style.fontFamily = `"${f}"`; b.setAttribute("aria-pressed", String(i.font === f)); b.onclick = () => stEdit(() => { i.font = f; }); return b; }));
   const set = (k) => (v) => stEdit(() => { i[k] = v; });
   const own = pcFonts(i);
-  return [mk("h2", "", T("Text")), a,
+  return [mk("h2", "", T("Text")), a, shakePanel(i),
     block(T("Look"), slider(T("Size"), { min: 2, max: 40, step: .5, get: () => i.size * 100, set: (x) => { i.size = x / 100; }, fmt: (x) => String(Math.round(x * 2)), key: "size" + i.id }),
       swatches(T("Color"), i.color, set("color")), swatches(T("Edge"), i.line, set("line"), true), swatches(T("Box behind it"), i.box, set("box"), true)),
     block(T("Font"), fonts, own), block(T("Place"), placeGrid(i), slider(T("Turn"), { min: -45, max: 45, get: () => val(i, "rot"), set: (x) => { i.rot = x; }, fmt: (x) => x + "°", key: "rot" + i.id, tick: 0 }),
-      chips(T("Lines"), [["left", T("Left")], ["center", T("Middle")], ["right", T("Right")]], i.align, set("align"))), fadeBlock(i)];
+      chips(T("Lines"), [["left", T("Left")], ["center", T("Middle")], ["right", T("Right")]], i.align, set("align"))), moveBlock(i), lookBlock(i)];
 }
 function manyPanel() {
   const v = [...st.sel].map(findItem).filter((i) => i && stMedia(i)?.tracks?.length);

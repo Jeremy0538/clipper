@@ -597,7 +597,7 @@ fn unpack(file: &Path, dir: &Path) -> anyhow::Result<()> {
         m["path"] = m["path"].as_str().and_then(|p| there.get(p)).cloned().unwrap_or_default().into();
     }
     for l in v["layers"].as_array_mut().into_iter().flatten() {
-        if let Some(o) = l.as_object_mut() { o.remove("png"); }
+        if let Some(o) = l.as_object_mut() { o.remove("png"); o.remove("framePng"); }
     }
     v["month"] = "".into(); // friends' new clips go to this PC's own video
     save(dir, &v, inbox::now()).map_err(anyhow::Error::msg)

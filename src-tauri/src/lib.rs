@@ -17,6 +17,7 @@ mod i18n;
 mod installer;
 mod log;
 mod look;
+mod moves;
 mod modes;
 mod screen;
 mod notify;

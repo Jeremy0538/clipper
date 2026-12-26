@@ -101,7 +101,7 @@ async function camStop() {
       if (st.doc !== doc) return;
       const k = stUid();
       doc.media[k] = { ...m, name: T("Camera"), added: true, cam: true };
-      if (cam.wasOver) { const l = mediaLayer(k, cam.at, 0); stEdit(() => { camCorner(l); const o = itemAt(l.at); if (o) tieTo(l, o.i); }); } else addMain(k, cam.at);
+      if (cam.wasOver) { const l = mediaLayer(k, cam.at, 0); stEdit(() => { frameStart(l); camCorner(l); const o = itemAt(l.at); if (o) tieTo(l, o.i); }); } else addMain(k, cam.at);
       moSay(cam.wasOver ? T("Your camera lies over the clips. Drag it in the video to where you want it.") : T("Your recording is a piece of the video now."));
     } catch (err) { say(err); }
     cam.saving = null;
@@ -144,7 +144,7 @@ function camPanel() {
   const how = chips(T("Where does it go?"), [[false, T("A piece of its own")], [true, T("Over the clip")]], cam.over, (o) => { cam.over = o; localStorage.setItem("cam-over", o ? "1" : "0"); camDraw(); });
   for (const b of how.querySelectorAll("button")) b.disabled = !!cam.rec;
   return [v, go, how, hint(cam.over ? T("Your video plays along from the line while you talk. Use a headset, or the sound gets in twice.") : T("It comes between two clips, at the line.")),
-    pick(T("Camera"), "videoinput", "cam-id"), pick(T("Microphone"), "audioinput", "cam-mic")];
+    pick(T("Camera"), "videoinput", "cam-id"), pick(T("Microphone"), "audioinput", "cam-mic"), frameSetting()];
 }
 document.addEventListener("visibilitychange", () => { if (document.hidden && cam.stream && !cam.rec) { camOff(); camDraw(); } });
 

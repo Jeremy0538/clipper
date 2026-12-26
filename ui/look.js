@@ -46,9 +46,17 @@ function lookFilter(e, m, sharp, px) {
   e.style.filter = `url(#${e.look.id})`;
 }
 // From lay(): the picture is in its place, now what is done to it.
+/** The same for a text: only color and a mirror; its shadow and glow are drawn with it (drawText). */
+function lookText(r, i) {
+  const key = JSON.stringify([i.fx, i.flip, scale, lookOff]);
+  if (r.lookKey === key) return;
+  r.lookKey = key;
+  lookFilter(r.el, lookOff ? null : lookMatrix(i.fx), 0, scale);
+  r.el.style.scale = i.flip && !lookOff ? "-1 1" : "";
+}
 function lookDraw(r, i, local) {
   const fx = lookOff ? null : i.fx, main = inMain(i.id), W = st.doc.w, H = st.doc.h, z = main && fx?.bars ? zoomAt(i, local) : null, k = main && fx?.shakes ? shakeAt(i, local) : null;
-  const key = JSON.stringify([r.css, fx, i.flip, scale, z, lookOff]);
+  const key = JSON.stringify([r.css, i.frame, !main && moveAny(i), fx, i.flip, scale, z, lookOff]);
   if (r.lookKey !== key) {
     r.lookKey = key;
     const q = rectOf(i), [l, t] = val(i, "crop"), m = stMedia(i), rot = val(i, "rot");
@@ -57,11 +65,17 @@ function lookDraw(r, i, local) {
     const part = (k, on) => { if (on && !r[k]) { r[k] = mk("div", "fx-" + k); r.veil.before(r[k]); } if (r[k]) r[k].style.display = on ? "" : "none"; return on ? r[k].style : null; };
     const v = part("vig", fx?.vig);
     if (v) {
-      const [x0, y0, x1, y1] = rot ? [q.x, q.y, q.x + q.w, q.y + q.h] : [Math.max(0, q.x), Math.max(0, q.y), Math.min(W, q.x + q.w), Math.min(H, q.y + q.h)], R = Math.hypot(x1 - x0, y1 - y0) / 2, stops = [];
+      const [x0, y0, x1, y1] = rot || !main && layWhole(i) ? [q.x, q.y, q.x + q.w, q.y + q.h] : [Math.max(0, q.x), Math.max(0, q.y), Math.min(W, q.x + q.w), Math.min(H, q.y + q.h)], R = Math.hypot(x1 - x0, y1 - y0) / 2, stops = [];
       for (let n = 0; n <= 16; n++) stops.push(`rgb(0 0 0 / ${(1 - Math.cos(n / 16 * 1.1 * fx.vig) ** 4).toFixed(4)}) ${n / 16 * 100}%`);
       v.left = pct(x0, W); v.top = pct(y0, H); v.width = pct(x1 - x0, W); v.height = pct(y1 - y0, H); v.rotate = rot ? rot + "deg" : "";
+      v.borderRadius = i.frame && !main ? frameRadius(i.frame, q.w, q.h) * scale + "px" : "";
       v.background = `radial-gradient(circle ${R * scale}px at center, ${stops.join(", ")})`;
     }
+    // On a camera or photo the bars are part of the picture, and the border lies over all of it.
+    const box = (e, round) => { e.left = pct(q.x, W); e.top = pct(q.y, H); e.width = pct(q.w, W); e.height = pct(q.h, H); e.rotate = rot ? rot + "deg" : ""; e.borderRadius = round + "px"; }, round = i.frame ? frameRadius(i.frame, q.w, q.h) * scale : 0;
+    const bb = !main && part("barbox", fx?.bars), line = !main && part("line", i.frame?.line);
+    if (bb) { box(bb, round); const n = fx.bars * 100; bb.background = `linear-gradient(#000 ${n}%, transparent ${n}% ${100 - n}%, #000 ${100 - n}%)`; }
+    if (line) { box(line, 0); r.line.replaceChildren(frameDraw(i.frame, q.w, q.h)); r.veil.before(r.line); }
     // The bars stay where they are while the picture zooms.
     for (const top of [true, false]) {
       const b = part(top ? "bar1" : "bar2", main && fx?.bars);
@@ -73,11 +87,11 @@ function lookDraw(r, i, local) {
   // About the middle, while the zoom has its own point.
   const zm = k ? zoomAt(i, local) : null;
   const css = k ? `translate(${(k.x * H + (.5 - (zm?.x ?? .5)) * W * (1 - k.k)) * scale}px,${(k.y * H + (.5 - (zm?.y ?? .5)) * H * (1 - k.k)) * scale}px) scale(${k.k})` : "";
-  if (r.shook !== css) r.wrap.style.transform = r.shook = css;
+  if (main && r.shook !== css) r.wrap.style.transform = r.shook = css;
 }
 
 // ---------- choosing ----------
-const canLook = (i) => i && stMedia(i) && !isSound(i) && !stMedia(i).gone;
+const canLook = (i) => i && !i.hide && (!i.m || stMedia(i) && !isSound(i) && !stMedia(i).gone);
 /** What a click works on: what is selected, else the clip at the line. */
 function lookOn() {
   const v = [...st.sel].map(findItem).filter(canLook);
@@ -100,9 +114,12 @@ function lookDo(f) {
   if (!st.sel.size && innerWidth > 900) select(v[0].id);
   inspect(); lookMarks();
 }
+const LOOK_TEXT = [["shadow", K("Shadow"), 1], ["glow", K("Glow"), 1]];
+const lookHas = (i, k) => (LOOK_TEXT.some((x) => x[0] === k) ? !i.m : !!i.m);   // which of these a text has, and which a picture
 const LOOK_MORE = [["sharp", K("Sharper"), .5], ["vig", K("Dark edges"), .6], ["bars", K("Film bars"), .09]];
 function lookStill(e, i) {
   const m = i && stMedia(i);
+  if (i && !i.m) { e.textContent = "Aa"; e.classList.add("fx-aa"); return; }
   if (!m) return;
   if (m.kind === "image") { e.style.background = `url("${encodeURI(convertFileSrc(m.path))}") 50% / cover`; return; }
   const v = artOf(m, "strip");
@@ -117,18 +134,19 @@ function lookPanel() {
     pic.append(u); b.append(pic, mk("span", "", name)); b.title = name; b.onclick = click;
     lookStill(u, i); setTimeout(() => lookFilter(u, lookMatrix(fx), fx.sharp, .6));
     if (flip) u.style.scale = "-1 1";
+    if (fx.shadow) u.style.textShadow = "3px 3px 4px #000"; if (fx.glow) u.style.textShadow = "0 0 9px #fff, 0 0 9px #fff";
     if (fx.vig) pic.append(mk("i", "fx-still-vig"));
     if (fx.bars) pic.append(mk("i", "fx-still-bars"));
     return b;
   };
   grid.append(...Object.keys(LOOKS).map((k) => { const b = tile(T(LOOKS[k].name), { look: k }, false, () => lookDo((x) => lookSet(x, "look", k))); b.dataset.look = k; return b; }));
   const toggle = (get, set) => () => { const on = lookOn().every(get); lookDo((x) => set(x, !on)); };
-  more.append(...LOOK_MORE.map(([k, name, v]) => { const b = tile(T(name), { [k]: k === "sharp" ? 1 : v }, false, toggle((x) => x.fx?.[k], (x, on) => lookSet(x, k, on ? v : 0))); b.dataset.more = k; return b; }));
+  more.append(...(i && !i.m ? LOOK_TEXT : LOOK_MORE).map(([k, name, v]) => { const b = tile(T(name), { [k]: k === "sharp" ? 1 : v }, false, toggle((x) => x.fx?.[k] || !lookHas(x, k), (x, on) => { if (lookHas(x, k)) lookSet(x, k, on ? v : 0); })); b.dataset.more = k; return b; }));
   const mirror = tile(T("Mirror"), {}, true, toggle((x) => x.flip, (x, on) => { if (on) x.flip = true; else delete x.flip; })); mirror.dataset.more = "flip";
   more.append(mirror);
   const shake = btn(T("Shake at this moment"), lookShake, "wide");
   setTimeout(lookMarks);
-  return [hint(T("For the clip you picked, or the one at the line.")), block(T("Color"), grid), block(T("Extra"), more, shake), ...(window.hidePanel?.() || [])];
+  return [hint(T("For what you picked, or the clip at the line.")), block(T("Color"), grid), block(T("Extra"), more, shake), ...(window.hidePanel?.() || [])];
 }
 // ---------- the shake: a block of its own on the timeline ----------
 // st.zoom = "s0", "s1"…: that shake is the one you clicked, as a number is for a zoom.
@@ -198,7 +216,9 @@ function lookBlock(i) {
   if (fx.look) v.push(slider(T((LOOKS[fx.look] || LOOKS[""]).name), { min: 5, max: 150, get: () => (i.fx?.la ?? 1) * 100, set: (x) => lookSet(i, "la", x / 100), fmt: pctText, key: "fxla" + i.id, tick: 100 }));
   if (fx.sharp) v.push(s(T("Sharper"), "sharp", 5, 100));
   if (fx.vig) v.push(s(T("Dark edges"), "vig", 10, 100));
-  if (fx.bars && main) v.push(s(T("Film bars"), "bars", 2, 25));
+  if (fx.bars) v.push(s(T("Film bars"), "bars", 2, 25));
+  if (fx.shadow) v.push(s(T("Shadow"), "shadow", 10, 200));
+  if (fx.glow) v.push(s(T("Glow"), "glow", 10, 150));
   const d = mk("details", "st-more"); d.append(mk("summary", "", T("Light and color")), s(T("Light"), "bri", -100, 100), s(T("Contrast"), "con", -50, 50), s(T("Color"), "sat", -100, 60), s(T("Warmer"), "warm", -100, 100));
   d.open = lookBlock.open || false; d.addEventListener("toggle", () => { lookBlock.open = d.open; });
   const hold = btn(T("Hold to see it without"), null, "wide"), off = (on) => { if (lookOff !== on) { lookOff = on; stDraw(); } };

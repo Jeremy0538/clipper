@@ -9,7 +9,7 @@
 //! preview with the same sums (`place`, `zoom`, transitions): change both together.
 
 use crate::{editor::{self, run_with_progress, to_sdr, video_args, Rate}, tools::{command, Tools}};
-use crate::{effects, look};
+use crate::{effects, look, moves};
 use anyhow::{bail, ensure, Context, Result};
 use futures_util::StreamExt;
 use serde::Deserialize;
@@ -111,13 +111,26 @@ pub struct Item {
     h: f64,
     amount: f64,
     path: Vec<look::Point>,
+    /// How a layer comes in, moves and goes (moves.rs).
+    #[serde(rename = "fxIn")]
+    fx_in: String,
+    #[serde(rename = "fxOut")]
+    fx_out: String,
+    #[serde(rename = "fxLoop")]
+    fx_loop: String,
+    #[serde(rename = "moveAt")]
+    move_at: i64,
+    /// A camera's border: what stays visible, and the line, as pictures.
+    #[serde(rename = "framePng")]
+    frame_png: Option<(String, String)>,
 }
 
 impl Default for Item {
     fn default() -> Self {
         Self { m: String::new(), from: 0.0, len: 0, speed: 1.0, vol: 1.0, tv: None, env: vec![], x: 0.5, y: 0.5, s: 1.0, rot: 0.0, crop: [0.0; 4], op: 1.0,
             fin: 0, fout: 0, zooms: vec![], trans: None, at: 0, lane: 0, png: None,
-            fx: None, flip: false, still: false, hide: String::new(), w: 0.0, h: 0.0, amount: 0.05, path: vec![] }
+            fx: None, flip: false, still: false, hide: String::new(), w: 0.0, h: 0.0, amount: 0.05, path: vec![],
+            fx_in: String::new(), fx_out: String::new(), fx_loop: String::new(), move_at: 0, frame_png: None }
     }
 }
 
@@ -219,14 +232,14 @@ fn even(v: f64) -> i64 {
 }
 
 /// `s` = 1 fits the picture in the video. None: it is entirely outside.
-fn place(i: &Item, m: &Media, w: f64, h: f64) -> Option<Place> {
+fn place(i: &Item, m: &Media, w: f64, h: f64, whole: bool) -> Option<Place> {
     let [l, t, r, b] = i.crop;
     let (sx, sy, sw, sh) = (m.w * l, m.h * t, m.w * (1.0 - l - r).max(0.02), m.h * (1.0 - t - b).max(0.02));
     let f = (w / sw).min(h / sh) * i.s;
     let (dw, dh) = (sw * f, sh * f);
     let (x, y) = (i.x * w - dw / 2.0, i.y * h - dh / 2.0);
-    // Only what is in the video is scaled: a big zoom costs nothing extra. (Turned: all of it.)
-    let (x0, y0, x1, y1) = if i.rot.abs() > 0.01 { (x, y, x + dw, y + dh) } else { (x.max(0.0), y.max(0.0), (x + dw).min(w), (y + dh).min(h)) };
+    // Only what is in the video is scaled: a big zoom costs nothing extra. (Turned or moving: all of it.)
+    let (x0, y0, x1, y1) = if whole || i.rot.abs() > 0.01 { (x, y, x + dw, y + dh) } else { (x.max(0.0), y.max(0.0), (x + dw).min(w), (y + dh).min(h)) };
     if x1 - x0 < 2.0 || y1 - y0 < 2.0 { return None }
     // Mirrored, what falls off on the left is on the right of the file.
     let off = if i.flip { x + dw - x1 } else { x0 - x };
@@ -309,7 +322,7 @@ impl Graph {
         let (i, m) = (&p.items[k], &p.media[&p.items[k].m]);
         let (w, h) = (p.w, p.h);
         let fx = look::chain(i.fx.as_ref(), i.flip, m.kind == "image");
-        let mut c = match place(i, m, w as f64, h as f64) {
+        let mut c = match place(i, m, w as f64, h as f64, false) {
             None => format!("color=black:s={w}x{h}:r=60,trim=end_frame={n}"),
             Some(pl) if i.rot.abs() > 0.01 => {
                 let f = self.frames(i, m, first, n);
@@ -345,6 +358,13 @@ impl Graph {
         c += &if [&before.0, &after.0].iter().any(|c| c.starts_with("c=0x")) { format!(",{}{list},{}", effects::RGB, effects::YUV) } else { list };
         self.chains.push(format!("{c},{}[{out}]", effects::SAME));
     }
+}
+
+/// Middle and size of a picture of `dw` by `dh` after ffmpeg turned it.
+fn spun(x: i64, y: i64, dw: i64, dh: i64, deg: f64) -> [i64; 4] {
+    let (sin, cos) = (deg.to_radians().sin().abs(), deg.to_radians().cos().abs());
+    let (w, h) = (dw as f64, dh as f64);
+    [x + dw / 2, y + dh / 2, (w * cos + h * sin) as i64, (w * sin + h * cos) as i64]
 }
 
 fn turned(p: &Place, deg: f64, fx: &str) -> String {
@@ -386,27 +406,73 @@ fn graph(p: &Project, s: &Piece, height: i64) -> Graph {
             continue
         }
         let (first, count) = (a - l.at, b - a);
-        let (c, x, y) = if let Some((file, x, y)) = &l.png {
+        let mv = moves::Move { into: &l.fx_in, out: &l.fx_out, during: &l.fx_loop, fin: l.fin, fout: l.fout, len: l.len, before: l.move_at };
+        let bars = l.fx.as_ref().map_or(0.0, |f| f.bars.clamp(0.0, 0.45));
+        let knocks = l.fx.as_ref().is_some_and(|f| look::knock(f, l.from, l.speed, "0", h).is_some());
+        // The filters, and the picture's place and size: [x, y, w, h].
+        let (mut c, at) = if let Some((file, x, y)) = &l.png {
             let still = Media { path: file.clone(), kind: "image".into(), ..Default::default() };
-            (format!("{},scale=out_color_matrix=bt709:out_range=tv,format=yuva444p", g.frames(l, &still, first, count)), format!("{x:.0}"), format!("{y:.0}"))
+            let fx = look::chain(l.fx.as_ref(), l.flip, true);
+            let (pw, ph) = moves::png_size(file).unwrap_or((2, 2));
+            (format!("{}{fx},scale=out_color_matrix=bt709:out_range=tv,format=yuva444p", g.frames(l, &still, first, count)), [x.round() as i64, y.round() as i64, pw, ph])
         } else {
             let Some(m) = m else { continue };
-            let Some(pl) = place(l, m, w as f64, h as f64) else { continue };
+            let Some(pl) = place(l, m, w as f64, h as f64, mv.any() || knocks || bars > 0.0 || l.frame_png.is_some()) else { continue };
             let f = g.frames(l, m, first, count);
             let f = if m.kind == "image" { format!("{f},format=rgba") } else { f };
+            let mut fx = look::chain(l.fx.as_ref(), l.flip, m.kind == "image");
+            let [sx, sy, sw, sh] = pl.src;
             let [x, y, dw, dh] = pl.dst;
-            let fx = look::chain(l.fx.as_ref(), l.flip, m.kind == "image");
-            if l.rot.abs() > 0.01 {
-                (format!("{f},{}", turned(&pl, l.rot, &fx)), format!("{}-w/2", x + dw / 2), format!("{}-h/2", y + dh / 2))
+            if bars > 0.0 {
+                let b = (bars * dh as f64).round() as i64;
+                fx += &format!(",drawbox=0:0:{dw}:{b}:black:fill,drawbox=0:{}:{dw}:{b}:black:fill", dh - b);
+            }
+            let turn = l.rot.abs() > 0.01;
+            if let Some((mask, line)) = &l.frame_png {
+                let pic = |file: &str| Media { path: file.into(), kind: "image".into(), ..Default::default() };
+                let (mask, line) = (g.frames(l, &pic(mask), first, count), g.frames(l, &pic(line), first, count));
+                g.chains.push(format!("{f},crop={sw}:{sh}:{sx}:{sy}:exact=1,scale={dw}:{dh}:flags=bicubic:out_color_matrix=bt709:out_range=tv{fx},format=yuva444p[q{k}]"));
+                g.chains.push(format!("{mask},scale={dw}:{dh},format=gray[m{k}]"));
+                g.chains.push(format!("{line},scale={dw}:{dh}:out_color_matrix=bt709:out_range=tv,format=yuva444p[f{k}]"));
+                // The line first, then the shape: so the corners of the line are cut off as well.
+                g.chains.push(format!("[q{k}][f{k}]overlay=0:0:format=yuv444:eof_action=repeat,format=yuva444p[r{k}]"));
+                let a = l.rot.to_radians();
+                let turned = if turn { format!(",rotate={a:.6}:ow='rotw({a:.6})':oh='roth({a:.6})':c=black@0") } else { String::new() };
+                (format!("[r{k}][m{k}]alphamerge{turned}"), if turn { spun(x, y, dw, dh, l.rot) } else { [x, y, dw, dh] })
+            } else if turn {
+                (format!("{f},{}", turned(&pl, l.rot, &fx)), spun(x, y, dw, dh, l.rot))
             } else {
-                let [sx, sy, sw, sh] = pl.src;
-                (format!("{f},crop={sw}:{sh}:{sx}:{sy}:exact=1,scale={dw}:{dh}:flags=bicubic:out_color_matrix=bt709:out_range=tv{fx},format=yuva420p"), x.to_string(), y.to_string())
+                (format!("{f},crop={sw}:{sh}:{sx}:{sy}:exact=1,scale={dw}:{dh}:flags=bicubic:out_color_matrix=bt709:out_range=tv{fx},format=yuva420p"), [x, y, dw, dh])
             }
         };
-        let op = if l.op < 0.999 { format!(",colorchannelmixer=aa={:.3}", l.op.max(0.0)) } else { String::new() };
-        let fade = fades(&[(true, 0, l.fin, "alpha=1"), (false, l.len - l.fout, l.fout, "alpha=1")], first);
-        g.chains.push(format!("{c}{op}{fade},{}[l{k}]", shift(a - s.at)));
-        g.chains.push(format!("[v{k}][l{k}]overlay=x={x}:y={y}:eof_action=pass[v{}]", k + 1));
+        if l.op < 0.999 { c += &format!(",colorchannelmixer=aa={:.3}", l.op.max(0.0)) }
+        let (fin, fout) = mv.fades();
+        c += &fades(&[(true, 0, fin, "alpha=1"), (false, l.len - fout, fout, "alpha=1")], first);
+        let [x, y, dw, dh] = at;
+        let turn = l.png.is_none() && l.rot.abs() > 0.01;
+        let (mut px, mut py) = if turn { (format!("{x}-w/2"), format!("{y}-h/2")) } else { (x.to_string(), y.to_string()) };
+        if mv.any() || knocks {
+            // `t*60` and not `n`: in scale and overlay that starts at 1. The size is worked out again
+            // in the overlay, for its own `w` is one frame behind.
+            let (video, own) = ((w as f64, h as f64), if l.png.is_none() { place(l, m.unwrap(), w as f64, h as f64, true).map_or((0.0, 0.0), |p| (p.dst[2] as f64, p.dst[3] as f64)) } else { (dw as f64, dh as f64) });
+            let (inside, over) = (mv.sums(&format!("(t*60+{first})"), video, own), mv.sums(&format!("(t*60+{})", s.at - l.at), video, own));
+            let (cx, cy) = if turn { (x as f64, y as f64) } else { (x as f64 + dw as f64 / 2.0, y as f64 + dh as f64 / 2.0) };
+            let (mut tw, mut th) = (dw, dh);
+            if let Some(r) = &inside.r {
+                let d = even((dw as f64).hypot(dh as f64) + 2.0);
+                c += &format!(",rotate=a='({r})*PI/180':ow={d}:oh={d}:c=black@0");
+                (tw, th) = (d, d);
+            }
+            let side = |n: i64, s: &str| format!("max(2,trunc({n}*({s})/2)*2)");
+            if let Some(z) = &inside.s { c += &format!(",scale=w='{}':h='{}':eval=frame:flags=bicubic", side(tw, z), side(th, z)) }
+            let (sx, sy) = over.s.as_ref().map_or((tw.to_string(), th.to_string()), |z| (side(tw, z), side(th, z)));
+            let knock = l.fx.as_ref().and_then(|f| look::knock(f, l.from, l.speed, &format!("(t*60+{})", s.at - l.at), h)).unwrap_or_default();
+            let sum = |c: f64, own: String, a: &str, b: &str| format!("'{c}-{own}/2+({})+({})'", if a.is_empty() { "0" } else { a }, if b.is_empty() { "0" } else { b });
+            px = sum(cx, sx, &over.dx, &knock.0);
+            py = sum(cy, sy, &over.dy, &knock.1);
+        }
+        g.chains.push(format!("{c},{}[l{k}]", shift(a - s.at)));
+        g.chains.push(format!("[v{k}][l{k}]overlay=x={px}:y={py}:eof_action=pass[v{}]", k + 1));
         k += 1;
     }
     let small = if height != h { format!("scale={}:{height}:flags=bicubic,", even(w as f64 * height as f64 / h as f64)) } else { String::new() };
@@ -681,11 +747,11 @@ mod tests {
         let m = |w, h| Media { w, h, ..Default::default() };
         let i = Item::default();
         // 16:9 in 21:9: bars left and right.
-        assert_eq!(place(&i, &m(1920.0, 1080.0), 3440.0, 1440.0).unwrap(), Place { src: [0, 0, 1920, 1080], dst: [440, 0, 2560, 1440] });
+        assert_eq!(place(&i, &m(1920.0, 1080.0), 3440.0, 1440.0, false).unwrap(), Place { src: [0, 0, 1920, 1080], dst: [440, 0, 2560, 1440] });
         // Twice as big: only the middle is used.
         let big = Item { s: 2.0, ..Item::default() };
-        assert_eq!(place(&big, &m(3440.0, 1440.0), 3440.0, 1440.0).unwrap(), Place { src: [860, 360, 1720, 720], dst: [0, 0, 3440, 1440] });
-        assert!(place(&Item { x: 3.0, ..Item::default() }, &m(100.0, 100.0), 3440.0, 1440.0).is_none());
+        assert_eq!(place(&big, &m(3440.0, 1440.0), 3440.0, 1440.0, false).unwrap(), Place { src: [860, 360, 1720, 720], dst: [0, 0, 3440, 1440] });
+        assert!(place(&Item { x: 3.0, ..Item::default() }, &m(100.0, 100.0), 3440.0, 1440.0, false).is_none());
     }
 
     #[test]

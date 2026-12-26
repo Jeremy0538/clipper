@@ -243,6 +243,7 @@ function cutItem(i, n) {
   if (i.m && stMedia(i).kind !== "image") b.in = srcTime(i, n);
   if (i.slow) tmCutSlow(i, b, n);
   b.fin = 0; i.fout = 0;
+  if (i.fxLoop) b.moveAt = (i.moveAt || 0) + n;
   if (i.zooms) { b.zooms = i.zooms.filter((z) => z.at + z.len > n).map((z) => ({ ...z, at: Math.max(0, z.at - n), len: z.at < n ? z.at + z.len - n : z.len })); i.zooms = i.zooms.filter((z) => z.at < n); }
   delete b.trans;
   // The camera on it is cut there too, so each half keeps its own.
@@ -389,6 +390,7 @@ function putCamera(c, i, p) {   // inside the edit that puts the clip there, so 
   st.doc.media[m] = { path: c.camera_path, kind: "video", ...p, camera_of: c.id, name: TF("Camera of {name}", { name: c.who }) };
   st.doc.layers.push(l);
   tieTo(l, i);
+  frameStart(l);
   camCorner(l);
 }
 async function importFiles(sound) {
@@ -512,7 +514,7 @@ $("ex-go").onclick = async () => {
   try {
     await loadFonts();
     const data = tmExport(JSON.parse(JSON.stringify(st.doc)));
-    for (const l of data.layers) if (!l.m) { const t = drawText(l); l.png = [await invoke("project_text", { id: st.id, layer: l.id, png: t.canvas.toDataURL("image/png") }), t.x, t.y]; }
+    for (const l of data.layers) if (!l.m) { const t = drawText(l); l.png = [await invoke("project_text", { id: st.id, layer: l.id, png: t.canvas.toDataURL("image/png") }), t.x, t.y]; } else await frameExport(l);
     await auExport(data);
     await stSaveNow();
     exFile = await invoke("project_export", { data, height: +document.querySelector("input[name=ex-size]:checked").value });
