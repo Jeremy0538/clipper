@@ -4,6 +4,18 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.10.0-test.19
+
+- Editor mode: a shake is a small magic wand on the clip. Click it to change it, or drag its end to make it longer. Shakes close together are one wand with a number.
+- Editor mode: a big button in the middle of a month to make the video or go on with it.
+- Editor mode: right-click a video (or click its three dots) to rename, copy, send or delete it. You also see how far it is: not exported yet, exported, sent or on YouTube.
+- Editor mode: every kind of track has its own colour. Drag the edge of the names to make them wider, and right-click a name to change it, choose its type or move the row. New things go to a row of their own kind.
+- Editor mode: Settings opens from the editor and from a month too. The camera borders no longer spill out of their tiles, and the lock on the timeline is calmer.
+- Settings: the log files are in plain sight in Help, and the text about Windows Firewall is shorter.
+- Dropdowns: the choices in the list, the menu behind the three dots and the keyboard shortcuts now also open and click exactly like the rows in Games & apps.
+- Dragging clips: the card no longer stays on your mouse after you let go. That happened when you dragged fast, with many clips, or back and forth.
+- Dragging selected clips: letting go no longer takes one clip out of the selection.
+
 ## 0.10.0-test.18
 
 - Library: select like in Windows. Ctrl+click adds a clip, Shift+click takes everything in between, Ctrl+A all of them. After that a normal click just opens a clip again. Delete and Esc work too.

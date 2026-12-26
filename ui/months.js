@@ -135,6 +135,8 @@ function moBlock(m, list, current) {
   head.append(mk("div", "mo-count", list.length ? TP(list.length, "{n} clip", "{n} clips") : T("No clips yet. They come in by themselves.")));
   const tags = mk("div", "mo-tags");
   if (fresh) tags.append(mk("span", "mo-tag new", TF("{n} new", { n: fresh })));
+  const video = mo.videos.find((v) => v.id === m);
+  if (video) { tags.append(vidTag(video)); b.oncontextmenu = (e) => vidMenu(e, video); }
   if (used) tags.append(mk("span", "mo-tag", TF("{n} already used", { n: used })));
   if (list.length) tags.append(mk("span", "mo-who", [...new Set(list.map((c) => c.who))].join(", ")));
   head.append(tags);
@@ -165,8 +167,8 @@ function moMonth() {
   mo.list = all.filter((c) => (!mo.who || c.who === mo.who) && (!mo.unused || !c.used));
   $("mo-title").textContent = moTitle(mo.month);
   const v = mo.videos.find((x) => x.id === mo.month), left = v && all.filter((c) => !v.clips.includes(c.id)).length;
-  $("mo-make").textContent = v ? T("Go on with the video") : T("Make the video");
-  $("mo-make").title = v && left ? TP(left, "{n} clip isn't in it yet", "{n} clips aren't in it yet") : "";
+  $("mo-make-t").textContent = v ? T("Go on with the video") : T("Make the video");
+  $("mo-make-s").textContent = !v ? TP(all.length, "{n} clip is ready", "{n} clips are ready") : left ? TP(left, "{n} clip isn't in it yet", "{n} clips aren't in it yet") : TF("Last changed {when}", { when: fmtWhen(v.modified) });
   $("mo-n").textContent = TP(mo.list.length, "{n} clip", "{n} clips");
   const chip = (text, on, click) => { const b = mk("button", "mo-chip" + (on ? " on" : ""), text); b.setAttribute("aria-pressed", String(on)); b.onclick = () => { click(); moMonth(); }; return b; };
   const chips = [chip(T("Everyone"), !mo.who, () => (mo.who = ""))];
@@ -197,6 +199,7 @@ function moNext(now, months) {
   text.append(mk("b", "", v ? TF("Go on with the video of {month}", { month: monthName(m) }) : TF("Make the video of {month}", { month: monthName(m) })),
     mk("small", "", v ? (left ? TP(left, "{n} clip isn't in it yet", "{n} clips aren't in it yet") : TF("Last changed {when}", { when: fmtWhen(v.modified) })) : TP(left, "{n} clip is ready", "{n} clips are ready")));
   go.onclick = () => studioOpen(m, m);
+  box.oncontextmenu = v ? (e) => vidMenu(e, v) : null;
   box.replaceChildren(text, go);
 }
 // Copies, and videos that don't belong to a month.
@@ -206,8 +209,13 @@ function moOthers() {
   list.replaceChildren(...v.map((x) => {
     const b = mk("button", "mo-other"), s = mk("span");
     s.append(mk("b", "", x.name), mk("small", "", TF("Last changed {when}", { when: fmtWhen(x.modified) })));
-    b.append(s, mk("span", "mo-n", stTime(x.len))); b.onclick = () => studioOpen(x.id, "");
-    return b;
+    b.append(s, vidTag(x), mk("span", "mo-n", stTime(x.len))); b.onclick = () => studioOpen(x.id, "");
+    const row = mk("div", "mo-row"), more = mk("button", "icon iconbtn");
+    more.innerHTML = $("st-more").innerHTML; more.title = T("More"); more.setAttribute("aria-label", T("More")); more.setAttribute("aria-haspopup", "menu");
+    more.onclick = (e) => { e.stopPropagation(); vidMenu(e, x, more); };
+    row.oncontextmenu = (e) => vidMenu(e, x);
+    row.append(b, more);
+    return row;
   }));
 }
 function moCard(c) {
@@ -220,7 +228,7 @@ function moCard(c) {
   const sub = mk("div", "sub", `${c.who} · ${fmtWhen(c.made)}`);
   if (isoMonth(c.arrived) > monthOf(c)) { sub.append(mk("span", "mo-late", " · " + T("came in later"))); sub.title = TF("Came in on {date}", { date: fmtWhen(c.arrived) }); }
   box.append(row, sub); meta.append(box);
-  const act = mk("div", "actions"), play = mk("button", "primary"), show = mk("button", "iconbtn"), del = mk("button", "iconbtn trash");
+  const act = mk("div", "actions"), play = mk("button"), show = mk("button", "iconbtn"), del = mk("button", "iconbtn trash");
   play.innerHTML = MO_PLAY; play.append(T("Play"));
   show.innerHTML = $("open-folder").innerHTML; show.title = T("Show in folder"); show.setAttribute("aria-label", T("Show in folder"));
   del.innerHTML = TRASH; del.title = T("Delete"); del.setAttribute("aria-label", T("Delete"));
@@ -244,11 +252,16 @@ function moLeave() {
   $("view-months").scrollTop = 0;
 }
 $("mo-back").onclick = moLeave;
+$("mo-make").oncontextmenu = (e) => { const v = mo.videos.find((x) => x.id === mo.month); if (v) vidMenu(e, v); };
 $("mo-make").onclick = () => studioOpen(mo.month, mo.month);
 listen("projects", () => { if (!st.doc && editorOn()) moLoad(); });
 $("mo-folder").onclick = () => invoke("inbox_open", { month: mo.month }).catch(say);
 $("mo-gear").innerHTML = $("tab-settings").innerHTML;
 $("mo-gear").onclick = () => $("tab-settings").click();
+for (const b of document.querySelectorAll(".ed-gear")) {
+  b.innerHTML = $("tab-settings").innerHTML;
+  b.onclick = () => { if (st.doc) stPause(); openSettings(); showSection("editor"); };
+}
 $("mo-copy").onclick = () => copyCode($("mo-copy"));
 async function copyCode(btn) {
   try {

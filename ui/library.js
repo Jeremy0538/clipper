@@ -869,7 +869,7 @@ function clipCard(c) {
   el.innerHTML = `<div class="thumb${isImg ? " img" : ""}">${isImg ? "<img alt=''>" : "<img alt=''><span class='dur'></span>"}</div>
     <div class="meta"><div><div class="name-row"><div class="name"></div>
       <button class="star iconbtn" aria-label="${TH("Star")}"><svg class="ico" viewBox="0 0 24 24"><path d="m12 3.2 2.7 5.6 6.1.8-4.5 4.2 1.1 6.1L12 17l-5.4 2.9 1.1-6.1-4.5-4.2 6.1-.8Z"/></svg></button></div><div class="sub"></div></div></div>
-    <div class="actions"><span class="split"><button data-a="share" class="primary" title="${TH("Copy it to paste in Discord (Ctrl+V)")}"><svg class="ico" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2.5"/><path d="M16 8V5.5A2.5 2.5 0 0 0 13.5 3h-7A2.5 2.5 0 0 0 4 5.5v9A2.5 2.5 0 0 0 6.5 17H8"/></svg>${TH("Copy")}</button>${isImg ? "" : `<button data-a="share-more" class="primary" title="${TH("Copy in another size (for Discord)")}" aria-label="${TH("Other sizes")}" aria-expanded="false"><svg class="ico" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>`}</span>
+    <div class="actions"><span class="split"><button data-a="share" class="primary" title="${TH("Copy it to paste in Discord (Ctrl+V)")}"><svg class="ico" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2.5"/><path d="M16 8V5.5A2.5 2.5 0 0 0 13.5 3h-7A2.5 2.5 0 0 0 4 5.5v9A2.5 2.5 0 0 0 6.5 17H8"/></svg>${TH("Copy")}</button>${isImg ? "" : `<button data-a="share-more" aria-haspopup="menu" class="primary" title="${TH("Copy in another size (for Discord)")}" aria-label="${TH("Other sizes")}" aria-expanded="false"><svg class="ico" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>`}</span>
       <button data-a="reveal" class="iconbtn" title="${TH("Show in folder")}" aria-label="${TH("Show in folder")}"><svg class="ico" viewBox="0 0 24 24"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5h3.6l2.2 2.2h7.2A2.5 2.5 0 0 1 21 9.7v7.8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5Z"/></svg></button><span class="spacer"></span>
       <button data-a="delete" class="iconbtn trash" title="${TH("Delete")}" aria-label="${TH("Delete")}">${TRASH}</button></div>`;
   if (isImg) {
@@ -983,8 +983,10 @@ function clipCard(c) {
 // General). A clip bigger than that, or with a camera that goes along, gets a copy first: dragging it starts that, and the
 // card says "Preparing 42%", then "Ready to drag"; the too-big original never goes along.
 const PREP = new Map();   // path → { state: "wait" | "busy" | "ready", pct, mb }
-let prepQueue = [], prepRunning = false, dragBusy = false, dragEnded = 0;
-const dragJustEnded = () => Date.now() - dragEnded < 400;
+let prepQueue = [], prepRunning = false, dragBusy = false, dragEnded = 0, dragPress = false;
+// The press that became a drag is no click, however late the page hears that the button came up.
+const dragJustEnded = () => dragPress || Date.now() - dragEnded < 400;
+for (const t of ["pointerdown", "keydown"]) addEventListener(t, () => { dragPress = false; }, true);
 const needsFit = (c, mb) => c.kind !== "image" && ((mb !== null && c.size > mb * 1e6 * 0.97) || (!!c.camera && !c.original && !!settings?.camera_share));
 
 function dragHooks(thumb, el, c) {
@@ -993,17 +995,20 @@ function dragHooks(thumb, el, c) {
   thumb.addEventListener("pointerdown", (e) => {
     if (e.button !== 0 || e.ctrlKey || e.shiftKey || dragBusy) return;
     const x0 = e.clientX, y0 = e.clientY, zoom = pageZoom();
-    const off = () => { removeEventListener("pointermove", move); removeEventListener("pointerup", off); removeEventListener("pointercancel", off); };
+    // Whether the button is still down, also while the drag is being prepared (that takes longer with many clips).
+    const held = { up: false, onUp: null };
+    const off = () => { removeEventListener("pointermove", move); };
+    const up = () => { off(); held.up = true; for (const t of ["pointerup", "pointercancel"]) removeEventListener(t, up); held.onUp?.(); };
     const move = (m) => {
       if (Math.hypot(m.clientX - x0, m.clientY - y0) < 5) return;
-      off(); stopHover(); dragEnded = Date.now();
-      dragClips(c, m, zoom);
+      off(); stopHover(); dragEnded = Date.now(); dragPress = true;
+      dragClips(c, m, zoom, held);
     };
-    addEventListener("pointermove", move); addEventListener("pointerup", off); addEventListener("pointercancel", off);
+    addEventListener("pointermove", move); addEventListener("pointerup", up); addEventListener("pointercancel", up);
   });
 }
 
-async function dragClips(c, at, zoom) {
+async function dragClips(c, at, zoom, held) {
   if (dragBusy) return;
   dragBusy = true;
   // The grabbed clip in front, the others behind it in the order they were picked.
@@ -1025,10 +1030,13 @@ async function dragClips(c, at, zoom) {
     const cards = list.map((x) => prepCard(x.path));
     const accent = ACCENT.rgb(getComputedStyle(document.documentElement).getPropertyValue("--accent").trim());
     // The cards fly to the mouse first; the system's drag takes over when they are there.
-    pile = flyPile(list, cards, at, await zoom);
+    const z = await zoom;
+    if (held.up) return;   // let go already: there is nothing to pick up any more
+    pile = flyPile(list, cards, at, z);
     const started = await listen("clip-drag-started", () => pile.handOver());
     try {
-      if (!(await pile.landed)) { pile.home(); pile = null; return; }   // let go before that: nothing is dragged
+      if (!(await pile.landed) || held.up) { pile.home(); pile = null; return; }   // let go before that: nothing is dragged
+      held.onUp = () => invoke("clip_drag_let_go").catch(() => {});
       const [taken, spot] = await invoke("start_clip_drag", { paths: list.map((x) => x.path), maxMb: mb, accent: accent ? accent.map(Math.round) : null, badge: list.length > 1 ? badgePng(list.length) : null });
       if (taken) {
         say(TP(list.length, "1 file is ready to send", "{n} files are ready to send"));
@@ -1039,6 +1047,7 @@ async function dragClips(c, at, zoom) {
     say(err);
   } finally {
     pile?.done();
+    held.onUp = null;
     dragBusy = false;
     dragEnded = Date.now();   // the button came up during the drag: no click afterwards
   }

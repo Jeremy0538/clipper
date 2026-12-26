@@ -43,7 +43,7 @@
           <button id="sel-mode" title="Select clips (or use Ctrl+click, Shift+click or Ctrl+A)">Select</button>
         </div>
         <div class="pick"><b id="sel-info"></b><button id="sel-all">All</button><span class="sp"></span>
-          <button class="primary" id="sel-combine">Combine</button><button id="sel-send">Send to the editor</button><button class="danger-text" id="sel-delete">Delete</button><button id="sel-done">Done</button></div>
+          <button class="primary" id="sel-combine" aria-haspopup="menu">Combine</button><button id="sel-send">Send to the editor</button><button class="danger-text" id="sel-delete">Delete</button><button id="sel-done">Done</button></div>
       </div>
       <div class="active-row" id="act-row"><div id="act"></div></div>
       <div class="lib-pop" id="filter-pop" role="dialog" aria-label="Filter"></div>
@@ -76,8 +76,9 @@
     <div id="mo-in" class="hidden">
       <div class="mo-top"><button id="mo-back" title="Back to the months (Esc)"><svg class="ico" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>Months</button>
         <h1 id="mo-title"></h1><span class="mo-n" id="mo-n"></span><span class="spacer"></span>
-        <button id="mo-make" class="primary">Make the video</button>
-        <button id="mo-folder">Open the folder</button></div>
+        <button id="mo-folder">Open the folder</button>
+        <button id="mo-in-gear" class="icon small iconbtn ed-gear" title="Settings" aria-label="Settings"></button></div>
+      <button id="mo-make" class="primary"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8 5.6v12.8L18.6 12z"/></svg><span><b id="mo-make-t">Make the video</b><small id="mo-make-s" data-no-t></small></span></button>
       <div class="mo-chips" id="mo-chips"></div>
       <div id="mo-grid"></div>
     </div>
@@ -94,7 +95,8 @@
       <span id="st-saved" role="status"></span><span class="spacer"></span>
       <button id="st-undo" class="icon-btn" title="Undo (Ctrl+Z)" aria-label="Undo"><svg class="ico" viewBox="0 0 24 24"><path d="M9 5 4.5 9.5 9 14"/><path d="M5 9.5h9a5 5 0 0 1 0 10h-3"/></svg></button>
       <button id="st-redo" class="icon-btn" title="Redo (Ctrl+Y)" aria-label="Redo"><svg class="ico" viewBox="0 0 24 24"><path d="m15 5 4.5 4.5L15 14"/><path d="M19 9.5h-9a5 5 0 0 0 0 10h3"/></svg></button>
-      <button id="st-more" class="icon-btn" title="More" aria-label="More"><svg class="ico" viewBox="0 0 24 24"><path d="M6 12h.01M12 12h.01M18 12h.01" stroke-width="2.6"/></svg></button>
+      <button id="st-gear" class="icon-btn ed-gear" title="Settings" aria-label="Settings"></button>
+      <button id="st-more" class="icon-btn" aria-haspopup="menu" title="More" aria-label="More"><svg class="ico" viewBox="0 0 24 24"><path d="M6 12h.01M12 12h.01M18 12h.01" stroke-width="2.6"/></svg></button>
       <button id="st-export" class="primary">Export</button>
     </div>
     <div class="st-body">
@@ -673,7 +675,7 @@
           <div class="set" id="friends-none"><div class="set-text"><small>Nobody has used your code yet.</small></div></div><div id="friends"></div>
           <div class="set"><div class="set-text"><b>Your code</b><small>Friends paste this in their Clipper: Settings → Editor.</small><code id="in-code" class="path" data-no-t></code></div><button id="fr-code">Show the whole code</button><button id="in-copy">Copy the code</button></div>
           <div class="set"><div class="set-text"><b>Folder</b><code id="in-dir" class="path" data-no-t></code></div><button id="in-open">Open the folder</button></div>
-          <div data-find="firewall antivirus" class="set"><div class="set-text"><b>Windows Firewall</b><small>Has to let clips in. If you have another virus scanner with a firewall, allow Clipper there too.</small></div></div>
+          <div data-find="firewall antivirus" class="set"><div class="set-text"><b>Windows Firewall</b><small>Has to let friends' clips in, also in another virus scanner.</small></div></div>
           <div class="set hidden" id="in-stop-row"><div class="set-text"><b>Stop being the editor</b><small>Friends can't send you clips any more. The clips you have stay.</small></div><button id="in-stop">Stop</button></div>
         </div>
         </div>
@@ -736,16 +738,11 @@
         <div class="set-tools"><button id="report-add-pics"><svg class="ico" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="m21 16-5-5-8 8"/></svg>Add pictures</button><span id="report-status"></span><span class="spacer"></span><button id="report-send" class="primary">Report on GitHub</button></div>
         <p class="hint">Opens a report on GitHub (free account) with the details filled in. Your name, window titles and IP address are left out.</p>
       </div>
-      <h3>Setup</h3>
+      <h3>Other</h3>
       <div class="group">
         <div class="set"><div class="set-text"><b>Setup guide</b><small>Shortcuts, sound and quality step by step, ending with a test clip.</small></div><button id="run-setup">Run again</button></div>
+        <div class="set"><div class="set-text"><b>Log files</b><small>What Clipper wrote down, for when something goes wrong.</small></div><button id="logs">Open log folder</button></div>
       </div>
-      <details class="diag">
-        <summary>Diagnostics</summary>
-      <div class="group">
-        <div class="set"><div class="set-text"><b>Log files</b></div><button id="logs">Open log folder</button></div>
-      </div>
-      </details>
     </section>
 
     <section class="sec hidden" data-sec="updates">

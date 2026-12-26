@@ -62,7 +62,7 @@ function hideBlocks(r, b, q) {
 function hideAdd(hide = "soft") {
   const m = itemAt(Math.floor(st.t)), t = Math.floor(st.t), len = m ? m.at + m.i.len - t : 180;
   stPause();
-  addLayer({ hide, text: T("Censored spot"), x: .5, y: .5, w: .2, h: .12, amount: .05, len: Math.max(30, len) }, t, 0);
+  addLayer({ hide, text: T("Censored spot"), x: .5, y: .5, w: .2, h: .12, amount: .05, len: Math.max(30, len) }, t);
   if (Math.floor(st.t) !== t) stSeek(t);
 }
 function hidePanel() {

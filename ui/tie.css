@@ -1,8 +1,14 @@
 /* The lock in front of the name of a camera or a loose sound (tie.js). */
-.tl-lock { display:inline-grid; place-items:center; width:16px; height:16px; margin:-2px 3px -4px -4px; border-radius:3px; cursor:pointer; pointer-events:auto; }
-.tl-lock svg { width:11px; height:11px; fill:none; stroke:currentColor; stroke-width:2.6; stroke-linecap:round; pointer-events:none; }
-.tl-lock:hover { background:rgb(255 255 255 / .25); }
-.tl-lock.open, .tl-lock.moved { background:var(--boost); color:#fff; }
+.tl-lock { display:inline-grid; place-items:center; width:16px; height:16px; margin:-2px 2px -4px -4px; border-radius:4px; color:rgb(255 255 255 / .8); cursor:pointer; pointer-events:auto; }
+.tl-lock svg { width:12px; height:12px; fill:none; stroke:currentColor; stroke-width:2.2; stroke-linecap:round; pointer-events:none; }
+.tl-lock svg rect { fill:currentColor; }
+.tl-lock:hover { color:#fff; background:rgb(255 255 255 / .2); }
+.tl-lock.open, .tl-lock.moved { color:var(--boost); }
 /* A shake on a clip: above the zooms, or at the bottom of a layer. */
-.tl-zoom.shake { background:var(--danger); top:auto; bottom:17px; height:14px; }
-.tl-c:not(.main) .tl-zoom.shake { bottom:1px; }
+.tl-zoom.knock { gap:3px; padding-left:5px; top:auto; bottom:17px; height:18px; border-radius:6px; background:rgb(12 14 18 / .78); box-shadow:inset 0 0 0 1px rgb(255 255 255 / .28); }
+.tl-zoom.knock b { font-size:11px; font-weight:700; line-height:1; pointer-events:none; }
+.tl-zoom.knock svg { width:14px; height:14px; stroke-width:2; }
+.tl-zoom.knock:hover { box-shadow:inset 0 0 0 1px rgb(255 255 255 / .7); }
+.tl-zoom.knock.on { background:var(--accent); color:var(--on-accent); box-shadow:none; }
+.knock-nav { display:flex; align-items:center; justify-content:space-between; font-size:12.5px; font-variant-numeric:tabular-nums; }
+.tl-c:not(.main) .tl-zoom.knock { bottom:1px; }

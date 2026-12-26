@@ -33,6 +33,7 @@ function vidRows(box, list, make, paint) {
   box.classList.toggle("hidden", !rows.length);
 }
 function vidDraw() {
+  for (const t of document.querySelectorAll(".mo-tag[data-video]")) { const v = mo.videos.find((x) => x.id === t.dataset.video); if (v) t.textContent = vidState(v); }
   // The editor: what was sent, until a week after it is on YouTube.
   const recent = vids.out.items.filter((i) => i.why !== "uploaded" || Date.now() / 1000 - i.made < 7 * 86400).slice(-3).reverse();
   vidRows($("mo-sent"), editorOn() ? recent : [], (i) => {
@@ -64,6 +65,56 @@ function vidDraw() {
   }, (el, v) => { el.querySelector("small").textContent = v.ready ? T("Your editor's video, ready for YouTube") : TF("Your editor's video is coming in: {pct}%", { pct: v.pct }); });
   if (!$("st-ex").classList.contains("hidden")) exFriends();
 }
+
+// ---------- a video in the list: how far it is, and what you can do with it ----------
+function vidState(v) {
+  const i = v.file && vids.out.items.filter((x) => x.path === v.file).pop(), l = vids.out.live;
+  if (!v.file) return T("Not exported yet");
+  if (!v.fresh) return T("Changed after exporting");
+  if (!i) return T("Exported");
+  if (i.why === "uploaded") return T("On YouTube");
+  if (i.state === "sent") return T("Sent");
+  if (i.state === "failed") return T("Not sent");
+  return l.sending === i.id ? TF("Sending {pct}%", { pct: Math.floor(100 * l.sent / Math.max(1, i.size)) }) : T("Waiting to be sent");
+}
+function vidTag(v) { const t = mk("span", "mo-tag", vidState(v)); t.dataset.video = v.id; return t; }
+function vidMenu(e, v, at) {
+  e.preventDefault(); e.stopPropagation();
+  const r = (at || e.currentTarget).getBoundingClientRect(), byKey = at || (!e.clientX && !e.clientY), x = byKey ? r.right : e.clientX, y = byKey ? r.bottom + 4 : e.clientY;
+  const friends = (mo.data?.friends || []).filter((f) => f.state === "allowed"), run = (f) => async () => { try { await f(); } catch (err) { say(err); } };
+  const send = !friends.length ? [] : !v.file ? [{ label: T("Send"), sub: T("Export it first."), off: true }]
+    : friends.map((f) => ({ label: TF("Send to {name}", { name: f.name }), sub: v.fresh ? "" : T("Without your latest changes."), click: run(async () => { await invoke("video_send", { path: v.file, to: f.id }); await vidLoad(); }) }));
+  tmMenu(x, y, [
+    { label: T("Edit"), click: () => studioOpen(v.id, v.month) },
+    { label: T("Rename"), click: () => vidRename(v, x, y) },
+    { label: T("Make a copy"), click: run(async () => { await invoke("project_copy", { id: v.id, name: TF("{name} (copy)", { name: v.name }) }); }) },
+    null, ...send,
+    { label: T("Show the exported video"), off: !v.file, click: run(() => invoke("project_reveal", { path: v.file })) },
+    { label: T("Save as one file"), sub: T("With all clips in it, for another PC or to keep."), click: run(async () => { if (await invoke("project_pack", { id: v.id })) moSay(T("The project file is ready.")); }) },
+    null, { label: T("Delete this video"), sub: T("Your clips stay. Only the timeline goes."), danger: true, click: () => tmMenu(x, y, [
+      { label: T("Yes, delete this video"), danger: true, click: run(() => invoke("project_delete", { id: v.id })) },
+      { label: T("No, keep it"), click: () => {} }], v.name) },
+  ], v.name);
+}
+const vidRename = (v, x, y) => nameBox(T("Name of the video"), v.name, 80, x, y, (name) => { if (name) invoke("project_rename", { id: v.id, name }).catch(say); });
+/** A small window with one name in it. */
+function nameBox(title, was, max, x, y, save) {
+  const inp = mk("input"), ok = mk("button", "primary", T("Save")), foot = mk("div", "tm-foot");
+  inp.type = "text"; inp.maxLength = max; inp.value = was; inp.spellcheck = false; inp.setAttribute("aria-label", title);
+  const go = () => { closeShare(); const name = inp.value.trim(); if (name !== was) save(name); };
+  ok.onclick = go; inp.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); go(); } };
+  foot.append(ok);
+  tmBox(x, y, "vm-name", mk("h3", "", title), inp, foot);
+  inp.focus(); inp.select();
+}
+// The arrow keys in a menu outside the editor (inside it, tools.js does this).
+addEventListener("keydown", (e) => {
+  const m = !st.doc && tmOpen();
+  if (!m || !["ArrowDown", "ArrowUp"].includes(e.key) || m.classList.contains("tm-box")) return;
+  e.preventDefault();
+  const v = [...m.querySelectorAll("button:not(:disabled)")], n = v.indexOf(document.activeElement);
+  v[e.key === "ArrowDown" ? (n + 1) % v.length : (n <= 0 ? v.length : n) - 1]?.focus();
+});
 
 // Under the finished video in the editor: who puts it on YouTube?
 function exFriends() {

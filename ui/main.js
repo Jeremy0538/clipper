@@ -59,7 +59,7 @@ window.addEventListener("unhandledrejection", (e) => uiLog(`unhandled: ${e.reaso
 const SOFT_TAP = ".thumb, .choice";
 document.addEventListener("click", (e) => {
   const t = e.target.closest?.("button, " + SOFT_TAP);
-  if (!t || t.disabled || t.matches(".chip-menu, .select-btn, .select-menu button")) return;
+  if (!t || t.disabled || t.matches("[aria-expanded], [aria-haspopup], .select-menu button, .share-menu:not(.tm-box) button, .lib-pop.list button")) return;
   const cls = t.matches("button") ? "tap" : "tap-soft";
   t.classList.remove(cls);
   void t.offsetWidth;   // restart the animation
@@ -832,11 +832,19 @@ function closeShare() {
   m.classList.add("closing");
   m.owner?.setAttribute("aria-expanded", "false");
   if (matchMedia("(prefers-reduced-motion: reduce)").matches) return m.remove();
-  m.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: "scale(.97)" }], { duration: 120, easing: "ease-in" })
-    .onfinish = () => m.remove();
+  setTimeout(() => m.remove(), 140);   // it rolls up (style.css)
 }
+// A menu above the place you clicked unrolls upwards.
+let menuFrom = 0;
+addEventListener("pointerdown", (e) => { menuFrom = e.clientY; }, true);
+addEventListener("click", (e) => { if (!e.detail) { const r = e.target.getBoundingClientRect(); menuFrom = r.top + r.height / 2; } }, true);
+new MutationObserver((list) => {
+  for (const { addedNodes } of list) for (const m of addedNodes) if (m.classList?.contains("share-menu")) m.classList.toggle("up", m.offsetTop + m.offsetHeight <= menuFrom + 2);
+}).observe(document.body, { childList: true });
 document.addEventListener("click", (e) => { if (!e.target.closest(".share-menu")) closeShare(); });
 window.addEventListener("keydown", (e) => { if (e.key === "Escape") closeShare(); });
+// The browser's own menu (Back, Refresh, Print) only where you can copy or paste text.
+document.addEventListener("contextmenu", (e) => { if (!e.target.closest?.("input, textarea, .mo-code, .check-out")) e.preventDefault(); });
 
 // The size Copy uses (Settings → General → Copy button); null = the original file.
 function shareDefault() {

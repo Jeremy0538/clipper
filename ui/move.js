@@ -118,7 +118,7 @@ function frameTiles(now, pick) {
   g.append(...FRAMES.map(([, name, f]) => {
     const b = mk("button", "fx-look" + (same(f) ? " on" : "")), pic = mk("i", "fr-pic"), show = f && { ...f, color: now && f.color && f.color !== "#000000" && now.color && now.color !== "#000000" ? now.color : f.color };
     const w = f?.shape === "circle" ? 40 : 64, h = 40, c = show ? frameDraw({ ...show, line: show.line * 1.8 }, w * 2, h * 2) : null, u = mk("u");
-    u.style.width = w + "px"; if (f) u.style.borderRadius = frameRadius(f, w, h) + "px"; if (c) u.append(c);
+    u.style.setProperty("--w", w); u.style.aspectRatio = `${w} / ${h}`; if (f) { const r = frameRadius(f, w, h); u.style.borderRadius = `${100 * r / w}% / ${100 * r / h}%`; } if (c) u.append(c);
     pic.append(u); b.append(pic, mk("span", "", T(name))); b.title = T(name); b.setAttribute("aria-pressed", String(same(f)));
     b.onclick = () => pick(show || null);
     return b;
