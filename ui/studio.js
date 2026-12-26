@@ -126,7 +126,7 @@ function stEdit(fn, { ripple = false, key = "", anim = true } = {}) {
   if (ripple) {
     const s = starts();
     for (const l of st.doc.layers) {
-      if (isSound(l) && l.len > 15 * FPS) continue;   // music stays where it is
+      if (isSound(l) && l.len > 15 * FPS && !stMedia(l).of) continue;   // music stays where it is
       const k = st.doc.items.findIndex((i, n) => l.at >= s[n] && l.at < s[n + 1]);
       if (k < 0) continue;
       const i = st.doc.items[k];
@@ -198,6 +198,7 @@ function stStep(from, to) {
 }
 const stUndo = () => stStep(st.undo, st.redo), stRedo = () => stStep(st.redo, st.undo);
 function stRefresh(anim) {
+  auFresh();
   tlDraw(anim); stDraw(); stButtons(); inspect();
   if (st.tab === "clips") panelMarks();
 }
@@ -499,6 +500,7 @@ $("ex-go").onclick = async () => {
     await loadFonts();
     const data = tmExport(JSON.parse(JSON.stringify(st.doc)));
     for (const l of data.layers) if (!l.m) { const t = drawText(l); l.png = [await invoke("project_text", { id: st.id, layer: l.id, png: t.canvas.toDataURL("image/png") }), t.x, t.y]; }
+    await auExport(data);
     await stSaveNow();
     exFile = await invoke("project_export", { data, height: +document.querySelector("input[name=ex-size]:checked").value });
     exShow("done"); tmRun("done");
