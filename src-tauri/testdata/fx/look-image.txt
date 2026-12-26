@@ -1,0 +1,1 @@
+,format=gbrap,colorchannelmixer=rr=0.23386:rg=0.78672:rb=0.07942:ra=-0.05000:gr=0.23386:gg=0.78672:gb=0.07942:ga=-0.05000:br=0.23386:bg=0.78672:bb=0.07942:ba=-0.05000,format=yuva420p

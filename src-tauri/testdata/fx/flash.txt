@@ -1,0 +1,2 @@
+[a]settb=1/960000[a1];[b]settb=1/960000[b1];[a1][b1]concat=n=2[ab];
+[ab]fade=t=out:st=0.20000:d=0.13333:c=white:enable='lt(t,0.32500)',fade=t=in:st=0.33333:d=0.23333:c=white:enable='gte(t,0.32500)'[v0]

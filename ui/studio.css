@@ -69,28 +69,6 @@
 .st-preset { height:72px; padding:4px; background:#26282d; border-color:transparent; overflow:hidden; touch-action:none; cursor:grab; --bc:transparent; }
 .st-preset:hover:not(:disabled) { background:#34373e; }
 .st-preset span { padding:3px 7px; border-radius:5px; font-size:17px; font-weight:400; line-height:1.35; }
-.st-tr { height:auto; flex-direction:column; gap:6px; padding:8px; font-size:12.5px; }
-.tr-pic { position:relative; width:100%; aspect-ratio:16/9; border-radius:4px; overflow:hidden; background:#000; }
-.tr-pic u { position:absolute; inset:0; background:color-mix(in srgb, var(--accent) 80%, #000); }
-.tr-pic u + u { background:color-mix(in srgb, var(--boost) 85%, #000); }
-.tr-pic.none u + u { left:50%; }
-/* Still: halfway. Under the mouse: how it goes. */
-.tr-pic.fade u + u { opacity:.5; }
-.tr-pic.slide u + u { transform:translateX(50%); }
-.tr-pic:is(.wipe, .black, .white) u + u { clip-path:inset(0 0 0 50%); }
-.tr-pic:is(.black, .white)::after { content:""; position:absolute; inset:0; background:linear-gradient(90deg, transparent 18%, #000 45% 55%, transparent 82%); }
-.tr-pic.white::after { background:linear-gradient(90deg, transparent 18%, #fff 45% 55%, transparent 82%); }
-.st-tr:is(:hover, :focus-visible) .tr-pic:is(.black, .white) u + u { clip-path:none; animation:tr-dip 2s linear infinite; }
-.st-tr:is(:hover, :focus-visible) .tr-pic:is(.black, .white)::after { background:#000; animation:tr-veil 2s linear infinite; }
-.st-tr:is(:hover, :focus-visible) .tr-pic.white::after { background:#fff; }
-.st-tr:is(:hover, :focus-visible) .fade u + u { animation:tr-fade 2s ease-in-out infinite; }
-.st-tr:is(:hover, :focus-visible) .slide u + u { animation:tr-slide 2s ease-in-out infinite; }
-.st-tr:is(:hover, :focus-visible) .wipe u + u { animation:tr-wipe 2s ease-in-out infinite; }
-@keyframes tr-fade { 0%, 25% { opacity:0; } 75%, 100% { opacity:1; } }
-@keyframes tr-dip { 0%, 49.9% { opacity:0; } 50%, 100% { opacity:1; } }
-@keyframes tr-veil { 0%, 20%, 80%, 100% { opacity:0; } 50% { opacity:1; } }
-@keyframes tr-slide { 0%, 25% { transform:translateX(100%); } 75%, 100% { transform:none; } }
-@keyframes tr-wipe { 0%, 25% { clip-path:inset(0 0 0 100%); } 75%, 100% { clip-path:inset(0); } }
 .st-ghost { position:fixed !important; left:0; top:0; z-index:50; margin:0; pointer-events:none; box-shadow:var(--shadow-pop); border-radius:var(--r); overflow:hidden; will-change:transform; }
 .lifted { opacity:.35; transition:opacity .15s; }
 

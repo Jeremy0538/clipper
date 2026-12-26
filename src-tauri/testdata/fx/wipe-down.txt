@@ -1,0 +1,1 @@
+[a]settb=1/960000[a1];[b]settb=1/960000[b1];[a1]setpts='((st(0,clip((N/40),0,1))*ld(0)*(3-2*ld(0)))*0.666667+N*0.000001)/TB'[a2];[b1]setpts='((st(0,clip((N/40),0,1))*ld(0)*(3-2*ld(0)))*0.666667+N*0.000001)/TB'[b2];[a2][b2]xfade=transition=wipedown:duration=0.66667:offset=0,setpts='N/(60*TB)',format=yuv420p[v0]

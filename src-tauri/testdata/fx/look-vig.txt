@@ -1,0 +1,1 @@
+,scale=in_color_matrix=bt709:in_range=tv:flags=bicubic+accurate_rnd+full_chroma_int,format=rgb24,vignette=angle=0.66000:dither=0,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p

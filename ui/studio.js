@@ -6,6 +6,7 @@ const I = {
   order: '<path d="M4 7h10M4 12h7M4 17h4"/><path d="M17.5 6v12m0 0-3-3m3 3 3-3"/>', plus: '<path d="M12 5v14M5 12h14"/>', minus: '<path d="M5 12h14"/>',
   text: '<path d="M5 6.5V5h14v1.5M12 5v14M9 19h6"/>', photo: '<rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="m4 16 4.5-4.5 4 4 2.5-2.5 5 5"/><circle cx="15.5" cy="9.5" r="1.3"/>',
   sound: '<path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/>', trans: '<path d="M4 6l8 6-8 6V6ZM20 6l-8 6 8 6V6Z"/>',
+  wand: '<path d="M4 20 14.5 9.5M17 3v4M15 5h4M20 11v3M18.500 12.5h3M9 3v3M7.500 4.5h3"/>',
   clips: '<rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M10 9.5v5l4.5-2.5L10 9.5Z"/>', help: '<circle cx="12" cy="12" r="8.5"/><path d="M9.7 9.6a2.4 2.4 0 1 1 3.4 2.3c-.8.4-1.1.9-1.1 1.7M12 16.6v.1"/>',
   zoom: '<circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5M10.5 8v5M8 10.5h5"/>', camera: '<rect x="3.5" y="7" width="12" height="10" rx="2"/><path d="m15.5 11 5-3v8l-5-3"/>',
 };
@@ -244,7 +245,9 @@ function cutItem(i, n) {
     for (const l of st.doc.layers.filter((l) => isCam(l) && t - l.at >= 6 && l.at + l.len - t >= 6)) cutItem(l, t - l.at);
   }
   i.len = n;
+  if (i.still) b.in = i.in;
   if (main) st.doc.items.splice(st.doc.items.indexOf(i) + 1, 0, b); else { b.at = i.at + n; st.doc.layers.push(b); }
+  if (i.path) b.path = i.path.map((q) => ({ ...q, t: q.t - n }));
   return b;
 }
 function stSplit() {
@@ -283,13 +286,14 @@ function stTrimTo(left) {
 }
 // Takes frames off the front and the end (negative: gives them back).
 function trimItem(i, a, b) {
-  const img = !i.m || stMedia(i).kind === "image", sp = val(i, "speed");
+  const img = !i.m || i.still || stMedia(i).kind === "image", sp = val(i, "speed");
   if (!img) a = Math.max(a, -Math.floor(val(i, "in") / sp * FPS));
   a = Math.min(a, i.len - 6);
   if (i.slow && a) tmTrimSlow(i, a);
   if (!img && a) i.in = Math.max(0, val(i, "in") + a / FPS * sp);
   if (a && i.zooms) i.zooms = i.zooms.filter((z) => z.at + z.len - a >= 12).map((z) => ({ ...z, at: Math.max(0, z.at - a), len: z.len - Math.max(0, a - z.at) }));
   i.len = clamp(i.len - a - b, 6, room(i));
+  for (const q of i.path || []) q.t -= a;
   return a;
 }
 let board = [];   // `md`: the file's entry, for pasting into another video
@@ -383,15 +387,6 @@ async function importFiles(sound) {
   } catch (err) { say(err); }
 }
 const transPlace = (id) => { const k = st.doc.items.findIndex((i) => i.id === id); return k > 0 ? k : 0; };
-function setTrans(kind, everywhere) {
-  let k = st.cut ? transPlace(st.cut) : clamp(cutNear(st.t), 1, st.doc.items.length - 1);
-  if (st.doc.items.length < 2) return moSay(T("A transition goes between two clips. Put a second clip on the timeline first."));
-  const len = st.doc.items[k].trans?.len || 30, v = everywhere ? st.doc.items.slice(1) : [st.doc.items[k]];
-  stEdit(() => { for (const i of v) if (kind) i.trans = { kind, len }; else delete i.trans; });
-  st.sel.clear(); st.cut = st.doc.items[k].id;
-  tlMarks(); stButtons(); inspect();
-  if (kind && !everywhere) { stSeek(starts()[k] - len / 2 - 20); st.stopAt = starts()[k] + len / 2 + 20; stPlay(); }
-}
 
 // ---------- keys ----------
 addEventListener("keydown", (e) => {
@@ -411,6 +406,7 @@ addEventListener("keydown", (e) => {
   if (e.key === " ") return go(() => (st.playing ? stPause() : stPlay()));
   if (e.key === "Delete" || e.key === "Backspace") return go(stDelete);
   if (k === "s") return go(stSplit);
+  if (k === "t") return go(fxPress);
   if (k === "q") return go(() => stTrimTo(true));
   if (k === "w") return go(() => stTrimTo(false));
   if (e.key === "ArrowLeft" || e.key === "ArrowRight") return go(() => { stPause(); stSeek(st.t + (e.key === "ArrowLeft" ? -1 : 1) * (e.shiftKey ? FPS : 1)); tlShow(st.t); });

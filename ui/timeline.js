@@ -52,13 +52,14 @@ function tlDraw(anim) {
   // Between two clips: the transition, or a place for one.
   const cuts = st.doc.items.slice(1).map((i, k) => {
     const b = mk("button", "tl-cut" + (i.trans ? " on" : "")), d = transOf(k + 1);
-    b.innerHTML = i.trans ? ico("trans") : ico("plus"); b.dataset.cut = i.id;
+    b.innerHTML = i.trans ? fxIco(i.trans.kind) : ico("plus"); b.dataset.cut = i.id;
     b.style.left = tlX(s[k + 1]) + "px"; b.style.top = tlTop("main", rows) + TL.main / 2 + "px";
     b.title = i.trans ? TF("Transition: {name}", { name: transName(i.trans.kind) }) : T("Add a transition");
     b.setAttribute("aria-label", b.title);
     // Too close together to be buttons.
     if (Math.min(st.doc.items[k].len, i.len) * st.pps < 34 && !i.trans) b.classList.add("hidden");
     if (d) { const w = mk("i", "tl-over"); w.style.width = d.len * st.pps + "px"; b.append(w); }
+    window.cutSpan?.(b, k + 1, d);
     return b;
   });
   $("st-cuts").replaceChildren(...cuts);

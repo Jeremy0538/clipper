@@ -2,8 +2,6 @@
 // right, the box around it in the picture, and Help.
 const TABS = [["clips", K("Clips")], ["text", K("Text")], ["photos", K("Photos")], ["sound", K("Sound")], ["trans", K("Transitions")], ["camera", K("Camera")], ["help", K("Help")]];
 const TAB_ICON = { clips: "clips", text: "text", photos: "photo", sound: "sound", trans: "trans", camera: "camera", help: "help" };
-const TRANS = [["fade", K("Fade over")], ["black", K("Through black")], ["white", K("White flash")], ["slide", K("Slide")], ["wipe", K("Wipe")]];
-const transName = (k) => T((TRANS.find((x) => x[0] === k) || TRANS[0])[1]);
 const COLORS = ["#ffffff", "#000000", "#ffd43b", "#ff922b", "#ff4d4f", "#f06595", "#b16cea", "#4dabf7", "#38d9a9", "#94d82d"];
 const PRESETS = [
   [K("Title"), { font: "Anton", size: .16, color: "#ffffff", line: "#000000", y: .5 }], [K("Subtitle"), { font: "Poppins", size: .06, color: "#ffffff", box: "#000000", y: .86 }],
@@ -11,6 +9,7 @@ const PRESETS = [
   [K("Tidy"), { font: "Archivo Black", size: .1, color: "#000000", box: "#ffffff", y: .5 }], [K("Marker"), { font: "Permanent Marker", size: .11, color: "#ff4d4f", y: .3 }],
   [K("Gaming"), { font: "Press Start 2P", size: .06, color: "#94d82d", line: "#000000", y: .2 }], [K("Tall"), { font: "Bebas Neue", size: .15, color: "#ffffff", y: .5 }],
 ];
+TABS.splice(5, 0, ["effects", K("Effects")]); TAB_ICON.effects = "wand";   // look.js
 
 // ---------- left ----------
 $("st-tabs").append(...TABS.map(([k, name]) => { const b = mk("button", ""); b.type = "button"; b.dataset.tab = k; b.innerHTML = ico(TAB_ICON[k]) + "<span></span>"; b.onclick = () => { if (laShared() && (st.sel.size || st.cut)) select(null); stTab(k); }; b.lastChild.textContent = T(name); return b; }));
@@ -59,16 +58,11 @@ const PANELS = {
     }));
     return [hint(T("Click a style. The text appears at the line, and you type on the right.")), grid];
   },
-  photos: () => filesPanel(false),
+  photos: () => [...filesPanel(false), ...(PANELS.effects ? [] : hidePanel())],
   sound: () => filesPanel(true),
-  trans() {
-    const grid = mk("div", "st-grid");
-    const one = (k, name) => { const b = mk("button", "st-tr"), pic = mk("i", "tr-pic " + (k || "none")); pic.append(mk("u"), mk("u")); b.append(pic, mk("span", "", name)); b.onclick = () => setTrans(k); return b; };
-    grid.append(one("", T("None")), ...TRANS.map(([k, n]) => one(k, T(n))));
-    const all = mk("button", "wide", T("Fade between all clips")); all.onclick = () => setTrans("fade", true);
-    return [hint(T("Goes between the two clips nearest to the line. Or click a + between two clips first.")), grid, all];
-  },
+  trans: () => fxPanel(),
   camera: () => camPanel(),
+  effects: () => lookPanel(),
   help: () => helpPanel(),
 };
 function filesPanel(sound) {
@@ -135,7 +129,7 @@ const btn = (text, click, cls = "") => { const b = mk("button", cls, text); b.on
 const live = (i) => (v, k) => { i[k] = v; };
 function volumeBlock(i) {
   const m = stMedia(i);
-  if (!m?.tracks?.length) return null;
+  if (!m?.tracks?.length || i.still) return null;
   const v = [slider(T("Volume"), { min: 0, max: 300, get: () => val(i, "vol") * 100, set: (x) => { i.vol = x / 100; }, fmt: pctText, key: "vol" + i.id, tick: 100 })];
   if (m.tracks.length > 1 && /^mix$/i.test(m.tracks[0])) {
     if (!i.tv) v.push(btn(T("Volume per sound"), () => { stEdit(() => { i.tv = Object.fromEntries(m.tracks.slice(1).map((_, k) => [k + 1, 1])); }); }, "small"));
@@ -192,7 +186,7 @@ function placeFirst(v) {
 }
 function itemPanel(i) {
   const m = stMedia(i), main = inMain(i.id);
-  if (!m) return textPanel(i);
+  if (!m) return window.hideSettings?.(i) || textPanel(i);
   const head = mk("div", "st-title");
   head.append(mk("h2", "", tlLabel(i)), mk("small", "", [m.made ? fmtWhen(m.made) : "", secsText(i.len)].filter(Boolean).join(" · ")));
   if (m.gone) return [head, hint(T("This file can't be found any more. Delete it here, or ask your friend to send it again."))];
@@ -207,9 +201,12 @@ function itemPanel(i) {
   }, { ripple: main }))));
   v.push(...tmPanel("speed", i), fadeBlock(i));
   if (m.kind !== "audio") {
+    // A frozen picture has no sound (volumeBlock gave null) and no speed.
+    if (i.still) v.splice(v.indexOf(null), 2, stillBlock(i)); else v.push(stillBlock(i));
     const fill = rectOf({ ...i, s: 1 }, m), full = Math.max(st.doc.w / fill.w, st.doc.h / fill.h);
     if (main && full > 1.01) v.push(block(T("Picture"), chips("", [[1, T("Black bars")], [full, T("Fill the screen")]], Math.abs(val(i, "s") - full) < .01 ? full : val(i, "s") === 1 ? 1 : -1, (s) => stEdit(() => { i.s = s; i.x = i.y = .5; }))));
     if (!main) v.push(block(T("Place"), placeGrid(i), slider(T("See-through"), { min: 0, max: 90, get: () => 100 - val(i, "op") * 100, set: (x) => { i.op = 1 - x / 100; }, fmt: pctText, key: "op" + i.id })));
+    v.push(lookBlock(i));
     v.push(moreBlock(i));
     if (!m.clip || !main) v.push(btn(main ? T("Lay it over the clips") : T("Make it a piece of its own"), () => swapTrack(i, main), "wide"));
   }
@@ -279,13 +276,6 @@ function textPanel(i) {
       swatches(T("Color"), i.color, set("color")), swatches(T("Edge"), i.line, set("line"), true), swatches(T("Box behind it"), i.box, set("box"), true)),
     block(T("Font"), fonts, own), block(T("Place"), placeGrid(i), slider(T("Turn"), { min: -45, max: 45, get: () => val(i, "rot"), set: (x) => { i.rot = x; }, fmt: (x) => x + "°", key: "rot" + i.id, tick: 0 }),
       chips(T("Lines"), [["left", T("Left")], ["center", T("Middle")], ["right", T("Right")]], i.align, set("align"))), fadeBlock(i)];
-}
-function cutPanel() {
-  const k = transPlace(st.cut), i = st.doc.items[k], most = Math.min(180, st.doc.items[k - 1].len, i.len);
-  const v = [mk("h2", "", T("Transition")), hint(T("Between these two clips."))];
-  v.push(block("", chips("", [["", T("None")], ...TRANS.map(([a, n]) => [a, T(n)])], i.trans?.kind || "", (x) => setTrans(x))));
-  if (i.trans) v.push(block("", slider(T("How long"), { min: 6, max: Math.max(6, most), step: 2, get: () => Math.min(most, i.trans.len), set: (x) => { i.trans.len = x; }, fmt: secsText, key: "tr" + i.id }), btn(T("Use this one everywhere"), () => stEdit(() => { for (const x of st.doc.items.slice(1)) x.trans = { ...i.trans }; }), "wide")));
-  return v;
 }
 function manyPanel() {
   const v = [...st.sel].map(findItem).filter((i) => i && stMedia(i)?.tracks?.length);

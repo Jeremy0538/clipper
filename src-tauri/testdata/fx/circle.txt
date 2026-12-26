@@ -1,0 +1,1 @@
+color=black:s=430x180:r=60,trim=end_frame=40,format=gray,geq=lum='255*clip((234.877*(st(0,clip(T*60/40,0,1))*ld(0)*(3-2*ld(0)))-hypot(X+0.5-215.000,Y+0.5-90.000))/1.8000+0.5,0,1)',scale=1720:720:flags=bilinear[m];[b]format=yuva420p[b1];[b1][m]alphamerge[bm];[a][bm]overlay[v0]

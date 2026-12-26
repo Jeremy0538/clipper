@@ -9,6 +9,7 @@
 //! preview with the same sums (`place`, `zoom`, transitions): change both together.
 
 use crate::{editor::{self, run_with_progress, to_sdr, video_args, Rate}, tools::{command, Tools}};
+use crate::{effects, look};
 use anyhow::{bail, ensure, Context, Result};
 use futures_util::StreamExt;
 use serde::Deserialize;
@@ -62,6 +63,9 @@ struct ZoomEnd {
 pub struct Transition {
     kind: String,
     len: i64,
+    /// Which way it moves; without one it is from an older version.
+    dir: Option<String>,
+    color: Option<String>,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -96,12 +100,24 @@ pub struct Item {
     lane: i64,
     /// A drawn text: file and its place in the video.
     png: Option<(String, f64, f64)>,
+    /// Color, dark edges and so on (look.rs), and mirrored.
+    fx: Option<look::Fx>,
+    flip: bool,
+    /// One picture that stands still: the one at `from`.
+    still: bool,
+    /// A box that hides what is under it: "soft", "blocks" or "black", its size, and where it is.
+    hide: String,
+    w: f64,
+    h: f64,
+    amount: f64,
+    path: Vec<look::Point>,
 }
 
 impl Default for Item {
     fn default() -> Self {
         Self { m: String::new(), from: 0.0, len: 0, speed: 1.0, vol: 1.0, tv: None, env: vec![], x: 0.5, y: 0.5, s: 1.0, rot: 0.0, crop: [0.0; 4], op: 1.0,
-            fin: 0, fout: 0, zooms: vec![], trans: None, at: 0, lane: 0, png: None }
+            fin: 0, fout: 0, zooms: vec![], trans: None, at: 0, lane: 0, png: None,
+            fx: None, flip: false, still: false, hide: String::new(), w: 0.0, h: 0.0, amount: 0.05, path: vec![] }
     }
 }
 
@@ -121,8 +137,10 @@ pub fn parse(v: &serde_json::Value) -> Result<Project> {
     ensure!((16..=7680).contains(&p.w) && (16..=4320).contains(&p.h) && p.w % 2 == 0 && p.h % 2 == 0, "bad size");
     for i in p.items.iter_mut().chain(p.layers.iter_mut()) {
         ensure!(i.m.is_empty() || p.media.contains_key(&i.m), "a clip without a file");
-        ensure!(i.len > 0 && i.at >= 0 && [i.from, i.speed, i.vol, i.x, i.y, i.s, i.rot, i.op].iter().all(|n| n.is_finite()), "bad numbers");
-        i.speed = i.speed.clamp(0.1, 10.0);
+        ensure!(i.len > 0 && i.at >= 0 && [i.from, i.speed, i.vol, i.x, i.y, i.s, i.rot, i.op, i.w, i.h, i.amount].iter().all(|n| n.is_finite()), "bad numbers");
+        // Standing still is playing so slowly that the next picture never comes.
+        i.speed = if i.still { 0.0001 } else { i.speed.clamp(0.1, 10.0) };
+        if i.still { i.vol = 0.0 }
         i.vol = i.vol.clamp(0.0, 10.0);
         ensure!(i.env.len() <= 4000 && i.env.iter().all(|p| p.0.is_finite() && (0.0..=10.0).contains(&p.1)) && i.env.windows(2).all(|w| w[0].0 <= w[1].0), "bad volume line");
         i.s = i.s.clamp(0.02, 20.0);
@@ -157,15 +175,20 @@ impl Project {
         (len >= 2).then_some((t.kind.as_str(), len))
     }
 
-    /// Only these show both clips at once; "black" and "white" are a fade out and a fade in.
+    /// Only these show both clips at once, and their sounds cross over.
     fn overlap(&self, k: usize) -> i64 {
-        self.trans(k).filter(|(k, _)| matches!(*k, "fade" | "slide" | "wipe")).map_or(0, |(_, l)| l)
+        self.trans(k).filter(|(k, _)| effects::OVERLAPS.contains(k)).map_or(0, |(_, l)| l)
+    }
+
+    /// Frames of transition `k` that are a piece of their own: also the kinds that cut halfway.
+    fn joined(&self, k: usize) -> i64 {
+        self.trans(k).filter(|(k, _)| effects::OVERLAPS.contains(k) || effects::CUTS.contains(k)).map_or(0, |(_, l)| l)
     }
 
     fn pieces(&self) -> Vec<Piece> {
         let (mut v, mut at) = (vec![], 0);
         for (k, i) in self.items.iter().enumerate() {
-            let (before, after) = (self.overlap(k) / 2, self.overlap(k + 1) / 2);
+            let (before, after) = (self.joined(k) / 2, self.joined(k + 1) / 2);
             if before > 0 { v.push(Piece { at: at - before, len: before * 2, a: Some(k - 1), b: Some(k) }) }
             if i.len > before + after { v.push(Piece { at: at + before, len: i.len - before - after, a: Some(k), b: None }) }
             at += i.len;
@@ -205,7 +228,9 @@ fn place(i: &Item, m: &Media, w: f64, h: f64) -> Option<Place> {
     // Only what is in the video is scaled: a big zoom costs nothing extra. (Turned: all of it.)
     let (x0, y0, x1, y1) = if i.rot.abs() > 0.01 { (x, y, x + dw, y + dh) } else { (x.max(0.0), y.max(0.0), (x + dw).min(w), (y + dh).min(h)) };
     if x1 - x0 < 2.0 || y1 - y0 < 2.0 { return None }
-    let src = [(sx + (x0 - x) / f).round() as i64, (sy + (y0 - y) / f).round() as i64, (((x1 - x0) / f).round() as i64).max(2), (((y1 - y0) / f).round() as i64).max(2)];
+    // Mirrored, what falls off on the left is on the right of the file.
+    let off = if i.flip { x + dw - x1 } else { x0 - x };
+    let src = [(sx + off / f).round() as i64, (sy + (y0 - y) / f).round() as i64, (((x1 - x0) / f).round() as i64).max(2), (((y1 - y0) / f).round() as i64).max(2)];
     let dst = [even(x0), even(y0), even(x1 - x0).max(2), even(y1 - y0).max(2)];
     Some(Place { src, dst })
 }
@@ -283,11 +308,12 @@ impl Graph {
     fn clip(&mut self, p: &Project, k: usize, first: i64, n: i64, out: &str) {
         let (i, m) = (&p.items[k], &p.media[&p.items[k].m]);
         let (w, h) = (p.w, p.h);
+        let fx = look::chain(i.fx.as_ref(), i.flip, m.kind == "image");
         let mut c = match place(i, m, w as f64, h as f64) {
             None => format!("color=black:s={w}x{h}:r=60,trim=end_frame={n}"),
             Some(pl) if i.rot.abs() > 0.01 => {
                 let f = self.frames(i, m, first, n);
-                self.chains.push(format!("{f},{}[{out}t]", turned(&pl, i.rot)));
+                self.chains.push(format!("{f},{}[{out}t]", turned(&pl, i.rot, &fx)));
                 self.chains.push(format!("color=black:s={w}x{h}:r=60,trim=end_frame={n}[{out}k]"));
                 let [x, y, dw, dh] = pl.dst;
                 format!("[{out}k][{out}t]overlay=x={}-w/2:y={}-h/2:eof_action=repeat", x + dw / 2, y + dh / 2)
@@ -296,24 +322,35 @@ impl Graph {
                 let mut f = self.frames(i, m, first, n);
                 if (sx, sy, sw, sh) != (0, 0, m.w as i64, m.h as i64) { f += &format!(",crop={sw}:{sh}:{sx}:{sy}:exact=1") }
                 if (sw, sh) != (dw, dh) { f += &format!(",scale={dw}:{dh}:flags=bicubic") }
+                f += &fx;
                 if (dw, dh) != (w, h) { f += &format!(",pad={w}:{h}:{x}:{y}:black") }
                 f
             }
         };
         c += ",setsar=1,format=yuv420p";
+        if let Some(fx) = &i.fx { c += &look::shake(fx, i.from, i.speed, first, n, w, h) }
         if let Some(z) = zoom(&i.zooms, first, w, h) { c += &format!(",{z}") }
-        // "Through black" and "flash" are half on each side of the cut.
-        let half = |k: usize| p.trans(k).and_then(|(kind, l)| match kind { "black" => Some(("c=black", l / 2)), "white" => Some(("c=white", l / 2)), _ => None });
-        let (before, after) = (half(k).unwrap_or(("", 0)), half(k + 1).unwrap_or(("", 0)));
-        c += &fades(&[(true, 0, i.fin, "c=black"), (false, i.len - i.fout, i.fout, "c=black"), (true, 0, before.1, before.0), (false, i.len - after.1, after.1, after.0)], first);
-        self.chains.push(format!("{c}[{out}]"));
+        // The bars stay where they are while the picture zooms.
+        if let Some(b) = i.fx.as_ref().map(|f| (f.bars.clamp(0.0, 0.45) * h as f64).round() as i64).filter(|b| *b > 0) {
+            c += &format!(",drawbox=0:0:{w}:{b}:black:fill,drawbox=0:{}:{w}:{b}:black:fill", h - b);
+        }
+        // "Through a color" is half on each side of the cut.
+        let half = |k: usize| p.trans(k).and_then(|(kind, l)| {
+            let color = p.items[k].trans.as_ref().and_then(|t| t.color.as_deref()).unwrap_or("");
+            Some((effects::dip(kind, color)?, l / 2))
+        }).unwrap_or_default();
+        let (before, after) = (half(k), half(k + 1));
+        let list = fades(&[(true, 0, i.fin, "c=black"), (false, i.len - i.fout, i.fout, "c=black"), (true, 0, before.1, before.0.as_str()), (false, i.len - after.1, after.1, after.0.as_str())], first);
+        // ffmpeg mixes a color of your own right only in RGB.
+        c += &if [&before.0, &after.0].iter().any(|c| c.starts_with("c=0x")) { format!(",{}{list},{}", effects::RGB, effects::YUV) } else { list };
+        self.chains.push(format!("{c},{}[{out}]", effects::SAME));
     }
 }
 
-fn turned(p: &Place, deg: f64) -> String {
+fn turned(p: &Place, deg: f64, fx: &str) -> String {
     let ([sx, sy, sw, sh], [_, _, dw, dh]) = (p.src, p.dst);
     let a = deg.to_radians();
-    format!("crop={sw}:{sh}:{sx}:{sy}:exact=1,scale={dw}:{dh}:flags=bicubic,format=yuva420p,rotate={a:.6}:ow='rotw({a:.6})':oh='roth({a:.6})':c=black@0")
+    format!("crop={sw}:{sh}:{sx}:{sy}:exact=1,scale={dw}:{dh}:flags=bicubic{fx},format=yuva420p,rotate={a:.6}:ow='rotw({a:.6})':oh='roth({a:.6})':c=black@0")
 }
 
 /// Everything of one piece except the encoder.
@@ -322,11 +359,16 @@ fn graph(p: &Project, s: &Piece, height: i64) -> Graph {
     let (w, h, n) = (p.w, p.h, s.len);
     match (s.a, s.b) {
         (Some(a), Some(b)) => {
-            g.clip(p, a, s.at - p.start(a), n, "a");
-            g.clip(p, b, s.at - p.start(b), n, "b");
-            let (kind, len) = p.trans(b).unwrap_or(("fade", n));
-            let kind = match kind { "slide" => "slideleft", "wipe" => "wipeleft", _ => "fade" };
-            g.chains.push(format!("[a]settb=1/60[a1];[b]settb=1/60[b1];[a1][b1]xfade=transition={kind}:duration={:.5}:offset=0[v0]", len as f64 / 60.0));
+            let kind = p.trans(b).map_or("fade", |t| t.0);
+            let dir = p.items[b].trans.as_ref().and_then(|t| t.dir.as_deref());
+            if effects::CUTS.contains(&kind) {
+                g.clip(p, a, s.at - p.start(a), n / 2, "a");
+                g.clip(p, b, 0, n / 2, "b");
+            } else {
+                g.clip(p, a, s.at - p.start(a), n, "a");
+                g.clip(p, b, s.at - p.start(b), n, "b");
+            }
+            g.chains.extend(effects::joined(kind, dir, w, h, n));
         }
         (Some(a), None) => g.clip(p, a, s.at - p.start(a), n, "v0"),
         _ => g.chains.push(format!("color=black:s={w}x{h}:r=60,trim=end_frame={n},format=yuv420p[v0]")),
@@ -336,6 +378,13 @@ fn graph(p: &Project, s: &Piece, height: i64) -> Graph {
         let (a, b) = (l.at.max(s.at), (l.at + l.len).min(s.at + n));
         let m = p.media.get(&l.m);
         if a >= b || m.is_some_and(|m| m.kind == "audio") { continue }
+        if !l.hide.is_empty() {
+            let here = [look::Point { t: 0, x: l.x, y: l.y }];
+            let path = if l.path.is_empty() { &here[..] } else { &l.path[..] };
+            g.chains.push(look::hidden(&look::Hide { how: &l.hide, at: l.at - s.at, len: l.len, size: (l.w, l.h), amount: l.amount, path }, w, h, k));
+            k += 1;
+            continue
+        }
         let (first, count) = (a - l.at, b - a);
         let (c, x, y) = if let Some((file, x, y)) = &l.png {
             let still = Media { path: file.clone(), kind: "image".into(), ..Default::default() };
@@ -346,11 +395,12 @@ fn graph(p: &Project, s: &Piece, height: i64) -> Graph {
             let f = g.frames(l, m, first, count);
             let f = if m.kind == "image" { format!("{f},format=rgba") } else { f };
             let [x, y, dw, dh] = pl.dst;
+            let fx = look::chain(l.fx.as_ref(), l.flip, m.kind == "image");
             if l.rot.abs() > 0.01 {
-                (format!("{f},{}", turned(&pl, l.rot)), format!("{}-w/2", x + dw / 2), format!("{}-h/2", y + dh / 2))
+                (format!("{f},{}", turned(&pl, l.rot, &fx)), format!("{}-w/2", x + dw / 2), format!("{}-h/2", y + dh / 2))
             } else {
                 let [sx, sy, sw, sh] = pl.src;
-                (format!("{f},crop={sw}:{sh}:{sx}:{sy}:exact=1,scale={dw}:{dh}:flags=bicubic:out_color_matrix=bt709:out_range=tv,format=yuva420p"), x.to_string(), y.to_string())
+                (format!("{f},crop={sw}:{sh}:{sx}:{sy}:exact=1,scale={dw}:{dh}:flags=bicubic:out_color_matrix=bt709:out_range=tv{fx},format=yuva420p"), x.to_string(), y.to_string())
             }
         };
         let op = if l.op < 0.999 { format!(",colorchannelmixer=aa={:.3}", l.op.max(0.0)) } else { String::new() };
@@ -403,7 +453,7 @@ fn sounds(p: &Project) -> Vec<Sound> {
         // A hard cut goes over in two frames: no tick, and where a clip was only split you hear nothing.
         let soft = |k: usize| if k > 0 && k < p.items.len() && p.trans(k).is_none() { 2 } else { p.overlap(k) };
         let (a, b) = (soft(k), soft(k + 1));
-        let half = |k: usize| p.trans(k).filter(|(t, _)| matches!(*t, "black" | "white")).map_or(0, |t| t.1 / 2);
+        let half = |k: usize| p.trans(k).filter(|(t, _)| effects::DIPS.contains(t)).map_or(0, |t| t.1 / 2);
         add(i, p.start(k), a / 2, b / 2, (a.max(half(k)), b.max(half(k + 1))));
     }
     for l in &p.layers { add(l, l.at, 0, 0, (0, 0)) }

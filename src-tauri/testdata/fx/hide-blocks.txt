@@ -1,0 +1,1 @@
+[v2]split[ha2][hb2];[hb2]crop=516:180:x='clip(2*round((172.000)/2),0,1204)':y='clip(2*round((-3.600)/2),0,540)',pixelize=w=34:h=34:mode=avg[hc2];[ha2][hc2]overlay=x='clip(2*round((172.000)/2),0,1204)':y='clip(2*round((-3.600)/2),0,540)':enable='between(n,2,101)'[v3]
