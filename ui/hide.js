@@ -62,30 +62,30 @@ function hideBlocks(r, b, q) {
 function hideAdd(hide = "soft") {
   const m = itemAt(Math.floor(st.t)), t = Math.floor(st.t), len = m ? m.at + m.i.len - t : 180;
   stPause();
-  addLayer({ hide, text: T("Hidden spot"), x: .5, y: .5, w: .2, h: .12, amount: .05, len: Math.max(30, len) }, t, 0);
+  addLayer({ hide, text: T("Censored spot"), x: .5, y: .5, w: .2, h: .12, amount: .05, len: Math.max(30, len) }, t, 0);
   if (Math.floor(st.t) !== t) stSeek(t);
 }
 function hidePanel() {
   const b = btn("", () => hideAdd(), "wide");
   b.innerHTML = '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4l16 16M9.5 5.5A9.5 9.5 0 0 1 12 5c5 0 8.5 4.5 9.5 7a13 13 0 0 1-2.5 3.5M6 7.5A13 13 0 0 0 2.5 12c1 2.5 4.5 7 9.5 7a9 9 0 0 0 4-1"/></svg>';
-  b.append(T("Hide a spot"));
-  return [block(T("Hide"), hint(T("Puts a box over a name or the chat, from the line on.")), b)];
+  b.append(T("Add a censor box"));
+  return [block(T("Censor"), b)];
 }
 function hideSettings(i) {
   if (!i.hide) return null;
   const set = (k, by) => (x) => { i[k] = x / by; }, follow = !!i.path;
   const kind = chips("", HIDES.map(([k, n]) => [k, T(n)]), i.hide, (k) => stEdit(() => { i.hide = k; }));
-  const v = [mk("h2", "", T("Hidden spot")), hint(T("Drag the box in the video. The corner makes it bigger.")),
+  const v = [mk("h2", "", T("Censored spot")),
     block(T("How"), kind, i.hide !== "black" && slider(T("How strong"), { min: 1, max: 8, step: .5, get: () => i.amount * 100, set: set("amount", 100), fmt: (x) => String(x), key: "ha" + i.id })),
     block(T("Size"), slider(T("Width"), { min: 2, max: 100, get: () => i.w * 100, set: set("w", 100), fmt: pctText, key: "hw" + i.id }), slider(T("Height"), { min: 2, max: 100, get: () => i.h * 100, set: set("h", 100), fmt: pctText, key: "hh" + i.id }))];
-  const move = block(T("Moves along"), hint(follow ? TF("Put the line a bit further and drag the box to the right place. Places now: {n}.", { n: i.path.length }) : T("For something that moves: you point out where it is a few times, and the box goes along.")));
-  if (!follow) move.append(btn(T("Let it move along"), () => { stEdit(() => { i.path = [{ t: Math.floor(st.t) - i.at, x: i.x, y: i.y }]; }); inspect(); }, "wide"));
+  const move = block(T("Follow"), follow && hint(TF("Move the playhead and drag the box along. {n} points.", { n: i.path.length })));
+  if (!follow) move.append(btn(T("Follow something"), () => { stEdit(() => { i.path = [{ t: Math.floor(st.t) - i.at, x: i.x, y: i.y }]; }); inspect(); }, "wide"));
   else {
     const row = mk("div", "fx-hide-go"), t = Math.floor(st.t) - i.at, go = (to) => () => { stPause(); stSeek(st.t + to); inspect(); };
     row.append(btn("−½ s", go(-30)), btn("+½ s", go(30)));
     move.append(row);
-    if (i.path.length > 1 && i.path.some((q) => q.t === t)) move.append(btn(T("Forget this place"), () => { stEdit(() => { i.path = i.path.filter((q) => q.t !== t); }); inspect(); }, "wide"));
-    move.append(btn(T("Stay in one place"), () => { stEdit(() => { const { x, y } = hideAt(i, t); Object.assign(i, { x, y }); delete i.path; }); inspect(); }, "wide"));
+    if (i.path.length > 1 && i.path.some((q) => q.t === t)) move.append(btn(T("Remove this point"), () => { stEdit(() => { i.path = i.path.filter((q) => q.t !== t); }); inspect(); }, "wide"));
+    move.append(btn(T("Stop following"), () => { stEdit(() => { const { x, y } = hideAt(i, t); Object.assign(i, { x, y }); delete i.path; }); inspect(); }, "wide"));
   }
   return [...v, move];   // no fading: what is hidden stays hidden
 }

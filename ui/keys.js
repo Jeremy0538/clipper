@@ -9,7 +9,7 @@ const KEY_ICO = {
 const KEYS = {
   studio: [
     [K("Play"), [[K("Play / pause"), "Space"], [K("One frame"), "←", "|", "→"], [K("One second"), "Shift", "←", "|", "→"], [K("Start / end"), "Home", "|", "End"]], KEY_ICO.play],
-    [K("Cut"), [[K("Split at the line"), "S"], [K("Cut before line"), "Q"], [K("Cut after line"), "W"], [K("Delete"), "Del"]], KEY_ICO.cut],
+    [K("Cut"), [[K("Split at the playhead"), "S"], [K("Cut before playhead"), "Q"], [K("Cut after playhead"), "W"], [K("Delete"), "Del"]], KEY_ICO.cut],
     [K("Edit"), [[K("Undo"), "Ctrl", "Z"], [K("Redo"), "Ctrl", "Y"], [K("Copy / paste"), "Ctrl", "C", "|", "V"], [K("Zoom"), "+", "|", "−"]], KEY_ICO.edit],
   ],
   quick: [

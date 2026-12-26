@@ -17,6 +17,7 @@ mod i18n;
 mod installer;
 mod log;
 mod look;
+mod moves;
 mod modes;
 mod screen;
 mod notify;
@@ -3414,6 +3415,7 @@ pub fn run() {
             modes::spawn_follow(handle.clone());
             tauri::async_runtime::spawn(soundapps::run(handle.clone()));
             tauri::async_runtime::spawn(mixer::run(handle.clone()));
+            tauri::async_runtime::spawn(mixer::run_page(handle.clone()));
             #[cfg(not(windows))]
             tauri::async_runtime::spawn(levels::run(handle.clone()));
             #[cfg(not(windows))]

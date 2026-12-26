@@ -55,11 +55,11 @@ window.addEventListener("unhandledrejection", (e) => uiLog(`unhandled: ${e.reaso
 // Everything clickable answers a click the same way: a short, small dip
 // (restarted on each click), no bounce. Buttons to 96 %; clip thumbnails and
 // choice cards to 98.5 %. Rows with a switch don't dip: the switch moves.
-// The games filter chip is left out: its menu is placed right under it.
+// Dropdowns are left out: there the menu unrolls and the arrow turns, as in Games & apps.
 const SOFT_TAP = ".thumb, .choice";
 document.addEventListener("click", (e) => {
   const t = e.target.closest?.("button, " + SOFT_TAP);
-  if (!t || t.disabled || t.classList.contains("chip-menu")) return;
+  if (!t || t.disabled || t.matches(".chip-menu, .select-btn, .select-menu button")) return;
   const cls = t.matches("button") ? "tap" : "tap-soft";
   t.classList.remove(cls);
   void t.offsetWidth;   // restart the animation
@@ -688,7 +688,7 @@ function stopHover() {
 function startHover(thumb) {
   stopHover();
   hoverTimer = setTimeout(() => {
-    if (!thumb.isConnected || !thumb.matches(":hover") || selecting) return;
+    if (!thumb.isConnected || !thumb.matches(":hover") || lbSticky || lbHeld) return;
     hoverThumb = thumb;
     hoverVideo.src = thumb.dataset.src + "#t=1";
     thumb.querySelector(".dur").before(hoverVideo);

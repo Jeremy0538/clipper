@@ -67,15 +67,15 @@ function tlDraw(anim) {
   tlMarks(); tlPictures(); tlRuler(); tmRun("draw"); stTick();
 }
 function tlFillZooms(e, i) {
-  const box = e.querySelector(".tl-zooms"), key = JSON.stringify(i.zooms || []) + st.pps + st.zoom + st.sel.has(i.id);
+  const box = e.querySelector(".tl-zooms"), key = JSON.stringify([i.zooms, i.fx?.shakes, i.fx?.shakes && [i.in, i.speed, i.len]]) + st.pps + st.zoom + st.sel.has(i.id);
   if (box.key === key) return;
   box.key = key;
   box.replaceChildren(...(i.zooms || []).map((z, k) => {
     const b = mk("div", "tl-zoom" + (st.zoom === k && st.sel.has(i.id) ? " on" : ""));
-    b.innerHTML = ico("zoom") + '<i class="z-r"></i>'; b.dataset.zoom = k; b.title = T("Zoom: drag to move, drag the end to make it longer");
+    b.innerHTML = ico("zoom") + '<i class="z-r"></i>'; b.dataset.zoom = k; b.title = T("Drag to move. Drag the end to change the length.");
     b.style.left = z.at * st.pps + "px"; b.style.width = Math.max(8, z.len * st.pps) + "px";
     return b;
-  }));
+  }), ...shakeBlocks(i));
 }
 function tlMarks() {
   for (const [id, e] of tlEls) { e.classList.toggle("sel", st.sel.has(id)); e.classList.toggle("fresh", st.fresh.has(id)); const i = findItem(id); if (i) tlFillZooms(e, i); }
@@ -130,19 +130,20 @@ function tlPicturesNow() {
   }
   tmRun("pics");
 }
+const tlStep = () => [.1, .25, .5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600].find((s) => s * FPS * st.pps > 70) || 1200;   // seconds between two times
 function tlRuler() {
   const c = $("st-ruler"), w = tlBox.clientWidth, d = devicePixelRatio || 1;
   if (!w) return;
   c.width = w * d; c.height = TL.ruler * d; c.style.width = w + "px";
   const g = c.getContext("2d"), css = getComputedStyle(document.body), sec = FPS * st.pps;
-  const step = [.1, .25, .5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600].find((s) => s * sec > 70) || 1200;
+  const step = tlStep(), fine = step * sec / 10 >= 8 ? 10 : 5;
   g.scale(d, d); g.fillStyle = css.getPropertyValue("--dim"); g.strokeStyle = css.getPropertyValue("--ctl-border"); g.font = '11px "Segoe UI", system-ui, sans-serif'; g.textBaseline = "middle";
   for (let k = Math.max(0, Math.floor((tlBox.scrollLeft - TL.pad) / (step * sec))); ; k++) {
     const x = Math.round(TL.pad + k * step * sec - tlBox.scrollLeft) + .5;
     if (x > w) break;
     g.beginPath(); g.moveTo(x, 14); g.lineTo(x, TL.ruler); g.stroke();
     g.fillText(step < 1 ? stTimeF(k * step * FPS) : stTime(k * step * FPS), x + 5, 11);
-    for (let j = 1; j < 5; j++) { const y = x + j * step * sec / 5; g.beginPath(); g.moveTo(y, 19); g.lineTo(y, TL.ruler); g.stroke(); }
+    for (let j = 1; j < fine; j++) { const y = x + j * step * sec / fine; g.beginPath(); g.moveTo(y, fine === 10 && j !== 5 ? 21 : 18); g.lineTo(y, TL.ruler); g.stroke(); }
   }
 }
 // The playhead, the time and the box around what is selected in the picture: every frame.
@@ -180,15 +181,34 @@ tlBox.addEventListener("wheel", (e) => {
 
 // ---------- the mouse ----------
 let tlDrag = null;
-// The nearest of: playhead, edges of clips and layers. A few px, and it sticks.
-function snapTo(f, not) {
-  const list = [0, st.t, ...starts()];
-  for (const l of st.doc.layers) if (l.id !== not && !tlDrag?.mates?.some((x) => x.l === l)) list.push(l.at, l.at + l.len);
-  let best = null;
-  for (const x of list) if (Math.abs(x - f) * st.pps < 7 && (best == null || Math.abs(x - f) < Math.abs(best - f))) best = x;
-  return best;
+// What an edge sticks to: the playhead, edges of clips, layers, zooms, slow moments, transitions
+// and markers, and more lightly the marks of the ruler. A few px, and it sticks; but where two
+// places are close together it lets go sooner, so there is always room between them.
+//   cut: the transition you drag.
+//   skip: places that don't count, like where the edge was. from: what comes after it moves along.
+let snapHead = null, snapLight = false;   // while dragging the playhead goes along with the edge: this is where it was
+function snapPlaces(not, skip, from, cut) {
+  const s = starts(), moves = [...s], stay = [0, tlDrag?.head ?? snapHead ?? st.t];
+  st.doc.items.forEach((i, k) => {
+    for (const z of [...(i.zooms || []), ...(i.slow || [])]) moves.push(s[k] + z.at, s[k] + z.at + z.len);
+    const t = i.id !== cut && transOf(k); if (t) moves.push(s[k] - t.len / 2, s[k] + t.len / 2);
+  });
+  for (const l of st.doc.layers) if (l.id !== not && !tlDrag?.mates?.some((x) => x.l === l)) moves.push(l.at, l.at + l.len);
+  moves.push(...tmSnaps(not));
+  return [...new Set([...stay, ...moves.filter((x) => from == null || x < from)])].filter((x) => x != null && !skip.some((y) => Math.abs(x - y) < .6)).sort((a, b) => a - b);
 }
-function snapLine(f) { const l = $("st-snap"); l.classList.toggle("on", f != null); if (f != null) l.style.transform = `translateX(${tlX(f)}px)`; }
+function snapTo(f, not, { skip = [], from, cut } = {}) {
+  snapLight = false;
+  if (TM.loose()) return null;
+  const v = snapPlaces(not, skip, from, cut), k = v.reduce((a, x, n) => (Math.abs(x - f) < Math.abs(v[a] - f) ? n : a), 0);
+  const gap = Math.min(v[k] - (v[k - 1] ?? -1e9), (v[k + 1] ?? 1e9) - v[k]) * st.pps;
+  if (Math.abs(v[k] - f) * st.pps < Math.min(7, Math.max(1, gap / 3))) return v[k];
+  const mark = tlStep() * FPS / 5, m = Math.round(Math.round(f / mark) * mark);
+  if (m < 0 || skip.some((y) => Math.abs(m - y) < .6) || Math.abs(m - f) * st.pps >= 3) return null;
+  snapLight = true;
+  return m;
+}
+function snapLine(f) { const l = $("st-snap"); l.classList.toggle("on", f != null); l.classList.toggle("light", f != null && snapLight); if (f != null) l.style.transform = `translateX(${tlX(f)}px)`; }
 tlBox.addEventListener("pointerdown", (e) => {
   if (e.button !== 0 || !st.doc || e.offsetX > tlBox.clientWidth && e.target === tlBox) return;
   const cut = e.target.closest(".tl-cut");
@@ -198,13 +218,14 @@ tlBox.addEventListener("pointerdown", (e) => {
   if (!c || y < TL.ruler) { if (!c || y < TL.ruler) { if (!c && !e.shiftKey && y >= TL.ruler) select(null); tlDrag = { kind: "seek" }; stSeek(tlFrame(e.clientX)); } }
   else {
     const i = findItem(c.dataset.id), z = e.target.closest(".tl-zoom"), main = inMain(i.id);
-    const kind = z ? (e.target.classList.contains("z-r") ? "zlen" : "zmove") : e.target.classList.contains("h-l") ? "left" : e.target.classList.contains("h-r") ? "right" : "move";
+    const kind = z?.dataset.shake ? (e.target.classList.contains("z-r") ? "slen" : "smove") : z ? (e.target.classList.contains("z-r") ? "zlen" : "zmove") : e.target.classList.contains("h-l") ? "left" : e.target.classList.contains("h-r") ? "right" : "move";
     if (e.ctrlKey || e.shiftKey) { select(i.id, true); return; }
-    if (z) { if (!st.sel.has(i.id) || st.sel.size > 1) select(i.id); st.zoom = +z.dataset.zoom; tlMarks(); inspect(); }
+    if (z) { if (!st.sel.has(i.id) || st.sel.size > 1) select(i.id); st.zoom = z.dataset.shake || +z.dataset.zoom; tlMarks(); inspect(); }
     else if (!st.sel.has(i.id) || kind !== "move") select(i.id);
-    tlDrag = { kind, i, main, el: c, x: e.clientX, y: e.clientY, f0: tlFrame(e.clientX), start: main ? starts()[st.doc.items.indexOf(i)] : i.at, was: shot(), base: JSON.parse(JSON.stringify(i)), order: [...st.doc.items], moved: false };
+    tlDrag = { kind, i, main, el: c, head: st.t, x: e.clientX, y: e.clientY, f0: tlFrame(e.clientX), start: main ? starts()[st.doc.items.indexOf(i)] : i.at, was: shot(), base: JSON.parse(JSON.stringify(i)), order: [...st.doc.items], moved: false };
     // Several clips selected: they all go along, in a stack under the mouse.
-    if (kind === "move" && !main) tlDrag.mates = st.doc.layers.filter((l) => l !== i && st.sel.has(l.id)).map((l) => ({ l, at: l.at }));
+    if (kind === "move" && !main) tlDrag.mates = st.doc.layers.filter((l) => l !== i && st.sel.has(l.id) && !tieLocked(l)).map((l) => ({ l, at: l.at }));
+    tlDrag.lock = kind === "move" && !main && tieLocked(i);
     tlDrag.group = kind === "move" && main && st.sel.size > 1 && st.sel.has(i.id) ? st.doc.items.filter((x) => st.sel.has(x.id)) : [i];
   }
   tlDrag.id = e.pointerId; tlDrag.last = e;
@@ -233,18 +254,26 @@ function tlMove(e) {
   if (!d.moved) { if (Math.abs(e.clientX - d.x) + Math.abs(e.clientY - d.y) < 4) return; d.moved = true; d.el.classList.add("drag"); if (d.kind === "move") tlLift(d); }
   const { i, base } = d;
   let by = Math.round(f - d.f0);
+  if (d.kind === "smove" || d.kind === "slen") return shakeDrag(d, by);
   if (d.kind === "zmove" || d.kind === "zlen") {
     const z = i.zooms[st.zoom], b = base.zooms[st.zoom], others = i.zooms.filter((x) => x !== z);
     const lo = Math.max(0, ...others.filter((x) => x.at < b.at).map((x) => x.at + x.len)), hi = Math.min(i.len, ...others.filter((x) => x.at > b.at).map((x) => x.at));
+    z.at = b.at; z.len = b.len;
+    const skip = [b.at, b.at + b.len].map((x) => d.start + x), stick = (x) => snapTo(d.start + x + by, null, { skip });
+    let s = null;
+    if (d.kind === "zlen") { s = stick(b.at + b.len); if (s != null) by = Math.round(s - d.start - b.at - b.len); }
+    else { s = stick(b.at); if (s != null) by = Math.round(s - d.start - b.at); else { s = stick(b.at + b.len); if (s != null) by = Math.round(s - d.start - b.at - b.len); } }
+    snapLine(s);
     if (d.kind === "zmove") z.at = clamp(b.at + by, lo, Math.max(lo, hi - b.len)); else z.len = clamp(b.len + by, 12, hi - b.at);
     tlFillZooms(d.el, i); stSeek(d.start + z.at + Math.floor(z.len / 2));
     return;
   }
   if (d.kind === "left" || d.kind === "right") {
-    const edge = d.kind === "left" ? d.start : d.start + base.len, stick = snapTo(edge + by, i.id);
-    if (stick != null && !(d.main && d.kind === "right" && stick >= edge)) by = Math.round(stick - edge);
-    snapLine(stick);
     Object.assign(i, JSON.parse(JSON.stringify(base)));
+    // Behind a clip that gets longer everything moves along: nothing there to stick to.
+    const edge = d.kind === "left" ? d.start : d.start + base.len, stick = snapTo(edge + by, i.id, { skip: [edge], from: d.main && d.kind === "right" ? edge : undefined });
+    if (stick != null) by = Math.round(stick - edge);
+    snapLine(stick);
     if (d.kind === "right") {
       trimItem(i, 0, -by);
       d.el.style.width = Math.max(6, i.len * st.pps - 1) + "px"; d.el.at.w = i.len * st.pps;
@@ -282,9 +311,10 @@ function tlMove(e) {
     }
     return;
   }
-  // A layer: along the time, and up or down to another lane.
+  // A layer: along the time, and up or down to another lane. Locked: only to another lane.
+  if (d.lock) { if (Math.abs(dx) > 12 && !d.said) { d.said = true; tieSay(i); } by = 0; }
   let at = Math.max(0, d.start + by);
-  const a = snapTo(at, i.id), b = snapTo(at + i.len, i.id), use = a != null && (b == null || Math.abs(a - at) <= Math.abs(b - at - i.len)) ? a : b;
+  const a = snapTo(at, i.id), b = snapTo(at + i.len, i.id), use = d.lock ? null : a != null && (b == null || Math.abs(a - at) <= Math.abs(b - at - i.len)) ? a : b;
   if (use != null) at = Math.round(use === a ? a : b - i.len);
   snapLine(use);
   i.at = Math.max(0, d.start - Math.min(d.start, ...d.mates.map((x) => x.at)), at);
@@ -360,7 +390,7 @@ function tlUp(e) {
   const to = d.el.getBoundingClientRect();
   if (motionOk() && d.kind === "move") d.el.animate([{ transform: `translate(${from.left - to.left}px,${from.top - to.top}px)` }, { transform: "none" }], { duration: 220, easing: EASE });
   landing();
-  if (d.main && d.kind !== "zmove" && d.kind !== "zlen") { const k = st.doc.items.findIndex((i) => i.id === d.i.id); if (k >= 0) stSeek(d.kind === "right" ? starts()[k + 1] - 1 : starts()[k]); }
+  if (d.main && !/^[zs]/.test(d.kind)) { const k = st.doc.items.findIndex((i) => i.id === d.i.id); if (k >= 0) stSeek(d.kind === "right" ? starts()[k + 1] - 1 : starts()[k]); }
 }
 tlBox.addEventListener("pointerup", tlUp);
 tlBox.addEventListener("pointercancel", tlUp);

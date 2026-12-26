@@ -47,7 +47,7 @@ function room(i) {
 const textCache = new Map();
 function drawText(l) {
   if (l.hide) return hideDraw(l);
-  const key = JSON.stringify([l.text, l.font, l.size, l.color, l.line, l.box, l.align, l.x, l.y, l.rot, st.doc.w, st.doc.h, document.fonts.check(`40px "${l.font}"`)]);
+  const key = JSON.stringify([l.text, l.font, l.size, l.color, l.line, l.box, l.align, l.x, l.y, l.rot, l.fx?.shadow, l.fx?.glow, st.doc.w, st.doc.h, document.fonts.check(`40px "${l.font}"`)]);
   const had = textCache.get(l.id);
   if (had?.key === key) return had;
   const c = document.createElement("canvas"), g = c.getContext("2d"), H = st.doc.h;
@@ -56,16 +56,22 @@ function drawText(l) {
   const lines = (l.text || " ").split("\n"), ws = lines.map((x) => g.measureText(x).width);
   const w = Math.max(4, ...ws) + 2 * (edge + pad), h = lines.length * lh + 2 * (edge + pad) - px * .1;
   const a = val(l, "rot") * Math.PI / 180, cw = Math.abs(w * Math.cos(a)) + Math.abs(h * Math.sin(a)), ch = Math.abs(w * Math.sin(a)) + Math.abs(h * Math.cos(a));
-  c.width = Math.ceil(cw / 2) * 2; c.height = Math.ceil(ch / 2) * 2;
+  // Room around it for the shadow and the glow.
+  const more = Math.ceil(px * Math.max(l.fx?.shadow ? .3 : 0, l.fx?.glow ? .9 : 0)) * 2;
+  c.width = Math.ceil(cw / 2) * 2 + more; c.height = Math.ceil(ch / 2) * 2 + more;
   g.translate(c.width / 2, c.height / 2); g.rotate(a);
-  if (l.box) { g.fillStyle = l.box; g.beginPath(); g.roundRect(-w / 2, -h / 2, w, h, px * .22); g.fill(); }
+  const back = () => { if (l.box) { g.fillStyle = l.box; g.beginPath(); g.roundRect(-w / 2, -h / 2, w, h, px * .22); g.fill(); } };
   g.font = font; g.textBaseline = "middle"; g.lineJoin = "round";
-  lines.forEach((x, k) => {
+  const words = () => lines.forEach((x, k) => {
     const lx = l.align === "left" ? -w / 2 + edge + pad : l.align === "right" ? w / 2 - edge - pad - ws[k] : -ws[k] / 2, ly = -h / 2 + edge + pad + lh * (k + .46);
     if (l.line) { g.strokeStyle = l.line; g.lineWidth = edge * 2; g.strokeText(x, lx, ly); }
     g.fillStyle = l.color; g.fillText(x, lx, ly);
   });
-  const r = { key, canvas: c, x: Math.round(l.x * st.doc.w - c.width / 2), y: Math.round(l.y * H - c.height / 2), w: c.width, h: c.height };
+  if (l.fx?.shadow) { g.save(); g.shadowColor = `rgb(0 0 0 / ${Math.min(1, .5 + l.fx.shadow * .5)})`; g.shadowBlur = px * .14; g.shadowOffsetX = g.shadowOffsetY = px * .1 * l.fx.shadow; (l.box ? back : words)(); g.restore(); }
+  back();
+  if (l.fx?.glow) { g.save(); g.shadowColor = l.color; g.shadowBlur = px * .6 * l.fx.glow; words(); words(); g.restore(); }
+  words();
+  const r = { key, canvas: c, x: Math.round(l.x * st.doc.w - c.width / 2), y: Math.round(l.y * H - c.height / 2), w: c.width, h: c.height, more };
   textCache.set(l.id, r);
   return r;
 }
@@ -200,10 +206,12 @@ function lay(r, i, local) {
   if (r.kind === "text") {
     const t = drawText(i);
     if (r.el !== t.canvas) { r.el?.remove(); r.el = t.canvas; r.wrap.prepend(r.el); }
-    r.el.style.cssText = `left:${pct(t.x, W)};top:${pct(t.y, H)};width:${pct(t.w, W)};height:${pct(t.h, H)}`;
+    const css = `left:${pct(t.x, W)};top:${pct(t.y, H)};width:${pct(t.w, W)};height:${pct(t.h, H)}`;
+    if (r.css !== css || r.of !== r.el) { r.el.style.cssText = r.css = css; r.of = r.el; r.lookKey = ""; }
+    if (!i.hide) lookText(r, i);
   } else {
     const m = stMedia(i), [l, t, rr, b] = val(i, "crop"), q = rectOf(i, m), w = m.w * q.f, h = m.h * q.f;
-    const css = `left:${pct(q.x - l * w, W)};top:${pct(q.y - t * h, H)};width:${pct(w, W)};height:${pct(h, H)};clip-path:inset(${t * 100}% ${rr * 100}% ${b * 100}% ${l * 100}%);`
+    const css = `left:${pct(q.x - l * w, W)};top:${pct(q.y - t * h, H)};width:${pct(w, W)};height:${pct(h, H)};clip-path:inset(${t * 100}% ${rr * 100}% ${b * 100}% ${l * 100}%${i.frame && !inMain(i.id) ? ` round ${frameRadius(i.frame, q.w, q.h) * scale}px` : ""});`
       + (val(i, "rot") ? `transform-origin:${pct(l * w + q.w / 2, w)} ${pct(t * h + q.h / 2, h)};rotate:${val(i, "rot")}deg` : "");
     if (r.css !== css) r.el.style.cssText = r.css = css;
     window.lookDraw?.(r, i, local);
@@ -257,9 +265,9 @@ function stDraw() {
       lay(r, i, e.local);
       const zm = e.main ? zoomAt(i, e.local) : null, w = r.wrap.style;
       w.zIndex = z + 1;
-      w.transformOrigin = zm ? `${zm.x * 100}% ${zm.y * 100}%` : "";
+      if (e.main) w.transformOrigin = zm ? `${zm.x * 100}% ${zm.y * 100}%` : "";
       w.scale = zm ? zm.s : "";
-      if (!e.main) w.opacity = val(i, "op") * fade;   // of a clip: fxDraw
+      if (!e.main) w.opacity = val(i, "op") * (i.hide ? fade : moveDraw(r, i, e.local, !run && st.sel.has(i.id)));   // of a clip: fxDraw
       r.wrap.classList.toggle("base", !!e.main);
       r.veil.style.background = veil ? veil.c : ""; r.veil.style.opacity = veil ? 1 - veil.p : 0;
       if (!window.fxDraw) w.clipPath = clipOf(zm, e.kind === "wipe" ? 1 - e.p : 0);   // effects.js has a frame for it

@@ -7,7 +7,8 @@
 //! every active output device and turns the sound back on when it is muted or
 //! at (almost) 0 %, with a pop-up saying so.
 //! The same check names those sessions "Clipper" with Clipper's icon, so the
-//! mixer tells Clipper's recorder apart from a normal OBS ("OBS Studio").
+//! mixer tells Clipper's recorder apart from a normal OBS ("OBS Studio"), and
+//! `run_page` does the same for the sound of Clipper's own page.
 #![cfg_attr(not(windows), allow(dead_code))] // OBS and Windows only
 
 use crate::clog;
@@ -55,21 +56,14 @@ pub fn report_line() -> String {
     }
 }
 
-/// Reads (and with `fix`, undoes) the mute/volume of every session of `pid`.
-/// Returns the state as found, and whether anything was changed.
+/// Every live sound session on the active output devices, with its process id.
 #[cfg(windows)]
-pub fn check(pid: u32, fix: bool) -> (Mixer, bool) {
+fn each_session(mut f: impl FnMut(&windows::Win32::Media::Audio::IAudioSessionControl2, u32)) {
     use windows::core::Interface;
     use windows::Win32::Media::Audio::{
-        eRender, AudioSessionStateExpired, IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator, ISimpleAudioVolume,
-        MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
+        eRender, AudioSessionStateExpired, IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator, MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
     };
-    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED};
-    let name = windows::core::HSTRING::from(NAME);
-    // "<exe>,0": the first icon in Clipper's own exe.
-    let icon = std::env::current_exe().ok().map(|e| windows::core::HSTRING::from(format!("{},0", e.display())));
-    let mut m = Mixer { sessions: 0, muted: false, volume: 1.0 };
-    let mut changed = false;
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED};
     unsafe {
         let com = CoInitializeEx(None, COINIT_MULTITHREADED);
         let r = (|| -> windows::core::Result<()> {
@@ -85,37 +79,8 @@ pub fn check(pid: u32, fix: bool) -> (Mixer, bool) {
                         continue;
                     }
                     let Ok(c2) = c.cast::<IAudioSessionControl2>() else { continue };
-                    if c2.GetProcessId().ok() != Some(pid) {
-                        continue;
-                    }
-                    if fix {
-                        // Named once per session; a session OBS opens later is named at the next check.
-                        let shown = c.GetDisplayName().ok().map(|p| {
-                            let s = p.to_string().unwrap_or_default();
-                            CoTaskMemFree(Some(p.0 as *const _));
-                            s
-                        });
-                        if shown.as_deref() == Some(NAME) {
-                            NAMED.store(true, std::sync::atomic::Ordering::Relaxed);
-                        } else {
-                            let named = c.SetDisplayName(&name, std::ptr::null()).is_ok();
-                            if let Some(icon) = &icon {
-                                let _ = c.SetIconPath(icon, std::ptr::null());
-                            }
-                            NAMED.store(named, std::sync::atomic::Ordering::Relaxed);
-                        }
-                    }
-                    let Ok(vol) = c.cast::<ISimpleAudioVolume>() else { continue };
-                    m.sessions += 1;
-                    let muted = vol.GetMute().map(|b| b.as_bool()).unwrap_or(false);
-                    let level = vol.GetMasterVolume().unwrap_or(1.0);
-                    m.muted |= muted;
-                    m.volume = m.volume.min(level);
-                    if fix && muted && vol.SetMute(false, std::ptr::null()).is_ok() {
-                        changed = true;
-                    }
-                    if fix && level < SILENT && vol.SetMasterVolume(1.0, std::ptr::null()).is_ok() {
-                        changed = true;
+                    if let Ok(pid) = c2.GetProcessId() {
+                        f(&c2, pid);
                     }
                 }
             }
@@ -128,6 +93,131 @@ pub fn check(pid: u32, fix: bool) -> (Mixer, bool) {
             CoUninitialize();
         }
     }
+}
+
+/// Calls a session "Clipper", with Clipper's icon. Named once: a session that is opened later is
+/// named at the next check. False when Windows refused.
+#[cfg(windows)]
+fn name_session(c: &windows::Win32::Media::Audio::IAudioSessionControl2) -> bool {
+    unsafe {
+        if shown_name(c).as_deref() == Some(NAME) {
+            return true;
+        }
+        let named = c.SetDisplayName(&windows::core::HSTRING::from(NAME), std::ptr::null()).is_ok();
+        // "<exe>,0": the first icon in Clipper's own exe.
+        if let Ok(exe) = std::env::current_exe() {
+            let _ = c.SetIconPath(&windows::core::HSTRING::from(format!("{},0", exe.display())), std::ptr::null());
+        }
+        named
+    }
+}
+
+#[cfg(windows)]
+fn shown_name(c: &windows::Win32::Media::Audio::IAudioSessionControl2) -> Option<String> {
+    unsafe {
+        c.GetDisplayName().ok().map(|p| {
+            let s = p.to_string().unwrap_or_default();
+            windows::Win32::System::Com::CoTaskMemFree(Some(p.0 as *const _));
+            s
+        })
+    }
+}
+
+/// The page's own sound (playing a clip, the editor) comes from a WebView2 process, so the mixer
+/// calls it "Microsoft Edge WebView2". Only the ones that Clipper started: other programs use
+/// WebView2 too. Returns how many were renamed now.
+#[cfg(windows)]
+pub fn name_page() -> usize {
+    let mut n = 0;
+    let mut sys = None;
+    each_session(|c, pid| {
+        if pid == 0 || shown_name(c).as_deref() == Some(NAME) {
+            return;
+        }
+        let sys = sys.get_or_insert_with(|| {
+            let mut s = sysinfo::System::new();
+            s.refresh_processes_specifics(sysinfo::ProcessesToUpdate::All, true, sysinfo::ProcessRefreshKind::nothing());
+            s
+        });
+        let of = |p: u32| {
+            let p = sys.process(sysinfo::Pid::from_u32(p))?;
+            Some((p.name().to_string_lossy().to_lowercase(), p.parent()?.as_u32()))
+        };
+        if page_process(pid, std::process::id(), of) && name_session(c) {
+            n += 1;
+        }
+    });
+    n
+}
+
+#[cfg(not(windows))]
+pub fn name_page() -> usize {
+    0
+}
+
+/// Whether `pid` is a WebView2 process of the program `own`. `of`: a process's name and its parent.
+fn page_process(mut pid: u32, own: u32, of: impl Fn(u32) -> Option<(String, u32)>) -> bool {
+    for _ in 0..4 {
+        match of(pid) {
+            Some((name, parent)) if name == "msedgewebview2.exe" => {
+                if parent == own {
+                    return true;
+                }
+                pid = parent;
+            }
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// Names the page's sound: soon after it starts while the window is open, else now and then.
+pub async fn run_page(app: AppHandle) {
+    if !cfg!(windows) {
+        return;
+    }
+    let mut said = false;
+    loop {
+        let open = app.get_webview_window("main").is_some_and(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false));
+        tokio::time::sleep(std::time::Duration::from_secs(if open { 2 } else { 15 })).await;
+        let n = tokio::task::spawn_blocking(name_page).await.unwrap_or(0);
+        if n > 0 && !said {
+            said = true;
+            clog!("mixer: the page's sound is called Clipper now");
+        }
+    }
+}
+
+/// Reads (and with `fix`, undoes) the mute/volume of every session of `pid`.
+/// Returns the state as found, and whether anything was changed.
+#[cfg(windows)]
+pub fn check(pid: u32, fix: bool) -> (Mixer, bool) {
+    use windows::core::Interface;
+    use windows::Win32::Media::Audio::ISimpleAudioVolume;
+    let mut m = Mixer { sessions: 0, muted: false, volume: 1.0 };
+    let mut changed = false;
+    each_session(|c, p| {
+        if p != pid {
+            return;
+        }
+        if fix {
+            NAMED.store(name_session(c), std::sync::atomic::Ordering::Relaxed);
+        }
+        let Ok(vol) = c.cast::<ISimpleAudioVolume>() else { return };
+        unsafe {
+            m.sessions += 1;
+            let muted = vol.GetMute().map(|b| b.as_bool()).unwrap_or(false);
+            let level = vol.GetMasterVolume().unwrap_or(1.0);
+            m.muted |= muted;
+            m.volume = m.volume.min(level);
+            if fix && muted && vol.SetMute(false, std::ptr::null()).is_ok() {
+                changed = true;
+            }
+            if fix && level < SILENT && vol.SetMasterVolume(1.0, std::ptr::null()).is_ok() {
+                changed = true;
+            }
+        }
+    });
     (m, changed)
 }
 
@@ -249,6 +339,15 @@ mod tests {
         let l = "52\talsa_input.usb-mic\tPipeWire\ts32le\tRUNNING\n53\tout.monitor\tPipeWire\n";
         assert!(super::listed(l, "alsa_input.usb-mic") && super::listed(l, "out.monitor"));
         assert!(!super::listed(l, "alsa_input.usb"));
+    }
+
+    #[test]
+    fn only_clippers_own_page() {
+        let of = |p| [(7, "msedgewebview2.exe", 6), (6, "msedgewebview2.exe", 5), (9, "msedgewebview2.exe", 8), (8, "msedgewebview2.exe", 4), (3, "obs64.exe", 5)]
+            .iter().find(|x| x.0 == p).map(|x| (x.1.to_string(), x.2));
+        assert!(page_process(7, 5, of) && page_process(6, 5, of));
+        assert!(!page_process(9, 5, of), "another program's page");
+        assert!(!page_process(3, 5, of) && !page_process(1, 5, of));
     }
 
     #[test]

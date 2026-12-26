@@ -26,16 +26,6 @@ const tmExport = (data) => { for (const [, f] of [...TM.out].sort((a, b) => a[0]
 const tmMusic = (l) => isSound(l) && l.len > 15 * FPS && !stMedia(l)?.of;   // stays where it is; `of`: the sound of a clip, that goes along
 const tmStart = (i) => (inMain(i.id) ? starts()[st.doc.items.indexOf(i)] : i.at);
 const tmWhen = (f) => document.addEventListener("DOMContentLoaded", f);
-// Sticking to edges: around snapTo of timeline.js, so that one stays as it is.
-tmWhen(() => {
-  const was = snapTo;
-  window.snapTo = (f, not) => {
-    if (TM.loose()) return null;
-    const near = [was(f, not), ...tmSnaps(not)].filter((x) => x != null && Math.abs(x - f) * st.pps < 7);
-    return near.length ? near.reduce((a, x) => (Math.abs(x - f) < Math.abs(a - f) ? x : a)) : null;
-  };
-});
-
 // ---------- the menu ----------
 // The picture in front of a row, by its `g`.
 const TM_PIC = {
@@ -182,7 +172,7 @@ $("st-tl").addEventListener("pointerdown", (e) => {
 function tmDrag(e, { fn, opts, end, click }) {
   const was = shot(), key = "tm" + Date.now(), x0 = e.clientX, s0 = tlBox.scrollLeft;
   let moved = false;
-  stPause(); document.activeElement?.blur?.();
+  stPause(); document.activeElement?.blur?.(); snapHead = st.t;
   const move = (v) => {
     if (v.pointerId !== e.pointerId) return;
     if (!moved && Math.abs(v.clientX - x0) < 4) return;
@@ -195,7 +185,7 @@ function tmDrag(e, { fn, opts, end, click }) {
   const up = (v) => {
     if (v.pointerId !== e.pointerId) return;
     for (const [n, f] of [["pointermove", move], ["pointerup", up], ["pointercancel", up]]) removeEventListener(n, f, true);
-    document.body.classList.remove("tm-dragging"); snapLine(null); lastKey = "";
+    document.body.classList.remove("tm-dragging"); snapLine(null); snapHead = null; lastKey = "";
     // Nothing changed after all: no empty step in Undo.
     if (moved && st.undo[st.undo.length - 1] === shot()) { st.undo.pop(); stButtons(); }
     if (!moved) return click?.(v);
@@ -273,8 +263,8 @@ Object.assign(TM.keys, {
   space: () => (tmBack ? tmStop() : false), arrowup: () => tmCut(-1), arrowdown: () => tmCut(1), "/": tmAround, f: () => $("st-full").click(),
   ",": () => tmFrame(-1), ".": () => tmFrame(1),
 });
-TM.menu.push((c) => (c.i || c.cut ? [] : [{ g: 60, label: T("Play around the line"), key: "/", off: !total(), click: tmAround }, { g: 61, label: T("To the cut before"), key: "↑", click: () => tmCut(-1) }, { g: 62, label: T("To the next cut"), key: "↓", click: () => tmCut(1) }]));
-TM.list.push([K("Back, stop, forward; again is faster"), "J", "|", "K", "|", "L"], [K("Cut before / after the line"), "↑", "|", "↓"]);
+TM.menu.push((c) => (c.i || c.cut ? [] : [{ g: 60, label: T("Play around the playhead"), key: "/", off: !total(), click: tmAround }, { g: 61, label: T("To the cut before"), key: "↑", click: () => tmCut(-1) }, { g: 62, label: T("To the next cut"), key: "↓", click: () => tmCut(1) }]));
+TM.list.push([K("Back, stop, forward; again is faster"), "J", "|", "K", "|", "L"], [K("Cut before / after the playhead"), "↑", "|", "↓"]);
 
 // ---------- 19b: a piece of the timeline ----------
 // A piece of the timeline: I is where it starts, O where it ends. Throw it away, or export only that.
@@ -378,11 +368,11 @@ TM.out.push([90, (d) => {
 // The magnet: edges stick to each other. Off for good with the button, off for a moment with Ctrl.
 let tmMagnet = localStorage.getItem("clipper-magnet") !== "off", tmCtrl = false;
 addEventListener("pointermove", (e) => { tmCtrl = e.ctrlKey; }, true);
-TM.loose = () => !tmMagnet || (tmCtrl && !!(tlDrag || document.querySelector(".tm-dragging, .st-ghost")));
+TM.loose = () => !tmMagnet || (tmCtrl && !!(tlDrag || document.querySelector(".tm-dragging, .tl-siding, .st-ghost")));
 {
-  const b = tmButton("tm-snap", '<path d="M5 4v8a7 7 0 0 0 14 0V4h-4.5v8a2.5 2.5 0 0 1-5 0V4H5Z"/><path d="M5 8h4.5M14.5 8H19"/>', K("Magnet"), K("Edges stick to each other (N). Hold Ctrl while you drag to switch it off for a moment."), () => {
+  const b = tmButton("tm-snap", '<path d="M5 4v8a7 7 0 0 0 14 0V4h-4.5v8a2.5 2.5 0 0 1-5 0V4H5Z"/><path d="M5 8h4.5M14.5 8H19"/>', K("Magnet"), K("Snap to edges (N). Hold Ctrl to drag freely."), () => {
     tmMagnet = !tmMagnet; localStorage.setItem("clipper-magnet", tmMagnet ? "on" : "off"); show();
-    moSay(tmMagnet ? T("Magnet on: edges stick to each other.") : T("Magnet off: you can put everything exactly where you want."));
+    moSay(tmMagnet ? T("Magnet on") : T("Magnet off"));
   });
   const show = () => { b.classList.toggle("on", tmMagnet); b.setAttribute("aria-pressed", String(tmMagnet)); };
   show();
@@ -435,9 +425,9 @@ function tmBrushOff() {
 }
 function tmBrushOn(i = only()) {
   if (tmBrushOff()) return;
-  if (!i) return moSay(T("First click the clip that is right, then the brush."));
+  if (!i) return moSay(T("Select a clip first."));
   const main = inMain(i.id), parts = TM_GIVE.filter((p) => p[5](i, main));
-  if (!parts.length) return moSay(T("Nothing has been changed on this clip yet, so there is nothing to give to other clips."));
+  if (!parts.length) return moSay(T("This clip has no changes to copy."));
   tmRangeOff?.(); stPause();
   tmBrush = { id: i.id, video: st.id, from: JSON.parse(JSON.stringify(i)), main, parts };
   const on = tmGives(), all = mk("button", "", main ? T("On all clips") : T("On all like this")), done = mk("button", "primary", T("Done")), box = mk("div", "tm-gives");
@@ -467,10 +457,10 @@ TM.down.push((e) => {
   if (!c) return false;
   if (c.dataset.id === tmBrush.id) return true;
   const parts = tmParts();
-  if (parts.length) tmPasteTo([findItem(c.dataset.id)], parts); else moSay(T("Switch on at least one thing above the timeline."));
+  if (parts.length) tmPasteTo([findItem(c.dataset.id)], parts); else moSay(T("Choose what to copy above the timeline."));
   return true;
 });
-tmButton("tm-give", TM_PIC[23], K("Brush"), K("Give the settings of this clip to other clips (Alt+V)"), () => tmBrushOn());
+tmButton("tm-give", TM_PIC[23], K("Copy style"), K("Copy the look of this clip to others (Alt+V)"), () => tmBrushOn());
 TM.keys["alt+v"] = () => tmBrushOn();
 // Another clip in the same place: length, volume, zooms and texts stay.
 async function tmReplace(i, c) {
@@ -484,7 +474,7 @@ async function tmReplace(i, c) {
     if (i.tv && !(st.doc.media[m].tracks.length > Math.max(...Object.keys(i.tv)))) delete i.tv;
     delete i.slow; i.m = m; i.in = 0; i.len = Math.min(len, room(i));
   }, { ripple: true });
-  moSay(i.len < len ? T("Replaced. The new clip is shorter, so the rest moved up.") : T("Replaced. The settings stayed the same."));
+  moSay(i.len < len ? T("Replaced. The new clip is shorter.") : T("Replaced"));
 }
 function tmReplaceBox(i, x, y) {
   const all = (mo.data ? moClips() : []).filter((c) => (!st.doc.month || monthOf(c) === st.doc.month) && c.id !== stMedia(i).clip).sort((a, b) => a.made - b.made), list = mk("div", "tm-clips");
@@ -544,7 +534,7 @@ function tmMarkBox(m) {
   const show = () => { const x = tmMarkOf(id); when.replaceChildren(mk("span", "", TF("From {a} to {b}", { a: stTime(x.at), b: stTime(tmMarkEnd(x)) })), ...(x.end ? [next] : [])); };
   show();
   foot.append(btn(T("Remove chapter"), () => { closeShare(); stEdit(() => { st.doc.marks = tmMarks().filter((x) => x.id !== id); }); }, "danger"), btn(T("Done"), closeShare));
-  const box = tmBox(0, 0, "tm-mark-box", inp, when, mk("p", "", T("Drag the end of the bar, or put the line there and press Shift+M.")), mk("p", "", T("YouTube wants three chapters of ten seconds or more, with a name.")), foot);
+  const box = tmBox(0, 0, "tm-mark-box", inp, when, mk("p", "", T("Drag the end of the bar to change it.")), mk("p", "", T("YouTube needs at least 3 chapters of 10 seconds.")), foot);
   tmPlace(box, r.left, r.top - box.offsetHeight - 6);
   inp.focus({ preventScroll: true });
 }
@@ -590,7 +580,7 @@ TM.down.push((e) => {
   });
 });
 {
-  const b = tmButton("tm-mark", '<path d="M6 21V4M6 4.5h11l-2.5 4 2.5 4H6"/>', K("Chapter"), K("Start a chapter at the line (M)"), (e) => { e.stopPropagation(); if (total()) tmMark(undefined, true); });
+  const b = tmButton("tm-mark", '<path d="M6 21V4M6 4.5h11l-2.5 4 2.5 4H6"/>', K("Chapter"), K("Start a chapter at the playhead (M)"), (e) => { e.stopPropagation(); if (total()) tmMark(undefined, true); });
   TM.tick.push(() => { b.disabled = !total(); });
 }
 const tmMarkGo = (by) => { const t = Math.round(st.t), v = tmMarks().map((m) => m.at).filter((x) => (by < 0 ? x < t : x > t)); if (v.length) { stPause(); stSeek(by < 0 ? Math.max(...v) : Math.min(...v)); tlShow(st.t); } };
@@ -617,8 +607,8 @@ function tmChapters(d) {
 }
 async function tmCopyChapters(d) {
   const text = tmChapters(d);
-  if (!text) return moSay(T("YouTube wants three chapters of ten seconds or more, with a name."));
-  try { await navigator.clipboard.writeText(text); moSay(T("Chapters copied. Paste them under your video on YouTube.")); } catch (err) { say(err); }
+  if (!text) return moSay(T("YouTube needs at least 3 chapters of 10 seconds."));
+  try { await navigator.clipboard.writeText(text); moSay(T("Chapters copied")); } catch (err) { say(err); }
 }
 let tmMade = null;
 TM.out.push([95, (d) => { tmMade = JSON.parse(JSON.stringify({ items: d.items, media: d.media, marks: d.marks })); }]);
@@ -633,7 +623,11 @@ function tmRoll(id, by) {
   const pic = !b.m || stMedia(b).kind === "image", sp = val(b, "speed");
   by = clamp(by, Math.max(6 - a.len, pic ? -1e9 : -Math.floor(val(b, "in") / sp * FPS)), Math.min(b.len - 6, room(a) - a.len));
   if (!by) return 0;
+  // Their cameras end and begin at the same cut.
+  const at = starts()[k], cams = st.doc.layers.filter((l) => !isSound(l) && tieOwner(l)), left = cams.filter((l) => tieOwner(l).i === a && Math.abs(l.at + l.len - at) <= 1), right = cams.filter((l) => tieOwner(l).i === b && Math.abs(l.at - at) <= 1);
   trimItem(a, 0, -by); trimItem(b, by, 0);
+  for (const l of left) trimItem(l, 0, -by);
+  for (const l of right) l.at += trimItem(l, by, 0);
   return by;
 }
 // While a cut moves: the last picture before it and the first one after it, side by side above the timeline.
@@ -658,21 +652,30 @@ function tmSlide(id, by) {
   const i = findItem(id), m = stMedia(i);
   if (!m || m.kind === "image") return 0;
   const most = Math.max(0, m.dur - (srcTime(i, i.len) - val(i, "in"))), was = val(i, "in");
+  const mine = inMain(id) ? st.doc.layers.filter((l) => tieOwner(l)?.i === i) : [];
   i.in = clamp(was - by / FPS * val(i, "speed"), 0, most);
+  // The camera and the loose sound show the other moment too.
+  for (const l of mine) {
+    const to = val(l, "in") + i.in - was, short = Math.ceil(Math.max(0, -to) / val(l, "speed") * FPS);
+    l.in = Math.max(0, to);
+    if (short) { l.at += short; l.len -= short; }
+    l.len = Math.max(6, Math.min(l.len, room(l)));
+  }
   return i.in - was;
 }
 const tmFull = (i) => { const m = stMedia(i); return !m || m.kind === "image" || m.dur - (srcTime(i, i.len) - val(i, "in")) < .02; };
 let tmSlip = null;   // the clip that a plain drag slides, chosen in the menu
 const tmSlipOff = () => { const had = !!tmSlip; tmSlip = null; tmSlipDraw(); return had; };
 function tmSlipDraw() { for (const [id, e] of tlEls) e.classList.toggle("tm-slip", id === tmSlip); }
-function tmNoRoom() { moSay(T("All of this clip is on the timeline already. Make it shorter first, then you can choose another moment.")); }
+function tmNoRoom() { moSay(T("The whole clip is already in use. Make it shorter first.")); }
 TM.down.push((e) => {
   if (e.button !== 0) return false;
   const cut = e.target.closest(".tl-cut"), el = e.target.closest(".tl-c");
+  if (e.target.closest(".tl-side")) return false;   // the side of a transition makes it longer (cutspan.js)
   if (cut) {
     const id = cut.dataset.cut, k = st.doc.items.findIndex((i) => i.id === id), at = starts()[k], pair = tmPair(() => starts()[k]);
     return tmDrag(e, {
-      fn: (dx) => { const s = snapTo(at + dx), by = tmRoll(id, Math.round((s ?? at + dx) - at)); snapLine(at + by); st.t = at + by; pair.show(st.doc.items[k - 1], st.doc.items[k]); },
+      fn: (dx) => { const s = snapTo(at + dx, null, { skip: [at, at - (transOf(k)?.len || 0) / 2, at + (transOf(k)?.len || 0) / 2] }), by = tmRoll(id, Math.round((s ?? at + dx) - at)); snapLine(at + by); st.t = at + by; pair.show(st.doc.items[k - 1], st.doc.items[k]); },
       end: pair.off,
       click: () => cut.click(),
     });
@@ -682,6 +685,7 @@ TM.down.push((e) => {
   if (!mine) tmSlipOff();
   if (!(e.altKey || mine) || e.ctrlKey || e.shiftKey || e.target.closest(".h-l, .h-r, .tl-zoom, .tm-slow") || !i.m || stMedia(i).kind === "image") return false;
   if (!st.sel.has(i.id) || st.sel.size > 1) select(i.id);
+  if (!inMain(i.id) && tieLocked(i)) { tieSay(i); return true; }
   if (tmFull(i)) { tmNoRoom(); return true; }
   const s = tmStart(i), tip = mk("b", "tm-tip"), stay = st.t >= s && st.t < s + i.len ? st.t : s;
   return tmDrag(e, {
@@ -695,15 +699,17 @@ TM.draw.push(() => { if (tmSlip && !findItem(tmSlip)) tmSlip = null; tmSlipDraw(
 function tmNudge(by) {
   const v = [...st.sel].map(findItem).filter(Boolean);
   if (!v.length) return false;
-  const main = v.filter((i) => inMain(i.id)), rest = v.filter((i) => !inMain(i.id));
+  const main = v.filter((i) => inMain(i.id)), rest = v.filter((i) => !inMain(i.id) && !tieLocked(i));
+  if (!rest.length && !main.length) return tieSay(v[0]);
   if (!rest.length && main.every(tmFull)) return tmNoRoom();
   if (rest.length) by = Math.max(by, -Math.min(...rest.map((l) => l.at)));
   stEdit(() => { for (const l of rest) l.at += by; if (!rest.length) for (const i of main) tmSlide(i.id, -by); }, { key: "nudge" + v[0].id, anim: false });
 }
 Object.assign(TM.keys, { "alt+arrowleft": () => tmNudge(-1), "alt+arrowright": () => tmNudge(1), "alt+shift+arrowleft": () => tmNudge(-10), "alt+shift+arrowright": () => tmNudge(10) });
 TM.menu.push((c) => (c.i && st.sel.size < 2 && c.i.m && ["video", "audio"].includes(stMedia(c.i)?.kind) ? [{ g: 41, label: T("Choose another moment"), key: T("Alt+drag"), click: () => {
+  if (!c.main && tieLocked(c.i)) return tieSay(c.i);
   if (tmFull(c.i)) return tmNoRoom();
-  tmSlip = c.i.id; tmSlipDraw(); moSay(T("Drag the clip to the left or right: you see another moment, in the same place. Click beside it when it is right."));
+  tmSlip = c.i.id; tmSlipDraw(); moSay(T("Drag the clip left or right. Click beside it when you're done."));
 } }] : []));
 
 // ---------- 19h: slow moments ----------
@@ -736,7 +742,7 @@ function tmReslow(id, fn, key = "slow" + Date.now()) {
   const i = findItem(id), main = inMain(id), s = tmStart(i), where = (n) => (i.slow ? tmSrc(i, n) : srcTime(i, n)), end = where(i.len);
   const zs = (i.zooms || []).map((z) => [z, where(z.at), where(z.at + z.len)]);
   // The friend's camera that belongs to this clip slows down with it.
-  const cams = main ? st.doc.layers.filter((l) => stMedia(l)?.camera_of && stMedia(l).camera_of === stMedia(i).clip && val(l, "speed") === val(i, "speed") && l.at < s + i.len && l.at + l.len > s).map((l) => [l, where(l.at - s), where(l.at + l.len - s)]) : [];
+  const cams = main ? st.doc.layers.filter((l) => (stMedia(l)?.camera_of && stMedia(l).camera_of === stMedia(i).clip || stMedia(l)?.of && tieOwner(l)?.i === i) && val(l, "speed") === val(i, "speed") && l.at < s + i.len && l.at + l.len > s).map((l) => [l, where(l.at - s), where(l.at + l.len - s)]) : [];
   const on = main ? [...st.doc.layers.filter((l) => !cams.some((c) => c[0] === l) && !tmMusic(l)), ...(st.doc.marks || []).flatMap((m) => [m, ...(m.end ? [{ get at() { return m.end; }, set at(v) { m.end = v; } }] : [])])].filter((l) => l.at >= s && l.at < s + i.len).map((l) => [l, where(l.at - s)]) : [];
   stEdit(() => {
     fn(i);
@@ -749,7 +755,7 @@ function tmReslow(id, fn, key = "slow" + Date.now()) {
   }, { ripple: true, key, anim: false });
   if (on.length + cams.length) stEdit(() => {
     for (const [l, n] of on) l.at = Math.round(s + n);
-    for (const [l, a, b] of cams) { l.at = s + a; l.len = b - a; if (i.slow) l.slow = i.slow.map((z) => ({ ...z, at: z.at - a })); else delete l.slow; }
+    for (const [l, a, b] of cams) { l.at = s + a; l.len = b - a; if (i.slow) l.slow = i.slow.map((z) => ({ ...z, at: z.at - a })); else delete l.slow; const most = Math.floor(l.slow ? tmLocal(l, stMedia(l).dur) : (stMedia(l).dur - val(l, "in")) / val(l, "speed") * FPS); l.len = Math.max(6, Math.min(l.len, most)); }
   }, { key, anim: false });
 }
 TM.tidy.push(() => {
@@ -758,6 +764,7 @@ TM.tidy.push(() => {
     const lead = Math.max(val(i, "fin"), k ? i.trans?.len || 0 : 0), tail = Math.max(val(i, "fout"), st.doc.items[k + 1]?.trans?.len || 0);
     i.slow = i.slow.filter((z) => z.at < i.len && z.at + z.len > 0 && !(lead && z.at < lead && z.at + z.len < lead + 18) && !(tail && z.at > i.len - tail - 18));
     for (const z of i.slow) { if (lead && z.at < lead) { z.len -= lead - z.at; z.at = lead; } if (tail && z.at + z.len > i.len - tail) z.len = i.len - tail - z.at; }
+    i.slow = i.slow.filter((z) => z.len >= 18);   // nothing left of it between two transitions
     if (!i.slow.length) delete i.slow;
   }
   for (const l of st.doc.layers) if (l.slow) { l.slow = l.slow.filter((z) => z.at < l.len && z.at + z.len > 0); if (!l.slow.length) delete l.slow; }
@@ -766,7 +773,7 @@ const tmSlowRoom = (i, z) => { const o = i.slow.filter((x) => x !== z); return [
 function tmSlowAdd(id) {
   const i = findItem(id), k = st.doc.items.indexOf(i), tail = Math.max(val(i, "fout"), st.doc.items[k + 1]?.trans?.len || 0), lead = Math.max(val(i, "fin"), k > 0 ? i.trans?.len || 0 : 0);
   const n = Math.max(lead, Math.round(st.t) - tmStart(i)), end = Math.min(i.len - tail, ...(i.slow || []).filter((z) => z.at > n).map((z) => z.at)), long = Math.min(FPS, end - n);
-  if (long < 18 || (i.slow || []).some((z) => n >= z.at && n < z.at + z.len)) return moSay(T("There is no room for it here. Move the line to the moment itself first."));
+  if (long < 18 || (i.slow || []).some((z) => n >= z.at && n < z.at + z.len)) return moSay(T("There is no room here."));
   // One second of the clip at half speed.
   tmReslow(id, (c) => { const z = { at: n, len: 36, s: .5 }; tmFill(z, long); c.slow = [...(c.slow || []), z].sort((a, b) => a.at - b.at); st.slow = z.at; });
   select(id); st.slow = n; inspect(); tmSlowDraw();
@@ -780,7 +787,7 @@ function tmSlowDraw() {
     const i = findItem(id), box = e.querySelector(".tm-slows");
     if (!i?.slow || !inMain(id)) { box?.remove(); continue; }
     const b = box || mk("div", "tm-slows");
-    b.replaceChildren(...i.slow.map((z) => { const d = mk("div", "tm-slow" + (st.sel.has(id) && st.slow === z.at ? " on" : "")); d.dataset.slow = z.at; d.style.left = z.at * st.pps + "px"; d.style.width = Math.max(10, z.len * st.pps) + "px"; d.title = T("Drag to move, drag the end to make it longer"); d.classList.toggle("tight", z.len * st.pps < 58); const s = mk("span", "", tmTimes(z.s)); s.insertAdjacentHTML("afterbegin", `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${TM_PIC[40]}</svg>`); d.append(s, mk("i")); return d; }));
+    b.replaceChildren(...i.slow.map((z) => { const d = mk("div", "tm-slow" + (st.sel.has(id) && st.slow === z.at ? " on" : "")); d.dataset.slow = z.at; d.style.left = z.at * st.pps + "px"; d.style.width = Math.max(10, z.len * st.pps) + "px"; d.title = T("Drag to move. Drag the end to change the length."); d.classList.toggle("tight", z.len * st.pps < 58); const s = mk("span", "", tmTimes(z.s)); s.insertAdjacentHTML("afterbegin", `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${TM_PIC[40]}</svg>`); d.append(s, mk("i")); return d; }));
     if (!box) e.append(b);
   }
 }
@@ -879,10 +886,10 @@ const tmZoomShow = (i, z) => stSeek(tmStart(i) + (z.to && tmEnd ? z.at + z.len -
   const v = [chips(T("While zoomed in"), [[0, T("Stand still")], [1, T("Move along")]], z.to ? 1 : 0, (on) => {
     tmEnd = !!on;
     stEdit(() => { const q = now(); if (on) q.to = q.to || { x: q.x, y: q.y, s: q.s }; else delete q.to; });
-    if (on) moSay(T("Now click in the video on what you want to see at the end."));
+    if (on) moSay(T("Click in the video where the zoom ends."));
     tmZoomShow(findItem(id), now());
   })];
-  if (z.to) v.push(chips(T("What you set now"), [[0, T("Start of the zoom")], [1, T("End of the zoom")]], tmEnd ? 1 : 0, (end) => { tmEnd = !!end; inspect(); tmZoomShow(findItem(id), now()); }),
+  if (z.to) v.push(chips(T("Set"), [[0, T("Start of the zoom")], [1, T("End of the zoom")]], tmEnd ? 1 : 0, (end) => { tmEnd = !!end; inspect(); tmZoomShow(findItem(id), now()); }),
     tmEnd ? slider(T("How close at the end"), { min: 110, max: 500, step: 5, get: () => now().to.s * 100, set: (x) => { now().to.s = x / 100; }, fmt: (x) => (x / 100).toLocaleString(LOC(), { maximumFractionDigits: 1 }) + "×", key: "zt" + id + k }) : null);
   return v;
 });
@@ -979,7 +986,7 @@ function tmOff(ids = [...st.sel]) {
   const v = ids.map(findItem).filter(Boolean);
   if (!v.length) return tmLast && tmAside().some((a) => a.i.id === tmLast) ? tmOn(tmLast) : false;
   const main = v.filter((i) => inMain(i.id)), rest = v.filter((i) => !inMain(i.id)), all = rest.length && rest.every((l) => l.off);
-  if (main.length === st.doc.items.length) return moSay(T("This is the only clip left, so it stays on."));
+  if (main.length === st.doc.items.length) return moSay(T("The last clip can't be switched off."));
   const s = starts(), t = main.length ? s[st.doc.items.indexOf(main[0])] : st.t;
   stEdit(() => {
     for (const l of rest) if (all) delete l.off; else l.off = 1;
@@ -997,7 +1004,7 @@ function tmOff(ids = [...st.sel]) {
     st.sel.clear(); for (const l of rest) st.sel.add(l.id);
     st.t = t;
   }, { ripple: !!main.length });
-  if (main.length) moSay(TP(main.length, "The clip is off. The button on that spot, or D, brings it back.", "{n} clips are off. The button on that spot brings them back."));
+  if (main.length) moSay(TP(main.length, "Clip off. Press D to bring it back.", "{n} clips are off."));
 }
 function tmOn(id) {
   const a = tmAside().find((x) => x.i.id === id);

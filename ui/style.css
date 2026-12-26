@@ -138,8 +138,12 @@ select.enhanced { display:none; }
 .select-btn.open { background:var(--ctl-hover); }
 .select-btn.open .caret { rotate:180deg; }
 .select-btn:active:not(:disabled) { scale:1; }
-.select-menu { max-width:min(420px, calc(100vw - 8px)); }
-.select-menu.up { transform-origin:bottom left; }
+/* It unrolls from its button, like a row in Games & apps. The room around it is for its shadow. */
+.games-menu.select-menu { max-width:min(420px, calc(100vw - 8px)); --shut:inset(0 -40px 100% -40px); animation:unroll .2s cubic-bezier(.2,.8,.2,1); }
+.select-menu.up { --shut:inset(100% -40px 0 -40px); }
+.games-menu.select-menu.closing { pointer-events:none; animation:roll-up .14s ease-in forwards; }
+@keyframes unroll { from { opacity:0; clip-path:var(--shut); } to { clip-path:inset(-40px); } }
+@keyframes roll-up { from { clip-path:inset(-40px); } to { opacity:0; clip-path:var(--shut); } }
 /* The focused item only shows a ring once the keyboard is used (opening puts the focus on the chosen one). */
 .select-menu button:focus { outline:none; }
 .select-menu.kbd button:focus { outline:2px solid var(--accent); outline-offset:-2px; }
@@ -728,6 +732,7 @@ button.pk.play { color:var(--accent); }
 /* Too little room: the two for the cuts go first. */
 .st-transport, .ed-transport { container-type:inline-size; }
 @container (width < 410px) { .st-transport .pk-cut { display:none; } }
+@container (width < 330px) { .st-transport > :is(#st-time, .spacer) { display:none; } .st-transport > .pk:not(.pk-cut) { flex:1 1 0; } .st-transport > button#st-full { margin-left:0; } }
 @container (width < 620px) { .ed-transport .pk-cut { display:none; } }
 .pk svg.ico { width:24px; height:24px; fill:currentColor; stroke-width:1.6; }
 .pk .bar { stroke-width:2.6; }
@@ -847,8 +852,8 @@ svg.ico.caret { width:14px; height:14px; stroke-width:2.4; opacity:.75; margin-r
 .step.go-back:not(.hidden) { animation:step-back .22s ease-out; }
 /* Fold-outs open to their height instead of jumping. */
 :root { interpolate-size:allow-keywords; }
-details::details-content { height:0; overflow:hidden; transition:height .25s ease, content-visibility .25s allow-discrete; }
-details[open]::details-content { height:auto; }
+details::details-content { height:0; overflow:hidden; opacity:0; transition:height .2s cubic-bezier(.2,.8,.2,1), opacity .2s cubic-bezier(.2,.8,.2,1), content-visibility .2s allow-discrete; }
+details[open]::details-content { height:auto; opacity:1; }
 /* A rejected value shakes (always with a message saying why). */
 @keyframes shake { 16% { transform:translateX(-10px); } 33% { transform:translateX(10px); } 50% { transform:translateX(-6px); }
   66% { transform:translateX(6px); } 83% { transform:translateX(-3px); } }

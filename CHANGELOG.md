@@ -4,6 +4,27 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.10.0-test.18
+
+- Library: select like in Windows. Ctrl+click adds a clip, Shift+click takes everything in between, Ctrl+A all of them. After that a normal click just opens a clip again. Delete and Esc work too.
+- Editor mode: a camera and loosened sound are locked to their clip. Click the lock to move them, and put them back in their place with one click.
+- Editor mode: a camera, photo or text can come in, move and go: zoom, pop, slide, spin, float, wobble and more.
+- Editor mode: effects also work on a camera, photo or text. Texts get a shadow or a glow.
+- Editor mode: borders for your camera, such as a line, round corners, a circle or neon. Choose one for all new cameras.
+- Editor mode: a shake is a block on the clip now. Drag it, make it longer, or click it to change only that one.
+- Dropdowns unroll calmly from their button, like the rows in Games & apps. No more bounce when you click one.
+- Editor mode: clearer buttons, less text and better Dutch.
+- Editor mode: fixed a pasted camera that was locked in the wrong place, slow motion that ran past the end of a camera, and play buttons that fell off a small window.
+
+## 0.10.0-test.17
+
+- Editor mode: choosing another camera or microphone in the Camera tab works now. It kept using the first one.
+- Editor mode: if the camera you choose does not start, the one from before comes back.
+- Editor mode: drag the side of a transition to make it longer or shorter. Dragging moved the cut instead. The middle still moves the cut.
+- Editor mode: dragging the edge of a clip, camera, zoom or transition goes smoothly. It jumped back and forth and stuck to itself. There are more places to stick to, also the marks of the ruler, and always room between them. Hold Ctrl to drag without sticking.
+- Editor mode: each row of the timeline has its name in front of it, such as Clips, Camera, Text or Music. Click a name to select everything on that row.
+- Windows: the sound of Clipper itself is called "Clipper" in the volume mixer, not "Microsoft Edge WebView2".
+
 ## 0.10.0-test.16
 
 - Editor mode: a new Help tab where you can search what you want to do. It shows you step by step where to click.

@@ -29,7 +29,9 @@
     if (!open) return false;
     const { btn, menu } = open;
     open = null;
-    menu.remove();
+    // It rolls up again; keys and clicks don't reach it any more.
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches || !btn.isConnected) menu.remove();
+    else { menu.classList.add("closing"); menu.inert = true; setTimeout(() => menu.remove(), 140); }
     btn.classList.remove("open");
     btn.setAttribute("aria-expanded", "false");
     if (focusBtn) btn.focus();

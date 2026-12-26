@@ -4,6 +4,39 @@
 const cam = { stream: null, rec: null, busy: false, id: "", from: 0, at: 0, tick: 0, over: localStorage.getItem("cam-over") === "1", queue: Promise.resolve(), done: null, turn: 0 };
 const CAM_TYPES = ["video/webm;codecs=h264,opus", "video/webm;codecs=vp8,opus", "video/webm"];
 
+// The chosen camera and microphone, and no other: as a mere wish ("ideal") the browser takes
+// another camera that fits the picture size better. One that is gone is left out.
+async function camOpen(cid, mid) {
+  const only = (id) => (id ? { deviceId: { exact: id } } : {});
+  const ways = [[cid, mid], [cid, ""], ["", mid], ["", ""]].filter(([c, m], i, all) => all.findIndex(([a, b]) => (a || "") === (c || "") && (b || "") === (m || "")) === i);
+  for (const [c, m] of ways) {
+    try {
+      const s = await navigator.mediaDevices.getUserMedia({
+        video: { ...only(c), width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 60 } },
+        audio: { ...only(m), echoCancellation: true, noiseSuppression: true },
+      });
+      if (cid && !c) localStorage.removeItem("cam-id");
+      if (mid && !m) localStorage.removeItem("cam-mic");
+      return s;
+    } catch (err) {
+      if (!["OverconstrainedError", "NotFoundError"].includes(err?.name) || !(c || m)) throw err;
+    }
+  }
+}
+// Another camera or microphone. If it doesn't start, the ones from before come back.
+async function camSwitch(key, id) {
+  const now = (kind) => cam.stream?.getTracks().find((t) => t.kind === kind)?.getSettings().deviceId || "";
+  const was = { "cam-id": now("video"), "cam-mic": now("audio") };
+  localStorage.setItem(key, id);
+  await camOn();
+  if (cam.stream || !cam.error || st.tab !== "camera" || !st.doc) return;
+  const why = cam.error;
+  for (const k in was) if (was[k]) localStorage.setItem(k, was[k]);
+  cam.error = "";
+  await camOn();
+  if (cam.stream) moSay(why);
+}
+
 async function camOn() {
   if (cam.busy) return;
   cam.busy = true;
@@ -12,10 +45,7 @@ async function camOn() {
   try {
     cam.stream?.getTracks().forEach((t) => t.stop());
     cam.stream = null;
-    const s = await navigator.mediaDevices.getUserMedia({
-      video: { ...(cid ? { deviceId: cid } : {}), width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 60 } },
-      audio: { ...(mid ? { deviceId: mid } : {}), echoCancellation: true, noiseSuppression: true },
-    });
+    const s = await camOpen(cid, mid);
     // The tab was left while Windows was still starting the camera.
     if (turn !== cam.turn || st.tab !== "camera" || !st.doc) { s.getTracks().forEach((t) => t.stop()); return; }
     cam.stream = s;
@@ -23,9 +53,9 @@ async function camOn() {
     s.getVideoTracks()[0].onended = () => { if (cam.stream === s) { camClose(); camDraw(); moSay(T("The camera was unplugged or another program took it.")); } };
   } catch (err) {
     uiLog("camera: " + err);
-    cam.error = err?.name === "NotAllowedError" ? T("Windows doesn't let Clipper use the camera. Turn it on in Windows: Settings → Privacy → Camera, and also for the microphone.")
-      : err?.name === "NotFoundError" ? T("No camera or no microphone found. Plug it in and try again.")
-      : T("The camera doesn't start. Another program, like Discord, may be using it. Turn it off there and try again.");
+    cam.error = err?.name === "NotAllowedError" ? T("Windows blocks the camera or microphone. Allow them in Settings → Privacy.")
+      : err?.name === "NotFoundError" ? T("No camera or microphone found.")
+      : T("The camera doesn't start. Is another program using it?");
     // A camera that was chosen before and is gone now: next time any camera will do.
     localStorage.removeItem("cam-id"); localStorage.removeItem("cam-mic");
   } finally { cam.busy = false; if (turn === cam.turn) camDraw(); }
@@ -71,8 +101,8 @@ async function camStop() {
       if (st.doc !== doc) return;
       const k = stUid();
       doc.media[k] = { ...m, name: T("Camera"), added: true, cam: true };
-      if (cam.wasOver) { const l = mediaLayer(k, cam.at, 0); stEdit(() => camCorner(l)); } else addMain(k, cam.at);
-      moSay(cam.wasOver ? T("Your camera lies over the clips. Drag it in the video to where you want it.") : T("Your recording is a piece of the video now."));
+      if (cam.wasOver) { const l = mediaLayer(k, cam.at, 0); stEdit(() => { frameStart(l); camCorner(l); const o = itemAt(l.at); if (o) tieTo(l, o.i); }); } else addMain(k, cam.at);
+      moSay(cam.wasOver ? T("Your camera is on the timeline.") : T("Your recording is a piece of the video now."));
     } catch (err) { say(err); }
     cam.saving = null;
     camDraw();
@@ -96,7 +126,7 @@ function camPanel() {
   if (!cam.stream) {
     const on = btn(cam.busy ? T("Starting…") : T("Turn the camera on"), camOn, "primary wide");
     on.disabled = cam.busy;
-    return [on, ...(cam.error ? [mk("p", "st-err", cam.error)] : []), hint(T("Record yourself, with sound. The camera goes off when you leave this tab."))];
+    return [on, ...(cam.error ? [mk("p", "st-err", cam.error)] : []), frameSetting()];
   }
   const v = mk("video", "cam-view"), go = btn("", () => (cam.rec ? camStop() : camStart()), "wide cam-go" + (cam.rec ? " on" : " primary"));
   v.srcObject = cam.stream; v.muted = true; v.autoplay = true; v.playsInline = true;
@@ -105,16 +135,16 @@ function camPanel() {
   const pick = (label, kind, key) => {
     const row = mk("label", "st-row"), s = mk("select"), now = cam.stream.getTracks().find((t) => t.kind === kind.slice(0, 5))?.getSettings().deviceId;
     for (const d of cam.all.filter((x) => x.kind === kind && !["default", "communications"].includes(x.deviceId))) s.add(new Option(d.label || label, d.deviceId, false, d.deviceId === now));
-    s.onchange = () => { localStorage.setItem(key, s.value); camOn(); };
+    s.onchange = () => camSwitch(key, s.value);
     s.disabled = !!cam.rec;
     row.append(mk("span", "", label), s);
     window.enhanceSelect?.(s);
     return row;
   };
-  const how = chips(T("Where does it go?"), [[false, T("A piece of its own")], [true, T("Over the clip")]], cam.over, (o) => { cam.over = o; localStorage.setItem("cam-over", o ? "1" : "0"); camDraw(); });
+  const how = chips(T("Where does it go?"), [[false, T("Between the clips")], [true, T("Over the clip")]], cam.over, (o) => { cam.over = o; localStorage.setItem("cam-over", o ? "1" : "0"); camDraw(); });
   for (const b of how.querySelectorAll("button")) b.disabled = !!cam.rec;
-  return [v, go, how, hint(cam.over ? T("Your video plays along from the line while you talk. Use a headset, or the sound gets in twice.") : T("It comes between two clips, at the line.")),
-    pick(T("Camera"), "videoinput", "cam-id"), pick(T("Microphone"), "audioinput", "cam-mic")];
+  return [v, go, how, ...(cam.over ? [hint(T("The video plays along. Use a headset."))] : []),
+    pick(T("Camera"), "videoinput", "cam-id"), pick(T("Microphone"), "audioinput", "cam-mic"), frameSetting()];
 }
 document.addEventListener("visibilitychange", () => { if (document.hidden && cam.stream && !cam.rec) { camOff(); camDraw(); } });
 

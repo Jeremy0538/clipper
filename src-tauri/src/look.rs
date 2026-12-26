@@ -103,6 +103,18 @@ pub fn shake(fx: &Fx, from: f64, speed: f64, first: i64, n: i64, w: i64, h: i64)
     format!(",perspective={}:interpolation=linear:eval=frame", c.join(":"))
 }
 
+/// The same knock for a layer: only its place, as (x, y) in pixels. `f`: the layer's frame.
+pub fn knock(fx: &Fx, from: f64, speed: f64, f: &str, h: i64) -> Option<(String, String)> {
+    let (mut x, mut y) = (vec![], vec![]);
+    for s in fx.shakes.iter().filter(|s| s.len > 0 && s.t.is_finite()) {
+        let k = format!("(({f})-({:.3}))", (s.t - from) / speed * 60.0);
+        let a = format!("gte({k},0)*lt({k},{})*{:.5}*pow(1-{k}/{},2)", s.len, 0.03 * s.s.clamp(0.0, 3.0) * h as f64, s.len);
+        x.push(format!("{a}*(0.6*sin({k}*0.9)+0.4*sin({k}*1.7+1))"));
+        y.push(format!("{a}*(0.6*sin({k}*1.1+2)+0.4*sin({k}*2.1))"));
+    }
+    (!x.is_empty()).then(|| (x.join("+"), y.join("+")))
+}
+
 /// The box that hides a name or the chat: `at` = its start in this piece, in frames.
 pub struct Hide<'a> {
     pub how: &'a str,
