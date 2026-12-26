@@ -40,13 +40,13 @@ function tieAll(doc) {
 }
 /** Dragging something that is locked. */
 function tieSay(l) {
-  moSay(tieOwner(l) ? T("This is locked to its clip, so they stay in step. Click the lock on it to move it.") : T("This is locked. Click the lock on it to move it."));
+  moSay(tieOwner(l) ? T("Locked to its clip. Click the lock to move it.") : T("Locked. Click the lock to move it."));
   const b = tlEls.get(l.id)?.querySelector(".tl-lock");
   if (b && motionOk()) b.animate([{ scale: 1 }, { scale: 1.6 }, { scale: 1 }], { duration: 320, easing: EASE });
 }
 function tieSet(v, on) {
   stEdit(() => { for (const l of v) { if (on === !!tieOf(l)) delete l.lock; else l.lock = on; } }, { anim: false });
-  moSay(on ? T("Locked. It can't be dragged by accident now.") : T("Unlocked. You can drag it now."));
+  moSay(on ? T("Locked") : T("Unlocked"));
 }
 /** Back to the moment of the clip where it belongs, and locked again. */
 function tieBack(l) {
@@ -54,7 +54,7 @@ function tieBack(l) {
   if (!o) return;
   // Only the part that falls on the clip; a loose sound may begin earlier or go on longer.
   const cam = !stMedia(l).of, front = Math.max(0, cam ? o.start - o.at : -o.at), left = cam ? o.start + o.i.len - o.at - front : Infinity;
-  if (l.len - front < 6 || left < 6) return moSay(T("The part of the clip where it belongs is cut away."));
+  if (l.len - front < 6 || left < 6) return moSay(T("That part of the clip was cut out."));
   stEdit(() => {
     const n = findItem(l.id);
     n.at = o.at + trimItem(n, front, 0);
@@ -76,7 +76,7 @@ tmWhen(() => au.marks.push((e, i) => {
   const key = `${on}${off}`;
   if (b.key === key) return;
   b.key = key; b.innerHTML = TIE_PIC[on ? "on" : "off"]; b.classList.toggle("open", !on); b.classList.toggle("moved", off);
-  b.title = [on ? T("Locked. Click to be able to drag it.") : T("Not locked. Click to lock it."), off ? T("It is not in its own place.") : ""].filter(Boolean).join("\n");
+  b.title = [on ? T("Locked. Click to unlock.") : T("Unlocked. Click to lock."), off ? T("It is not in its own place.") : ""].filter(Boolean).join("\n");
 }));
 const tieSvg = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9.5" rx="2"/><path d="${d}"/></svg>`;
 const TIE_PIC = { on: tieSvg("M8 11V8a4 4 0 0 1 8 0v3"), off: tieSvg("M8 11V7a4 4 0 0 1 7.6-1.7") };
@@ -91,7 +91,7 @@ TM.down.unshift((e) => {
 });
 (TM.panel.place ||= []).push((i) => {
   if (inMain(i.id) || !i.sync || !tieOf(i)) return null;
-  const on = tieLocked(i), off = tieOff(i), v = [hint(on ? T("It goes along with the clip and can't be dragged away.") : T("You can drag it. It does not stay in step with the clip."))];
+  const on = tieLocked(i), off = tieOff(i), v = [];
   if (Math.abs(off) > 1) v.push(hint(off > 0 ? TF("Now {time} later than its own place.", { time: secsText(off) }) : TF("Now {time} earlier than its own place.", { time: secsText(-off) })), btn(T("Back to its place"), () => tieBack(findItem(i.id)), "wide primary"));
   v.push(btn(on ? T("Unlock") : T("Lock it here"), () => tieSet([findItem(i.id)], !on), "wide"));
   return block(on ? T("Locked to the clip") : T("Not locked"), ...v);

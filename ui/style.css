@@ -728,6 +728,7 @@ button.pk.play { color:var(--accent); }
 /* Too little room: the two for the cuts go first. */
 .st-transport, .ed-transport { container-type:inline-size; }
 @container (width < 410px) { .st-transport .pk-cut { display:none; } }
+@container (width < 330px) { .st-transport > :is(#st-time, .spacer) { display:none; } .st-transport > .pk:not(.pk-cut) { flex:1 1 0; } .st-transport > button#st-full { margin-left:0; } }
 @container (width < 620px) { .ed-transport .pk-cut { display:none; } }
 .pk svg.ico { width:24px; height:24px; fill:currentColor; stroke-width:1.6; }
 .pk .bar { stroke-width:2.6; }

@@ -6,3 +6,4 @@
 .fr-pic canvas { position:absolute; inset:0; width:100%; height:100%; }
 .fx-barbox { position:absolute; pointer-events:none; }
 .fx-aa { display:grid; place-items:center; font:700 20px/1 "Segoe UI", system-ui, sans-serif; color:#fff; text-decoration:none; }
+#st-panel > button + div > .st-block { margin-top:16px; }

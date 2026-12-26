@@ -72,7 +72,7 @@ function tlFillZooms(e, i) {
   box.key = key;
   box.replaceChildren(...(i.zooms || []).map((z, k) => {
     const b = mk("div", "tl-zoom" + (st.zoom === k && st.sel.has(i.id) ? " on" : ""));
-    b.innerHTML = ico("zoom") + '<i class="z-r"></i>'; b.dataset.zoom = k; b.title = T("Zoom: drag to move, drag the end to make it longer");
+    b.innerHTML = ico("zoom") + '<i class="z-r"></i>'; b.dataset.zoom = k; b.title = T("Drag to move. Drag the end to change the length.");
     b.style.left = z.at * st.pps + "px"; b.style.width = Math.max(8, z.len * st.pps) + "px";
     return b;
   }), ...shakeBlocks(i));

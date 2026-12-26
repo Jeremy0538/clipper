@@ -79,7 +79,7 @@ async function studioClose() {
   await stSaveNow();
   if (st.saveState === "bad" && !st.leaveBad) {
     st.leaveBad = true;
-    return moSay(T("Your last changes aren't saved. Try again in a moment, or go back once more to leave without them."));
+    return moSay(T("Not saved. Go back again to leave without your last changes."));
   }
   const v = $("view-studio");
   if (motionOk() && !v.classList.contains("hidden")) { v.classList.add("leaving"); await new Promise((r) => setTimeout(r, 150)); v.classList.remove("leaving"); }
@@ -283,7 +283,7 @@ function stDelete() {
     st.sel.clear();
     if (k >= 0) st.t = s[k];
   }, { ripple: true });
-  if (before - layers > st.doc.layers.length) moSay(T("What was on this clip went with it. Ctrl+Z brings everything back."));
+  if (before - layers > st.doc.layers.length) moSay(T("Deleted, with everything on the clip."));
 }
 // Q and W: throw away the part before or after the playhead.
 function stTrimTo(left) {
@@ -316,7 +316,7 @@ function stCopy(cut) {
   const from = Math.min(...st.doc.layers.filter((l) => st.sel.has(l.id)).map((l) => l.at), ...st.doc.items.map((i, k) => (st.sel.has(i.id) ? s[k] : 1e9)));
   board.push(...st.doc.layers.filter((l) => st.sel.has(l.id)).map((l) => ({ ...forBoard(l), off: l.at - from })));
   if (!board.length) return;
-  if (cut) stDelete(); else moSay(TP(board.length, "Copied. Ctrl+V puts it at the line.", "{n} things copied. Ctrl+V puts them at the line."));
+  if (cut) stDelete(); else moSay(TP(board.length, "Copied. Ctrl+V puts it at the playhead.", "{n} things copied. Ctrl+V puts them at the playhead."));
 }
 // The nearest place between two clips.
 function cutNear(t) {
@@ -338,6 +338,8 @@ function stPaste() {
     const at0 = fresh.some((b) => b.main) ? starts()[k] : t;
     st.sel.clear();
     for (const b of fresh) { if (!b.main) { b.i.at = at0 + b.off; st.doc.layers.push(b.i); } st.sel.add(b.i.id); }
+    // Next to a piece of the clip it does not belong to: then it is loose.
+    for (const b of fresh) if (!b.main && b.i.sync && Math.abs(tieOff(b.i)) > 1) b.i.lock = false;
   }, { ripple: true });
 }
 // By the moment a clip was made; what has no moment stays behind the clip before it.
@@ -375,7 +377,7 @@ async function addClip(c, t = st.t) {
   if (!st.doc.known.includes(c.id)) st.doc.known.push(c.id);
   // Not twice by accident: the same clip again is only shown.
   const had = st.doc.items.find((i) => i.m === m);
-  if (had) { select(had.id); stSeek(starts()[st.doc.items.indexOf(had)]); tlShow(st.t); return moSay(T("This clip is in your video already. Here it is.")); }
+  if (had) { select(had.id); stSeek(starts()[st.doc.items.indexOf(had)]); tlShow(st.t); return moSay(T("This clip is already in your video.")); }
   const cam = await probeCam(c);
   if (st.doc) addMain(m, t, undefined, (i) => putCamera(c, i, cam));
 }
@@ -477,7 +479,7 @@ $("st-more").onclick = (e) => { e.stopPropagation(); const a = e.currentTarget; 
 ]); };
 async function versionsMenu(anchor) {
   const v = await invoke("project_versions", { id: st.id }).catch(() => []);
-  if (!v?.length) return moSay(T("There are no older versions yet. Clipper keeps one every few minutes while you work."));
+  if (!v?.length) return moSay(T("There are no older versions yet."));
   stMenu(anchor, v.slice(0, 10).map((at) => ({ label: fmtWhen(at), click: async () => {
     try {
       const old = await invoke("project_version", { id: st.id, at });

@@ -59,7 +59,7 @@ function moveBlock(l) {
     stEdit(() => { const n = findItem(l.id); if (!v) { n[len] = 0; delete n[k]; } else { if (v === "fade") delete n[k]; else n[k] = v; if (!(val(n, len) >= 4)) n[len] = 30; } });
     const n = findItem(l.id); if (v) play(out ? n.at + n.len - n[len] - 20 : n.at, out ? n.at + n.len : n.at + n[len] + 30);
   };
-  return block(T("Coming in and going"),
+  return block(T("Animation"),
     ...row(T("Start"), MOVES, val(l, "fin") > 0 ? l.fxIn || "fade" : "", end("fxIn", "fin"), "fin"),
     ...row(T("During"), LOOPS, l.fxLoop || "", (v) => { stEdit(() => { const n = findItem(l.id); if (v) n.fxLoop = v; else delete n.fxLoop; }); if (v) play(l.at + val(l, "fin"), l.at + Math.min(l.len, val(l, "fin") + 180)); }),
     ...row(T("End"), MOVES_OUT, val(l, "fout") > 0 ? l.fxOut || "fade" : "", end("fxOut", "fout", true), "fout"));

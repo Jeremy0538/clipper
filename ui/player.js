@@ -71,7 +71,7 @@ function drawText(l) {
   back();
   if (l.fx?.glow) { g.save(); g.shadowColor = l.color; g.shadowBlur = px * .6 * l.fx.glow; words(); words(); g.restore(); }
   words();
-  const r = { key, canvas: c, x: Math.round(l.x * st.doc.w - c.width / 2), y: Math.round(l.y * H - c.height / 2), w: c.width, h: c.height };
+  const r = { key, canvas: c, x: Math.round(l.x * st.doc.w - c.width / 2), y: Math.round(l.y * H - c.height / 2), w: c.width, h: c.height, more };
   textCache.set(l.id, r);
   return r;
 }

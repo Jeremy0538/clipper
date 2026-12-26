@@ -146,7 +146,7 @@ function lookPanel() {
   more.append(mirror);
   const shake = btn(T("Shake at this moment"), lookShake, "wide");
   setTimeout(lookMarks);
-  return [hint(T("For what you picked, or the clip at the line.")), block(T("Color"), grid), block(T("Extra"), more, shake), ...(window.hidePanel?.() || [])];
+  return [block(T("Color"), grid), block(T("Extra"), more, shake), ...(window.hidePanel?.() || [])];
 }
 // ---------- the shake: a block of its own on the timeline ----------
 // st.zoom = "s0", "s1"…: that shake is the one you clicked, as a number is for a zoom.
@@ -159,7 +159,7 @@ function shakeBlocks(i) {
     const at = shakeAtOf(i, q), b = mk("div", "tl-zoom shake" + (st.zoom === "s" + n && st.sel.has(i.id) ? " on" : ""));
     if (at + q.len <= 0 || at >= i.len) return "";
     b.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h3l2.5-7 4 14 3.5-11 2 4h3"/></svg><i class="z-r"></i>';
-    b.dataset.shake = "s" + n; b.title = T("Shake: drag to move, drag the end to make it longer");
+    b.dataset.shake = "s" + n; b.title = T("Drag to move. Drag the end to change the length.");
     b.style.left = at * st.pps + "px"; b.style.width = Math.max(12, q.len * st.pps) + "px";
     return b;
   }).filter(Boolean);
@@ -221,7 +221,7 @@ function lookBlock(i) {
   if (fx.glow) v.push(s(T("Glow"), "glow", 10, 150));
   const d = mk("details", "st-more"); d.append(mk("summary", "", T("Light and color")), s(T("Light"), "bri", -100, 100), s(T("Contrast"), "con", -50, 50), s(T("Color"), "sat", -100, 60), s(T("Warmer"), "warm", -100, 100));
   d.open = lookBlock.open || false; d.addEventListener("toggle", () => { lookBlock.open = d.open; });
-  const hold = btn(T("Hold to see it without"), null, "wide"), off = (on) => { if (lookOff !== on) { lookOff = on; stDraw(); } };
+  const hold = btn(T("Hold to compare"), null, "wide"), off = (on) => { if (lookOff !== on) { lookOff = on; stDraw(); } };
   hold.onpointerdown = (e) => { hold.setPointerCapture(e.pointerId); off(true); }; hold.onpointerup = hold.onpointercancel = hold.onblur = () => off(false);
   hold.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); off(true); } }; hold.onkeyup = () => off(false);
   const v2 = [hold];

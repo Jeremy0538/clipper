@@ -4,7 +4,7 @@
 //   dir: the way the picture moves. "slide" and "wipe" without it are from an older version and go
 //   left at one speed, so an old project looks as it did.
 const FX = {
-  fade: { name: K("Fade over"), group: 0, len: 30 },
+  fade: { name: K("Crossfade"), group: 0, len: 30 },
   black: { name: K("Via color"), group: 0, len: 40 },   // also "white" and "color"
   blur: { name: K("Haze"), group: 0, len: 40 },
   slide: { name: K("Push"), group: 1, len: 36, dirs: 4 },
@@ -171,7 +171,7 @@ function fxNew(kind, old) {
 const fxCut = () => (st.cut ? transPlace(st.cut) : clamp(cutNear(st.t), 1, st.doc.items.length - 1));
 /** kind: from the table, a whole transition, or "" for none. k: before which clip. */
 function setTrans(kind, everywhere, k = fxCut()) {
-  if (st.doc.items.length < 2) return moSay(T("A transition goes between two clips. Put a second clip on the timeline first."));
+  if (st.doc.items.length < 2) return moSay(T("You need two clips for a transition."));
   const i = st.doc.items[k], t = !kind ? null : kind.kind ? { ...kind } : i.trans && fxKind(i.trans.kind) === kind ? i.trans : fxNew(kind, i.trans);
   stEdit(() => { for (const x of everywhere ? st.doc.items.slice(1) : [i]) if (t) x.trans = { ...t }; else delete x.trans; });
   if (t) fxRemember(t);
@@ -194,7 +194,7 @@ function fxPress() {
 function fxTurns() {
   const v = fxLast();
   stEdit(() => st.doc.items.slice(1).forEach((x, n) => { x.trans = { ...v[n % v.length] }; }));
-  inspect(); moSay(T("Your last transitions now take turns. Ctrl+Z goes back."));
+  inspect(); moSay(T("Your last transitions now take turns."));
 }
 
 // ---------- the tiles ----------
@@ -250,9 +250,9 @@ function fxPanel() {
   const group = (name, v) => { const g = mk("div", "fx-grid"); g.append(...v); box.append(mk("h3", "", name), g); };
   if (last.length) group(T("Used last"), last.map((t) => tile(t, transName(t.kind))));
   FX_GROUPS.forEach((name, g) => group(T(name), [...(g ? [] : [tile(null, T("None"))]), ...Object.keys(FX).filter((x) => FX[x].group === g).map((x) => tile(fxNew(x), T(FX[x].name)))]));
-  const all = mk("button", "wide", T("Fade between all clips")); all.onclick = () => setTrans("fade", true);
+  const all = mk("button", "wide", T("Crossfade between all clips")); all.onclick = () => setTrans("fade", true);
   setTimeout(fxMarks);
-  return [hint(T("Click one: it goes between the two clips nearest to the line. Or drag it between two clips.")), box, all];
+  return [box, all];
 }
 // Which tile is on the cut you chose.
 function fxMarks() {
@@ -268,7 +268,7 @@ function cutPanel() {
   pick.classList.add("fx-narrow");   // where the tiles have no room next to it
   setTimeout(fxMarks);
   const v = [mk("h2", "", t ? transName(t.kind) : T("Transition")), hint(TF("Between {a} and {b}.", { a: tlLabel(a), b: tlLabel(i) })), pick];
-  if (!t) return [...v, mk("p", "hint fx-wide", T("Pick one on the left, or press T for your own."))];
+  if (!t) return v;
   const f = FX[fxKind(t.kind)], opts = [];
   if (f.dirs) {
     const row = mk("div", "st-row"), c = mk("div", "fx-dirs"), now = t.dir || (t.kind === "whip" || f.dirs === 2 ? "left" : "");
@@ -279,9 +279,9 @@ function cutPanel() {
   opts.push(slider(T("How long"), { min: 6, max: Math.max(6, most), step: 2, get: () => Math.min(most, i.trans.len), set: (x) => { i.trans.len = x; }, fmt: secsText, key: "tr" + i.id }));
   const mine = fxStore.get("fxFixed"), isMine = mine && JSON.stringify(mine) === JSON.stringify(t);
   const more = [btn(T("Use this one everywhere"), () => { stEdit(() => { for (const x of st.doc.items.slice(1)) x.trans = { ...t }; }); moSay(T("Now between all clips. Ctrl+Z goes back.")); }, "wide")];
-  if (fxLast().length > 1 && st.doc.items.length > 2) more.push(btn(T("Take turns with my last ones"), fxTurns, "wide"));
+  if (fxLast().length > 1 && st.doc.items.length > 2) more.push(btn(T("Alternate my last ones"), fxTurns, "wide"));
   more.push(btn(isMine ? T("This one is under the T key") : T("Put it under the T key"), () => { fxStore.set("fxFixed", { ...i.trans }); inspect(); moSay(T("Press T for it from now on.")); }, "wide"));
   more[more.length - 1].disabled = !!isMine;
-  more.push(btn(T("Take it away"), () => setTrans(""), "wide"));
+  more.push(btn(T("Remove"), () => setTrans(""), "wide"));
   return [...v, block("", ...opts), block("", ...more)];
 }

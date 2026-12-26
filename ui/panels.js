@@ -56,11 +56,11 @@ const PANELS = {
       b.onkeydown = (e) => { if (e.key === "Enter") make(st.t, 0); };
       return b;
     }));
-    return [hint(T("Click a style. The text appears at the line, and you type on the right.")), grid];
+    return [grid];
   },
   photos: () => [...filesPanel(false), ...(PANELS.effects ? [] : hidePanel())],
   sound: () => filesPanel(true),
-  trans: () => { const l = moveSel(); layFor = l?.id || ""; return l ? [hint(T("For what you picked. Click a cut between two clips for a transition.")), moveBlock(l)] : fxPanel(); },
+  trans: () => { const l = moveSel(); layFor = l?.id || ""; return l ? [moveBlock(l)] : fxPanel(); },
   camera: () => camPanel(),
   effects: () => { lookFor = lookKind(); return lookPanel(); },
   help: () => helpPanel(),
@@ -79,7 +79,7 @@ function filesPanel(sound) {
     e.onkeydown = (ev) => { if (ev.key === "Enter") mediaLayer(k, st.t, 0); };
     grid.append(e);
   }
-  const v = [add, hint(sound ? T("Music or a sound. It goes under your clips, at the line.") : T("They lie over your clips. Drop one between two clips to make it a piece of its own.")), grid];
+  const v = [add, grid];
   return sound ? auPanel(v) : v;
 }
 
@@ -148,8 +148,8 @@ const fadeBlock = (i) => block(T("Fade"), ...[["fin", T("In")], ["fout", T("Out"
 function moreBlock(i) {
   const d = mk("details", "st-more"), s = mk("summary", "", T("More: size, place, crop")), crop = (n, name) => slider(name, { min: 0, max: 45, get: () => val(i, "crop")[n] * 100, set: (x) => { i.crop = [...val(i, "crop")]; i.crop[n] = x / 100; }, fmt: pctText, key: "crop" + n + i.id });
   d.append(s, slider(T("Size"), { min: 5, max: 400, get: () => val(i, "s") * 100, set: (x) => { i.s = x / 100; }, fmt: pctText, key: "s" + i.id, tick: 100 }), slider(T("Turn"), { min: -180, max: 180, get: () => val(i, "rot"), set: (x) => { i.rot = x; }, fmt: (x) => x + "°", key: "rot" + i.id, tick: 0 }),
-    crop(0, T("Cut off left")), crop(2, T("Cut off right")), crop(1, T("Cut off top")), crop(3, T("Cut off bottom")),
-    btn(T("Back to normal"), () => stEdit(() => { for (const k of ["x", "y", "s", "rot", "crop"]) delete i[k]; if (!inMain(i.id)) i.s = .4; }), "small"));
+    crop(0, T("Crop left")), crop(2, T("Crop right")), crop(1, T("Crop top")), crop(3, T("Crop bottom")),
+    btn(T("Reset"), () => stEdit(() => { for (const k of ["x", "y", "s", "rot", "crop"]) delete i[k]; if (!inMain(i.id)) i.s = .4; }), "small"));
   return d;
 }
 function zoomBlock(i) {
@@ -157,10 +157,10 @@ function zoomBlock(i) {
   (i.zooms || []).forEach((z, k) => {
     const on = st.zoom === k, c = mk("div", "st-zoomed" + (on ? " on" : ""));
     if (!on) { c.append(btn(TF("Zoom at {time}", { time: stTime(z.at) }), () => { st.zoom = k; stSeek(starts()[st.doc.items.indexOf(i)] + z.at + Math.floor(z.len / 2)); tlMarks(); inspect(); }, "wide")); v.push(c); return; }
-    c.append(hint(T("Click in the video on what you want to see up close.")),
+    c.append(hint(T("Click in the video where to zoom.")),
       slider(T("How close"), { min: 110, max: 500, step: 5, get: () => z.s * 100, set: (x) => { cur(i, k).s = x / 100; }, fmt: (x) => (x / 100).toLocaleString(LOC(), { maximumFractionDigits: 1 }) + "×", key: "zs" + i.id + k }),
       slider(T("How long"), { min: 12, max: Math.max(12, i.len - z.at), get: () => z.len, set: (x) => { cur(i, k).len = x; }, fmt: secsText, key: "zl" + i.id + k }),
-      slider(T("Moving in and out"), { min: 1, max: 60, get: () => z.ease, set: (x) => { cur(i, k).ease = x; }, fmt: (x) => (x < 4 ? T("At once") : secsText(x)), key: "ze" + i.id + k }),
+      slider(T("Zoom in and out time"), { min: 1, max: 60, get: () => z.ease, set: (x) => { cur(i, k).ease = x; }, fmt: (x) => (x < 4 ? T("At once") : secsText(x)), key: "ze" + i.id + k }),
       ...tmPanel("zoom", i, k),
       btn(T("Remove this zoom"), () => { st.zoom = null; stEdit(() => { i.zooms.splice(k, 1); if (!i.zooms.length) delete i.zooms; }); }, "small"));
     v.push(c);
@@ -168,7 +168,7 @@ function zoomBlock(i) {
   const add = btn(T("Zoom in here"), () => {
     const n = clamp(Math.round(st.t) - starts()[st.doc.items.indexOf(i)], 0, i.len - 1), zs = i.zooms || [];
     const room = Math.min(i.len, ...zs.filter((z) => z.at > n).map((z) => z.at)) - n;
-    if (zs.some((z) => n >= z.at && n < z.at + z.len) || room < 12) return moSay(T("There is a zoom here already, or there is no room. Move the line first."));
+    if (zs.some((z) => n >= z.at && n < z.at + z.len) || room < 12) return moSay(T("No room for a zoom here."));
     stEdit(() => { i.zooms = [...zs, { at: n, len: Math.min(150, room), s: 2, x: .5, y: .5, ease: 20 }].sort((a, b) => a.at - b.at); st.zoom = i.zooms.findIndex((z) => z.at === n); });
     stSeek(st.t + Math.min(30, room / 2));
   }, "wide");
@@ -193,7 +193,7 @@ function itemPanel(i) {
   if (!m) return window.hideSettings?.(i) || textPanel(i);
   const head = mk("div", "st-title");
   head.append(mk("h2", "", tlLabel(i)), mk("small", "", [m.made ? fmtWhen(m.made) : "", secsText(i.len)].filter(Boolean).join(" · ")));
-  if (m.gone) return [head, hint(T("This file can't be found any more. Delete it here, or ask your friend to send it again."))];
+  if (m.gone) return [head, hint(T("This file is missing."))];
   const v = [head];
   v.push(...tmPanel("place", i));
   if (main) v.push(zoomBlock(i), ...tmPanel("zoomed", i));
@@ -210,10 +210,10 @@ function itemPanel(i) {
     if (i.still) v.splice(v.indexOf(null), 2, stillBlock(i)); else v.push(stillBlock(i));
     const fill = rectOf({ ...i, s: 1 }, m), full = Math.max(st.doc.w / fill.w, st.doc.h / fill.h);
     if (main && full > 1.01) v.push(block(T("Picture"), chips("", [[1, T("Black bars")], [full, T("Fill the screen")]], Math.abs(val(i, "s") - full) < .01 ? full : val(i, "s") === 1 ? 1 : -1, (s) => stEdit(() => { i.s = s; i.x = i.y = .5; }))));
-    if (!main) v.push(block(T("Place"), placeGrid(i), slider(T("See-through"), { min: 0, max: 90, get: () => 100 - val(i, "op") * 100, set: (x) => { i.op = 1 - x / 100; }, fmt: pctText, key: "op" + i.id })));
+    if (!main) v.push(block(T("Place"), placeGrid(i), slider(T("Transparency"), { min: 0, max: 90, get: () => 100 - val(i, "op") * 100, set: (x) => { i.op = 1 - x / 100; }, fmt: pctText, key: "op" + i.id })));
     v.push(frameBlock(i), lookBlock(i));
     v.push(moreBlock(i));
-    if (!m.clip || !main) v.push(btn(main ? T("Lay it over the clips") : T("Make it a piece of its own"), () => swapTrack(i, main), "wide"));
+    if (!m.clip || !main) v.push(btn(main ? T("Put above the clips") : T("Put between the clips"), () => swapTrack(i, main), "wide"));
   }
   return placeFirst(v.filter(Boolean));
 }
@@ -233,7 +233,7 @@ function placeGrid(i) {
     const b = mk("button", "");
     b.title = T("Put it here"); b.setAttribute("aria-label", T("Put it here"));
     b.onclick = () => stEdit(() => {
-      const r = i.m ? rectOf(i) : drawText(i), W = st.doc.w, H = st.doc.h, pad = H * .03, w = r.w / 2 + pad, h = r.h / 2 + pad;
+      const r = i.m ? rectOf(i) : drawText(i), W = st.doc.w, H = st.doc.h, pad = H * .03 - (r.more || 0) / 2, w = r.w / 2 + pad, h = r.h / 2 + pad;
       i.x = x === .5 ? .5 : x ? 1 - w / W : w / W; i.y = y === .5 ? .5 : y ? 1 - h / H : h / H;
     });
     g.append(b);
@@ -278,9 +278,9 @@ function textPanel(i) {
   const own = pcFonts(i);
   return [mk("h2", "", T("Text")), a, shakePanel(i),
     block(T("Look"), slider(T("Size"), { min: 2, max: 40, step: .5, get: () => i.size * 100, set: (x) => { i.size = x / 100; }, fmt: (x) => String(Math.round(x * 2)), key: "size" + i.id }),
-      swatches(T("Color"), i.color, set("color")), swatches(T("Edge"), i.line, set("line"), true), swatches(T("Box behind it"), i.box, set("box"), true)),
+      swatches(T("Color"), i.color, set("color")), swatches(T("Edge"), i.line, set("line"), true), swatches(T("Background"), i.box, set("box"), true)),
     block(T("Font"), fonts, own), block(T("Place"), placeGrid(i), slider(T("Turn"), { min: -45, max: 45, get: () => val(i, "rot"), set: (x) => { i.rot = x; }, fmt: (x) => x + "°", key: "rot" + i.id, tick: 0 }),
-      chips(T("Lines"), [["left", T("Left")], ["center", T("Middle")], ["right", T("Right")]], i.align, set("align"))), moveBlock(i), lookBlock(i)];
+      chips(T("Lines"), [["left", T("Left")], ["center", T("Middle")], ["right", T("Right")]], i.align, set("align"))), moveBlock(i), lookBlock(i)].filter(Boolean);
 }
 function manyPanel() {
   const v = [...st.sel].map(findItem).filter((i) => i && stMedia(i)?.tracks?.length);
@@ -297,7 +297,9 @@ function boxOf(i) {
   const main = inMain(i.id), at0 = main ? starts()[st.doc.items.indexOf(i)] : i.at, t = Math.floor(st.t);
   if (t < at0 || t >= at0 + i.len) return null;
   if (main && val(i, "s") === 1 && !val(i, "rot") && val(i, "x") === .5 && val(i, "y") === .5 && !val(i, "crop").some(Boolean)) return null;
-  return i.m ? rectOf(i) : drawText(i);
+  if (i.m) return rectOf(i);
+  const d = drawText(i), m = d.more || 0;   // without the room for its shadow
+  return { x: d.x + m / 2, y: d.y + m / 2, w: d.w - m, h: d.h - m };
 }
 function pickBox() {
   const b = $("st-pick"), i = picked(), z = i && st.zoom != null && i.zooms?.[st.zoom], q = i && !z && !st.playing && boxOf(i);

@@ -6,7 +6,7 @@ const TRACKS = {
   text: [K("Text"), '<path d="M5 7V5h14v2M12 5v14M9.5 19h5"/>'],
   photo: [K("Photos"), '<rect x="4" y="5" width="16" height="14" rx="2"/><path d="m5 17 5-5 4 4 2-2 4 4"/><circle cx="15.5" cy="9.5" r="1.2"/>'],
   video: [K("Video"), '<rect x="3.5" y="5.5" width="17" height="13" rx="2"/><path d="m10.5 9.5 4 2.5-4 2.500z"/>'],
-  hide: [K("Hidden spot"), '<path d="M2.5 12C5 7.8 8.3 5.8 12 5.800s7 2 9.5 6.200c-2.5 4.2-5.8 6.2-9.5 6.200S5 16.2 2.5 12zM4.5 4.500l15 15"/>'],
+  hide: [K("Censored spot"), '<path d="M2.5 12C5 7.8 8.3 5.8 12 5.800s7 2 9.5 6.200c-2.5 4.2-5.8 6.2-9.5 6.200S5 16.2 2.5 12zM4.5 4.500l15 15"/>'],
   music: [K("Music"), '<path d="M9 17.500V6l10-2v11.5"/><circle cx="6.5" cy="17.5" r="2.5"/><circle cx="16.5" cy="15.5" r="2.5"/>'],
   sound: [K("Sound"), '<path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 10.500v3"/>'],
   layer: [K("Layer"), '<path d="m12 4 8.5 4.500L12 13 3.5 8.500zM3.5 13 12 17.5 20.5 13"/>'],

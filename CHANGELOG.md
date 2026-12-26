@@ -4,6 +4,16 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.10.0-test.18
+
+- Editor mode: a camera and loosened sound are locked to their clip. Click the lock to move them, and put them back in their place with one click.
+- Editor mode: a camera, photo or text can come in, move and go: zoom, pop, slide, spin, float, wobble and more.
+- Editor mode: effects also work on a camera, photo or text. Texts get a shadow or a glow.
+- Editor mode: borders for your camera, such as a line, round corners, a circle or neon. Choose one for all new cameras.
+- Editor mode: a shake is a block on the clip now. Drag it, make it longer, or click it to change only that one.
+- Editor mode: clearer buttons, less text and better Dutch.
+- Editor mode: fixed a pasted camera that was locked in the wrong place, slow motion that ran past the end of a camera, and play buttons that fell off a small window.
+
 ## 0.10.0-test.17
 
 - Editor mode: choosing another camera or microphone in the Camera tab works now. It kept using the first one.
