@@ -184,6 +184,7 @@
 #st-line::before { content:""; position:absolute; left:-5px; top:0; border:6px solid transparent; border-top:9px solid var(--fg); border-bottom:0; }
 #st-snap { position:absolute; left:0; top:24px; bottom:0; z-index:5; width:1px; background:var(--boost); opacity:0; pointer-events:none; }
 #st-snap.on { opacity:1; }
+#st-snap.light { opacity:.45; }
 
 /* Export */
 #st-ex { position:fixed; inset:var(--tb) 0 0 0; z-index:20; display:flex; align-items:center; justify-content:center; padding:16px; background:var(--scrim); animation:fade-in .22s ease-out; }

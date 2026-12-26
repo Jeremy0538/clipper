@@ -32,18 +32,21 @@ function cutSpan(b, k, d) {
 function cutDrag(e, i, side) {
   if (e.button !== 0) return;
   e.stopPropagation(); e.preventDefault(); stPause();
-  const k = st.doc.items.indexOf(i), x0 = e.clientX, from = transOf(k).len, key = "span" + i.id + Date.now();
+  const k = st.doc.items.indexOf(i), x0 = e.clientX, from = transOf(k).len, at = starts()[k], head = st.t, key = "span" + i.id + Date.now();
   st.sel.clear(); st.cut = i.id; st.zoom = null; cutHeld = i.id;
   document.body.classList.add("tl-siding");
   stSeek(starts()[k]); tlDraw(false); stButtons(); inspect();
   const move = (v) => {
     // Both sides move, so the middle stays on the cut.
-    const len = clamp(Math.round((from / 2 + side * (v.clientX - x0) / st.pps)) * 2, 6, Math.max(6, cutMost(k)));
+    const want = at + side * from / 2 + (v.clientX - x0) / st.pps;
+    snapHead = head;
+    const s = snapTo(want, null, { cut: i.id, skip: [at, at + side * from / 2] }), len = clamp(Math.round(side * ((s ?? want) - at)) * 2, 6, Math.max(6, cutMost(k)));
+    snapLine(s != null && Math.abs(at + side * len / 2 - s) < 1 ? s : null);
     if (len !== i.trans.len) stEdit(() => { i.trans.len = len; }, { key, anim: false });
   };
   const up = () => {
     removeEventListener("pointermove", move); removeEventListener("pointerup", up); removeEventListener("pointercancel", up);
-    cutHeld = null; document.body.classList.remove("tl-siding"); tlDraw(false); inspect();
+    cutHeld = snapHead = null; snapLine(null); document.body.classList.remove("tl-siding"); tlDraw(false); inspect();
   };
   addEventListener("pointermove", move); addEventListener("pointerup", up); addEventListener("pointercancel", up);
 }

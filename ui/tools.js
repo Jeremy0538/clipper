@@ -26,16 +26,6 @@ const tmExport = (data) => { for (const [, f] of [...TM.out].sort((a, b) => a[0]
 const tmMusic = (l) => isSound(l) && l.len > 15 * FPS && !stMedia(l)?.of;   // stays where it is; `of`: the sound of a clip, that goes along
 const tmStart = (i) => (inMain(i.id) ? starts()[st.doc.items.indexOf(i)] : i.at);
 const tmWhen = (f) => document.addEventListener("DOMContentLoaded", f);
-// Sticking to edges: around snapTo of timeline.js, so that one stays as it is.
-tmWhen(() => {
-  const was = snapTo;
-  window.snapTo = (f, not) => {
-    if (TM.loose()) return null;
-    const near = [was(f, not), ...tmSnaps(not)].filter((x) => x != null && Math.abs(x - f) * st.pps < 7);
-    return near.length ? near.reduce((a, x) => (Math.abs(x - f) < Math.abs(a - f) ? x : a)) : null;
-  };
-});
-
 // ---------- the menu ----------
 // The picture in front of a row, by its `g`.
 const TM_PIC = {
@@ -182,7 +172,7 @@ $("st-tl").addEventListener("pointerdown", (e) => {
 function tmDrag(e, { fn, opts, end, click }) {
   const was = shot(), key = "tm" + Date.now(), x0 = e.clientX, s0 = tlBox.scrollLeft;
   let moved = false;
-  stPause(); document.activeElement?.blur?.();
+  stPause(); document.activeElement?.blur?.(); snapHead = st.t;
   const move = (v) => {
     if (v.pointerId !== e.pointerId) return;
     if (!moved && Math.abs(v.clientX - x0) < 4) return;
@@ -195,7 +185,7 @@ function tmDrag(e, { fn, opts, end, click }) {
   const up = (v) => {
     if (v.pointerId !== e.pointerId) return;
     for (const [n, f] of [["pointermove", move], ["pointerup", up], ["pointercancel", up]]) removeEventListener(n, f, true);
-    document.body.classList.remove("tm-dragging"); snapLine(null); lastKey = "";
+    document.body.classList.remove("tm-dragging"); snapLine(null); snapHead = null; lastKey = "";
     // Nothing changed after all: no empty step in Undo.
     if (moved && st.undo[st.undo.length - 1] === shot()) { st.undo.pop(); stButtons(); }
     if (!moved) return click?.(v);
@@ -378,7 +368,7 @@ TM.out.push([90, (d) => {
 // The magnet: edges stick to each other. Off for good with the button, off for a moment with Ctrl.
 let tmMagnet = localStorage.getItem("clipper-magnet") !== "off", tmCtrl = false;
 addEventListener("pointermove", (e) => { tmCtrl = e.ctrlKey; }, true);
-TM.loose = () => !tmMagnet || (tmCtrl && !!(tlDrag || document.querySelector(".tm-dragging, .st-ghost")));
+TM.loose = () => !tmMagnet || (tmCtrl && !!(tlDrag || document.querySelector(".tm-dragging, .tl-siding, .st-ghost")));
 {
   const b = tmButton("tm-snap", '<path d="M5 4v8a7 7 0 0 0 14 0V4h-4.5v8a2.5 2.5 0 0 1-5 0V4H5Z"/><path d="M5 8h4.5M14.5 8H19"/>', K("Magnet"), K("Edges stick to each other (N). Hold Ctrl while you drag to switch it off for a moment."), () => {
     tmMagnet = !tmMagnet; localStorage.setItem("clipper-magnet", tmMagnet ? "on" : "off"); show();
@@ -673,7 +663,7 @@ TM.down.push((e) => {
   if (cut) {
     const id = cut.dataset.cut, k = st.doc.items.findIndex((i) => i.id === id), at = starts()[k], pair = tmPair(() => starts()[k]);
     return tmDrag(e, {
-      fn: (dx) => { const s = snapTo(at + dx), by = tmRoll(id, Math.round((s ?? at + dx) - at)); snapLine(at + by); st.t = at + by; pair.show(st.doc.items[k - 1], st.doc.items[k]); },
+      fn: (dx) => { const s = snapTo(at + dx, null, { skip: [at, at - (transOf(k)?.len || 0) / 2, at + (transOf(k)?.len || 0) / 2] }), by = tmRoll(id, Math.round((s ?? at + dx) - at)); snapLine(at + by); st.t = at + by; pair.show(st.doc.items[k - 1], st.doc.items[k]); },
       end: pair.off,
       click: () => cut.click(),
     });
