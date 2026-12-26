@@ -12,6 +12,7 @@ them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 - Editor mode: effects also work on a camera, photo or text. Texts get a shadow or a glow.
 - Editor mode: borders for your camera, such as a line, round corners, a circle or neon. Choose one for all new cameras.
 - Editor mode: a shake is a block on the clip now. Drag it, make it longer, or click it to change only that one.
+- Dropdowns unroll calmly from their button, like the rows in Games & apps. No more bounce when you click one.
 - Editor mode: clearer buttons, less text and better Dutch.
 - Editor mode: fixed a pasted camera that was locked in the wrong place, slow motion that ran past the end of a camera, and play buttons that fell off a small window.
 

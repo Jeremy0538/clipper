@@ -69,6 +69,7 @@
 
 /* The question mark on the right, right behind the word. It has its place already, so nothing moves. */
 #st-inspect .hp-h { display:flex; align-items:center; gap:5px; width:fit-content; max-width:100%; overflow:visible; }
+#st-inspect summary.hp-h { width:calc(100% + 16px); max-width:none; }   /* a row that folds open runs to the edge */
 #st-inspect h2.hp-h .hp-w { overflow:hidden; text-overflow:ellipsis; }
 .hp-w { min-width:0; cursor:help; }
 .hp-q { flex:none; position:relative; display:grid; place-items:center; width:18px; height:18px; margin:-1px 0; padding:0; border-radius:var(--r-sm); color:var(--on-help); background:var(--help); border-color:transparent; --bc:transparent; opacity:0; }

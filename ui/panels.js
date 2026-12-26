@@ -145,11 +145,13 @@ function volumeBlock(i) {
   return block(T("Sound"), ...v, ...auExtra([i]));
 }
 const fadeBlock = (i) => block(T("Fade"), ...[["fin", T("In")], ["fout", T("Out")]].map(([k, name]) => slider(name, { min: 0, max: Math.min(180, i.len), step: 5, get: () => val(i, k), set: (x) => { i[k] = x; }, fmt: (x) => (x ? secsText(x) : T("Off")), key: k + i.id })));
+let moreOpen = false;   // it stays open for the next clip, and when the panel is drawn again
 function moreBlock(i) {
   const d = mk("details", "st-more"), s = mk("summary", "", T("More: size, place, crop")), crop = (n, name) => slider(name, { min: 0, max: 45, get: () => val(i, "crop")[n] * 100, set: (x) => { i.crop = [...val(i, "crop")]; i.crop[n] = x / 100; }, fmt: pctText, key: "crop" + n + i.id });
   d.append(s, slider(T("Size"), { min: 5, max: 400, get: () => val(i, "s") * 100, set: (x) => { i.s = x / 100; }, fmt: pctText, key: "s" + i.id, tick: 100 }), slider(T("Turn"), { min: -180, max: 180, get: () => val(i, "rot"), set: (x) => { i.rot = x; }, fmt: (x) => x + "°", key: "rot" + i.id, tick: 0 }),
     crop(0, T("Crop left")), crop(2, T("Crop right")), crop(1, T("Crop top")), crop(3, T("Crop bottom")),
     btn(T("Reset"), () => stEdit(() => { for (const k of ["x", "y", "s", "rot", "crop"]) delete i[k]; if (!inMain(i.id)) i.s = .4; }), "small"));
+  d.open = moreOpen; d.ontoggle = () => { if (d.isConnected) moreOpen = d.open; };
   return d;
 }
 function zoomBlock(i) {
