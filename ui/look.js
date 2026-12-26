@@ -154,15 +154,28 @@ const shakeAtOf = (i, q) => (q.t - val(i, "in")) / val(i, "speed") * FPS;   // i
 const shakeOn = () => { const i = only(), n = /^s\d/.test(st.zoom) ? +st.zoom.slice(1) : -1; return i?.fx?.shakes?.[n] ? { i, n, q: i.fx.shakes[n] } : null; };
 const shakeEdit = (id, n, f) => { const i = findItem(id), w = (i.fx?.shakes || []).map((q) => ({ ...q })); if (w[n]) { f(w[n]); lookSet(i, "shakes", w); } };
 function shakeOff() { const { i, n } = shakeOn(); st.zoom = null; stEdit(() => { const x = findItem(i.id); lookSet(x, "shakes", x.fx.shakes.filter((_, k) => k !== n)); }); }
+const SHAKE_PIC = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20 13.5 10.5M11.5 8.5l4 4M17 3v4M15 5h4M20.5 11v3M19 12.5h3M8.5 3.5v3M7 5h3"/></svg>';
+/** A magic wand for each shake. Those that would lie on top of each other are one wand with their number. */
 function shakeBlocks(i) {
-  return (i.fx?.shakes || []).map((q, n) => {
-    const at = shakeAtOf(i, q), b = mk("div", "tl-zoom shake" + (st.zoom === "s" + n && st.sel.has(i.id) ? " on" : ""));
-    if (at + q.len <= 0 || at >= i.len) return "";
-    b.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h3l2.5-7 4 14 3.5-11 2 4h3"/></svg><i class="z-r"></i>';
-    b.dataset.shake = "s" + n; b.title = T("Drag to move. Drag the end to change the length.");
-    b.style.left = at * st.pps + "px"; b.style.width = Math.max(12, q.len * st.pps) + "px";
+  const least = 24, all = (i.fx?.shakes || []).map((q, n) => ({ n, at: shakeAtOf(i, q), end: shakeAtOf(i, q) + q.len })).filter((x) => x.end > 0 && x.at < i.len).sort((a, b) => a.at - b.at), groups = [];
+  for (const x of all) {
+    const left = Math.max(0, Math.min(x.at * st.pps, i.len * st.pps - least)), right = Math.max(left + least, x.end * st.pps), g = groups.at(-1);
+    if (g && left < g.right - 1) { g.of.push(x.n); g.right = Math.max(g.right, right); } else groups.push({ left, right, of: [x.n] });
+  }
+  return groups.map((g) => {
+    const on = st.sel.has(i.id) && g.of.some((n) => st.zoom === "s" + n), b = mk("div", "tl-zoom knock" + (on ? " on" : ""));
+    b.innerHTML = SHAKE_PIC;
+    if (g.of.length > 1) { b.append(mk("b", "", String(g.of.length))); b.dataset.many = g.of.join(); b.title = T("Click to choose the next one."); }
+    else { b.append(mk("i", "z-r")); b.title = T("Drag to move. Drag the end to change the length."); }
+    b.dataset.shake = "s" + g.of[0];
+    b.style.left = g.left + "px"; b.style.width = g.right - g.left - 1 + "px";
     return b;
-  }).filter(Boolean);
+  });
+}
+/** Choose shake `n` of a clip and show it. */
+function shakePick(i, n) {
+  if (!st.sel.has(i.id) || st.sel.size > 1) select(i.id);
+  st.zoom = "s" + n; stSeek(tmStart(i) + Math.max(0, Math.round(shakeAtOf(i, i.fx.shakes[n])))); tlMarks(); inspect();
 }
 function shakeDrag(d, by) {
   const { i, base } = d, n = +st.zoom.slice(1), q = base.fx.shakes[n], a = Math.round(shakeAtOf(base, q)), end = a + q.len, skip = [a, end].map((x) => d.start + x);
@@ -195,6 +208,11 @@ function shakePanel(i) {
   if (!on || on.i !== i) return null;
   const { n, q } = on, at = Math.max(0, Math.round(shakeAtOf(i, q))), get = (k) => findItem(i.id)?.fx?.shakes?.[n]?.[k] ?? 0;
   const c = mk("div", "st-zoomed on");
+  const all = i.fx.shakes.map((x, k) => k).sort((a, b) => i.fx.shakes[a].t - i.fx.shakes[b].t), k = all.indexOf(n);
+  if (all.length > 1) {
+    const nav = mk("div", "knock-nav"), go = (d, name, way) => { const b = btn("", () => shakePick(i, all[k + d]), "small"); b.innerHTML = `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="${way}"/></svg>`; b.title = name; b.setAttribute("aria-label", name); b.disabled = all[k + d] == null; return b; };
+    nav.append(go(-1, T("Previous"), "M15 5l-7 7 7 7"), mk("span", "", `${k + 1} / ${all.length}`), go(1, T("Next"), "M9 5l7 7-7 7")); c.append(nav);
+  }
   c.append(slider(T("How hard"), { min: 10, max: 300, get: () => get("s") * 100, set: (x) => shakeEdit(i.id, n, (w) => { w.s = x / 100; }), fmt: pctText, key: "fxsh" + n + i.id, tick: 100 }),
     slider(T("How long"), { min: 10, max: Math.max(10, Math.min(240, i.len - at)), get: () => get("len"), set: (x) => shakeEdit(i.id, n, (w) => { w.len = x; }), fmt: secsText, key: "fxsl" + n + i.id }),
     btn(T("Remove this shake"), shakeOff, "small"));

@@ -220,6 +220,10 @@ tlBox.addEventListener("pointerdown", (e) => {
     const i = findItem(c.dataset.id), z = e.target.closest(".tl-zoom"), main = inMain(i.id);
     const kind = z?.dataset.shake ? (e.target.classList.contains("z-r") ? "slen" : "smove") : z ? (e.target.classList.contains("z-r") ? "zlen" : "zmove") : e.target.classList.contains("h-l") ? "left" : e.target.classList.contains("h-r") ? "right" : "move";
     if (e.ctrlKey || e.shiftKey) { select(i.id, true); return; }
+    if (z?.dataset.many) {   // several shakes in one wand: each click takes the next
+      const of = z.dataset.many.split(",").map(Number), k = st.sel.has(i.id) ? of.indexOf(+String(st.zoom).slice(1)) : -1;
+      e.preventDefault(); return shakePick(i, of[(k + 1) % of.length]);
+    }
     if (z) { if (!st.sel.has(i.id) || st.sel.size > 1) select(i.id); st.zoom = z.dataset.shake || +z.dataset.zoom; tlMarks(); inspect(); }
     else if (!st.sel.has(i.id) || kind !== "move") select(i.id);
     tlDrag = { kind, i, main, el: c, head: st.t, x: e.clientX, y: e.clientY, f0: tlFrame(e.clientX), start: main ? starts()[st.doc.items.indexOf(i)] : i.at, was: shot(), base: JSON.parse(JSON.stringify(i)), order: [...st.doc.items], moved: false };
