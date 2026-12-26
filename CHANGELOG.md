@@ -6,6 +6,7 @@ them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
 ## 0.10.0-test.18
 
+- Library: select like in Windows. Ctrl+click adds a clip, Shift+click takes everything in between, Ctrl+A all of them. After that a normal click just opens a clip again. Delete and Esc work too.
 - Editor mode: a camera and loosened sound are locked to their clip. Click the lock to move them, and put them back in their place with one click.
 - Editor mode: a camera, photo or text can come in, move and go: zoom, pop, slide, spin, float, wobble and more.
 - Editor mode: effects also work on a camera, photo or text. Texts get a shadow or a glow.

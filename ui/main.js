@@ -688,7 +688,7 @@ function stopHover() {
 function startHover(thumb) {
   stopHover();
   hoverTimer = setTimeout(() => {
-    if (!thumb.isConnected || !thumb.matches(":hover") || selecting) return;
+    if (!thumb.isConnected || !thumb.matches(":hover") || lbSticky || lbHeld) return;
     hoverThumb = thumb;
     hoverVideo.src = thumb.dataset.src + "#t=1";
     thumb.querySelector(".dur").before(hoverVideo);

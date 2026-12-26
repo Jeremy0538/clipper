@@ -30,7 +30,8 @@ const lb = { kind: "", src: "", date: "", edit: "", star: false, q: "", sort: lb
 let libAll = [];          // the library minus what waits for Undo
 const CAM_ICON = `<svg class="ico" viewBox="0 0 24 24"><rect x="3" y="6.5" width="12.5" height="11" rx="2.5"/><path d="m15.5 11 5.5-3v8l-5.5-3"/></svg>`;
 let shownClips = [];      // the clips shown (the editor's ◀ ▶ and the viewer walk these)
-let selecting = false, selected = [];
+let selecting = false, selected = [];   // selecting: the bar of the selection shows
+let lbSticky = false, lbFrom = null, lbHeld = false;   // the Select button is on; the clip Shift+click counts from; Ctrl or Shift is down
 const lbMeta = new Map(); // path → { kind, src, text }
 const kindOf = (c) => c.kind === "image" ? "screenshot" : c.folder === "Recordings" ? "recording" : "clip";
 const srcLabel = (name) => name === "Desktop" ? T("Desktop") : name;
@@ -680,8 +681,12 @@ function lbSetAll() {
 // ---------- select: combine (in the order clicked) or delete ----------
 // Selected clips stay in the order they were clicked: that is the order Combine joins them in
 // (the number on each card).
+// As in Windows: Ctrl+click adds one, Shift+click takes all up to there, and the clips stay selected
+// after the key is let go. A normal click then opens a clip again. Only the Select button makes
+// every click select, until Done.
 function syncSelection() {
-  document.body.classList.toggle("selecting", selecting);
+  if (!selecting) lbSticky = false; else if (!lbSticky && !selected.length) selecting = false;
+  lbPointer();
   $("lib").classList.toggle("selecting", selecting);
   for (const el of $("lib").querySelectorAll(".pick button")) el.tabIndex = selecting ? 0 : -1;
   for (const el of $("lib").querySelectorAll(".norm button, .norm input")) el.tabIndex = selecting ? -1 : 0;
@@ -704,12 +709,37 @@ function syncSelection() {
     }
   }
 }
+const lbPointer = () => document.body.classList.toggle("selecting", lbSticky || lbHeld);
 function lbToggleSelect(path) {
+  lbFrom = path;
   const i = selected.indexOf(path);
   if (i >= 0) selected.splice(i, 1); else selected.push(path);
   syncSelection();
 }
-$("sel-mode").onclick = () => { selecting = true; lbPop(""); stopHover(); syncSelection(); $("sel-done").focus({ preventScroll: true }); };
+/** All clips from the last one you clicked up to this one; `add`: next to what was selected. */
+function lbSelectTo(path, add) {
+  const all = shownClips.map((c) => c.path), to = all.indexOf(path), a = all.indexOf(lbFrom), from = a < 0 ? to : a;
+  if (a < 0) lbFrom = path;
+  const range = all.slice(Math.min(from, to), Math.max(from, to) + 1);
+  if (from > to) range.reverse();
+  selected = add ? [...selected, ...range.filter((p) => !selected.includes(p))] : range;
+  selecting = true; syncSelection();
+}
+function lbClear() { selecting = false; selected = []; syncSelection(); }
+const lbHere = (e) => !$("view-clips").classList.contains("hidden") && !settingsOpen() && !viewing && !e.target.closest?.("input, textarea, select, [contenteditable]") && !document.querySelector(".share-menu:not(.closing)");
+document.addEventListener("keydown", (e) => {
+  if (!lbHere(e)) return;
+  if (e.key === "Control" || e.key === "Shift") { lbHeld = true; return lbPointer(); }
+  if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "a" && shownClips.length) { e.preventDefault(); stopHover(); selecting = true; $("sel-all").click(); }
+  else if (e.key === "Escape" && selecting && !e.defaultPrevented) lbClear();
+  else if (e.key === "Delete" && selected.length) { e.preventDefault(); $("sel-delete").click(); }
+});
+const lbLetGo = () => { if (lbHeld) { lbHeld = false; lbPointer(); } };
+document.addEventListener("keyup", (e) => { if (!e.ctrlKey && !e.shiftKey) lbLetGo(); });
+addEventListener("blur", lbLetGo);
+// A click beside the clips lets go of the selection.
+$("lib").addEventListener("click", (e) => { if (selecting && !lbSticky && !dragJustEnded() && !e.ctrlKey && !e.shiftKey && !e.target.closest(".clip, .bars, button, input, a, summary")) lbClear(); });
+$("sel-mode").onclick = () => { selecting = lbSticky = true; lbPop(""); stopHover(); syncSelection(); $("sel-done").focus({ preventScroll: true }); };
 $("sel-done").onclick = () => { selecting = false; selected = []; syncSelection(); $("sel-mode").focus({ preventScroll: true }); };
 // All shown clips; the ones not picked yet are added oldest first, after the picked ones.
 $("sel-all").onclick = () => {
@@ -912,17 +942,19 @@ function clipCard(c) {
   const thumb = el.querySelector(".thumb");
   thumb.onclick = () => {
     stopHover();
-    if (selecting || dragJustEnded()) return;   // the card's own click selects it; a drag is no click
+    if (lbSticky || dragJustEnded()) return;   // the card's own click selects it; a drag is no click
+    if (selecting) lbClear();
+    lbFrom = c.path;
     isImg ? openViewer(c) : openEditor(c);
   };
   // While selecting, a click anywhere on the card picks it.
-  el.addEventListener("click", (e) => { if (selecting && !dragJustEnded() && !e.target.closest(".actions button, .star, input")) lbToggleSelect(c.path); });
-  // Ctrl+click picks more clips (turns Select on), to drag them together.
+  el.addEventListener("click", (e) => { if (lbSticky && !dragJustEnded() && !e.target.closest(".actions button, .star, input")) lbToggleSelect(c.path); });
+  // Ctrl+click adds a clip, Shift+click everything up to it; to drag, combine or delete them together.
   el.addEventListener("click", (e) => {
-    if (!e.ctrlKey || e.target.closest(".actions button, .star, input")) return;
+    if (!e.ctrlKey && !e.metaKey && !e.shiftKey || e.target.closest(".actions button, .star, input")) return;
     e.preventDefault(); e.stopPropagation();
     if (!selecting) { selecting = true; lbPop(""); stopHover(); }
-    lbToggleSelect(c.path);
+    if (e.shiftKey) lbSelectTo(c.path, e.ctrlKey || lbSticky); else lbToggleSelect(c.path);
   }, true);
   dragHooks(thumb, el, c);
   prepPaint(c.path, el);
@@ -932,7 +964,7 @@ function clipCard(c) {
   thumb.setAttribute("role", "button");
   thumb.setAttribute("aria-label", `${isImg ? T("View") : T("Play and edit")}: ${c.name}`);
   thumb.onkeydown = (e) => {
-    if (e.target === thumb && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); selecting ? lbToggleSelect(c.path) : thumb.click(); }
+    if (e.target === thumb && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); lbSticky ? lbToggleSelect(c.path) : thumb.click(); }
   };
   const copyBtn = el.querySelector('[data-a="share"]');
   copyBtn.onclick = (e) => { e.stopPropagation(); closeShare(); shareClip(copyBtn, c, isImg ? null : shareDefault()); };
@@ -959,7 +991,7 @@ function dragHooks(thumb, el, c) {
   el.addEventListener("dragstart", (e) => e.preventDefault());   // no in-page picture drag
   for (const img of thumb.querySelectorAll("img")) img.draggable = false;
   thumb.addEventListener("pointerdown", (e) => {
-    if (e.button !== 0 || e.ctrlKey || dragBusy) return;
+    if (e.button !== 0 || e.ctrlKey || e.shiftKey || dragBusy) return;
     const x0 = e.clientX, y0 = e.clientY, zoom = pageZoom();
     const off = () => { removeEventListener("pointermove", move); removeEventListener("pointerup", off); removeEventListener("pointercancel", off); };
     const move = (m) => {
