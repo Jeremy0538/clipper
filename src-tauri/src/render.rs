@@ -47,6 +47,15 @@ pub struct Zoom {
     y: f64,
     /// Frames to go in, and the same to go out.
     ease: i64,
+    /// Where a zoom that moves ends up.
+    to: Option<ZoomEnd>,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+struct ZoomEnd {
+    s: f64,
+    x: f64,
+    y: f64,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -205,12 +214,18 @@ fn zoom(zs: &[Zoom], first: i64, w: i64, h: i64) -> Option<String> {
         let e = z.ease.clamp(1, (z.len / 2).max(1));
         let (a, b) = (z.at - first + 1, z.at + z.len - first + 1); // `on` counts from 1
         // 0..1 with a soft start and end, then what is cut off of the full size.
-        let k = format!("(1-1/(1+{:.5}*(st(0,clip(min((on-{a})/{e},({b}-on)/{e}),0,1))*ld(0)*(3-2*ld(0)))))", z.s.clamp(1.0, 10.0) - 1.0);
-        let (x, y) = (z.x.clamp(0.0, 1.0), z.y.clamp(0.0, 1.0));
-        x0 += &format!("+{:.3}*{k}", x * w as f64);
-        x1 += &format!("-{:.3}*{k}", (1.0 - x) * w as f64);
-        y0 += &format!("+{:.3}*{k}", y * h as f64);
-        y1 += &format!("-{:.3}*{k}", (1.0 - y) * h as f64);
+        // One that moves goes from its own values to those of `to`, also with a soft start and end.
+        let go = |from: f64, to: f64| if (to - from).abs() < 1e-6 { format!("{from:.5}") } else {
+            format!("({from:.5}+{:.5}*(st(1,clip((on-{a})/{},0,1))*ld(1)*(3-2*ld(1))))", to - from, (z.len - 1).max(1))
+        };
+        let end = z.to.as_ref().map_or((z.s, z.x, z.y), |t| (t.s, t.x, t.y));
+        let s = go(z.s.clamp(1.0, 10.0) - 1.0, end.0.clamp(1.0, 10.0) - 1.0);
+        let k = format!("(1-1/(1+{s}*(st(0,clip(min((on-{a})/{e},({b}-on)/{e}),0,1))*ld(0)*(3-2*ld(0)))))");
+        let (x, y) = (go(z.x.clamp(0.0, 1.0), end.1.clamp(0.0, 1.0)), go(z.y.clamp(0.0, 1.0), end.2.clamp(0.0, 1.0)));
+        x0 += &format!("+{w}*{x}*{k}");
+        x1 += &format!("-{w}*(1-{x})*{k}");
+        y0 += &format!("+{h}*{y}*{k}");
+        y1 += &format!("-{h}*(1-{y})*{k}");
     }
     Some(format!("perspective=x0='{x0}':y0='{y0}':x1='{x1}':y1='{y0}':x2='{x0}':y2='{y1}':x3='{x1}':y3='{y1}':interpolation=linear:eval=frame"))
 }

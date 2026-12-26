@@ -1,0 +1,142 @@
+/* The extra tools of the timeline (tools.js). */
+#tm-tools { display:flex; gap:6px; }
+#tm-tools:empty { display:none; }
+.tm-menu { min-width:230px; gap:0; outline:none; }
+.tm-menu hr { margin:5px 4px; border:0; border-top:1px solid var(--line); }
+.tm-menu button.share-opt { min-height:30px; padding:4px 10px; font-size:13px; }
+.tm-menu button.share-opt b { font-weight:500; }
+.tm-menu button.share-opt:focus { background:var(--ctl-hover); outline:none; }
+.tm-menu button.share-opt:disabled { opacity:.45; }
+.tm-menu .share-opt > span { flex:1; }
+.tm-menu .share-opt > svg.ico { flex:none; width:17px; height:17px; stroke-width:1.9; opacity:.85; }
+.tm-menu kbd { flex:none; min-width:24px; padding:0 7px; border:0; border-radius:var(--r-sm); box-shadow:none; background:color-mix(in srgb, var(--fg) 9%, transparent); color:inherit; font-size:11.5px; font-weight:600; line-height:20px; text-align:center; opacity:.8; }
+.tm-box { width:270px; gap:10px; padding:12px; }
+.tm-box h3 { margin:0; font-size:13px; }
+.tm-box button { flex-direction:row; align-items:center; }
+#tm-top { position:absolute; left:0; right:0; top:0; z-index:7; height:0; pointer-events:none; }
+#tm-over { position:absolute; inset:0; z-index:5; pointer-events:none; }
+body.tm-dragging, body.tm-dragging * { cursor:ew-resize !important; }
+@media (max-width:1180px) { #tm-tools button > span { display:none; } #tm-tools button { width:var(--h-md); padding:0; } }
+
+/* ---------- 19a: playing with J, K and L ---------- */
+#st-time { position:relative; }
+#st-time[data-rate]:not([data-rate=""])::after { content:attr(data-rate); position:absolute; left:calc(100% + 8px); top:50%; translate:0 -50%; padding:1px 6px; border-radius:4px; background:var(--accent); color:var(--on-accent); font-size:12px; font-weight:700; }
+
+/* ---------- 19b: a piece of the timeline ---------- */
+.tm-band, .tm-shade { position:absolute; display:none; }
+:is(.tm-band, .tm-shade).on { display:block; }
+.tm-shade { top:24px; bottom:0; background:repeating-linear-gradient(135deg, color-mix(in srgb, var(--danger) 34%, transparent) 0 7px, color-mix(in srgb, var(--danger) 16%, transparent) 7px 14px); border:solid var(--danger); border-width:0 1px; box-sizing:border-box; }
+.tm-band { top:0; height:24px; box-sizing:border-box; background:linear-gradient(var(--danger), var(--danger)) 0 100% / 100% 3px no-repeat; }
+.tm-band > i { position:absolute; top:0; bottom:0; z-index:1; width:10px; border-radius:3px; background:var(--danger); cursor:ew-resize; pointer-events:auto; }
+.tm-band > .tm-l { left:-1px; } .tm-band > .tm-r { right:-1px; }
+.tm-band > i::after { content:""; position:absolute; inset:0 -5px; }
+.tm-band > i::before { content:""; position:absolute; left:4px; top:7px; bottom:7px; width:2px; border-radius:1px; background:#fff; }
+/* The button lies on the clips, so the times above them stay readable. */
+.tm-shade > span { position:absolute; left:50%; top:var(--mid); translate:-50% -50%; display:flex; gap:2px; pointer-events:auto; }
+.tm-shade.tight > span { left:calc(100% + 6px); translate:0 -50%; }
+.tm-shade button { display:flex; align-items:center; gap:6px; height:28px; padding:0 10px; border:0; --bc:transparent; font-size:12.5px; font-weight:700; white-space:nowrap; border-radius:var(--r) 0 0 var(--r); background:color-mix(in srgb, var(--danger) 62%, #fff); color:#2a0505; font-variant-numeric:tabular-nums; }
+.tm-shade button:hover:not(:disabled) { background:color-mix(in srgb, var(--danger) 46%, #fff); }
+.tm-shade button svg.ico { width:15px; height:15px; stroke-width:2.1; }
+.tm-shade .tm-x { width:28px; padding:0; justify-content:center; border-radius:0 var(--r) var(--r) 0; }
+#tm-ask:not(:empty) { display:flex; flex-direction:column; gap:8px; }
+
+/* ---------- 19d: the magnet ---------- */
+#tm-snap { order:2; }
+#tm-snap.on { color:var(--accent); background:color-mix(in srgb, var(--accent) 14%, transparent); border-color:color-mix(in srgb, var(--accent) 45%, transparent); --bc:transparent; }
+
+/* ---------- 19e: pasting settings, another clip ---------- */
+/* The brush: while it is on, its own bar lies over the buttons above the timeline. */
+#tm-give { order:3; }
+#tm-brush { position:absolute; inset:0; z-index:3; display:flex; align-items:center; gap:6px; padding:0 12px; background:var(--surface-2); container-type:inline-size; }
+#tm-brush .tm-lead { display:flex; align-items:center; gap:7px; margin-right:4px; font-size:13px; white-space:nowrap; color:var(--accent); }
+#tm-brush .tm-gives { flex:1; min-width:0; display:flex; gap:6px; overflow-x:auto; scrollbar-width:none; }
+#tm-brush button { flex:none; padding:0 11px; }
+#tm-brush .tm-gives button { gap:7px; color:var(--dim); }
+#tm-brush .tm-gives button > span { max-width:none; padding:0; }
+#tm-brush .tm-gives button.on { color:var(--fg); background:color-mix(in srgb, var(--accent) 20%, var(--surface)); border-color:var(--accent); --bc:var(--accent); }
+@container (width < 900px) { #tm-brush .tm-lead span { display:none; } }
+@container (width < 720px) { #tm-brush .tm-gives button { width:var(--h-md); padding:0 !important; } #tm-brush .tm-gives button > span { display:none; } }
+.tl-c.tm-from::after { box-shadow:inset 0 0 0 2px var(--fg); }
+.tm-brushing .tl-c, .tm-brushing .tl-c * { cursor:copy !important; }
+.tm-foot { display:flex; gap:6px; margin-top:5px; }
+.tm-box .tm-foot button { flex:1; justify-content:center; padding:0 8px; height:var(--h-md); font-size:13px; white-space:nowrap; background:var(--ctl); border-color:var(--ctl-border); --bc:var(--ctl-border); }
+.tm-box .tm-foot button.primary { background:var(--accent); color:var(--on-accent); border-color:transparent; --bc:transparent; }
+.tm-clips { display:flex; flex-direction:column; gap:2px; max-height:min(300px, 50vh); overflow:auto; margin:0 -6px; }
+.tm-box .tm-clip { justify-content:flex-start; gap:10px; padding:5px 6px; min-height:50px; }
+.tm-clip .thumb { flex:none; width:72px; aspect-ratio:16/9; border-radius:4px; overflow:hidden; }
+.tm-clip .thumb > :not(img) { display:none; }
+.tm-clip > span { display:flex; flex-direction:column; gap:2px; min-width:0; }
+.tm-clip b { font-size:13px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+
+/* ---------- 19f: markers ---------- */
+#tm-mark { order:1; }
+.tm-flag { position:absolute; top:3px; height:18px; min-width:12px; padding:0; border:0; border-radius:0 var(--r-sm) var(--r-sm) 0; background:var(--accent); color:var(--on-accent); pointer-events:auto; cursor:grab; overflow:hidden; --bc:transparent; }
+.tm-flag:hover:not(:disabled) { background:var(--accent); filter:brightness(1.12); }
+.tm-flag.text { padding:0 6px; }
+.tm-flag span { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11px; font-weight:600; line-height:18px; }
+.tm-chap { position:absolute; top:3px; height:18px; box-sizing:border-box; border-radius:0 var(--r-sm) var(--r-sm) 0; background:color-mix(in srgb, var(--accent) 16%, transparent); pointer-events:none; }
+.tm-chap.own { background:color-mix(in srgb, var(--accent) 34%, transparent); }
+.tm-chap-e { position:absolute; right:0; top:0; bottom:0; width:9px; cursor:ew-resize; pointer-events:auto; }
+.tm-chap-e::after { content:""; position:absolute; right:2px; top:4px; bottom:4px; width:3px; border-radius:2px; background:var(--accent); opacity:.55; }
+.tm-chap.own .tm-chap-e::after, .tm-chap-e:hover::after { opacity:1; }
+.tm-when { display:flex; align-items:center; justify-content:space-between; gap:8px; min-height:28px; } .tm-when button { height:28px; padding:0 10px; font-size:12.5px; }
+.tm-mark-box p { margin:0; font-size:12.5px; line-height:1.4; color:var(--dim); }
+.tm-mark-box .danger { color:var(--danger); }
+#tm-done { display:contents; }
+#tm-chapters { margin-right:auto; }
+
+/* ---------- 19g: moving a cut, another moment ---------- */
+.tl-cut { cursor:ew-resize; }
+.tm-pair { position:fixed; z-index:40; display:flex; gap:3px; padding:5px; border-radius:var(--r); background:var(--surface); box-shadow:var(--shadow-pop); pointer-events:none; }
+.tm-pair figure { margin:0; width:168px; } .tm-pair :is(video, img) { display:block; width:100%; aspect-ratio:16/9; object-fit:cover; border-radius:var(--r-sm); background:#000; }
+.tm-pair figcaption { margin-top:4px; font-size:12px; text-align:center; color:var(--dim); }
+.tl-c.tm-slip { cursor:ew-resize; }
+.tl-c.tm-slip::after { box-shadow:inset 0 0 0 2px var(--boost); }
+.tm-tip { position:absolute; z-index:2; translate:-50% -100%; padding:3px 8px; border-radius:var(--r-sm); background:var(--fg); color:var(--surface); font-size:12px; font-variant-numeric:tabular-nums; white-space:nowrap; }
+
+/* ---------- 19h: slow moments ---------- */
+/* Lines over the whole piece: where it starts and ends. The label moves it, the right end makes it longer. */
+.tm-slows { position:absolute; inset:0; pointer-events:none; }
+.tm-slow { position:absolute; top:0; bottom:0; border:solid #fff; border-width:0 2px; background:repeating-linear-gradient(90deg, rgb(255 255 255 / .5) 0 1.5px, transparent 1.5px 9px), rgb(0 0 0 / .22); }
+.tm-slow span { position:absolute; right:4px; bottom:19px; z-index:1; display:flex; align-items:center; gap:4px; height:18px; padding:0 6px; border-radius:4px; background:#fff; color:#17181c; font-size:11.5px; font-weight:700; white-space:nowrap; cursor:grab; pointer-events:auto; }
+.tm-slow span svg { width:13px; height:13px; stroke-width:2.2; }
+.tm-slow.tight span { right:50%; translate:50% 0; }
+.tm-slow.on span { background:var(--accent); color:var(--on-accent); }
+.tm-slow i { position:absolute; z-index:2; right:-6px; top:0; bottom:0; width:10px; cursor:ew-resize; pointer-events:auto; }
+.tl-wave > i { position:absolute; top:0; bottom:0; }
+
+/* ---------- 19i: a zoom that moves ---------- */
+.tl-zoom.tm-moves { background:linear-gradient(90deg, var(--boost), color-mix(in srgb, var(--boost) 45%, var(--accent))); }
+
+/* ---------- 19j: the whole video in a strip ---------- */
+#tm-map { --at:0px; flex:none; position:relative; height:22px; background:var(--surface-2); border-top:1px solid var(--line); overflow:hidden; cursor:pointer; touch-action:none; }
+#tm-map.fits { display:none; }
+#tm-map canvas { display:block; width:100%; height:100%; }
+#tm-map i { position:absolute; top:1px; bottom:1px; box-sizing:border-box; border:1.5px solid var(--accent); border-radius:4px; background:color-mix(in srgb, var(--accent) 12%, transparent); cursor:grab; }
+#tm-map i:hover { background:color-mix(in srgb, var(--accent) 22%, transparent); }
+#tm-map.on, #tm-map.on i { cursor:grabbing; }
+#tm-map::after { content:""; position:absolute; left:-1px; top:0; bottom:0; width:2px; background:var(--fg); transform:translateX(var(--at)); pointer-events:none; }
+#st-tl.tm-mapped::-webkit-scrollbar:horizontal { height:0; }
+
+/* ---------- 19k: off without deleting ---------- */
+#tm-offs { position:absolute; inset:0; z-index:4; pointer-events:none; }
+/* A clip that is off: a small dark piece where it was, with an eye to put it back. */
+.tm-off { position:absolute; translate:-50% 0; width:24px; height:var(--tl-main, 62px); padding:0; border:0; border-radius:var(--r-sm); pointer-events:auto; color:#e8ebf1; background:repeating-linear-gradient(135deg, #0c0d0f 0 5px, #262a32 5px 10px); box-shadow:inset 0 0 0 1.5px #7b8292; }
+.tm-off:hover:not(:disabled) { background:repeating-linear-gradient(135deg, #17191d 0 5px, #353a45 5px 10px); box-shadow:inset 0 0 0 1.5px #b9c0cd; }
+.tm-off b { display:grid; justify-items:center; gap:2px; width:20px; margin:auto; padding:3px 0; border-radius:var(--r-sm); font-size:12px; font-weight:700; line-height:1; background:#0c0d0f; }
+.tm-off svg.ico { width:16px; height:16px; stroke-width:2.1; }
+.tl-c.tm-isoff { opacity:.4; filter:grayscale(1); }
+.tl-c.tm-isoff .tl-name { text-decoration:line-through; }
+
+/* ---------- 19l: checking the video ---------- */
+#tm-ask:not(:empty) { display:flex; flex-direction:column; gap:8px; }
+#tm-check p { margin:0 0 6px; font-size:13px; }
+.tm-good { color:var(--dim); }
+.tm-warn { font-weight:600; }
+.tm-list { display:flex; flex-direction:column; gap:4px; max-height:min(168px, 26vh); overflow:auto; }
+button.tm-found { display:flex; align-items:baseline; justify-content:flex-start; gap:10px; height:auto; min-height:var(--h-sm); padding:5px 10px; font-size:13px; font-weight:400; line-height:1.35; text-align:left; white-space:normal; border-left:3px solid var(--dim); }
+.tm-found.bad { border-left-color:var(--danger); }
+.tm-found b { flex:none; min-width:32px; font-variant-numeric:tabular-nums; }
+.tm-found:disabled { opacity:.8; }
+.tm-menu.tm-wide { width:min(420px, calc(100vw - 20px)); max-height:60vh; overflow:auto; }
+.tm-menu.tm-wide b { white-space:normal; }

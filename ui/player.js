@@ -22,7 +22,7 @@ function starts() {
   return v;
 }
 const mainLen = () => st.doc.items.reduce((a, i) => a + i.len, 0);
-const total = () => Math.max(mainLen(), ...st.doc.layers.map((l) => l.at + l.len));
+const total = () => Math.max(mainLen(), ...st.doc.layers.map((l) => (l.off ? 0 : l.at + l.len)));
 const findItem = (id) => st.doc.items.find((i) => i.id === id) || st.doc.layers.find((l) => l.id === id);
 const inMain = (id) => st.doc.items.some((i) => i.id === id);
 // The transition into item k, as render.rs `trans`: an even length both clips can carry.
@@ -37,6 +37,7 @@ const overlapOf = (k) => { const t = transOf(k); return t && OVERLAPS.includes(t
 function room(i) {
   const m = stMedia(i);
   if (!m || m.kind === "image") return 1e7;
+  if (i.slow) return Math.max(6, Math.floor(tmLocal({ ...i, len: 1e6 }, m.dur) + .001));
   return Math.max(6, Math.floor((m.dur - val(i, "in")) / val(i, "speed") * FPS + .001));
 }
 
@@ -133,10 +134,11 @@ function setVol(v, x) {
 }
 
 // Where an item is in its own time, and where its file should be.
-const srcTime = (i, local) => val(i, "in") + local / FPS * val(i, "speed");
+const srcTime = (i, local) => (i.slow ? tmSrc(i, local) : val(i, "in") + local / FPS * val(i, "speed"));
 function follow(el, i, local, run) {
   const m = stMedia(i), want = srcTime(i, local), t = clamp(want, 0, Math.max(0, m.dur - .05)), inside = Math.abs(t - want) < .001;
-  if (el.playbackRate !== val(i, "speed")) el.playbackRate = el.defaultPlaybackRate = val(i, "speed");
+  const rate = clamp(tmSpeed(i, local) * (st.rate || 1), .0625, 16);
+  if (el.playbackRate !== rate) el.playbackRate = el.defaultPlaybackRate = rate;
   if (run && inside) {
     if (el.paused) { if (Math.abs(el.currentTime - t) > .05 && !el.seeking) el.currentTime = t; el.play().catch(() => {}); }
   } else {
@@ -176,7 +178,8 @@ function zoomAt(i, local) {
   for (const z of i.zooms || []) {
     if (local < z.at || local >= z.at + z.len) continue;
     const e = clamp(z.ease, 1, Math.max(1, Math.floor(z.len / 2))), p = clamp(Math.min((local - z.at) / e, (z.at + z.len - local) / e), 0, 1);
-    return { s: 1 + (z.s - 1) * p * p * (3 - 2 * p), x: z.x, y: z.y };
+    const to = z.to || z, g = clamp((local - z.at) / Math.max(1, z.len - 1), 0, 1), q = g * g * (3 - 2 * g), go = (k) => z[k] + (to[k] - z[k]) * q;
+    return { s: 1 + (go("s") - 1) * p * p * (3 - 2 * p), x: go("x"), y: go("y") };
   }
   return null;
 }
@@ -214,7 +217,7 @@ function at(t) {
     else if (b && t >= s[k + 1] - b) { e.out = items[k + 1].trans.kind; e.q = (t - s[k + 1] + b) / (2 * b); e.vol = 1 - e.q; }
     v.push(e);
   });
-  for (const l of [...st.doc.layers].sort((a, b) => a.lane - b.lane)) if (t >= l.at && t < l.at + l.len) v.push({ i: l, local: t - l.at, p: 1, vol: 1 });
+  for (const l of [...st.doc.layers].sort((a, b) => a.lane - b.lane)) if (!l.off && t >= l.at && t < l.at + l.len) v.push({ i: l, local: t - l.at, p: 1, vol: 1 });
   return v;
 }
 // "Through black" and "flash": half before the cut, half after it.
@@ -276,7 +279,7 @@ function stDraw() {
   // What comes next is loaded and waits on its first picture.
   const s = starts(), soon = 2.5 * FPS;
   const next = items.filter((i, k) => s[k] > t && s[k] - t < soon && !(items[k - 1]?.m === i.m && Math.abs(srcTime(items[k - 1], items[k - 1].len) - val(i, "in")) < .02))
-    .map((i) => [i, -overlapOf(items.indexOf(i)) / 2]).concat(st.doc.layers.filter((l) => l.at > t && l.at - t < soon).map((l) => [l, 0]));
+    .map((i) => [i, -overlapOf(items.indexOf(i)) / 2]).concat(st.doc.layers.filter((l) => !l.off && l.at > t && l.at - t < soon).map((l) => [l, 0]));
   for (const [i, local] of next) {
     if (need.has(i.id) || stMedia(i)?.gone || need.size > 7) continue;
     const r = recFor(i);
@@ -312,9 +315,9 @@ function stFrame(ts) {
   if (el && !ready && !el.error && gaveUp !== main.i.id) { stuck += dt; if (stuck >= 3) gaveUp = main.i.id; $("st-play").classList.toggle("waiting", stuck > .3); }
   else {
     stuck = 0; $("st-play").classList.remove("waiting");
-    st.t += dt * FPS;
+    st.t += dt * FPS * (st.rate || 1);
     if (ready && !el.paused) {
-      const err = (el.currentTime - val(main.i, "in")) / val(main.i, "speed") * FPS - (st.t - starts()[st.doc.items.indexOf(main.i)]);
+      const err = (main.i.slow ? tmLocal(main.i, el.currentTime) : (el.currentTime - val(main.i, "in")) / val(main.i, "speed") * FPS) - (st.t - starts()[st.doc.items.indexOf(main.i)]);
       if (Math.abs(err) > 45) el.currentTime = srcTime(main.i, st.t - starts()[st.doc.items.indexOf(main.i)]);
       else if (Math.abs(err) > 1.5) st.t += err * .25;
     }
@@ -343,7 +346,7 @@ const stQuiet = () => { clearTimeout(actxRest); actxRest = setTimeout(() => actx
 function stPause() {
   st.stopAt = null;   // only for the look at a new transition
   if (!st.playing) return;
-  st.playing = false;
+  st.playing = false; st.rate = 1;
   stQuiet();
   st.t = Math.round(st.t);
   $("st-play").classList.remove("playing", "waiting"); $("st-play").title = T("Play (Space)");

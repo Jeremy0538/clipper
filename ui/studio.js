@@ -114,7 +114,7 @@ addEventListener("pagehide", stSaveNow);
 document.addEventListener("visibilitychange", () => { if (document.hidden) { stPause(); stSaveNow(); } });
 
 // ---------- changing ----------
-const shot = () => JSON.stringify([st.doc.items, st.doc.layers]);
+const shot = () => JSON.stringify([st.doc.items, st.doc.layers, tmKeep()]);
 let lastKey = "", lastAt = 0;
 // Every change goes through here. `key`: a slider that is still moving is one step of Undo.
 // `ripple`: the main track moved, and what was put on a clip goes along with it.
@@ -132,6 +132,7 @@ function stEdit(fn, { ripple = false, key = "", anim = true } = {}) {
       const i = st.doc.items[k];
       hold.push({ l, id: i.id, off: l.at - s[k], inside: l.at + l.len <= s[k + 1], was: { m: i.m, in: val(i, "in"), speed: val(i, "speed"), len: i.len } });
     }
+    tmHold(hold, s);
   }
   fn();
   if (ripple) {
@@ -141,6 +142,8 @@ function stEdit(fn, { ripple = false, key = "", anim = true } = {}) {
       if (k >= 0) { if (!stayWith(l, st.doc.items[k], s[k], off, was, inside)) gone.add(l.id); } else if (inside) gone.add(l.id);
     }
     if (gone.size) st.doc.layers = st.doc.layers.filter((l) => !gone.has(l.id));
+    for (const h of hold) if (!findItem(h.id)) h.l.lost?.();
+    if (st.doc.marks) { const off = new Set(hold.filter((h) => !findItem(h.id)).map((h) => h.l.id)); st.doc.marks = st.doc.marks.filter((m) => !off.has(m.id)); }
   }
   stTidy();
   // Nothing changed: no step of Undo, and Redo stays.
@@ -182,12 +185,14 @@ function stTidy() {
   }
   for (const id of [...st.sel]) if (!findItem(id)) st.sel.delete(id);
   if (st.cut && !transPlace(st.cut)) st.cut = null;
+  tmRun("tidy");
   st.t = clamp(st.t, 0, Math.max(0, total() - 1));
 }
 function stStep(from, to) {
   if (!from.length) return;
   to.push(shot());
-  [st.doc.items, st.doc.layers] = JSON.parse(from.pop());
+  const was = JSON.parse(from.pop());
+  [st.doc.items, st.doc.layers] = was; tmKept(was[2]);
   lastKey = ""; st.zoom = null;
   stTidy(); stSave(); stRefresh(true);
 }
@@ -227,7 +232,8 @@ function splitAt() {
 function cutItem(i, n) {
   const main = inMain(i.id), b = JSON.parse(JSON.stringify(i));
   b.id = stUid(); b.len = i.len - n;
-  if (i.m && stMedia(i).kind !== "image") b.in = val(i, "in") + n / FPS * val(i, "speed");
+  if (i.m && stMedia(i).kind !== "image") b.in = srcTime(i, n);
+  if (i.slow) tmCutSlow(i, b, n);
   b.fin = 0; i.fout = 0;
   if (i.zooms) { b.zooms = i.zooms.filter((z) => z.at + z.len > n).map((z) => ({ ...z, at: Math.max(0, z.at - n), len: z.at < n ? z.at + z.len - n : z.len })); i.zooms = i.zooms.filter((z) => z.at < n); }
   delete b.trans;
@@ -279,6 +285,7 @@ function trimItem(i, a, b) {
   const img = !i.m || stMedia(i).kind === "image", sp = val(i, "speed");
   if (!img) a = Math.max(a, -Math.floor(val(i, "in") / sp * FPS));
   a = Math.min(a, i.len - 6);
+  if (i.slow && a) tmTrimSlow(i, a);
   if (!img && a) i.in = Math.max(0, val(i, "in") + a / FPS * sp);
   if (a && i.zooms) i.zooms = i.zooms.filter((z) => z.at + z.len - a >= 12).map((z) => ({ ...z, at: Math.max(0, z.at - a), len: z.len - Math.max(0, a - z.at) }));
   i.len = clamp(i.len - a - b, 6, room(i));
@@ -458,7 +465,7 @@ async function versionsMenu(anchor) {
   stMenu(anchor, v.slice(0, 10).map((at) => ({ label: fmtWhen(at), click: async () => {
     try {
       const old = await invoke("project_version", { id: st.id, at });
-      stEdit(() => { st.doc.items = old.items; st.doc.layers = old.layers || []; Object.assign(st.doc.media, { ...old.media, ...st.doc.media }); st.sel.clear(); });
+      stEdit(() => { st.doc.items = old.items; st.doc.layers = old.layers || []; tmKept(TM.keep.map((k) => old[k])); Object.assign(st.doc.media, { ...old.media, ...st.doc.media }); st.sel.clear(); });
       moSay(TF("This is how it was on {when}. Ctrl+Z goes back.", { when: fmtWhen(at) }));
     } catch (err) { say(err); }
   } })));
@@ -482,7 +489,7 @@ $("st-export").onclick = () => {
   const gone = st.doc.items.concat(st.doc.layers).filter((i) => stMedia(i)?.gone).length;
   if (gone) return moSay(TP(gone, "{n} clip can't be found any more. It is marked red on the timeline.", "{n} clips can't be found any more. They are marked red on the timeline."));
   $("ex-len").textContent = stTime(total()); $("ex-name").textContent = st.doc.name;
-  exShow("ask");
+  exShow("ask"); tmRun("ask");
   $("ex-go").focus();
 };
 $("ex-cancel").onclick = $("ex-again").onclick = exHide;
@@ -490,11 +497,11 @@ $("ex-go").onclick = async () => {
   exShow("busy"); exPct(0);
   try {
     await loadFonts();
-    const data = JSON.parse(JSON.stringify(st.doc));
+    const data = tmExport(JSON.parse(JSON.stringify(st.doc)));
     for (const l of data.layers) if (!l.m) { const t = drawText(l); l.png = [await invoke("project_text", { id: st.id, layer: l.id, png: t.canvas.toDataURL("image/png") }), t.x, t.y]; }
     await stSaveNow();
     exFile = await invoke("project_export", { data, height: +document.querySelector("input[name=ex-size]:checked").value });
-    exShow("done");
+    exShow("done"); tmRun("done");
     const v = $("st-ex-v"); v.removeAttribute("poster"); v.src = videoSrc(exFile);
     // A video that fades in starts black: show a picture from a second in until it plays.
     const file = exFile;
