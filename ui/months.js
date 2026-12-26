@@ -165,8 +165,8 @@ function moMonth() {
   mo.list = all.filter((c) => (!mo.who || c.who === mo.who) && (!mo.unused || !c.used));
   $("mo-title").textContent = moTitle(mo.month);
   const v = mo.videos.find((x) => x.id === mo.month), left = v && all.filter((c) => !v.clips.includes(c.id)).length;
-  $("mo-make").textContent = v ? T("Go on with the video") : T("Make the video");
-  $("mo-make").title = v && left ? TP(left, "{n} clip isn't in it yet", "{n} clips aren't in it yet") : "";
+  $("mo-make-t").textContent = v ? T("Go on with the video") : T("Make the video");
+  $("mo-make-s").textContent = !v ? TP(all.length, "{n} clip is ready", "{n} clips are ready") : left ? TP(left, "{n} clip isn't in it yet", "{n} clips aren't in it yet") : TF("Last changed {when}", { when: fmtWhen(v.modified) });
   $("mo-n").textContent = TP(mo.list.length, "{n} clip", "{n} clips");
   const chip = (text, on, click) => { const b = mk("button", "mo-chip" + (on ? " on" : ""), text); b.setAttribute("aria-pressed", String(on)); b.onclick = () => { click(); moMonth(); }; return b; };
   const chips = [chip(T("Everyone"), !mo.who, () => (mo.who = ""))];
@@ -220,7 +220,7 @@ function moCard(c) {
   const sub = mk("div", "sub", `${c.who} · ${fmtWhen(c.made)}`);
   if (isoMonth(c.arrived) > monthOf(c)) { sub.append(mk("span", "mo-late", " · " + T("came in later"))); sub.title = TF("Came in on {date}", { date: fmtWhen(c.arrived) }); }
   box.append(row, sub); meta.append(box);
-  const act = mk("div", "actions"), play = mk("button", "primary"), show = mk("button", "iconbtn"), del = mk("button", "iconbtn trash");
+  const act = mk("div", "actions"), play = mk("button"), show = mk("button", "iconbtn"), del = mk("button", "iconbtn trash");
   play.innerHTML = MO_PLAY; play.append(T("Play"));
   show.innerHTML = $("open-folder").innerHTML; show.title = T("Show in folder"); show.setAttribute("aria-label", T("Show in folder"));
   del.innerHTML = TRASH; del.title = T("Delete"); del.setAttribute("aria-label", T("Delete"));
