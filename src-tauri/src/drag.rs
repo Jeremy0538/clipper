@@ -5,6 +5,55 @@
 //! the shell's own data object (CF_HDROP + the drag picture Explorer shows), so any
 //! program that accepts files from Explorer accepts them from Clipper too.
 
+/// The page saw the button come up while the drag was still getting ready.
+pub static LET_GO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the mouse button is up again. Starting a drag then would leave the card hanging on the mouse:
+/// the system waits for a button that already came up.
+pub fn let_go() -> bool {
+    #[cfg(windows)]
+    if button_up() { return true }
+    LET_GO.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The main button as the mouse has it now, not as a window last heard it.
+#[cfg(windows)]
+fn button_up() -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
+    use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SWAPBUTTON};
+    unsafe {
+        let key = if GetSystemMetrics(SM_SWAPBUTTON) != 0 { VK_RBUTTON } else { VK_LBUTTON };
+        GetAsyncKeyState(key.0 as i32) >= 0
+    }
+}
+
+/// Windows only looks at the button when window `hwnd`'s thread gets a mouse message, and those go to another
+/// program when the mouse left Clipper before the drag began. So once the button is up, this sends one until the drag has ended.
+#[cfg(windows)]
+fn watch_button(hwnd: isize) -> Ended {
+    use std::sync::atomic::Ordering::Relaxed;
+    use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_MOUSEMOVE};
+    let end = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let over = end.clone();
+    std::thread::spawn(move || {
+        while !over.load(Relaxed) {
+            if button_up() { let _ = unsafe { PostMessageW(Some(HWND(hwnd as _)), WM_MOUSEMOVE, WPARAM(0), LPARAM(0)) }; }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+    });
+    Ended(end)
+}
+
+/// Ends its thread when it goes.
+#[cfg(windows)]
+struct Ended(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+#[cfg(windows)]
+impl Drop for Ended {
+    fn drop(&mut self) { self.0.store(true, std::sync::atomic::Ordering::Relaxed); }
+}
+
 /// Drag `paths` with the mouse, from window `hwnd`. Must run on the window's
 /// (main, OLE) thread while the mouse button is still held. Returns true when the
 /// files were dropped somewhere that took them (copy or link), false when cancelled.
@@ -42,7 +91,9 @@ pub fn drag_files(hwnd: isize, paths: &[std::path::PathBuf], pic: Option<&crate:
                 }
             }
             show_picture_over(HWND(hwnd as _));
+            if let_go() { return Ok(DROPEFFECT_NONE) }
             DRAGGING.store(true, std::sync::atomic::Ordering::Relaxed);
+            let _watch = watch_button(hwnd);
             let r = if ghost.is_some() {
                 // The shell's own drop source would hang a faint "+" below the mouse, that trails behind it.
                 let mut effect = DROPEFFECT_NONE;
@@ -71,7 +122,7 @@ impl windows::Win32::System::Ole::IDropSource_Impl for Source_Impl {
     fn QueryContinueDrag(&self, escape: windows::core::BOOL, keys: windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS) -> windows::core::HRESULT {
         use windows::Win32::Foundation::{DRAGDROP_S_CANCEL, DRAGDROP_S_DROP, S_OK};
         use windows::Win32::System::SystemServices::MK_LBUTTON;
-        if escape.as_bool() { DRAGDROP_S_CANCEL } else if keys.0 & MK_LBUTTON.0 == 0 { DRAGDROP_S_DROP } else { S_OK }
+        if escape.as_bool() { DRAGDROP_S_CANCEL } else if keys.0 & MK_LBUTTON.0 == 0 || button_up() { DRAGDROP_S_DROP } else { S_OK }
     }
     fn GiveFeedback(&self, effect: windows::Win32::System::Ole::DROPEFFECT) -> windows::core::HRESULT {
         use windows::Win32::System::Ole::DROPEFFECT_NONE;
@@ -115,13 +166,16 @@ impl Ghost {
             };
             let _ = DwmFlush();
             let _ = tx.send(true);
-            let mut left = None;
+            let (mut left, mut up) = (None, None);
             loop {
                 let mut m = MSG::default();
                 while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() { DispatchMessageW(&m); }
                 if over.load(Relaxed) {
                     let t = *left.get_or_insert_with(std::time::Instant::now);
                     if t.elapsed().as_millis() >= 70 { break }
+                } else if up.is_some() || button_up() {
+                    // Let go: it stays there. The program that gets the files may need a while, the card doesn't wait for it.
+                    if up.get_or_insert_with(std::time::Instant::now).elapsed().as_millis() >= 250 { break }
                 } else {
                     let mut now = at;
                     if GetCursorPos(&mut now).is_ok() && now != at {

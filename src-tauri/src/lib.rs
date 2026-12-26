@@ -1845,6 +1845,10 @@ async fn drag_picture(app: &AppHandle, clips: Vec<std::path::PathBuf>, count: us
     }).await.ok()
 }
 
+/// The mouse button came up while `start_clip_drag` was still getting ready: then nothing is dragged.
+#[tauri::command]
+fn clip_drag_let_go() { drag::LET_GO.store(true, std::sync::atomic::Ordering::Relaxed); }
+
 /// Drags clips out of Clipper (into Discord, Explorer …). Each clip goes as
 /// itself, or as its copy when `max_mb` is set and it doesn't fit, or its camera goes along; that
 /// copy must have been made before (`prepare_share`): a too-big original never
@@ -1854,6 +1858,7 @@ async fn drag_picture(app: &AppHandle, clips: Vec<std::path::PathBuf>, count: us
 /// window's width and height): from there the page lets the cards fly back.
 #[tauri::command]
 async fn start_clip_drag(app: AppHandle, paths: Vec<String>, max_mb: Option<f64>, accent: Option<[u8; 3]>, badge: Option<String>) -> Result<(bool, Option<(f64, f64)>), String> {
+    drag::LET_GO.store(false, std::sync::atomic::Ordering::Relaxed);
     let st = app.state::<AppState>();
     let dirs = st.page_dirs();
     let (user, root) = (st.user.lock().await.clone(), st.obs.data_dir.clone());
@@ -1903,6 +1908,7 @@ async fn start_clip_drag(app: AppHandle, paths: Vec<String>, max_mb: Option<f64>
             let tx = std::rc::Rc::new(tx);
             let send = move |r| { if let Some(tx) = tx.lock().unwrap().take() { let _ = tx.send(r); } };
             let end = send.clone();
+            if drag::let_go() { return send(Ok(false)); }
             match drag::drag_files(page.inner().upcast_ref(), &files, pic, move |ok| end(Ok(ok))) {
                 Ok(()) => { let _ = h.emit("clip-drag-started", ()); }
                 Err(e) => send(Err(e)),
@@ -1911,7 +1917,7 @@ async fn start_clip_drag(app: AppHandle, paths: Vec<String>, max_mb: Option<f64>
     }
     // Before the drag, which keeps the window's thread until it ends: our card is on the screen, so the page's can go.
     #[cfg(windows)]
-    let (ghost, pic) = tauri::async_runtime::spawn_blocking(move || (pic.as_ref().and_then(drag::Ghost::show), pic)).await.map_err(|e| e.to_string())?;
+    let (ghost, pic) = tauri::async_runtime::spawn_blocking(move || (pic.as_ref().filter(|_| !drag::let_go()).and_then(drag::Ghost::show), pic)).await.map_err(|e| e.to_string())?;
     #[cfg(windows)]
     let _ = app.emit("clip-drag-started", ());
     #[cfg(windows)]
@@ -3118,7 +3124,7 @@ pub fn run() {
             pick_pictures, editor_open, editor_export, editor_close, editor_track, editor_peaks, editor_thumbs, editor_thumbs_dense, editor_frame, ui_log, set_frame_color,
             screenshot, rename_clip, set_favorite, set_storage_limit, combine_clips, finish_setup,
             report_github, share_clip, pick_folder, set_clips_dir, whats_new, changelog_all,
-            set_clipping_enabled, set_clip_mode, set_hdr, toast_action, set_toast_kind, page_ready, set_ui_scale, set_share_mb, shared_sizes, set_language, prepare_share, start_clip_drag, set_simple_settings, setting_defaults,
+            set_clipping_enabled, set_clip_mode, set_hdr, toast_action, set_toast_kind, page_ready, set_ui_scale, set_share_mb, shared_sizes, set_language, prepare_share, start_clip_drag, clip_drag_let_go, set_simple_settings, setting_defaults,
             editor_mode::set_editor_mode, editor_mode::editor_firewall, editor_mode::inbox_state, editor_mode::inbox_friend, editor_mode::inbox_seen,
             editor_mode::inbox_open, editor_mode::outbox_state, project::project_list, project::project_load, project::project_save, project::project_delete, project::project_copy, project::project_pack, project::project_unpack, project::project_fonts,
             project::project_versions, project::project_version, project::project_import, project::project_cam, project::project_cam_done, project::project_cam_left, project::project_probe, project::project_strip,

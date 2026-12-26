@@ -993,17 +993,20 @@ function dragHooks(thumb, el, c) {
   thumb.addEventListener("pointerdown", (e) => {
     if (e.button !== 0 || e.ctrlKey || e.shiftKey || dragBusy) return;
     const x0 = e.clientX, y0 = e.clientY, zoom = pageZoom();
-    const off = () => { removeEventListener("pointermove", move); removeEventListener("pointerup", off); removeEventListener("pointercancel", off); };
+    // Whether the button is still down, also while the drag is being prepared (that takes longer with many clips).
+    const held = { up: false, onUp: null };
+    const off = () => { removeEventListener("pointermove", move); };
+    const up = () => { off(); held.up = true; for (const t of ["pointerup", "pointercancel"]) removeEventListener(t, up); held.onUp?.(); };
     const move = (m) => {
       if (Math.hypot(m.clientX - x0, m.clientY - y0) < 5) return;
       off(); stopHover(); dragEnded = Date.now();
-      dragClips(c, m, zoom);
+      dragClips(c, m, zoom, held);
     };
-    addEventListener("pointermove", move); addEventListener("pointerup", off); addEventListener("pointercancel", off);
+    addEventListener("pointermove", move); addEventListener("pointerup", up); addEventListener("pointercancel", up);
   });
 }
 
-async function dragClips(c, at, zoom) {
+async function dragClips(c, at, zoom, held) {
   if (dragBusy) return;
   dragBusy = true;
   // The grabbed clip in front, the others behind it in the order they were picked.
@@ -1025,10 +1028,13 @@ async function dragClips(c, at, zoom) {
     const cards = list.map((x) => prepCard(x.path));
     const accent = ACCENT.rgb(getComputedStyle(document.documentElement).getPropertyValue("--accent").trim());
     // The cards fly to the mouse first; the system's drag takes over when they are there.
-    pile = flyPile(list, cards, at, await zoom);
+    const z = await zoom;
+    if (held.up) return;   // let go already: there is nothing to pick up any more
+    pile = flyPile(list, cards, at, z);
     const started = await listen("clip-drag-started", () => pile.handOver());
     try {
-      if (!(await pile.landed)) { pile.home(); pile = null; return; }   // let go before that: nothing is dragged
+      if (!(await pile.landed) || held.up) { pile.home(); pile = null; return; }   // let go before that: nothing is dragged
+      held.onUp = () => invoke("clip_drag_let_go").catch(() => {});
       const [taken, spot] = await invoke("start_clip_drag", { paths: list.map((x) => x.path), maxMb: mb, accent: accent ? accent.map(Math.round) : null, badge: list.length > 1 ? badgePng(list.length) : null });
       if (taken) {
         say(TP(list.length, "1 file is ready to send", "{n} files are ready to send"));
@@ -1039,6 +1045,7 @@ async function dragClips(c, at, zoom) {
     say(err);
   } finally {
     pile?.done();
+    held.onUp = null;
     dragBusy = false;
     dragEnded = Date.now();   // the button came up during the drag: no click afterwards
   }
