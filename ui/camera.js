@@ -24,7 +24,7 @@ async function camOpen(cid, mid) {
   }
 }
 // Another camera or microphone. If it doesn't start, the ones from before come back.
-async function camPick(key, id) {
+async function camSwitch(key, id) {
   const now = (kind) => cam.stream?.getTracks().find((t) => t.kind === kind)?.getSettings().deviceId || "";
   const was = { "cam-id": now("video"), "cam-mic": now("audio") };
   localStorage.setItem(key, id);
@@ -135,7 +135,7 @@ function camPanel() {
   const pick = (label, kind, key) => {
     const row = mk("label", "st-row"), s = mk("select"), now = cam.stream.getTracks().find((t) => t.kind === kind.slice(0, 5))?.getSettings().deviceId;
     for (const d of cam.all.filter((x) => x.kind === kind && !["default", "communications"].includes(x.deviceId))) s.add(new Option(d.label || label, d.deviceId, false, d.deviceId === now));
-    s.onchange = () => camPick(key, s.value);
+    s.onchange = () => camSwitch(key, s.value);
     s.disabled = !!cam.rec;
     row.append(mk("span", "", label), s);
     window.enhanceSelect?.(s);

@@ -17,9 +17,10 @@ function cutSpan(b, k, d) {
   const span = mk("i", "tl-span" + (cutHeld === b.dataset.cut ? " held" : "")), w = wide, i = st.doc.items[k];
   span.style.width = w + "px";
   for (const side of [-1, 1]) {
-    const g = mk("i", "tl-side");
-    // The middle stays free to click, also when the block is narrow.
-    g.style.left = w / 2 + side * Math.max(w / 2 - 4, 13) - 5 + "px";
+    // The middle stays free to click and to move the cut, also when the block is narrow.
+    const g = mk("i", "tl-side " + (side < 0 ? "l" : "r")), gw = clamp((w - 26) / 2, 10, 20);
+    g.style.width = gw + "px";
+    g.style.left = w / 2 + side * Math.max(w / 2 + 1 - gw / 2, 13 + gw / 2 - 5) - gw / 2 + "px";
     g.title = T("Drag to make the transition longer or shorter");
     g.onclick = (e) => e.stopPropagation();
     g.onpointerdown = (e) => cutDrag(e, i, side);

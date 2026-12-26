@@ -11,7 +11,9 @@
 /* Fading in or out has no place on a side with a transition. */
 .tl-c.tl-from .au-grip.fin, .tl-c.tl-to .au-grip.fout { display:none; }
 .tl-side { position:absolute; top:0; bottom:0; width:10px; cursor:ew-resize; }
-.tl-side::after { content:""; position:absolute; left:4px; top:30%; bottom:30%; width:2px; border-radius:1px; background:var(--fg); opacity:0; transition:opacity .15s; }
+.tl-side::after { content:""; position:absolute; top:30%; bottom:30%; width:2px; border-radius:1px; background:var(--fg); opacity:0; transition:opacity .15s; }
+.tl-side.l::after { left:4px; }
+.tl-side.r::after { right:4px; }
 .tl-cut:is(:hover, .sel) .tl-side::after { opacity:1; }
 .tl-span b { position:absolute; font-style:normal; left:50%; bottom:3px; translate:-50% 0; padding:0 5px; border-radius:var(--r-sm); font-size:11px; line-height:1.5; white-space:nowrap; background:rgb(0 0 0 / .75); color:#fff; opacity:0; pointer-events:none; }
 .tl-span.held b { opacity:1; }

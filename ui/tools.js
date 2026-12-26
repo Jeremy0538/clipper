@@ -669,6 +669,7 @@ function tmNoRoom() { moSay(T("All of this clip is on the timeline already. Make
 TM.down.push((e) => {
   if (e.button !== 0) return false;
   const cut = e.target.closest(".tl-cut"), el = e.target.closest(".tl-c");
+  if (e.target.closest(".tl-side")) return false;   // the side of a transition makes it longer (cutspan.js)
   if (cut) {
     const id = cut.dataset.cut, k = st.doc.items.findIndex((i) => i.id === id), at = starts()[k], pair = tmPair(() => starts()[k]);
     return tmDrag(e, {

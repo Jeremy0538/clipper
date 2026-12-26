@@ -8,6 +8,8 @@ them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
 - Editor mode: choosing another camera or microphone in the Camera tab works now. It kept using the first one.
 - Editor mode: if the camera you choose does not start, the one from before comes back.
+- Editor mode: drag the side of a transition to make it longer or shorter. Dragging moved the cut instead. The middle still moves the cut.
+- Windows: the sound of Clipper itself is called "Clipper" in the volume mixer, not "Microsoft Edge WebView2".
 
 ## 0.10.0-test.16
 
