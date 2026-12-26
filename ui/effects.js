@@ -1,7 +1,7 @@
-// Transitions between two clips (0.11): the sums, how the preview shows them, and choosing one.
+// Transitions between two clips (0.10): the sums, how the preview shows them, and choosing one.
 // src-tauri/src/effects.rs makes the export with the same sums: change the two together.
 //   item.trans = { kind, len, dir?, color? }
-//   dir: the way the picture moves. "slide" and "wipe" without it are from before 0.11 and go
+//   dir: the way the picture moves. "slide" and "wipe" without it are from an older version and go
 //   left at one speed, so an old project looks as it did.
 const FX = {
   fade: { name: K("Fade over"), group: 0, len: 30 },

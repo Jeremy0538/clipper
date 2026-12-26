@@ -1,4 +1,4 @@
-// Help in the editor (0.11): topics with steps, a search, "Show me" that waits until you did it,
+// Help in the editor (0.10): topics with steps, a search, "Show me" that waits until you did it,
 // help with what is selected, a check of your own video when something is wrong, and a short tour.
 //
 // Parts that can be left out: set them to false. The rest keeps working.

@@ -4,20 +4,20 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
-## 0.11.0-test.5
+## 0.10.0-test.16
 
 - Editor mode: a new Help tab where you can search what you want to do. It shows you step by step where to click.
 - Editor mode: help for problems, and every shortcut in one list you can search.
 - Editor mode: a short tour the first time you open the editor.
 
-## 0.11.0-test.4
+## 0.10.0-test.15
 
 - Editor mode: many more transitions, with a direction, shown with your own clips. On the timeline a transition is a block you can make longer or shorter.
 - Editor mode: a new Effects tab with colours, sharper, dark edges, cinema bars, shaking and mirroring.
 - Editor mode: hide a spot in the picture, such as a name, and let it move along.
 - Editor mode: freeze the picture for a moment.
 
-## 0.11.0-test.3
+## 0.10.0-test.14
 
 - Editor mode: make all clips equally loud with one choice.
 - Editor mode: drag the volume on the clip itself, and fade sound in or out with a grip.
@@ -25,22 +25,19 @@ them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 - Editor mode: music goes down by itself when somebody talks, and can run on to the end of the video.
 - Editor mode: take the sound loose from a clip.
 
-## 0.11.0-test.2
-
-- Editor mode: right-click on the timeline for everything you can do there.
-- Editor mode: J, K and L play back, stop and play faster. I and O choose a piece, Delete takes it out.
-- Editor mode: a magnet you can turn off, chapters (M), and a brush that copies the settings of a clip to others.
-- Editor mode: slow down one moment in a clip, and let a zoom move along.
-- Editor mode: switch a clip off without deleting it (D), and replace a clip while its settings stay.
-- Before you export, Clipper checks your video for forgotten pieces and clips without sound.
-
-## 0.11.0-test.1
+## 0.10.0-test.13
 
 - Editor mode: drag the timeline higher or lower, and the side panels wider, smaller or shut. Double-click puts them back.
 - Editor mode: the picture uses all the room there is, and the bars fold neatly in a small window.
 - The quick editor always fits in the window.
 - Play buttons are the same size everywhere, also under single videos, and the list of shortcuts is easier to read.
 - Export: a clip between a crossfade and a fade through black is no longer black, and after many cuts the picture stays in step with the sound.
+- Editor mode: right-click on the timeline for everything you can do there.
+- Editor mode: J, K and L play back, stop and play faster. I and O choose a piece, Delete takes it out.
+- Editor mode: a magnet you can turn off, chapters (M), and a brush that copies the settings of a clip to others.
+- Editor mode: slow down one moment in a clip, and let a zoom move along.
+- Editor mode: switch a clip off without deleting it (D), and replace a clip while its settings stay.
+- Before you export, Clipper checks your video for forgotten pieces and clips without sound.
 
 ## 0.10.0-test.12
 

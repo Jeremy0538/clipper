@@ -1,4 +1,4 @@
-// A transition on the timeline is a block over both clips (0.11): as wide as it takes, and you
+// A transition on the timeline is a block over both clips (0.10): as wide as it takes, and you
 // drag a side to make it longer or shorter.
 const cutMost = (k) => Math.floor(Math.min(180, st.doc.items[k - 1].len, st.doc.items[k].len) / 2) * 2;
 let cutHeld = null;   // the transition whose side is held

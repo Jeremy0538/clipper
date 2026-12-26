@@ -1,4 +1,4 @@
-/* Transitions (0.11). */
+/* Transitions (0.10). */
 #fx-main { position:absolute; inset:0; z-index:0; isolation:isolate; }
 .fx-one { position:absolute; inset:0; overflow:hidden; pointer-events:none; }
 .fx-white { position:absolute; inset:0; z-index:90; background:#fff; opacity:0; pointer-events:none; }

@@ -1,4 +1,4 @@
-/* The box that hides something (0.11) */
+/* The box that hides something (0.10) */
 .st-w > .fx-hide { position:absolute; overflow:hidden; }
 .fx-hide i { position:absolute; inset:0; }
 .fx-hide.black { background:#000; }

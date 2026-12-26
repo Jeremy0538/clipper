@@ -1,4 +1,4 @@
-// Effects on a clip (0.11): a look, light and color, sharper, dark edges, film bars, a shake and
+// Effects on a clip (0.10): a look, light and color, sharper, dark edges, film bars, a shake and
 // a mirror. src-tauri/src/look.rs makes the export with the same sums: change the two together.
 //   item.fx = { look, la, bri, con, sat, warm, sharp, vig, bars, shakes: [{ t, len, s }] }, item.flip
 //   Everything is left out while it does nothing. la: how much of the look (1 = all of it).

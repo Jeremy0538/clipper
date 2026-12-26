@@ -1,4 +1,4 @@
-/* Effects on a clip (0.11) */
+/* Effects on a clip (0.10) */
 .fx-svg { position:absolute; }
 :is(.fx-vig, .fx-bar1, .fx-bar2) { position:absolute; pointer-events:none; }
 :is(.fx-bar1, .fx-bar2) { left:-1px; right:-1px; background:#000; }

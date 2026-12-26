@@ -1,4 +1,4 @@
-//! Transitions (0.11): the ffmpeg filters that turn two clips into one. ui/effects.js shows them
+//! Transitions (0.10): the ffmpeg filters that turn two clips into one. ui/effects.js shows them
 //! in the preview with the same sums (`fxAt`): change the two together.
 //! t = seconds in the piece, n = its frames, p = t * 60 / n goes from 0 to 1.
 
