@@ -52,8 +52,8 @@ const PANELS = {
       s.style.cssText = `font-family:"${p.font}";${p.font === "Press Start 2P" ? "font-size:11px;" : ""}color:${p.color};${p.box ? `background:${p.box};` : ""}${p.line ? `-webkit-text-stroke:4px ${p.line};paint-order:stroke fill;` : ""}`;
       b.append(s);
       const make = (f, lane) => { const l = addLayer({ text: T(name), align: "center", x: .5, len: 3 * FPS, fin: 10, fout: 10, line: "", box: "", ...p }, f, lane); setTimeout(() => { const a = $("st-inspect").querySelector("textarea"); if (only() === l) { a?.focus({ preventScroll: true }); a?.select(); } }, 30); };
-      b.onpointerdown = (e) => dragIn(e, b, () => make(st.t, 0), (f, m, lane) => make(f, lane));
-      b.onkeydown = (e) => { if (e.key === "Enter") make(st.t, 0); };
+      b.onpointerdown = (e) => dragIn(e, b, () => make(st.t), (f, m, lane) => make(f, lane));
+      b.onkeydown = (e) => { if (e.key === "Enter") make(st.t); };
       return b;
     }));
     return [grid];
@@ -75,8 +75,8 @@ function filesPanel(sound) {
     if (sound) e.innerHTML = ico("sound");
     else { if (m.kind === "image") { const i = mk("img"); i.src = convertFileSrc(m.path); i.alt = ""; i.draggable = false; t.append(i); } else { const v = mk("i", "st-still"), s = artOf(m, "strip"); if (s) v.style.cssText = `background-image:url("${convertFileSrc(s[0])}");background-size:${s[1] * 100}% 100%`; t.append(v); } e.append(t); }
     e.append(mk("b", "", m.name));
-    e.onpointerdown = (ev) => dragIn(ev, sound ? e : t, () => mediaLayer(k, st.t, 0), (f, main, lane) => (main && !sound ? addMain(k, f) : mediaLayer(k, f, sound ? 0 : lane)));
-    e.onkeydown = (ev) => { if (ev.key === "Enter") mediaLayer(k, st.t, 0); };
+    e.onpointerdown = (ev) => dragIn(ev, sound ? e : t, () => mediaLayer(k, st.t), (f, main, lane) => (main && !sound ? addMain(k, f) : mediaLayer(k, f, sound ? undefined : lane)));
+    e.onkeydown = (ev) => { if (ev.key === "Enter") mediaLayer(k, st.t); };
     grid.append(e);
   }
   const v = [add, grid];
@@ -223,7 +223,7 @@ function itemPanel(i) {
 function swapTrack(i, main) {
   const at = main ? starts()[st.doc.items.indexOf(i)] : i.at, k = main ? 0 : cutNear(at);
   stEdit(() => {
-    if (main) { st.doc.items = st.doc.items.filter((x) => x !== i); delete i.trans; delete i.zooms; Object.assign(i, { at, lane: 0, s: .4 }); st.doc.layers.push(i); }
+    if (main) { st.doc.items = st.doc.items.filter((x) => x !== i); delete i.trans; delete i.zooms; Object.assign(i, { at, lane: 0, s: .4 }); trackPlace(i); st.doc.layers.push(i); }
     else { st.doc.layers = st.doc.layers.filter((x) => x !== i); for (const q of ["at", "lane", "s", "x", "y", "op", "sync", "lock", "fxIn", "fxOut", "fxLoop", "moveAt"]) delete i[q]; if (i.frame) frameSet(i, null); st.doc.items.splice(k, 0, i); }
     tlEls.get(i.id)?.remove(); tlEls.delete(i.id); dropRec(i.id);
   }, { ripple: true });

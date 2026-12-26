@@ -2085,5 +2085,10 @@
  "Send to {name}": "Naar {name} sturen",
  "Without your latest changes.": "Zonder je laatste wijzigingen.",
  "Rename": "Naam wijzigen",
- "Show the exported video": "Geëxporteerde video tonen"
+ "Show the exported video": "Geëxporteerde video tonen",
+ "Right-click for its name and type.": "Klik met rechts voor de naam en het type.",
+ "Name of this row": "Naam van deze rij",
+ "Use the automatic name": "Automatische naam gebruiken",
+ "Type": "Type",
+ "Put the same types together": "Zelfde types bij elkaar zetten"
 }

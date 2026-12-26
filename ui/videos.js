@@ -96,13 +96,15 @@ function vidMenu(e, v, at) {
       { label: T("No, keep it"), click: () => {} }], v.name) },
   ], v.name);
 }
-function vidRename(v, x, y) {
+const vidRename = (v, x, y) => nameBox(T("Name of the video"), v.name, 80, x, y, (name) => { if (name) invoke("project_rename", { id: v.id, name }).catch(say); });
+/** A small window with one name in it. */
+function nameBox(title, was, max, x, y, save) {
   const inp = mk("input"), ok = mk("button", "primary", T("Save")), foot = mk("div", "tm-foot");
-  inp.type = "text"; inp.maxLength = 80; inp.value = v.name; inp.spellcheck = false; inp.setAttribute("aria-label", T("Name of the video"));
-  const go = async () => { closeShare(); const name = inp.value.trim(); if (name && name !== v.name) await invoke("project_rename", { id: v.id, name }).catch(say); };
+  inp.type = "text"; inp.maxLength = max; inp.value = was; inp.spellcheck = false; inp.setAttribute("aria-label", title);
+  const go = () => { closeShare(); const name = inp.value.trim(); if (name !== was) save(name); };
   ok.onclick = go; inp.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); go(); } };
   foot.append(ok);
-  tmBox(x, y, "vm-name", mk("h3", "", T("Rename")), inp, foot);
+  tmBox(x, y, "vm-name", mk("h3", "", title), inp, foot);
   inp.focus(); inp.select();
 }
 // The arrow keys in a menu outside the editor (inside it, tools.js does this).

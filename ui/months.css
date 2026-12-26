@@ -7,7 +7,8 @@ body.editor-mode #set-view, body.editor-mode .set-head .head-switch { display:no
 #mo-gear { background:transparent; border-color:transparent; color:var(--dim); padding:0; --bc:transparent; }
 #mo-gear:hover:not(:disabled) { background:var(--ctl-hover); color:var(--fg); }
 #mo-gear svg { width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round; }
-#mo-gear .dot { display:none; }
+#mo-gear .dot, .ed-gear .dot { display:none; }
+.ed-gear svg { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round; }
 .su-role { margin-top:10px; }
 /* Nothing to save: no empty bar under the settings. */
 body.editor-mode .set-foot:not(.dirty) { display:none; }

@@ -48,7 +48,7 @@ pub struct Entry {
 fn looks(v: &Value) -> String {
     use sha2::{Digest, Sha256};
     let mut v = v.clone();
-    if let Some(o) = v.as_object_mut() { for k in ["name", "month", "known"] { o.remove(k); } }
+    if let Some(o) = v.as_object_mut() { for k in ["name", "month", "known", "rows"] { o.remove(k); } }
     Sha256::digest(v.to_string().as_bytes()).iter().take(12).map(|b| format!("{b:02x}")).collect()
 }
 /// `exported.json` in the project's folder: which file it became, and how it looked then.

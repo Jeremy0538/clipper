@@ -73,7 +73,7 @@ addEventListener("DOMContentLoaded", () => {
   seen.observe(v); seen.observe(pnBox(".st-mid"));
 });
 // For the three dots: everything back, only when something was changed.
-const pnMenu = () => (["tl-height", "panel-l", "panel-r", "panel-u", "panel-l-shut", "panel-r-shut"].some((k) => localStorage.getItem(k)) ? [{ label: T("Put the layout back"), sub: T("The panels and the timeline get their normal size."), click: () => {
+const pnMenu = () => (["tl-height", "track-w", "panel-l", "panel-r", "panel-u", "panel-l-shut", "panel-r-shut"].some((k) => localStorage.getItem(k)) ? [{ label: T("Put the layout back"), sub: T("The panels and the timeline get their normal size."), click: () => {
   for (const k in PN) pnKeep(k);
   pnShow("l", true); pnShow("r", true);
   dispatchEvent(new Event("layout-reset"));

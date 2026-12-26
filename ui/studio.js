@@ -188,6 +188,8 @@ function stTidy() {
   for (const snd of [true, false]) {
     const mine = st.doc.layers.filter((l) => isSound(l) === snd), used = [...new Set(mine.map((l) => l.lane))].sort((a, b) => a - b);
     for (const l of mine) l.lane = used.indexOf(l.lane);
+    const r = st.doc.rows?.[snd ? "s" : "v"];
+    if (r) st.doc.rows[snd ? "s" : "v"] = used.map((n) => r[n] || null);
   }
   for (const id of [...st.sel]) if (!findItem(id)) st.sel.delete(id);
   if (st.cut && !transPlace(st.cut)) st.cut = null;
@@ -360,9 +362,9 @@ function addMain(m, t = st.t, len, also) {
   stSeek(starts()[k]); tlShow(st.t);
   return i;
 }
-function addLayer(l, t = st.t, lane = 0) {
-  const n = { id: stUid(), at: Math.round(t), lane, ...l };
-  stEdit(() => { st.doc.layers.push(n); st.sel.clear(); st.sel.add(n.id); st.cut = null; });
+function addLayer(l, t = st.t, lane) {
+  const n = { id: stUid(), at: Math.round(t), lane: lane ?? 0, ...l };
+  stEdit(() => { if (lane == null && l.lane == null) trackPlace(n); st.doc.layers.push(n); st.sel.clear(); st.sel.add(n.id); st.cut = null; });
   tlShow(n.at);
   return n;
 }
@@ -390,6 +392,7 @@ function putCamera(c, i, p) {   // inside the edit that puts the clip there, so 
   if (len < 6) return;
   const m = stUid(), l = { id: stUid(), at: starts()[st.doc.items.indexOf(i)] + wait, lane: 0, m, in: skip, len };
   st.doc.media[m] = { path: c.camera_path, kind: "video", ...p, camera_of: c.id, name: TF("Camera of {name}", { name: c.who }) };
+  trackPlace(l);
   st.doc.layers.push(l);
   tieTo(l, i);
   frameStart(l);
@@ -402,7 +405,7 @@ async function importFiles(sound) {
     // One after the other, and one step of Undo.
     const steps = st.undo.length;
     let t = st.t;
-    for (const m of v) { const k = stUid(); st.doc.media[k] = { ...m, added: true }; t += mediaLayer(k, t, 0).len; }
+    for (const m of v) { const k = stUid(); st.doc.media[k] = { ...m, added: true }; t += mediaLayer(k, t).len; }
     st.undo.length = Math.min(st.undo.length, steps + 1);
     stTab(st.tab, true);
   } catch (err) { say(err); }
