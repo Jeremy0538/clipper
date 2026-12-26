@@ -983,8 +983,10 @@ function clipCard(c) {
 // General). A clip bigger than that, or with a camera that goes along, gets a copy first: dragging it starts that, and the
 // card says "Preparing 42%", then "Ready to drag"; the too-big original never goes along.
 const PREP = new Map();   // path → { state: "wait" | "busy" | "ready", pct, mb }
-let prepQueue = [], prepRunning = false, dragBusy = false, dragEnded = 0;
-const dragJustEnded = () => Date.now() - dragEnded < 400;
+let prepQueue = [], prepRunning = false, dragBusy = false, dragEnded = 0, dragPress = false;
+// The press that became a drag is no click, however late the page hears that the button came up.
+const dragJustEnded = () => dragPress || Date.now() - dragEnded < 400;
+for (const t of ["pointerdown", "keydown"]) addEventListener(t, () => { dragPress = false; }, true);
 const needsFit = (c, mb) => c.kind !== "image" && ((mb !== null && c.size > mb * 1e6 * 0.97) || (!!c.camera && !c.original && !!settings?.camera_share));
 
 function dragHooks(thumb, el, c) {
@@ -999,7 +1001,7 @@ function dragHooks(thumb, el, c) {
     const up = () => { off(); held.up = true; for (const t of ["pointerup", "pointercancel"]) removeEventListener(t, up); held.onUp?.(); };
     const move = (m) => {
       if (Math.hypot(m.clientX - x0, m.clientY - y0) < 5) return;
-      off(); stopHover(); dragEnded = Date.now();
+      off(); stopHover(); dragEnded = Date.now(); dragPress = true;
       dragClips(c, m, zoom, held);
     };
     addEventListener("pointermove", move); addEventListener("pointerup", up); addEventListener("pointercancel", up);

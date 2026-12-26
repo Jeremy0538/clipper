@@ -4,6 +4,11 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.10.0-test.19
+
+- Dragging clips: the card no longer stays on your mouse after you let go. That happened when you dragged fast, with many clips, or back and forth.
+- Dragging selected clips: letting go no longer takes one clip out of the selection.
+
 ## 0.10.0-test.18
 
 - Library: select like in Windows. Ctrl+click adds a clip, Shift+click takes everything in between, Ctrl+A all of them. After that a normal click just opens a clip again. Delete and Esc work too.
