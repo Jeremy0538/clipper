@@ -15,6 +15,7 @@ them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 - Dropdowns: the choices in the list, the menu behind the three dots and the keyboard shortcuts now also open and click exactly like the rows in Games & apps.
 - Dragging clips: the card no longer stays on your mouse after you let go. That happened when you dragged fast, with many clips, or back and forth.
 - Dragging selected clips: letting go no longer takes one clip out of the selection.
+- Shutting down Windows while Clipper runs no longer shows "taskkill.exe - Application Error".
 
 ## 0.10.0-test.18
 

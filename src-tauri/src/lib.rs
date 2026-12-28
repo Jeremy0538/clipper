@@ -48,6 +48,8 @@ mod project;
 mod render;
 mod outbox;
 mod share_p2p;
+#[cfg(windows)]
+mod session_end;
 mod soundapps;
 mod updater;
 #[cfg(not(windows))]
@@ -3256,6 +3258,8 @@ pub fn run() {
             if sharing.keep_videos_dir(&mut user) { let _ = user.save(&settings_file); }
             editor_mode::apply_keys(&user); // a bad key is dropped, not a reason to fail the start
             hotkey::start(handle.clone());
+            #[cfg(windows)]
+            session_end::watch();
             #[allow(unused_mut)]
             let mut settings = Settings {
                 buffer_secs: user.buffer_len(),
