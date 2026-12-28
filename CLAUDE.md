@@ -155,6 +155,11 @@ stream tag `name`.
   anti-cheat/antivirus), so Task Manager's Processes tab still says "OBS Studio". The volume mixer shows "Clipper" with
   Clipper's icon (`mixer.rs` sets the session name every 20 s). `kill_orphans` closes both names.
 - A normal OBS can run next to Clipper's: Clipper's OBS starts with `--multi`, its own portable config and websocket port 4466, and `kill_orphans` only closes OBS processes started from `<data>/obs`.
+- Windows shutting down (`session_end.rs`): Windows closes OBS first (exit code 0x40010004) and lets no new program start any more; each try
+  shows "<exe> - Application Error 0xc0000142". So OBS isn't started again then, and OBS is never closed with `taskkill` or sysinfo's `kill()`
+  (that starts taskkill.exe too), but with `terminate`/`ask_to_close` in `obs/mod.rs`. Tao turns WM_ENDSESSION into `RunEvent::Exit`, so
+  `shutdown()` runs during a Windows shutdown as well. After a cancelled shutdown OBS starts again by itself. In the VM a debug build hangs
+  after a cancelled shutdown because Windows closed its console: test with the exe's PE subsystem set to 2 (GUI).
 - `std::sync::Mutex` isn't reentrant and a temporary guard lives to the end of its statement: never lock
   `obs.settings` (or any Mutex) twice in one expression/struct literal (0.8.3-test.2 deadlocked `get_settings`,
   so Settings never loaded and the recorder froze). Copy what you need into locals first.

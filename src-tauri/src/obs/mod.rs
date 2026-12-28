@@ -23,6 +23,8 @@ use std::{
 };
 use tokio::process::Command;
 use ws::ObsClient;
+#[cfg(windows)]
+use crate::session_end;
 
 pub struct ObsManager {
     pub client: ObsClient,
@@ -186,6 +188,10 @@ impl ObsManager {
                 failures = 0;
                 continue;
             }
+            if session_end::ending() {
+                self.wait_for_session(Duration::ZERO).await;
+                continue;
+            }
             let started = Instant::now();
             match self.run_once(&report).await {
                 Ok(()) => report("restarting".into()),
@@ -193,6 +199,14 @@ impl ObsManager {
                     // A restart() during start-up ended here: the flag must not make a
                     // later real crash look like an intended restart.
                     self.restarting.store(false, Ordering::SeqCst);
+                    if session_end::ending() || e.is::<session_end::Closed>() {
+                        crate::clog!("{e:#}: Windows is shutting down or signing out, not starting it again");
+                        report("stopped".into());
+                        // Its exit code can be ahead of Windows' other signs.
+                        self.wait_for_session(Duration::from_secs(10)).await;
+                        failures = 0;
+                        continue;
+                    }
                     report(format!("error: {e:#}"))
                 }
             }
@@ -211,6 +225,16 @@ impl ObsManager {
                 _ = woken => failures = 0,
             }
             self.backing_off.store(false, Ordering::SeqCst);
+        }
+    }
+
+    /// Wait while the Windows session ends, and at least `at_least`. Clipper is normally
+    /// closed in here; it returns when the shutdown was cancelled.
+    #[cfg(windows)]
+    async fn wait_for_session(&self, at_least: Duration) {
+        let t0 = Instant::now();
+        while !self.quitting.load(Ordering::SeqCst) && (session_end::ending() || session_end::secure_screen() || t0.elapsed() < at_least) {
+            tokio::time::sleep(Duration::from_millis(500)).await;
         }
     }
 
@@ -274,7 +298,7 @@ impl ObsManager {
         }
         #[cfg(windows)]
         self.ensure_vcruntime(report).await;
-        if self.quitting.load(Ordering::SeqCst) {
+        if self.quitting.load(Ordering::SeqCst) || session_end::ending() {
             return Ok(());
         }
         let settings = self.settings.lock().unwrap().clone();
@@ -328,7 +352,7 @@ impl ObsManager {
                 if self.restarting.swap(false, Ordering::SeqCst) {
                     return Ok(());
                 }
-                bail!("OBS exited while starting ({st})");
+                return Err(exited("OBS exited while starting", st));
             }
             if t0.elapsed() > Duration::from_secs(45) {
                 let _ = child.start_kill();
@@ -364,7 +388,7 @@ impl ObsManager {
                         if self.restarting.swap(false, Ordering::SeqCst) {
                             return Ok(());
                         }
-                        bail!("OBS exited while starting ({st})");
+                        return Err(exited("OBS exited while starting", st));
                     }
                     // The socket may have belonged to an OBS that was still shutting down.
                     if !self.client.is_connected().await {
@@ -419,7 +443,7 @@ impl ObsManager {
             return Ok(());
         }
         if !self.quitting.load(Ordering::SeqCst) {
-            bail!("OBS exited ({status})");
+            return Err(exited("OBS exited", status));
         }
         Ok(())
     }
@@ -482,8 +506,9 @@ impl ObsManager {
                 sysinfo::ProcessRefreshKind::nothing().with_exe(sysinfo::UpdateKind::OnlyIfNotSet),
             );
             let mut n = 0;
+            // Not sysinfo's kill(): that starts taskkill.exe.
             for p in sys.processes().values() {
-                if p.exe().is_some_and(|e| exes.contains(&e.to_string_lossy().to_lowercase())) && p.kill() {
+                if p.exe().is_some_and(|e| exes.contains(&e.to_string_lossy().to_lowercase())) && terminate(p.pid().as_u32()) {
                     n += 1;
                 }
             }
@@ -625,20 +650,10 @@ impl ObsManager {
 
     #[cfg(windows)]
     /// Restart OBS so it picks up new encoder settings (only while it's idle).
-    /// Doesn't block: the kill runs on its own thread (callers include the event loop).
     pub fn restart(&self) {
         let Some(pid) = *self.pid.lock().unwrap() else { return };
         self.restarting.store(true, Ordering::SeqCst);
-        let pid = pid.to_string();
-        std::thread::spawn(move || {
-            #[cfg(windows)]
-            {
-                use std::os::windows::process::CommandExt;
-                let _ = std::process::Command::new("taskkill").args(["/F", "/PID", &pid]).creation_flags(crate::NO_WINDOW).status();
-            }
-            #[cfg(not(windows))]
-            let _ = std::process::Command::new("kill").args(["-TERM", &pid]).status();
-        });
+        terminate(pid);
     }
 
     #[cfg(windows)]
@@ -660,36 +675,64 @@ impl ObsManager {
     pub fn shutdown(&self) {
         self.quitting.store(true, Ordering::SeqCst);
         let Some(pid) = self.pid.lock().unwrap().take() else { return };
-        let pid = pid.to_string();
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            use crate::NO_WINDOW;
-            let _ = std::process::Command::new("taskkill").args(["/PID", &pid])
-                .creation_flags(NO_WINDOW).status();
-            let id: u32 = pid.parse().unwrap_or(0);
-            for _ in 0..30 {
-                if !process_alive(id) {
-                    return;
-                }
-                std::thread::sleep(Duration::from_millis(100));
+        ask_to_close(pid);
+        for _ in 0..30 {
+            if !process_alive(pid) {
+                return;
             }
-            let _ = std::process::Command::new("taskkill").args(["/F", "/PID", &pid])
-                .creation_flags(NO_WINDOW).status();
+            std::thread::sleep(Duration::from_millis(100));
         }
-        #[cfg(not(windows))]
-        {
-            let _ = std::process::Command::new("kill").args(["-TERM", &pid]).status();
-            for _ in 0..30 {
-                std::thread::sleep(Duration::from_millis(100));
-                let alive = std::process::Command::new("kill").args(["-0", &pid])
-                    .stderr(Stdio::null()).status().map(|s| s.success()).unwrap_or(false);
-                if !alive {
-                    return;
-                }
-            }
-            let _ = std::process::Command::new("kill").args(["-KILL", &pid]).status();
+        terminate(pid);
+    }
+}
+
+/// OBS ended by itself; an end of the Windows session is told apart from a crash.
+#[cfg(windows)]
+fn exited(what: &str, status: std::process::ExitStatus) -> anyhow::Error {
+    let text = format!("{what} ({status})");
+    if session_end::closed_by_windows(status.code()) {
+        session_end::Closed(text).into()
+    } else {
+        anyhow::anyhow!(text)
+    }
+}
+
+/// End a process at once. No taskkill.exe: while Windows shuts down a new program can't
+/// start any more and shows an error (0xc0000142).
+#[cfg(windows)]
+fn terminate(pid: u32) -> bool {
+    use windows::Win32::{
+        Foundation::CloseHandle,
+        System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE},
+    };
+    unsafe {
+        let Ok(h) = OpenProcess(PROCESS_TERMINATE, false, pid) else { return false };
+        let done = TerminateProcess(h, 1);
+        let _ = CloseHandle(h);
+        done.is_ok()
+    }
+}
+
+/// Ask a program to close by itself: WM_CLOSE to its windows, as taskkill without /F does.
+#[cfg(windows)]
+fn ask_to_close(pid: u32) {
+    use windows::{
+        core::BOOL,
+        Win32::{
+            Foundation::{HWND, LPARAM, WPARAM},
+            UI::WindowsAndMessaging::{EnumWindows, GetWindowThreadProcessId, PostMessageW, WM_CLOSE},
+        },
+    };
+    unsafe extern "system" fn each(hwnd: HWND, pid: LPARAM) -> BOOL {
+        let mut owner = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut owner));
+        if owner == pid.0 as u32 {
+            let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
         }
+        true.into()
+    }
+    unsafe {
+        let _ = EnumWindows(Some(each), LPARAM(pid as isize));
     }
 }
 
