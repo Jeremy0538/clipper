@@ -3,6 +3,7 @@
 // What is recorded goes to disk every second (project_cam), so a crash loses a second at most.
 const cam = { stream: null, rec: null, busy: false, id: "", from: 0, at: 0, tick: 0, over: localStorage.getItem("cam-over") === "1", queue: Promise.resolve(), done: null, turn: 0 };
 const CAM_TYPES = ["video/webm;codecs=h264,opus", "video/webm;codecs=vp8,opus", "video/webm"];
+if (window.CLIPPER_MEDIA) CAM_TYPES.shift();   // WebKit (Linux) says it can do the first, and then writes nothing
 
 // The chosen camera and microphone, and no other: as a mere wish ("ideal") the browser takes
 // another camera that fits the picture size better. One that is gone is left out.

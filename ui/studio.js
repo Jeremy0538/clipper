@@ -19,19 +19,21 @@ const stOpen = () => !!st.doc;
 
 // ---------- opening, saving ----------
 const blank = (name, month) => ({ v: 1, name, month, w: 3440, h: 1440, media: {}, items: [], layers: [], known: [] });
-const clipMedia = (c) => ({ path: c.path, kind: "video", dur: c.duration, w: 0, h: 0, tracks: [], clip: c.id, made: c.made, who: c.who, name: c.game });
-async function studioOpen(id, month) {
+const clipMedia = (c) => (c.own ? { path: c.path, kind: "video", dur: c.duration, w: 0, h: 0, tracks: [], own: true, made: c.made, who: "", name: c.game } : { path: c.path, kind: "video", dur: c.duration, w: 0, h: 0, tracks: [], clip: c.id, made: c.made, who: c.who, name: c.game });
+/** `make`: gives the document when this video doesn't exist yet. */
+async function studioOpen(id, month, make) {
   if (st.opening) return;
   st.opening = true;
   try {
     let doc = await invoke("project_load", { id });
     const isNew = !doc;
-    if (isNew) doc = blank(TF("Compilation of {month}", { month: monthName(month) }), month);
+    if (isNew) doc = make ? await make() : blank(TF("Compilation of {month}", { month: monthName(month) }), month);
     Object.assign(st, { id, doc, t: 0, undo: [], redo: [], cut: null, zoom: null, tab: "clips", fresh: new Set(), saveState: "", leaveBad: false });
     doc.layers ||= []; doc.known ||= [];
     tieAll(doc);
     st.sel.clear(); tlEls.clear(); $("st-lanes").replaceChildren();
     $("st-name").value = doc.name;
+    stBack();
     showView("studio");
     loadFonts().then(() => { textCache.clear(); if (st.doc === doc) stDraw(); });
     const n = await takeNew();
@@ -72,6 +74,10 @@ async function probeClip(c) {
   const p = await invoke("project_probe", { path: c.path });
   return { ...clipMedia(c), ...p };
 }
+function stHome() {
+  showView("clips");   // or the months, for the group's editor
+  if (editorOn()) moLoad(); else loadClips();
+}
 async function studioClose() {
   if (!st.doc) return;
   stPause();
@@ -86,8 +92,7 @@ async function studioClose() {
   await stSaveNow();
   stClosePlayer();
   st.doc = st.id = null;
-  showView("months");
-  moLoad();
+  stHome();
 }
 
 let saveTimer = 0, saving = null;
@@ -373,30 +378,47 @@ function mediaLayer(m, t, lane) {
   if (md.kind === "audio") return addLayer({ m, in: 0, len: Math.floor(md.dur * FPS), fout: 60 }, t, lane);
   return addLayer({ m, in: 0, len: md.kind === "image" ? 3 * FPS : Math.floor(md.dur * FPS), s: .4, fin: 10, fout: 10 }, t, lane);
 }
+/** Where this clip is in the video's media; put there when it is new. */
+async function mediaOf(c) {
+  let m = c.id && Object.keys(st.doc.media).find((k) => st.doc.media[k].clip === c.id);
+  if (!m) {
+    const doc = st.doc, p = await probeClip(c).catch((e) => (say(e), null));
+    if (!p || st.doc !== doc) return null;
+    // One of your own is known by its whole path, as Rust gives it.
+    m = c.own && Object.keys(doc.media).find((k) => doc.media[k].own && doc.media[k].path === p.path);
+    if (!m) { m = stUid(); doc.media[m] = p; }
+  }
+  if (c.id && !st.doc.known.includes(c.id)) st.doc.known.push(c.id);
+  return m;
+}
 async function addClip(c, t = st.t) {
-  let m = Object.keys(st.doc.media).find((k) => st.doc.media[k].clip === c.id);
-  if (!m) { const p = await probeClip(c).catch((e) => (say(e), null)); if (!p || !st.doc) return; m = stUid(); st.doc.media[m] = p; }
-  if (!st.doc.known.includes(c.id)) st.doc.known.push(c.id);
+  const m = await mediaOf(c);
+  if (!m) return;
   // Not twice by accident: the same clip again is only shown.
   const had = st.doc.items.find((i) => i.m === m);
   if (had) { select(had.id); stSeek(starts()[st.doc.items.indexOf(had)]); tlShow(st.t); return moSay(T("This clip is already in your video.")); }
-  const cam = await probeCam(c);
+  const own = c.own && st.doc.media[m].own_cam, cam = own || await probeCam(c);
+  if (own) c = { ...c, camera_path: own.path, camera: own };
   if (st.doc) addMain(m, t, undefined, (i) => putCamera(c, i, cam));
 }
 // The friend's camera with the clip: a layer of its own over it, in the corner, to move freely.
 const probeCam = (c) => (c.camera_path ? invoke("project_probe", { path: c.camera_path }).catch((e) => (uiLog("camera: " + e), null)) : null);
 function putCamera(c, i, p) {   // inside the edit that puts the clip there, so Undo takes both away
   if (!p) return;
-  const off = Math.round(c.camera.offset * FPS), skip = Math.max(0, -off), wait = Math.max(0, off);
+  const off = Math.round(c.camera.offset * FPS) - val(i, "in"), skip = Math.max(0, -off), wait = Math.max(0, off);
   const len = Math.min(Math.floor(p.dur * FPS) - skip, i.len - wait);
   if (len < 6) return;
-  const m = stUid(), l = { id: stUid(), at: starts()[st.doc.items.indexOf(i)] + wait, lane: 0, m, in: skip, len };
-  st.doc.media[m] = { path: c.camera_path, kind: "video", ...p, camera_of: c.id, name: TF("Camera of {name}", { name: c.who }) };
+  const m = Object.keys(st.doc.media).find((k) => st.doc.media[k].camera_of && st.doc.media[k].path === c.camera_path) || stUid(), l = { id: stUid(), at: starts()[st.doc.items.indexOf(i)] + wait, lane: 0, m, in: skip, len };
+  st.doc.media[m] = { path: c.camera_path, kind: "video", ...p, camera_of: c.id || c.path, name: c.own ? T("Your camera") : TF("Camera of {name}", { name: c.who }) };
   trackPlace(l);
   st.doc.layers.push(l);
   tieTo(l, i);
   frameStart(l);
   camCorner(l);
+  const p0 = c.camera.at;   // where the quick editor had it: left, top and width as a part of the picture
+  if (p0 && !wait && i.fin) l.fin = i.fin;   // it fades with the clip, as in the quick editor
+  if (p0 && i.fout && wait + len >= i.len) l.fout = i.fout;
+  if (p0) { l.s = 1; l.s = p0.w * st.doc.w / rectOf(l).w; const r = rectOf(l); l.x = p0.x + r.w / 2 / st.doc.w; l.y = p0.y + r.h / 2 / st.doc.h; }
 }
 async function importFiles(sound) {
   try {
@@ -444,6 +466,11 @@ addEventListener("keydown", (e) => {
 for (const [id, k] of [["st-split", "split"], ["st-copy", "copy"], ["st-sort", "order"], ["st-out", "minus"], ["st-in", "plus"]]) $(id).insertAdjacentHTML("afterbegin", ico(k)); // keeps the text node, so i18n can still translate it
 $("st-del").innerHTML = TRASH;
 $("st-back").onclick = studioClose;
+function stBack() {
+  $("st-back").lastElementChild.textContent = editorOn() ? T("Months") : T("Clips");
+  $("st-back").title = editorOn() ? T("Back to the months (Esc)") : T("Back to the clips (Esc)");
+}
+I18N.onLang(stBack);
 $("st-undo").onclick = stUndo; $("st-redo").onclick = stRedo;
 $("st-split").onclick = stSplit; $("st-del").onclick = stDelete; $("st-copy").onclick = () => { stCopy(false); stPaste(); };
 $("st-sort").onclick = stSort;
@@ -475,9 +502,10 @@ $("st-more").onclick = (e) => { e.stopPropagation(); const a = e.currentTarget; 
   { label: T("Save as one file"), sub: T("With all clips in it, for another PC or to keep."), click: async () => {
     try { await stSaveNow(); if (await invoke("project_pack", { id: st.id })) moSay(T("The project file is ready.")); } catch (err) { say(err); }
   } },
+  ...(st.doc.month ? [] : [{ label: T("Shape of the picture"), sub: T("Clips always fit in it, with black bars if needed."), any: true, click: () => stMenu(a, shapeOpts((w, h) => { Object.assign(st.doc, { w, h }); textCache.clear(); stSave(); dispatchEvent(new Event("resize")); stDraw(); inspect(); }, st.doc)) }]),
   ...pnMenu(),
   { label: T("Delete this video"), sub: T("Your clips stay. Only the timeline goes."), danger: true, click: () => stMenu(a, [
-    { label: T("Yes, delete this video"), danger: true, click: async () => { const id = st.id; clearTimeout(saveTimer); st.saveState = ""; if (saving) await saving; stClosePlayer(); st.doc = null; await invoke("project_delete", { id }).catch(say); showView("months"); moLoad(); } },
+    { label: T("Yes, delete this video"), danger: true, click: async () => { const id = st.id; clearTimeout(saveTimer); st.saveState = ""; if (saving) await saving; stClosePlayer(); st.doc = null; await invoke("project_delete", { id }).catch(say); stHome(); } },
     { label: T("No, keep it"), click: () => {} }]) },
 ]); };
 async function versionsMenu(anchor) {
@@ -509,6 +537,11 @@ $("st-export").onclick = () => {
   stPause();
   const gone = st.doc.items.concat(st.doc.layers).filter((i) => stMedia(i)?.gone).length;
   if (gone) return moSay(TP(gone, "{n} clip can't be found any more. It is marked red on the timeline.", "{n} clips can't be found any more. They are marked red on the timeline."));
+  const small = Math.round(st.doc.w / st.doc.h * 1080 / 2) * 2;
+  $("ex-big").textContent = TF("For YouTube: {size}, 60 frames a second.", { size: `${st.doc.w}×${st.doc.h}` });
+  $("ex-small").textContent = TF("{size}. Handy for a quick look.", { size: `${small}×1080` });
+  $("ex-small-row").classList.toggle("hidden", st.doc.h <= 1080);
+  if (st.doc.h <= 1080) document.querySelector("input[name=ex-size][value='0']").checked = true;
   $("ex-len").textContent = stTime(total()); $("ex-name").textContent = st.doc.name;
   exShow("ask"); tmRun("ask");
   $("ex-go").focus();

@@ -588,6 +588,7 @@ async fn after_new_file_keeping(app: &AppHandle, keep: &[PathBuf]) {
     if let Some(info) = st.editor.lock().await.as_ref() {
         keep.push(clips::fav_key(&info.path));
     }
+    keep.extend(project::used_files(&st.obs.data_dir).into_keys());
     let (dirs, favs) = (st.clip_dirs(), clips::Favorites::new(&st.obs.data_dir));
     let n = tauri::async_runtime::spawn_blocking(move || clips::enforce_limit(&dirs, limit, &favs, &keep)).await.unwrap_or(0);
     if n > 0 {
@@ -1707,6 +1708,9 @@ fn trash_clip(state: &AppState, path: &str) -> Result<(), String> {
     }
     let dirs = state.clip_dirs();
     let p = clips::checked_in(&dirs, path)?;
+    if let Some(name) = project::used_files(&state.obs.data_dir).get(&clips::fav_key(&p.to_string_lossy())) {
+        return Err(i18n::tf("This clip is in the video “{name}”. Take it out there first.", &[("name", name)]));
+    }
     // Still on its way to the editor: out of the library now, to the recycle bin once it has arrived.
     if let Some(root) = dirs.iter().find(|d| clips::checked(d, path).is_ok()) {
         if state.sharing.outbox.keep_deleted(&p, root) {
@@ -1946,7 +1950,7 @@ fn allow_camera(w: &tauri::WebviewWindow) {
             let Some(args) = args else { return Ok(()) };
             let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
             args.PermissionKind(&mut kind)?;
-            if editor_mode::on() && [COREWEBVIEW2_PERMISSION_KIND_CAMERA, COREWEBVIEW2_PERMISSION_KIND_MICROPHONE].contains(&kind) {
+            if [COREWEBVIEW2_PERMISSION_KIND_CAMERA, COREWEBVIEW2_PERMISSION_KIND_MICROPHONE].contains(&kind) {
                 args.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW)?;
             }
             Ok(())
@@ -2600,10 +2604,13 @@ async fn editor_close(state: tauri::State<'_, AppState>) -> Result<(), String> {
 fn list_clips(state: tauri::State<'_, AppState>) -> Vec<clips::ClipInfo> {
     let favs = clips::Favorites::new(&state.obs.data_dir).load();
     let cams = camera::Cams::new(&state.obs.data_dir).all();
+    let videos = project::used_files(&state.obs.data_dir);
     let mut v = clips::list_all(&state.clip_dirs());
     for c in &mut v {
         c.favorite = clips::Favorites::has(&favs, &c.path);
-        c.camera = cams.contains_key(&clips::fav_key(&c.path));
+        let key = clips::fav_key(&c.path);
+        c.camera = cams.contains_key(&key);
+        c.video = videos.get(&key).cloned().unwrap_or_default();
     }
     clips::Recorded::new(&state.obs.data_dir).apply(&mut v);
     v
@@ -3178,6 +3185,7 @@ pub fn run() {
             #[cfg(not(windows))]
             {
                 webkit::follow_screen_rate(&_main);
+                webkit::allow_camera(&_main);
                 let h = app.handle().clone();
                 webkit::follow_text_scale(move || {
                     fit_zoom(&h);

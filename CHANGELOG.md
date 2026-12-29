@@ -4,6 +4,16 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.10.0-test.21
+
+- The big editor is for everyone now, on Windows and Linux. Click Videos above your clips, or select clips and choose Combine, Make a video of them. Clipping goes on while you edit.
+- Go on in the big editor from a single clip: choose Normal or Advanced at the top, or Add a clip. Your cuts, volumes and camera go along.
+- Three editors in one: Basic, Normal and Advanced. A lower one only shows less, your video stays the same.
+- Clips that are in a video stay: the storage limit and Delete leave them alone. Renaming or moving them is fine.
+- Choose the shape of a new video: 16:9 or 21:9.
+- Linux: record your camera in the big editor.
+- The editor asks when a clip doesn't stand in the order the clips were made.
+
 ## 0.10.0-test.20
 
 - Linux: scrolling with the mouse wheel moves evenly. It almost stopped and jumped on at every notch, also on a fast screen.

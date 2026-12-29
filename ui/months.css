@@ -68,6 +68,7 @@ small.wrong { color:var(--danger); }
 #mo-video { min-height:0; max-width:100%; flex:0 1 auto; max-height:calc(100% - 52px); border-radius:var(--r); background:#000; outline:none; }
 .mo-p-bar { display:flex; align-items:center; gap:8px; max-width:100%; color:#fff; }
 .mo-p-bar span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; padding:0 8px; font-weight:600; }
+.mo-menu { max-height:calc(100vh - 8px); overflow-y:auto; }
 #mo-msg { position:fixed; left:50%; bottom:14px; z-index:40; translate:-50% 0; max-width:calc(100% - 28px); padding:10px 16px; border-radius:var(--r-lg); background:var(--fg); color:var(--bg);
   font-size:13.5px; font-weight:500; opacity:0; visibility:hidden; transition:opacity .16s, visibility 0s .16s; }
 #mo-msg.open { opacity:1; visibility:visible; transition:opacity .16s, visibility 0s; }

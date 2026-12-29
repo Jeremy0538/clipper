@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 use gtk::{gdk, glib::translate::ToGlibPtr, prelude::*};
-use webkit2gtk::WebViewExt;
+use webkit2gtk::{PermissionRequestExt, WebViewExt};
 
 extern "C" {
     fn webkit_settings_get_all_features() -> *mut c_void;
@@ -57,6 +57,25 @@ pub fn follow_screen_rate(w: &tauri::WebviewWindow) {
     if let Err(e) = done {
         clog!("ERROR page frame rate: {e}");
     }
+}
+
+/// The big editor records the camera; WebKit refuses it unless the app says yes. The page only
+/// asks after a click on "Turn on the camera". (Windows: `allow_camera` in lib.rs.)
+pub fn allow_camera(w: &tauri::WebviewWindow) {
+    let done = w.with_webview(|v| {
+        let view = v.inner();
+        #[cfg(debug_assertions)]
+        if std::env::var_os("CLIPPER_DEV_MOCK_CAMERA").is_some() {
+            use webkit2gtk::SettingsExt;
+            if let Some(s) = WebViewExt::settings(&view) { s.set_enable_mock_capture_devices(true) }
+        }
+        view.connect_permission_request(|_, r| {
+            let camera = r.is::<webkit2gtk::UserMediaPermissionRequest>() || r.is::<webkit2gtk::DeviceInfoPermissionRequest>();
+            if camera { r.allow() }
+            camera
+        });
+    });
+    if let Err(e) = done { clog!("ERROR camera permission: {e}") }
 }
 
 // ---------- GTK's own 60 fps ----------

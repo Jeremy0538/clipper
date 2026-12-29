@@ -32,6 +32,8 @@ pub struct ClipInfo {
     pub duration: f64,
     /// Your camera was on with it (`camera.rs`).
     pub camera: bool,
+    /// The name of the video it is in (`project.rs`): then it isn't deleted.
+    pub video: String,
 }
 
 /// Characters Windows forbids in file names.
@@ -423,6 +425,7 @@ fn videos_in(dir: &Path, folder: &str) -> Vec<ClipInfo> {
                 kind: kind.to_string(),
                 favorite: false,
                 camera: false,
+                video: String::new(),
                 recorded: 0,
                 edited: false,
                 duration,
@@ -838,9 +841,12 @@ impl Recorded {
         m.insert(fav_key(&path.to_string_lossy()), when);
         self.save(&m);
     }
-    /// After moving files: (fav_key of the old path, new path). Their cameras come along.
+    /// After moving files: (fav_key of the old path, new path). Their cameras come along, and the videos they are in.
     pub fn moved_many(&self, moves: &[(String, PathBuf)]) {
-        if let Some(d) = self.0.parent() { crate::camera::Cams::new(d).moved_many(moves); }
+        if let Some(d) = self.0.parent() {
+            crate::camera::Cams::new(d).moved_many(moves);
+            crate::project::moved_many(d, moves);
+        }
         let _g = REC_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let mut m = self.load();
         let mut changed = false;
@@ -866,7 +872,10 @@ impl Recorded {
     }
 }
 
-/// Storage limit: delete the oldest clips (never starred ones) until
+/// Where the big editor puts finished videos of someone who isn't the group's editor.
+pub const VIDEOS: &str = "Videos";
+
+/// Storage limit: delete the oldest clips (never starred ones, nor finished videos) until
 /// Clipper's folders together are under `limit_gb`. Returns how many were deleted.
 /// `keep`: fav_keys of clips that must stay (the clip open in the editor, the
 /// clips just combined): the new file must never cost the user its source.
@@ -889,7 +898,7 @@ pub fn enforce_limit(dirs: &[PathBuf], limit_gb: f64, favorites: &Favorites, kee
         if total <= limit {
             break;
         }
-        if c.modified >= recent || keep.contains(&fav_key(&c.path)) {
+        if c.modified >= recent || c.folder == VIDEOS || keep.contains(&fav_key(&c.path)) {
             continue;
         }
         // The star is checked and the file deleted under the favorites lock, so

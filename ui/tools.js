@@ -464,9 +464,8 @@ tmButton("tm-give", TM_PIC[23], K("Copy style"), K("Copy the look of this clip t
 TM.keys["alt+v"] = () => tmBrushOn();
 // Another clip in the same place: length, volume, zooms and texts stay.
 async function tmReplace(i, c) {
-  let m = Object.keys(st.doc.media).find((k) => st.doc.media[k].clip === c.id);
-  if (!m) { const p = await probeClip(c).catch((e) => (say(e), null)); if (!p || !st.doc) return; m = stUid(); st.doc.media[m] = p; }
-  if (!st.doc.known.includes(c.id)) st.doc.known.push(c.id);
+  const m = await mediaOf(c);
+  if (!m) return;
   i = findItem(i.id);
   if (!i) return;
   const len = i.len;
@@ -477,10 +476,10 @@ async function tmReplace(i, c) {
   moSay(i.len < len ? T("Replaced. The new clip is shorter.") : T("Replaced"));
 }
 function tmReplaceBox(i, x, y) {
-  const all = (mo.data ? moClips() : []).filter((c) => (!st.doc.month || monthOf(c) === st.doc.month) && c.id !== stMedia(i).clip).sort((a, b) => a.made - b.made), list = mk("div", "tm-clips");
-  if (!all.length) return moSay(T("There is no other clip in this month."));
-  const used = new Set(st.doc.items.map((q) => stMedia(q)?.clip));
-  list.append(...all.map((c) => { const b = mk("button", "tm-clip"), s = mk("span"); s.append(mk("b", "", `${c.game} · ${c.who}`), mk("small", "", used.has(c.id) ? T("Already in the video") : fmtWhen(c.made))); b.append(moThumb(c, false), s); b.onclick = () => { closeShare(); tmReplace(i, c); }; return b; }));
+  const all = [...friendClips(), ...(stMedia(i).own || !st.doc.month ? ownClips().slice(0, 60) : [])].filter((c) => clipKey(c) !== clipKey(stMedia(i))), list = mk("div", "tm-clips");
+  if (!all.length) return moSay(st.doc.month ? T("There is no other clip in this month.") : T("There is no other clip."));
+  const used = new Set(st.doc.items.map((q) => clipKey(stMedia(q))));
+  list.append(...all.map((c) => { const b = mk("button", "tm-clip"), s = mk("span"); s.append(mk("b", "", `${c.game} · ${c.who || c.folder}`), mk("small", "", used.has(clipKey(c)) ? T("Already in the video") : fmtWhen(c.made))); b.append(moThumb(c, false), s); b.onclick = () => { closeShare(); tmReplace(i, c); }; return b; }));
   const box = tmBox(x, y, "tm-other", mk("h3", "", T("Replace it with")), list);
   tmPlace(box, x, y); list.firstChild.focus({ preventScroll: true });
 }
@@ -742,7 +741,7 @@ function tmReslow(id, fn, key = "slow" + Date.now()) {
   const i = findItem(id), main = inMain(id), s = tmStart(i), where = (n) => (i.slow ? tmSrc(i, n) : srcTime(i, n)), end = where(i.len);
   const zs = (i.zooms || []).map((z) => [z, where(z.at), where(z.at + z.len)]);
   // The friend's camera that belongs to this clip slows down with it.
-  const cams = main ? st.doc.layers.filter((l) => (stMedia(l)?.camera_of && stMedia(l).camera_of === stMedia(i).clip || stMedia(l)?.of && tieOwner(l)?.i === i) && val(l, "speed") === val(i, "speed") && l.at < s + i.len && l.at + l.len > s).map((l) => [l, where(l.at - s), where(l.at + l.len - s)]) : [];
+  const cams = main ? st.doc.layers.filter((l) => (stMedia(l)?.camera_of && stMedia(l).camera_of === (stMedia(i).clip || stMedia(i).path) || stMedia(l)?.of && tieOwner(l)?.i === i) && val(l, "speed") === val(i, "speed") && l.at < s + i.len && l.at + l.len > s).map((l) => [l, where(l.at - s), where(l.at + l.len - s)]) : [];
   const on = main ? [...st.doc.layers.filter((l) => !cams.some((c) => c[0] === l) && !tmMusic(l)), ...(st.doc.marks || []).flatMap((m) => [m, ...(m.end ? [{ get at() { return m.end; }, set at(v) { m.end = v; } }] : [])])].filter((l) => l.at >= s && l.at < s + i.len).map((l) => [l, where(l.at - s)]) : [];
   stEdit(() => {
     fn(i);

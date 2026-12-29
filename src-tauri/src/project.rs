@@ -39,6 +39,10 @@ pub struct Entry {
     len: i64,
     /// Ids of friends' clips on the timeline.
     clips: Vec<String>,
+    /// The user's own clips on the timeline (paths): they stay where they are, no copy.
+    files: Vec<String>,
+    /// The clip this video was started with in the quick editor.
+    source: String,
     /// The last exported video, while the file is there; `fresh`: nothing changed on the timeline since.
     file: String,
     fresh: bool,
@@ -59,15 +63,19 @@ fn exported(dir: &Path, v: &Value) -> (String, bool) {
 }
 
 fn entry(id: &str, v: &Value, modified: u64) -> Entry {
-    let (mut clips, mut seen) = (vec![], HashSet::new());
+    let (mut clips, mut files, mut seen) = (vec![], vec![], HashSet::new());
     for it in ["items", "layers"].iter().flat_map(|k| v[*k].as_array().into_iter().flatten()) {
-        if let Some(c) = it["m"].as_str().and_then(|m| v["media"][m]["clip"].as_str()) {
+        let Some(m) = it["m"].as_str().map(|m| &v["media"][m]) else { continue };
+        if let Some(c) = m["clip"].as_str() {
             if seen.insert(c) { clips.push(c.to_string()) }
+        } else if let Some(p) = m["path"].as_str().filter(|_| m["own"] == true) {
+            if seen.insert(p) { files.push(p.to_string()) }
         }
     }
     Entry {
         id: id.into(), name: v["name"].as_str().unwrap_or(id).into(), month: v["month"].as_str().unwrap_or("").into(), modified,
-        len: v["items"].as_array().into_iter().flatten().filter_map(|i| i["len"].as_i64()).sum(), clips,
+        len: v["items"].as_array().into_iter().flatten().filter_map(|i| i["len"].as_i64()).sum(), clips, files,
+        source: v["source"]["path"].as_str().unwrap_or("").into(),
         file: String::new(), fresh: false,
     }
 }
@@ -137,23 +145,95 @@ fn list(data_dir: &Path) -> Vec<Entry> {
 }
 
 /// Which friends' clips are in a video, and in which: for "already used".
-static USED: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
-pub fn used(data_dir: &Path) -> HashMap<String, String> {
+static USED: Mutex<Option<Used>> = Mutex::new(None);
+#[derive(Clone, Default)]
+struct Used {
+    clips: HashMap<String, String>,
+    /// The user's own clips, by `clips::fav_key`.
+    files: HashMap<String, String>,
+}
+fn in_videos(data_dir: &Path) -> Used {
     USED.lock().unwrap().get_or_insert_with(|| {
-        list(data_dir).into_iter().rev().flat_map(|e| e.clips.iter().map(|c| (c.clone(), e.name.clone())).collect::<Vec<_>>()).collect()
+        let mut u = Used::default();
+        for e in list(data_dir).into_iter().rev() {
+            u.clips.extend(e.clips.into_iter().map(|c| (c, e.name.clone())));
+            u.files.extend(e.files.iter().map(|f| (crate::clips::fav_key(f), e.name.clone())));
+        }
+        u
     }).clone()
+}
+pub fn used(data_dir: &Path) -> HashMap<String, String> {
+    in_videos(data_dir).clips
+}
+/// The user's own clips that are in a video (`clips::fav_key` → the video's name).
+pub fn used_files(data_dir: &Path) -> HashMap<String, String> {
+    in_videos(data_dir).files
+}
+
+/// Held while a project is read, changed and written.
+static SAVING: Mutex<()> = Mutex::new(());
+/// Clips that got another place since Clipper started: a page that had the video open meanwhile
+/// may still save the old one.
+static MOVED: Mutex<Option<HashMap<String, PathBuf>>> = Mutex::new(None);
+
+/// Files that were moved, where `v` (a project, or its `exported.json`) names them. True: something changed.
+fn follow(v: &mut Value, to: &HashMap<String, PathBuf>) -> bool {
+    let mut hit = false;
+    // The old file is gone, so its key is the path as it was written down.
+    let mut new = |p: &mut Value| {
+        let Some(old) = p.as_str().filter(|p| !Path::new(p).is_file()) else { return };
+        if let Some(q) = to.get(&crate::clips::fav_key(old)) { *p = q.to_string_lossy().into_owned().into(); hit = true; }
+    };
+    for m in v["media"].as_object_mut().into_iter().flat_map(|o| o.values_mut()) { if let Some(p) = m.get_mut("path") { new(p) } }
+    if let Some(p) = v.get_mut("source").and_then(|s| s.get_mut("path")) { new(p) }
+    if let Some(p) = v.get_mut("file") { new(p) }
+    hit
+}
+
+/// Clips got another name or folder: (`clips::fav_key` of the old path, new path). The videos
+/// they are in follow, older versions too.
+pub fn moved_many(data_dir: &Path, moves: &[(String, PathBuf)]) {
+    if moves.is_empty() { return }
+    let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+    let to: HashMap<String, PathBuf> = moves.iter().cloned().collect();
+    {
+        let mut all = MOVED.lock().unwrap();
+        let all = all.get_or_insert_with(HashMap::new);
+        // Moved for the second time: the first old place leads to the newest one too.
+        for p in all.values_mut() { if let Some(q) = to.get(&crate::clips::fav_key(&p.to_string_lossy())) { *p = q.clone() } }
+        all.extend(to.clone());
+    }
+    for dir in std::fs::read_dir(root(data_dir)).into_iter().flatten().flatten().map(|e| e.path()) {
+        let old = std::fs::read_dir(dir.join("versions")).into_iter().flatten().flatten().map(|e| e.path());
+        for f in [dir.join("project.json"), dir.join("exported.json")].into_iter().chain(old).filter(|f| f.extension().is_some_and(|e| e == "json")) {
+            let Some(mut v) = std::fs::read(&f).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) else { continue };
+            let was = f.ends_with("project.json").then(|| looks(&v));
+            if !follow(&mut v, &to) { continue }
+            let time = std::fs::metadata(&f).and_then(|m| m.modified());
+            inbox::save_json(&f, &v);
+            // Not worked on now: the list keeps its order.
+            if let (Ok(t), Ok(o)) = (time, std::fs::File::options().write(true).open(&f)) { let _ = o.set_modified(t); }
+            // What is exported looks the same after a move: the video isn't "changed since".
+            let ex = dir.join("exported.json");
+            if let Some(mut e) = was.and_then(|w| serde_json::from_slice::<Value>(&std::fs::read(&ex).ok()?).ok().filter(|e| e["looks"] == w.as_str())) {
+                e["looks"] = looks(&v).into();
+                inbox::save_json(&ex, &e);
+            }
+        }
+    }
+    *USED.lock().unwrap() = None;
 }
 fn changed(app: &AppHandle) {
     *USED.lock().unwrap() = None;
     let _ = app.emit("projects", ());
 }
 
-/// Files the page may ask about: what came in, and what is in a project.
+/// Files the page may ask about: the user's clips, what came in, and what is in a project.
 fn checked(st: &AppState, path: &str) -> Result<PathBuf, String> {
     let p = std::fs::canonicalize(path).map_err(|_| i18n::t("This file is gone"))?;
-    let ok = [st.sharing.inbox.dir(), root(&st.obs.data_dir)].iter()
+    let ok = [st.sharing.inbox.dir(), root(&st.obs.data_dir), crate::camera::Cams::new(&st.obs.data_dir).dir()].iter()
         .filter_map(|d| std::fs::canonicalize(d).ok()).any(|d| p.starts_with(d));
-    if ok && p.is_file() { Ok(PathBuf::from(path)) } else { Err("not allowed".into()) }
+    if (ok && p.is_file()) || crate::clips::checked_in(&st.clip_dirs(), path).is_ok() { Ok(PathBuf::from(path)) } else { Err("not allowed".into()) }
 }
 
 async fn tools_of(st: &AppState) -> Result<tools::Tools, String> {
@@ -186,14 +266,14 @@ pub fn project_load(state: State<'_, AppState>, id: String) -> Result<Option<Val
 }
 
 #[tauri::command(async)]
-pub fn project_save(app: AppHandle, state: State<'_, AppState>, id: String, data: Value) -> Result<(), String> {
-    static ONE: Mutex<()> = Mutex::new(());
-    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+pub fn project_save(app: AppHandle, state: State<'_, AppState>, id: String, mut data: Value) -> Result<(), String> {
+    let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
     let dir = dir_of(&state.obs.data_dir, &id)?;
-    let before = read(&dir.join("project.json")).map(|v| { let e = entry(&id, &v, 0); (e.name, e.clips) });
+    let before = read(&dir.join("project.json")).map(|v| { let e = entry(&id, &v, 0); (e.name, e.clips, e.files) });
+    if let Some(to) = MOVED.lock().unwrap().as_ref() { follow(&mut data, to); }
     save(&dir, &data, inbox::now()).inspect_err(|e| crate::clog!("ERROR project {id}: {e}"))?;
     let e = entry(&id, &data, 0);
-    if before != Some((e.name, e.clips)) { changed(&app) }
+    if before != Some((e.name, e.clips, e.files)) { changed(&app) }
     Ok(())
 }
 
@@ -212,6 +292,7 @@ pub fn project_rename(app: AppHandle, state: State<'_, AppState>, id: String, na
     let name = name.trim();
     if name.is_empty() { return Ok(()) }
     let dir = dir_of(&state.obs.data_dir, &id)?;
+    let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
     let mut v = load(&dir).ok_or("no project")?;
     v["name"] = name.into();
     save(&dir, &v, inbox::now())?;
@@ -371,7 +452,7 @@ async fn keep_cam(tools: &tools::Tools, f: &Path) -> anyhow::Result<Value> {
         let mut c = tools::command(&tools.ffmpeg);
         c.args(["-hide_banner", "-v", "error", "-y", "-i"]).arg(f)
             .args(["-map", "0:v:0", "-map", "0:a:0?", "-vf", "fps=60,scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p", "-af", "aresample=48000:async=1:first_pts=0"])
-            .args(editor::video_args(enc, editor::Rate::Quality)).args(["-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"]).arg(&out);
+            .args(editor::video_args(enc, editor::Rate::Quality)).args(["-c:a", "aac", "-b:a", "192k", "-metadata:s:a:0", "title=", "-movflags", "+faststart"]).arg(&out);
         last = editor::run(c).await.err();
         if last.is_none() { break }
     }
@@ -407,7 +488,20 @@ async fn probe(tools: &tools::Tools, p: &Path, kind: &str) -> anyhow::Result<Val
 #[tauri::command]
 pub async fn project_probe(state: State<'_, AppState>, path: String) -> Result<Value, String> {
     let p = checked(&state, &path)?;
-    probe(&tools_of(&state).await?, &p, kind_of(&p).unwrap_or("video")).await.map_err(|e| format!("{e:#}"))
+    let tools = tools_of(&state).await?;
+    let mut v = probe(&tools, &p, kind_of(&p).unwrap_or("video")).await.map_err(|e| format!("{e:#}"))?;
+    // One of the user's own clips: its real place (that is how a rename finds it), and its camera.
+    if let Ok(own) = crate::clips::checked_in(&state.clip_dirs(), &path) {
+        v["path"] = own.to_string_lossy().into_owned().into();
+        if let Some(c) = crate::camera::Cams::new(&state.obs.data_dir).of(&own) {
+            if let Ok(mut cam) = probe(&tools, &c.file, "video").await {
+                cam["path"] = c.file.to_string_lossy().into_owned().into();
+                cam["offset"] = c.offset.into();
+                v["own_cam"] = cam;
+            }
+        }
+    }
+    Ok(v)
 }
 
 /// Two ffmpegs at a time for the timeline's pictures, so playing stays smooth.
@@ -530,7 +624,9 @@ pub async fn project_export(app: AppHandle, state: State<'_, AppState>, id: Stri
     let p = render::parse(&data).map_err(|e| format!("{e:#}"))?;
     for m in p.media_used() { checked(&state, m)?; }
     let tools = tools_of(&state).await?;
-    let out_dir = state.sharing.inbox.dir().join("Videos");
+    // The group's editor has a folder of its own; everyone else finds the video in the library.
+    let own = !crate::editor_mode::on();
+    let out_dir = if own { state.clips_dir().join(crate::clips::VIDEOS) } else { state.sharing.inbox.dir().join("Videos") };
     std::fs::create_dir_all(&out_dir).map_err(|e| e.to_string())?;
     let name = crate::clips::sanitize(data["name"].as_str().unwrap_or("Video"));
     let out = crate::clips::free_name(&out_dir, if name.trim().is_empty() { "Video" } else { &name }, Some("mp4"));
@@ -546,6 +642,7 @@ pub async fn project_export(app: AppHandle, state: State<'_, AppState>, id: Stri
             let file = out.to_string_lossy().into_owned();
             let _ = std::fs::write(dir.join("exported.json"), serde_json::json!({ "file": file, "looks": look }).to_string());
             changed(&app);
+            if own { let _ = app.emit("clips-changed", ()); }
             Ok(file)
         }
         Ok(Err(e)) => { crate::clog!("ERROR export: {e:#}"); Err(i18n::tf("Exporting didn't work: {error}", &[("error", &format!("{e:#}"))])) }
@@ -634,6 +731,7 @@ fn unpack(file: &Path, dir: &Path) -> anyhow::Result<()> {
     }
     for m in v["media"].as_object_mut().into_iter().flat_map(|o| o.values_mut()) {
         m["path"] = m["path"].as_str().and_then(|p| there.get(p)).cloned().unwrap_or_default().into();
+        if let Some(o) = m.as_object_mut() { o.remove("own"); o.remove("own_cam"); }
     }
     for l in v["layers"].as_array_mut().into_iter().flatten() {
         if let Some(o) = l.as_object_mut() { o.remove("png"); o.remove("framePng"); }
@@ -769,6 +867,62 @@ mod tests {
         assert!(save(&dir, &serde_json::json!({ "items": [{ "m": "zz" }] }), 9001).is_err());
         assert_eq!(load(&dir).unwrap()["name"], "five");
         std::fs::remove_dir_all(&d).unwrap();
+    }
+    #[test]
+    fn own_clips_stay_with_their_video() {
+        let d = crate::testutil::TempDir::new("own");
+        let (a, b, vid) = (d.join("Goal.mp4"), d.join("Best goal.mp4"), d.join("Video.mp4"));
+        for f in [&a, &vid] { std::fs::write(f, b"x").unwrap(); }
+        let key = |p: &Path| crate::clips::fav_key(&p.to_string_lossy());
+        let old = key(&a);
+        let mut v = doc("mine");
+        v["media"]["a"] = serde_json::json!({ "path": a, "kind": "video", "dur": 9.0, "w": 1920, "h": 1080, "tracks": ["Mix"], "own": true });
+        v["source"] = serde_json::json!({ "path": a });
+        let dir = dir_of(&d, "p-1").unwrap();
+        save(&dir, &v, 1000).unwrap();
+        save(&dir, &v, 1010).unwrap();   // one older version
+        std::fs::write(dir.join("exported.json"), serde_json::json!({ "file": vid, "looks": looks(&v) }).to_string()).unwrap();
+        let e = &list(&d)[0];
+        assert_eq!((e.files.len(), e.clips.len(), e.fresh), (1, 0, true));
+        assert_eq!(crate::clips::fav_key(&e.files[0]), old);
+        std::fs::rename(&a, &b).unwrap();
+        moved_many(&d, &[(old, b.clone())]);
+        let (e, v) = (&list(&d)[0], load(&dir).unwrap());
+        assert_eq!(key(Path::new(&e.files[0])), key(&b));
+        assert_eq!(v["source"]["path"], v["media"]["a"]["path"]);
+        assert!(e.fresh, "a new name isn't a change");
+        assert_eq!(read(&dir.join("versions/1010.json")).unwrap()["media"]["a"]["path"], v["media"]["a"]["path"]);
+        // A page that still had the old place saves it: that is put right.
+        let mut late = v.clone();
+        late["media"]["a"]["path"] = a.to_string_lossy().into_owned().into();
+        assert!(follow(&mut late, MOVED.lock().unwrap().as_ref().unwrap()));
+        assert_eq!(late["media"]["a"]["path"], v["media"]["a"]["path"]);
+        // The exported video can be moved as well.
+        let to = d.join("Other.mp4");
+        let k = key(&vid);
+        std::fs::rename(&vid, &to).unwrap();
+        moved_many(&d, &[(k, to.clone())]);
+        assert_eq!(key(Path::new(&list(&d)[0].file)), key(&to));
+    }
+    #[test]
+    fn the_storage_limit_leaves_videos_alone() {
+        let d = crate::testutil::TempDir::new("limit");
+        let clips = d.join("clips");
+        let hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        std::fs::create_dir_all(clips.join(crate::clips::VIDEOS)).unwrap();
+        crate::clips::mark(&clips).unwrap();
+        let (used, loose, made) = (clips.join("Used.mp4"), clips.join("Loose.mp4"), clips.join(crate::clips::VIDEOS).join("Made.mp4"));
+        for f in [&used, &loose, &made] {
+            std::fs::write(f, b"x").unwrap();
+            std::fs::File::options().append(true).open(f).unwrap().set_modified(hour_ago).unwrap();
+        }
+        let mut v = doc("mine");
+        v["media"]["a"] = serde_json::json!({ "path": used, "kind": "video", "dur": 9.0, "w": 1920, "h": 1080, "tracks": ["Mix"], "own": true });
+        save(&dir_of(&d, "p-1").unwrap(), &v, 1000).unwrap();
+        // Not through `used_files`: its cache is shared by all tests.
+        let keep: Vec<String> = list(&d).iter().flat_map(|e| &e.files).map(|f| crate::clips::fav_key(f)).collect();
+        assert_eq!(crate::clips::enforce_limit(&[clips], 1e-10, &crate::clips::Favorites::new(&d), &keep), 1);
+        assert!(used.exists() && made.exists() && !loose.exists());
     }
     #[test]
     fn a_phone_photo_stands_up() {

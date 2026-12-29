@@ -1,0 +1,8 @@
+/* The question when a clip leaves the order of time (order.js). */
+.or-box h2 { display:flex; align-items:center; gap:9px; }
+.or-box h2 svg { flex:none; width:22px; height:22px; color:var(--warn, #d9890b); }
+.or-pair { display:grid; grid-template-columns:1fr 18px 1fr; align-items:center; gap:10px; margin:14px 0; }
+.or-pair svg { width:18px; height:18px; color:var(--dim); }
+.or-pair div { min-width:0; padding:9px 12px; border:1px solid var(--line); border-radius:var(--r); background:var(--surface); }
+.or-pair :is(b, small) { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.or-pair small { color:var(--dim); }
