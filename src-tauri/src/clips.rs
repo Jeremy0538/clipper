@@ -888,6 +888,8 @@ pub fn enforce_limit(dirs: &[PathBuf], limit_gb: f64, favorites: &Favorites, kee
     }
     let limit = (limit_gb * 1e9) as u64;
     let mut all = list_all(&ours);
+    // Finished videos stay, so they don't count either: they would push out every clip.
+    all.retain(|c| c.folder != VIDEOS);
     let mut total: u64 = all.iter().map(|c| c.size).sum();
     all.sort_by_key(|c| c.modified); // oldest first
     let roots = root_keys(&ours);
@@ -899,7 +901,7 @@ pub fn enforce_limit(dirs: &[PathBuf], limit_gb: f64, favorites: &Favorites, kee
         if total <= limit {
             break;
         }
-        if c.modified >= recent || c.folder == VIDEOS || keep.contains(&fav_key(&c.path)) {
+        if c.modified >= recent || keep.contains(&fav_key(&c.path)) {
             continue;
         }
         // The star is checked and the file deleted under the favorites lock, so

@@ -39,7 +39,7 @@ pub struct Entry {
     len: i64,
     /// Ids of friends' clips on the timeline.
     clips: Vec<String>,
-    /// The user's own clips on the timeline (paths): they stay where they are, no copy.
+    /// The user's own clips and cameras in the video (paths): they stay where they are, no copy.
     files: Vec<String>,
     /// The clip this video was started with in the quick editor.
     source: String,
@@ -64,11 +64,13 @@ fn exported(dir: &Path, v: &Value) -> (String, bool) {
 
 fn entry(id: &str, v: &Value, modified: u64) -> Entry {
     let (mut clips, mut files, mut seen) = (vec![], vec![], HashSet::new());
-    for it in ["items", "layers"].iter().flat_map(|k| v[*k].as_array().into_iter().flatten()) {
+    // Switched off, but kept: a clip that stepped aside, with what lay on it.
+    let aside = v["aside"].as_array().into_iter().flatten().flat_map(|a| std::iter::once(&a["i"]).chain(a["on"].as_array().into_iter().flatten()));
+    for it in ["items", "layers"].iter().flat_map(|k| v[*k].as_array().into_iter().flatten()).chain(aside) {
         let Some(m) = it["m"].as_str().map(|m| &v["media"][m]) else { continue };
         if let Some(c) = m["clip"].as_str() {
             if seen.insert(c) { clips.push(c.to_string()) }
-        } else if let Some(p) = m["path"].as_str().filter(|_| m["own"] == true) {
+        } else if let Some(p) = m["path"].as_str().filter(|_| m["own"] == true || m["camera_of"].is_string()) {
             if seen.insert(p) { files.push(p.to_string()) }
         }
     }
@@ -911,18 +913,25 @@ mod tests {
         let hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
         std::fs::create_dir_all(clips.join(crate::clips::VIDEOS)).unwrap();
         crate::clips::mark(&clips).unwrap();
-        let (used, loose, made) = (clips.join("Used.mp4"), clips.join("Loose.mp4"), clips.join(crate::clips::VIDEOS).join("Made.mp4"));
-        for f in [&used, &loose, &made] {
-            std::fs::write(f, b"x").unwrap();
+        let (used, off, loose, made) = (clips.join("Used.mp4"), clips.join("Off.mp4"), clips.join("Loose.mp4"), clips.join(crate::clips::VIDEOS).join("Made.mp4"));
+        for f in [&used, &off, &loose, &made] {
+            std::fs::write(f, if f == &made { &[0; 100][..] } else { b"x" }).unwrap();
             std::fs::File::options().append(true).open(f).unwrap().set_modified(hour_ago).unwrap();
         }
         let mut v = doc("mine");
         v["media"]["a"] = serde_json::json!({ "path": used, "kind": "video", "dur": 9.0, "w": 1920, "h": 1080, "tracks": ["Mix"], "own": true });
+        v["media"]["b"] = v["media"]["a"].clone();
+        v["media"]["b"]["path"] = serde_json::json!(off);
+        v["media"]["c"] = serde_json::json!({ "path": "/cam.mp4", "kind": "video", "dur": 9.0, "w": 640, "h": 360, "tracks": [], "camera_of": "x" });
+        v["aside"] = serde_json::json!([{ "i": { "id": "i2", "m": "b", "in": 0, "len": 60 }, "next": null, "on": [{ "id": "l1", "m": "c", "at": 0, "len": 60 }] }]);
         save(&dir_of(&d, "p-1").unwrap(), &v, 1000).unwrap();
+        assert!(list(&d)[0].files.contains(&"/cam.mp4".to_string()), "a camera that is in use");
         // Not through `used_files`: its cache is shared by all tests.
         let keep: Vec<String> = list(&d).iter().flat_map(|e| &e.files).map(|f| crate::clips::fav_key(f)).collect();
-        assert_eq!(crate::clips::enforce_limit(&[clips], 1e-10, &crate::clips::Favorites::new(&d), &keep), 1);
-        assert!(used.exists() && made.exists() && !loose.exists());
+        let limit = |gb| crate::clips::enforce_limit(&[clips.clone()], gb, &crate::clips::Favorites::new(&d), &keep);
+        assert_eq!(limit(5e-8), 0, "a big finished video costs no clips");
+        assert_eq!(limit(1e-9), 1);
+        assert!(used.exists() && off.exists() && made.exists() && !loose.exists());
     }
     #[test]
     fn a_phone_photo_stands_up() {

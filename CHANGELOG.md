@@ -9,7 +9,8 @@ them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 - The big editor is for everyone now, on Windows and Linux. Click Videos above your clips, or select clips and choose Combine, Make a video of them. Clipping goes on while you edit.
 - Go on in the big editor from a single clip: choose Normal or Advanced at the top, or Add a clip. Your cuts, volumes and camera go along.
 - Three editors in one: Basic, Normal and Advanced. A lower one only shows less, your video stays the same.
-- Clips that are in a video stay: the storage limit and Delete leave them alone. Renaming or moving them is fine.
+- Clips that are in a video stay, with their camera: the storage limit and Delete leave them alone. Renaming or moving them is fine.
+- Finished videos don't count for the storage limit.
 - Choose the shape of a new video: 16:9 or 21:9.
 - Linux: record your camera in the big editor.
 - The editor asks when a clip doesn't stand in the order the clips were made.

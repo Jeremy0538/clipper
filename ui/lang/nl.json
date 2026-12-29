@@ -1826,6 +1826,7 @@
  "The video is finished": "De video is klaar",
  "There is not enough room on your drive. Delete something first.": "Er is te weinig ruimte op je schijf. Verwijder eerst iets.",
  "There is nothing on the timeline yet": "Er staat nog niets op de tijdlijn",
+ "This camera is in the video “{name}”. Take it out there first.": "Deze camera zit in de video “{name}”. Haal hem daar eerst uit.",
  "This clip is in the video “{name}”. Take it out there first.": "Deze clip zit in de video “{name}”. Haal hem daar eerst uit.",
  "This file is gone": "Dit bestand is weg",
  "This is how it was on {when}. Ctrl+Z goes back.": "Zo was het op {when}. Ctrl+Z gaat terug.",

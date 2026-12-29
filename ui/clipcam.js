@@ -123,7 +123,8 @@ $("ed-cam-drop").onclick = async () => {
   if (!ec.asked) return ecDrop(true);
   const path = ec.path;
   clipCamClose();
-  try { await invoke("clip_camera_drop", { path }); say(T("The camera of this clip is deleted.")); loadClips(); } catch (err) { say(err); }
+  try { await invoke("clip_camera_drop", { path }); say(T("The camera of this clip is deleted.")); loadClips(); }
+  catch (err) { say(err); clipCamOpen(path, () => ed.info?.path !== path); }   // still there: show it again
 };
 listen("clip-camera", () => loadClips());
 

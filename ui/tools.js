@@ -741,7 +741,7 @@ function tmReslow(id, fn, key = "slow" + Date.now()) {
   const i = findItem(id), main = inMain(id), s = tmStart(i), where = (n) => (i.slow ? tmSrc(i, n) : srcTime(i, n)), end = where(i.len);
   const zs = (i.zooms || []).map((z) => [z, where(z.at), where(z.at + z.len)]);
   // The friend's camera that belongs to this clip slows down with it.
-  const cams = main ? st.doc.layers.filter((l) => (stMedia(l)?.camera_of && stMedia(l).camera_of === (stMedia(i).clip || stMedia(i).path) || stMedia(l)?.of && tieOwner(l)?.i === i) && val(l, "speed") === val(i, "speed") && l.at < s + i.len && l.at + l.len > s).map((l) => [l, where(l.at - s), where(l.at + l.len - s)]) : [];
+  const cams = main ? st.doc.layers.filter((l) => (stMedia(l)?.camera_of && (stMedia(i).own ? stMedia(i).own_cam?.path === stMedia(l).path : stMedia(l).camera_of === stMedia(i).clip) || stMedia(l)?.of && tieOwner(l)?.i === i) && val(l, "speed") === val(i, "speed") && l.at < s + i.len && l.at + l.len > s).map((l) => [l, where(l.at - s), where(l.at + l.len - s)]) : [];
   const on = main ? [...st.doc.layers.filter((l) => !cams.some((c) => c[0] === l) && !tmMusic(l)), ...(st.doc.marks || []).flatMap((m) => [m, ...(m.end ? [{ get at() { return m.end; }, set at(v) { m.end = v; } }] : [])])].filter((l) => l.at >= s && l.at < s + i.len).map((l) => [l, where(l.at - s)]) : [];
   stEdit(() => {
     fn(i);

@@ -2434,7 +2434,11 @@ fn clip_camera_place(state: tauri::State<'_, AppState>, path: String, place: cam
 #[tauri::command(async)]
 fn clip_camera_drop(state: tauri::State<'_, AppState>, path: String) -> Result<(), String> {
     let p = clips::checked_in(&state.clip_dirs(), &path)?;
-    camera::Cams::new(&state.obs.data_dir).drop_of(&p);
+    let cams = camera::Cams::new(&state.obs.data_dir);
+    if let Some(name) = cams.of(&p).and_then(|c| project::used_files(&state.obs.data_dir).remove(&clips::fav_key(&c.file.to_string_lossy()))) {
+        return Err(i18n::tf("This camera is in the video “{name}”. Take it out there first.", &[("name", &name)]));
+    }
+    cams.drop_of(&p);
     clog!("camera: removed from {}", p.display());
     Ok(())
 }

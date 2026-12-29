@@ -99,7 +99,7 @@ async function ownFromQuick(level) {
     if (fout) doc.items.at(-1).fout = Math.min(fout, doc.items.at(-1).len);
     // The camera only when it was in the picture, and where it was.
     if (place && p.own_cam) for (const i of doc.items) cams.push([ownClip(c), i, { ...p.own_cam, at: place }]);
-  });
+  }, true);
   ownCams(cams);
 }
 
