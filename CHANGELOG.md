@@ -11,6 +11,7 @@ them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 - Three editors in one: Basic, Normal and Advanced. A lower one only shows less, your video stays the same.
 - Clips that are in a video stay, with their camera: the storage limit and Delete leave them alone. Renaming or moving them is fine.
 - Finished videos don't count for the storage limit.
+- The camera of a friend's clip starts at the right moment, also when it was on before the clip began.
 - Choose the shape of a new video: 16:9 or 21:9.
 - Linux: record your camera in the big editor.
 - The editor asks when a clip doesn't stand in the order the clips were made.

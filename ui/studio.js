@@ -405,10 +405,10 @@ async function addClip(c, t = st.t) {
 const probeCam = (c) => (c.camera_path ? invoke("project_probe", { path: c.camera_path }).catch((e) => (uiLog("camera: " + e), null)) : null);
 function putCamera(c, i, p) {   // inside the edit that puts the clip there, so Undo takes both away
   if (!p) return;
-  const off = Math.round(c.camera.offset * FPS) - val(i, "in"), skip = Math.max(0, -off), wait = Math.max(0, off);
+  const off = Math.round((c.camera.offset - val(i, "in")) * FPS), skip = Math.max(0, -off), wait = Math.max(0, off);
   const len = Math.min(Math.floor(p.dur * FPS) - skip, i.len - wait);
   if (len < 6) return;
-  const m = Object.keys(st.doc.media).find((k) => st.doc.media[k].camera_of && st.doc.media[k].path === c.camera_path) || stUid(), l = { id: stUid(), at: starts()[st.doc.items.indexOf(i)] + wait, lane: 0, m, in: skip, len };
+  const m = Object.keys(st.doc.media).find((k) => st.doc.media[k].camera_of && st.doc.media[k].path === c.camera_path) || stUid(), l = { id: stUid(), at: starts()[st.doc.items.indexOf(i)] + wait, lane: 0, m, in: skip / FPS, len };   // `in` is in seconds, the rest in frames
   st.doc.media[m] = { path: c.camera_path, kind: "video", ...p, camera_of: c.id || c.path, name: c.own ? T("Your camera") : TF("Camera of {name}", { name: c.who }) };
   trackPlace(l);
   st.doc.layers.push(l);

@@ -89,7 +89,7 @@ async function ownFromQuick(level) {
     if (p.w && p.h) Object.assign(doc, { w: even(p.w), h: even(p.h) });
     doc.source = { path: p.path };
     // Every edge is rounded once, so no frame falls out between two pieces.
-    doc.items = parts.map(([a, b]) => { const from = Math.round(a * FPS), to = Math.min(all, Math.round(b * FPS)); return { id: stUid(), m, in: from, len: Math.max(6, to - from) }; });
+    doc.items = parts.map(([a, b]) => { const from = Math.round(a * FPS), to = Math.min(all, Math.round(b * FPS)); return { id: stUid(), m, in: from / FPS, len: Math.max(6, to - from) }; });
     for (const i of doc.items) {
       // Without a mix every sound is named, or only the first would be heard.
       const same = vols.every(([, v]) => Math.abs(v - 1) < .001), mix = /^mix$/i.test(p.tracks[0] || "");
