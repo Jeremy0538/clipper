@@ -836,7 +836,16 @@ svg.ico.caret { width:14px; height:14px; stroke-width:2.4; opacity:.75; margin-r
 @keyframes view-in { from { opacity:0; transform:translateY(6px); } }
 @keyframes fade-in { from { opacity:0; } }
 .view:not(.hidden):not(#view-settings) { animation:view-in .2s ease-out; }
+#view-clips.at-once { animation:none !important; }
+#view-clips.hidden.under { display:block !important; visibility:hidden; opacity:0; pointer-events:none; position:fixed; inset:var(--under); width:var(--uw); height:var(--uh); z-index:-1; }
 .sec:not(.hidden) { animation:view-in .18s ease-out; }
+/* Linux: glide.js draws these, and the closed Settings stays laid out. */
+.glide :is(#view-settings, .settings, .sec, .tab) { animation:none !important; }
+/* WebKitGTK paints every picture of the library again whenever something anywhere starts or stops moving
+   (each click: twice 50 ms with 200 clips). With the bar on a layer of its own that is about half.
+   content-visibility on the pictures made it less still, but scrolling uneven: don't. */
+.glide .lib { will-change:transform; }
+.glide #view-settings.hidden { display:flex !important; opacity:0 !important; pointer-events:none; z-index:-1; }
 /* Pop-ups, menus and dialogs grow in from 97% (never from 0). */
 @keyframes appear { from { opacity:0; transform:scale(.97); } }
 .len-custom, .picker-box { animation:appear .15s ease-out; }

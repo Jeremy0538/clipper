@@ -141,6 +141,29 @@ function setVol(v, x) {
   if (v.gain) { v.el.volume = 1; v.gain.gain.value = x; } else v.el.volume = Math.min(1, x);
 }
 
+// WebKitGTK (Linux): once its sound goes through Web Audio, a playing video or sound says it is
+// 1.02 s (times its speed) further than what is seen and heard, from the start of playing after a
+// seek until the next seek. Believing it sent the video back over and over: it crawled.
+// Read and set the time of what plays with these two.
+const AHEAD = 1.02;
+function elNow(el) {
+  const raw = el.currentTime;
+  if (!window.CLIPPER_MEDIA || el.seeking) return raw;
+  const rate = el.playbackRate;
+  if (el.ahead == null && !el.paused) {
+    el.goal ??= raw; el.goAt ??= performance.now();
+    const far = raw - el.goal, could = (performance.now() - el.goAt) / 1000 * rate;
+    if (far > could + .6 * rate) el.ahead = true; else if (far > .3 * rate) el.ahead = false;
+  }
+  if (!el.ahead) return raw;
+  // Its clock can also stand still for a second (another clip stopped) while the picture plays on:
+  // count on from where it stood.
+  const now = performance.now();
+  if (el.paused || el.stood?.raw !== raw) el.stood = { raw, at: now };
+  const still = (now - el.stood.at) / 1000;
+  return raw - AHEAD * rate + (still > .1 && still < 2 ? still * rate : 0);
+}
+function elGo(el, t) { el.goal = t; el.goAt = el.ahead = el.stood = null; el.currentTime = t; }
 // Where an item is in its own time, and where its file should be.
 const srcTime = (i, local) => (i.slow ? tmSrc(i, local) : val(i, "in") + local / FPS * val(i, "speed"));
 function follow(el, i, local, run) {
@@ -149,11 +172,11 @@ function follow(el, i, local, run) {
   const rate = clamp(tmSpeed(i, local) * (st.rate || 1), .0625, 16);
   if (el.playbackRate !== rate) el.playbackRate = el.defaultPlaybackRate = rate;
   if (run && inside) {
-    if (el.paused) { if (Math.abs(el.currentTime - t) > .05 && !el.seeking) el.currentTime = t; el.play().catch(() => {}); }
+    if (el.paused) { if (Math.abs(elNow(el) - t) > .05 && !el.seeking) elGo(el, t); el.goal ??= el.currentTime; el.play().catch(() => {}); }
   } else {
     if (!el.paused) el.pause();
     // One jump at a time: "seeked" draws again and goes on to the newest spot.
-    if (!el.seeking && Math.abs(el.currentTime - t) > .007) el.currentTime = t + .0005;
+    if (!el.seeking && Math.abs(el.currentTime - t) > .007) elGo(el, t + .0005);
   }
   return inside;
 }
@@ -173,7 +196,7 @@ function sound(r, i, local, run, gain) {
     if (!t.el) continue;
     if (!auPlay(t, tv[k] * vol)) setVol(t, tv[k] * vol);
     follow(t.el, i, local, run);
-    if (run && Math.abs(t.el.currentTime - r.el.currentTime) > .12 && !t.el.seeking && r.el.readyState > 2) t.el.currentTime = r.el.currentTime;
+    if (run && Math.abs(elNow(t.el) - elNow(r.el)) > .12 && !t.el.seeking && !r.el.seeking && r.el.readyState > 2) elGo(t.el, elNow(r.el));
   }
 }
 
@@ -327,14 +350,14 @@ function stFrame(ts) {
     stuck = 0; $("st-play").classList.remove("waiting");
     st.t += dt * FPS * (st.rate || 1);
     if (ready && !el.paused) {
-      const err = (main.i.slow ? tmLocal(main.i, el.currentTime) : (el.currentTime - val(main.i, "in")) / val(main.i, "speed") * FPS) - (st.t - starts()[st.doc.items.indexOf(main.i)]);
-      if (Math.abs(err) > 45) el.currentTime = srcTime(main.i, st.t - starts()[st.doc.items.indexOf(main.i)]);
+      const err = (main.i.slow ? tmLocal(main.i, elNow(el)) : (elNow(el) - val(main.i, "in")) / val(main.i, "speed") * FPS) - (st.t - starts()[st.doc.items.indexOf(main.i)]);
+      if (Math.abs(err) > 45) elGo(el, srcTime(main.i, st.t - starts()[st.doc.items.indexOf(main.i)]));
       else if (Math.abs(err) > 1.5) st.t += err * .25;
     }
     for (const e of st.now || []) {
       if (e.main || !e.rec || e.rec.el.seeking || e.rec.el.paused) continue;
       const want = srcTime(e.i, st.t - e.i.at);
-      if (Math.abs(e.rec.el.currentTime - want) > .15) e.rec.el.currentTime = want;
+      if (Math.abs(elNow(e.rec.el) - want) > .15) elGo(e.rec.el, want);
     }
   }
   if (st.t >= total()) { st.t = Math.max(0, total() - 1); return stPause(); }

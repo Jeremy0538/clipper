@@ -153,7 +153,7 @@ function auPlay(v, x) {
   x = clamp(x, 0, 10);
   if (st.playing) au.beat();
   if (!v.gain && !v.plain && v.el.crossOrigin && auOut()) {
-    try { v.gain = actx.createGain(); v.gain.gain.value = v.x = x; actx.createMediaElementSource(v.el).connect(v.gain).connect(auBus); }
+    try { v.gain = actx.createGain(); v.gain.gain.value = v.x = x; v.el.goal = v.el.goAt = v.el.ahead = null; actx.createMediaElementSource(v.el).connect(v.gain).connect(auBus); }
     catch (e) { v.gain = null; v.plain = true; uiLog("sound: " + e); }
   }
   if (!v.gain) return false;
