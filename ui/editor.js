@@ -158,8 +158,21 @@ function zoomBy(f, t = null) {
 const zoomFit = () => { if (ed.info) { setView(0, ed.info.duration); renderTimeline(); } };
 const tlPct = (t) => (100 * (t - ed.view.a) / span()) + "%";
 
+// Linux: the library stays laid out behind the editor, out of sight. Laying out all its cards
+// again when the editor closed held up the page for a moment.
+function keepLibrary(name) {
+  const v = $("view-clips");
+  if (!window.CLIPPER_MEDIA) return;
+  if (name !== "editor") return v.classList.remove("under");
+  v.classList.remove("at-once");
+  if (v.classList.contains("hidden")) return;
+  const r = v.getBoundingClientRect();
+  v.style.setProperty("--under", `${r.top}px auto auto ${r.left}px`); v.style.setProperty("--uw", r.width + "px"); v.style.setProperty("--uh", r.height + "px");
+  v.classList.add("under");
+}
 function showView(name) {
   if (name === "clips") name = homeView();
+  keepLibrary(name);
   document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.dataset.view === name));
   document.querySelectorAll(".view").forEach((v) => v.classList.toggle("hidden", v.id !== "view-" + name));
 }
@@ -809,6 +822,17 @@ async function closeEditor() {
   }
   // A tab click hides the editor itself: then don't switch back to the clips.
   const shown = !v.classList.contains("hidden");
+  // Linux: letting go of the video takes 70 ms, so only once the library is there and stands still.
+  if (shown && window.CLIPPER_MEDIA) {
+    edv.pause(); stopAudio(); showPaused(); ed.info = null;
+    const mine = ++ed.opening;
+    // The editor fades out; easing the library in as well made WebKit miss frames.
+    $("view-clips").classList.add("at-once");
+    showView("clips");
+    await new Promise((r) => setTimeout(r, 320));
+    if (mine === ed.opening) await releaseEditor();
+    return;
+  }
   await releaseEditor();
   if (shown) showView("clips");
 }

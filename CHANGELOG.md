@@ -7,6 +7,8 @@ them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 ## 0.10.0-test.20
 
 - Linux: scrolling with the mouse wheel moves evenly. It almost stopped and jumped on at every notch, also on a fast screen.
+- Linux: clicks, opening Settings and closing the editor stutter less.
+- Linux: videos in the big editor play at their normal speed. They kept jumping back.
 
 ## 0.10.0-test.19
 
