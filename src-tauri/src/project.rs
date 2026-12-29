@@ -179,7 +179,7 @@ static MOVED: Mutex<Option<HashMap<String, PathBuf>>> = Mutex::new(None);
 /// Files that were moved, where `v` (a project, or its `exported.json`) names them. True: something changed.
 fn follow(v: &mut Value, to: &HashMap<String, PathBuf>) -> bool {
     let mut hit = false;
-    // The old file is gone, so its key is the path as it was written down.
+    // The old file is gone; `fav_key` still gives the key it had.
     let mut new = |p: &mut Value| {
         let Some(old) = p.as_str().filter(|p| !Path::new(p).is_file()) else { return };
         if let Some(q) = to.get(&crate::clips::fav_key(old)) { *p = q.to_string_lossy().into_owned().into(); hit = true; }

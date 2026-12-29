@@ -548,10 +548,11 @@ fn plain(p: &str) -> String {
 /// One spelling per file for comparing clip paths: the real location (through
 /// junctions/links), plain form, and on Windows case-insensitive. Starred clips
 /// are stored and looked up by this key, so a clips folder behind a junction or
-/// a differently cased path still finds them. Falls back to the plain path for
-/// a file that no longer exists.
+/// a differently cased path still finds them. A file that is gone (just moved) keeps
+/// the key it had, through its folder; the plain path when that is gone too.
 pub fn fav_key(p: &str) -> String {
-    let k = fs::canonicalize(p).map(|c| plain(&c.to_string_lossy())).unwrap_or_else(|_| plain(p));
+    let gone = || { let p = Path::new(p); Some(fs::canonicalize(p.parent()?).ok()?.join(p.file_name()?)) };
+    let k = fs::canonicalize(p).ok().or_else(gone).map(|c| plain(&c.to_string_lossy())).unwrap_or_else(|| plain(p));
     if cfg!(windows) { k.to_lowercase() } else { k }
 }
 
@@ -919,6 +920,22 @@ pub fn enforce_limit(dirs: &[PathBuf], limit_gb: f64, favorites: &Favorites, kee
 
 #[cfg(test)]
 mod plain_tests {
+    #[cfg(unix)]
+    use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_moved_file_keeps_its_key() {
+        let d = crate::testutil::TempDir::new("gone-key");
+        fs::create_dir(d.join("real")).unwrap();
+        std::os::unix::fs::symlink(d.join("real"), d.join("link")).unwrap();
+        let p = d.join("link/a.mp4");
+        fs::write(&p, b"x").unwrap();
+        let before = fav_key(&p.to_string_lossy());
+        fs::remove_file(&p).unwrap();
+        assert_eq!(fav_key(&p.to_string_lossy()), before);
+    }
+
     #[test]
     fn strips_verbatim_prefix() {
         assert_eq!(super::plain(r"\\?\C:\Users\a\Videos\Clipper\x.mp4"), r"C:\Users\a\Videos\Clipper\x.mp4");
