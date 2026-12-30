@@ -150,10 +150,11 @@ function moBlock(m, list, current) {
 function moThumb(c, card) {
   const t = mk("div", "thumb");
   t.innerHTML = "<img alt=''><span class='dur'></span>";
-  Object.assign(t.dataset, { src: videoSrc(c.path), path: c.path, key: c.id });
+  const key = c.key || c.id;
+  Object.assign(t.dataset, { src: videoSrc(c.path), path: c.path, key });
   t.querySelector(".dur").textContent = c.duration > 0 ? fmtClock(c.duration) : "";
   const memo = thumbMemo.get(c.path);
-  if (memo?.key === c.id) showThumb(t, memo); else lazy.observe(t);
+  if (memo?.key === key) showThumb(t, memo); else lazy.observe(t);
   if (card) { t.addEventListener("mouseenter", () => startHover(t)); t.addEventListener("mouseleave", stopHover); }
   return t;
 }
@@ -260,7 +261,7 @@ $("mo-gear").innerHTML = $("tab-settings").innerHTML;
 $("mo-gear").onclick = () => $("tab-settings").click();
 for (const b of document.querySelectorAll(".ed-gear")) {
   b.innerHTML = $("tab-settings").innerHTML;
-  b.onclick = () => { if (st.doc) stPause(); openSettings(); showSection("editor"); };
+  b.onclick = () => { if (st.doc) stPause(); openSettings(); if (editorOn()) showSection("editor"); };
 }
 $("mo-copy").onclick = () => copyCode($("mo-copy"));
 async function copyCode(btn) {

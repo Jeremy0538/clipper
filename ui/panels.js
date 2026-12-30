@@ -25,25 +25,22 @@ function stTab(k, same) {
 }
 const hint = (t) => mk("p", "hint", t);
 function panelMarks() {
-  const used = new Set(st.doc.items.map((i) => stMedia(i)?.clip));
+  const used = new Set(st.doc.items.map((i) => clipKey(stMedia(i))));
   for (const e of $("st-panel").querySelectorAll(".st-clip")) e.classList.toggle("used", used.has(e.dataset.clip));
 }
 const PANELS = {
   clips() {
-    const all = (mo.data ? moClips() : []).filter((c) => !st.doc.month || monthOf(c) === st.doc.month).sort((a, b) => a.made - b.made);
-    if (!all.length) return [hint(T("No clips yet. They come in by themselves."))];
-    const grid = mk("div", "st-grid"), used = new Set(st.doc.items.map((i) => stMedia(i)?.clip));
-    grid.append(...all.map((c) => {
-      const e = mk("div", "st-clip" + (used.has(c.id) ? " used" : "")), t = moThumb(c, false), add = mk("button", "st-add");
-      e.dataset.clip = c.id; e.tabIndex = 0; e.setAttribute("role", "button");
+    const used = new Set(st.doc.items.map((i) => clipKey(stMedia(i))));
+    return ownPanel((c) => {
+      const key = clipKey(c), e = mk("div", "st-clip" + (used.has(key) ? " used" : "")), t = moThumb(c, false), add = mk("button", "st-add");
+      e.dataset.clip = key; e.tabIndex = 0; e.setAttribute("role", "button");
       add.innerHTML = ico("plus"); add.setAttribute("aria-label", T("Put on the timeline")); add.tabIndex = -1;
       t.append(add, mk("span", "st-in", T("In the video")));
-      e.append(t, mk("b", "", c.game), mk("small", "", `${c.who} · ${new Date(c.made * 1000).toLocaleDateString(LOC(), { day: "numeric", month: "short" })}`));
+      e.append(t, mk("b", "", c.game), mk("small", "", `${c.who || c.folder} · ${new Date(c.made * 1000).toLocaleDateString(LOC(), { day: "numeric", month: "short" })}`));
       e.onpointerdown = (ev) => dragIn(ev, t, () => addClip(c), (f) => addClip(c, f));
       e.onkeydown = (ev) => { if (ev.key === "Enter") addClip(c); };
       return e;
-    }));
-    return [grid];
+    });
   },
   text() {
     const grid = mk("div", "st-grid");

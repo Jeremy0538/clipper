@@ -1010,6 +1010,7 @@ details[open]::details-content { height:auto; opacity:1; }
 .ed-under .ed-side .group { display:flex; flex-wrap:wrap; gap:4px 18px; overflow:visible; border:0; border-radius:0; background:none; --bc:transparent; }
 .ed-under .ed-side .group .set { min-height:0; padding:0; border:0; --bc:transparent; gap:10px; }
 .ed-under .ed-side #ed-export { width:auto; margin-left:auto; padding:0 20px; }
+.ed-under .ed-side #ed-add { display:none; }   /* the Basic menu at the top does the same */
 .ed-under .ed-side #ed-keys-box { display:none; }
 
 /* The gear next to the folder button, in the same style. */

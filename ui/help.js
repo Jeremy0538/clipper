@@ -99,7 +99,7 @@ const HP_TOPICS = [
     w: "save saving close stop lost opslaan bewaren sluiten afsluiten stoppen verdergaan verder werken later kwijtraken automatisch kwijt",
     a: K("No. Clipper saves every change by itself. At the top it says {Saved}. You can close the editor at any moment and go on later."),
     do: [
-      [K("At the top left you go back to your months. Your video is there when you come back."), "#st-back", "next"],
+      [K("At the top left you go back. Your video is there when you come back."), "#st-back", "next"],
     ],
     no: K("Does it say {Not saved}? Then your drive may be full. Delete something and change one thing in your video."),
     also: ["export", "versions"] },

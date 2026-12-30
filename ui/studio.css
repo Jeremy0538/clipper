@@ -210,7 +210,7 @@
 
 @media (max-width:1020px) { .st-tools #st-fit { display:none; } }
 @media (max-width:900px) { #st-saved { width:64px; } }
-@media (max-width:760px) { #st-back span { display:none; } #st-back { width:var(--h); padding:0; } }
+@media (max-width:760px) { .st-head #st-name { flex:0 1 auto; min-width:56px; } .st-head .lv-one { margin-inline:0; } #st-back span { display:none; } #st-back { width:var(--h); padding:0; } }
 
 /* Camera tab: mirrored like in Discord; the recording itself is not. */
 .cam-view { display:block; width:100%; aspect-ratio:16/9; object-fit:cover; border-radius:var(--r); background:#000; transform:scaleX(-1); margin-bottom:10px; }

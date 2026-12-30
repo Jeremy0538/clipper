@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <title>Clipper</title>
+  <link rel="stylesheet" href="levels.css"><script src="levels.js"></script>
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="hide.css"><script defer src="hide.js"></script>
   <link rel="stylesheet" href="library.css">
@@ -26,6 +27,7 @@
   <main id="view-clips" class="view">
     <div class="lib-top"><b id="clip-count"></b><span class="spacer"></span>
       <button id="send-queue" class="small hidden"></button>
+      <button id="my-videos" class="small" title="Make a video of your clips" aria-haspopup="menu"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M7.5 5v14M16.5 5v14M3 12h18"/></svg><span>Videos</span></button>
       <button id="open-folder" class="small iconbtn" title="Open the clips folder" aria-label="Open the clips folder"><svg class="ico" viewBox="0 0 24 24"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5h3.6l2.2 2.2h7.2A2.5 2.5 0 0 1 21 9.7v7.8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5Z"/></svg></button>
       <button class="tab icon small" data-view="settings" id="tab-settings" title="Settings" aria-label="Settings">
       <svg viewBox="0 0 24 24"><path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.6 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.6-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg>
@@ -54,6 +56,7 @@
     <div id="clips"></div>
   </main>
 
+  <link rel="stylesheet" href="order.css"><script defer src="order.js"></script>
   <main id="view-months" class="view hidden">
     <div class="mo-ask hidden" id="mo-wall"><div><b>Windows Firewall isn't set up for Clipper</b><small>Friends' clips can come in slowly or not at all. Click Allow and choose Yes when Windows asks. That is only needed once.</small></div><button id="mo-wall-later">Not now</button><button id="mo-wall-ok" class="primary">Allow…</button></div>
     <div id="mo-ask"></div>
@@ -90,7 +93,7 @@
 
   <main id="view-studio" class="view hidden">
     <div class="st-head">
-      <button id="st-back" title="Back to the months (Esc)"><svg class="ico" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg><span>Months</span></button>
+      <button id="st-back" data-no-t><svg class="ico" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg><span>Months</span></button>
       <input type="text" id="st-name" maxlength="80" aria-label="Name of the video" autocomplete="off" spellcheck="false">
       <span id="st-saved" role="status"></span><span class="spacer"></span>
       <button id="st-undo" class="icon-btn" title="Undo (Ctrl+Z)" aria-label="Undo"><svg class="ico" viewBox="0 0 24 24"><path d="M9 5 4.5 9.5 9 14"/><path d="M5 9.5h9a5 5 0 0 1 0 10h-3"/></svg></button>
@@ -131,8 +134,8 @@
   <div id="st-ex" class="hidden" role="dialog" aria-label="Export">
     <div class="st-dialog" data-step="ask">
       <h2>Make the video</h2><p class="lead"><b id="ex-name" data-no-t></b> · <span id="ex-len" data-no-t></span></p>
-      <label class="st-choice"><input type="radio" name="ex-size" value="0" checked><span><b>Best quality</b><small>For YouTube: 3440×1440, 60 frames a second.</small></span></label>
-      <label class="st-choice"><input type="radio" name="ex-size" value="1080"><span><b>Smaller file</b><small>2580×1080. Handy for a quick look.</small></span></label>
+      <label class="st-choice"><input type="radio" name="ex-size" value="0" checked><span><b>Best quality</b><small id="ex-big" data-no-t></small></span></label>
+      <label class="st-choice" id="ex-small-row"><input type="radio" name="ex-size" value="1080"><span><b>Smaller file</b><small id="ex-small" data-no-t></small></span></label>
       <div id="tm-ask"></div>
       <div class="st-dfoot"><button id="ex-cancel">Cancel</button><button id="ex-go" class="primary">Export</button></div>
     </div>
@@ -216,6 +219,7 @@
           <div class="set"><label class="set-text" for="ed-replace"><b>Delete the original</b><small>It goes to the recycle bin after saving.</small></label><input type="checkbox" class="switch" id="ed-replace"></div>
         </div>
         <button id="ed-export" class="primary wide">Save as new clip</button>
+        <button id="ed-add" class="wide" title="Go on in a video, with more clips">Add a clip</button>
         <details id="ed-keys-box">
         <summary>Keyboard shortcuts</summary>
         <div id="ed-keys"></div>
@@ -842,6 +846,7 @@
   <script src="sound-fit.js"></script>
   <script src="panels.js"></script>
   <link rel="stylesheet" href="layout.css"><script src="layout.js"></script>
+  <script src="ownvideos.js"></script>
   <script src="camera.js"></script>
   <link rel="stylesheet" href="playbar.css"><script src="playbar.js"></script>
 </body>

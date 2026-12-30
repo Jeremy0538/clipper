@@ -1,4 +1,5 @@
 {
+  "Windows blocks the camera or microphone. Allow them in Settings → Privacy.": { "en": "The camera or microphone is blocked.", "nl": "De camera of microfoon is geblokkeerd." },
   "Boosted as much as possible (+30 dB). Your mic is very quiet: raise it in Windows sound settings too.": { "en": "Boosted as much as possible (+30 dB). Your mic is very quiet: raise it in your system's sound settings too.", "nl": "Zo veel mogelijk versterkt (+30 dB). Je microfoon is erg zacht: zet hem ook hoger in de geluidsinstellingen van je systeem." },
   "Clipper opens when you sign in to Windows.": { "en": "Clipper opens when you sign in.", "nl": "Clipper opent als je je aanmeldt." },
   "Clipper's own texts. Messages from Windows stay as they are.": { "en": "Clipper's own texts. Messages from your system stay as they are.", "nl": "De teksten van Clipper zelf. Berichten van je systeem blijven zoals ze zijn." },

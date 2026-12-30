@@ -775,7 +775,9 @@ $("sel-combine").onclick = (e) => {
     b.onclick = (ev) => { ev.stopPropagation(); closeShare(); combineSelected(del); };
     return b;
   };
-  menu.append(head,
+  const video = opt(T("Make a video of them"), T("In the big editor, with transitions, text and music"), false), paths = [...selected];
+  video.onclick = (ev) => { ev.stopPropagation(); closeShare(); selected = []; selecting = false; syncSelection(); ownFrom(paths); };
+  menu.append(head, video,
     opt(T("Keep the clips"), T("Adds the combined video; the clips stay"), false),
     opt(T("Delete the clips"), TF("Adds the combined video; the {n} clips go to the recycle bin", { n }), true));
   document.body.append(menu);
@@ -842,6 +844,9 @@ const UNDO = (() => {
     holds: (path) => held.some((c) => c.path === path),
     remove(list, focus) {
       list = list.filter((c) => !held.includes(c));
+      // In a video of the big editor: that would be left with a hole.
+      const kept = list.filter((c) => c.video);
+      if (kept.length) { say(TF("This clip is in the video “{name}”. Take it out there first.", { name: kept[0].video })); list = list.filter((c) => !c.video); }
       if (!list.length) return;
       stopHover();
       held.push(...list);

@@ -32,6 +32,8 @@ pub struct ClipInfo {
     pub duration: f64,
     /// Your camera was on with it (`camera.rs`).
     pub camera: bool,
+    /// The name of the video it is in (`project.rs`): then it isn't deleted.
+    pub video: String,
 }
 
 /// Characters Windows forbids in file names.
@@ -423,6 +425,7 @@ fn videos_in(dir: &Path, folder: &str) -> Vec<ClipInfo> {
                 kind: kind.to_string(),
                 favorite: false,
                 camera: false,
+                video: String::new(),
                 recorded: 0,
                 edited: false,
                 duration,
@@ -545,10 +548,11 @@ fn plain(p: &str) -> String {
 /// One spelling per file for comparing clip paths: the real location (through
 /// junctions/links), plain form, and on Windows case-insensitive. Starred clips
 /// are stored and looked up by this key, so a clips folder behind a junction or
-/// a differently cased path still finds them. Falls back to the plain path for
-/// a file that no longer exists.
+/// a differently cased path still finds them. A file that is gone (just moved) keeps
+/// the key it had, through its folder; the plain path when that is gone too.
 pub fn fav_key(p: &str) -> String {
-    let k = fs::canonicalize(p).map(|c| plain(&c.to_string_lossy())).unwrap_or_else(|_| plain(p));
+    let gone = || { let p = Path::new(p); Some(fs::canonicalize(p.parent()?).ok()?.join(p.file_name()?)) };
+    let k = fs::canonicalize(p).ok().or_else(gone).map(|c| plain(&c.to_string_lossy())).unwrap_or_else(|| plain(p));
     if cfg!(windows) { k.to_lowercase() } else { k }
 }
 
@@ -838,9 +842,12 @@ impl Recorded {
         m.insert(fav_key(&path.to_string_lossy()), when);
         self.save(&m);
     }
-    /// After moving files: (fav_key of the old path, new path). Their cameras come along.
+    /// After moving files: (fav_key of the old path, new path). Their cameras come along, and the videos they are in.
     pub fn moved_many(&self, moves: &[(String, PathBuf)]) {
-        if let Some(d) = self.0.parent() { crate::camera::Cams::new(d).moved_many(moves); }
+        if let Some(d) = self.0.parent() {
+            crate::camera::Cams::new(d).moved_many(moves);
+            crate::project::moved_many(d, moves);
+        }
         let _g = REC_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let mut m = self.load();
         let mut changed = false;
@@ -866,7 +873,10 @@ impl Recorded {
     }
 }
 
-/// Storage limit: delete the oldest clips (never starred ones) until
+/// Where the big editor puts finished videos of someone who isn't the group's editor.
+pub const VIDEOS: &str = "Videos";
+
+/// Storage limit: delete the oldest clips (never starred ones, nor finished videos) until
 /// Clipper's folders together are under `limit_gb`. Returns how many were deleted.
 /// `keep`: fav_keys of clips that must stay (the clip open in the editor, the
 /// clips just combined): the new file must never cost the user its source.
@@ -878,6 +888,8 @@ pub fn enforce_limit(dirs: &[PathBuf], limit_gb: f64, favorites: &Favorites, kee
     }
     let limit = (limit_gb * 1e9) as u64;
     let mut all = list_all(&ours);
+    // Finished videos stay, so they don't count either: they would push out every clip.
+    all.retain(|c| c.folder != VIDEOS);
     let mut total: u64 = all.iter().map(|c| c.size).sum();
     all.sort_by_key(|c| c.modified); // oldest first
     let roots = root_keys(&ours);
@@ -910,6 +922,22 @@ pub fn enforce_limit(dirs: &[PathBuf], limit_gb: f64, favorites: &Favorites, kee
 
 #[cfg(test)]
 mod plain_tests {
+    #[cfg(unix)]
+    use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_moved_file_keeps_its_key() {
+        let d = crate::testutil::TempDir::new("gone-key");
+        fs::create_dir(d.join("real")).unwrap();
+        std::os::unix::fs::symlink(d.join("real"), d.join("link")).unwrap();
+        let p = d.join("link/a.mp4");
+        fs::write(&p, b"x").unwrap();
+        let before = fav_key(&p.to_string_lossy());
+        fs::remove_file(&p).unwrap();
+        assert_eq!(fav_key(&p.to_string_lossy()), before);
+    }
+
     #[test]
     fn strips_verbatim_prefix() {
         assert_eq!(super::plain(r"\\?\C:\Users\a\Videos\Clipper\x.mp4"), r"C:\Users\a\Videos\Clipper\x.mp4");
