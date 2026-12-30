@@ -3,7 +3,7 @@
 // This file decides what is hidden, the other files don't know about it.
 // It is loaded first, because its keys have to be asked before those of the editor.
 const LV = {
-  now: Math.min(3, Math.max(1, +localStorage.getItem("clipper-editor") || 1)), was: 0,
+  now: Math.min(3, Math.max(1, +(localStorage.getItem("clipper-editor") || localStorage.getItem("clipper-editor-level")) || 1)), was: 0,
   names: [], about: [],
   // ---- from which editor on something is there. 2 = Normal, 3 = Advanced; what isn't here is in all three.
   // Written as in the code, in English. A text that doesn't exist (yet) does no harm.
@@ -140,7 +140,7 @@ addEventListener("DOMContentLoaded", () => {
     if (await ownToQuick()) stays();
   };
   // The group's editor had every tool before this choice was there.
-  window.lvFirst = () => { if (editorOn() && !localStorage.getItem("clipper-editor")) lvSet(+localStorage.getItem("clipper-editor-level") || 3); };
+  window.lvFirst = () => { if (editorOn() && !localStorage.getItem("clipper-editor") && !localStorage.getItem("clipper-editor-level")) lvSet(3); };
   const open = studioOpen;
   window.studioOpen = async (...a) => { lvFirst(); const r = await open(...a); if (st.doc && (LV.tabs[st.tab] || 1) > LV.now) stTab("clips", true); return r; };
   I18N.onLang(show); show();

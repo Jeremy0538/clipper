@@ -172,6 +172,11 @@ pub fn used_files(data_dir: &Path) -> HashMap<String, String> {
     in_videos(data_dir).files
 }
 
+/// Every own clip and camera that a video uses, by its path.
+pub fn own_files(data_dir: &Path) -> Vec<PathBuf> {
+    list(data_dir).into_iter().flat_map(|e| e.files).map(PathBuf::from).collect()
+}
+
 /// Held while a project is read, changed and written.
 static SAVING: Mutex<()> = Mutex::new(());
 /// Clips that got another place since Clipper started: a page that had the video open meanwhile

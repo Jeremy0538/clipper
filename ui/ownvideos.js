@@ -70,14 +70,19 @@ function ownCams(list, keep = true) {
 
 // ---------- between the quick editor and this one ----------
 const itemEnd = (i) => srcTime(i, i.len), moving = () => st.doc.items.filter((i) => !i.still);
-/** The parts of the clip that are in the video, or null: it holds more than one clip of your own. */
-function ownQuickParts() {
-  const v = moving(), m = v[0] && stMedia(v[0]);
-  if (st.doc.month || !m?.own || m.gone || v.some((i) => stMedia(i)?.path !== m.path)) return null;
+/** Whether a video is made of one clip of your own. */
+function ownOne(doc) {
+  const v = doc.items.filter((i) => !i.still), m = doc.media[v[0]?.m];
+  return !doc.month && !!m?.own && !m.gone && v.every((i) => doc.media[i.m]?.path === m.path);
+}
+/** The parts of the clip that are in the video, or null: more than one clip, or a moment that is in it twice. */
+function ownQuickParts(doc = st.doc) {
+  if (!ownOne(doc)) return null;
   const out = [];
-  for (const [a, b] of v.map((i) => [srcTime(i, 0), itemEnd(i)]).sort((x, y) => x[0] - y[0])) {
+  for (const [a, b] of doc.items.filter((i) => !i.still).map((i) => [srcTime(i, 0), itemEnd(i)]).sort((x, y) => x[0] - y[0])) {
     const last = out.at(-1);
-    if (last && a < last[1] - 1.5 / FPS) last[1] = Math.max(last[1], b); else out.push([a, b]);
+    if (last && a < last[1] - 1.5 / FPS) return null;
+    out.push([a, b]);
   }
   return out;
 }
@@ -114,7 +119,7 @@ async function ownToQuick() {
     $("ed-fade").checked = fade;
     if (ec.cam) { ec.on = !!cam; if (cam) ec.cam.place = cam; ecSync(); }
     renderTracks(); ed.drawKey = ed.marksKey = null; renderTimeline(); jumpTo(ed.start);
-    ed.from = { id, was: quickNow() };
+    ed.from = id; ed.was = quickNow();
     there = true;
   });
   return there;
@@ -175,16 +180,16 @@ function ownVols(i, tracks, vols) {
 async function ownFromQuick() {
   const c = ed.clip, info = ed.info;
   if (!c || !info || ed.busy || st.opening) return;
-  const parts = quickParts();
+  const now = quickNow(), was = ed.was || now, from = ed.from, { parts, vols, cam: place } = now;
   if (!parts.length) { $("ed-status").textContent = T("Nothing left to save: every part is cut out"); return; }
-  const vols = ed.tracks.map((t) => [t.s.index, t.gain.gain.value]), place = clipCamPlace();
   // As the quick editor saves it: an end that fades already isn't faded twice.
-  const secs = parts.reduce((n, [a, b]) => n + b - a, 0), fade = $("ed-fade").checked ? Math.round(Math.min(.5, secs / 3) * FPS) : 0;
+  const secs = parts.reduce((n, [a, b]) => n + b - a, 0), fade = now.fade ? Math.round(Math.min(.5, secs / 3) * FPS) : 0;
   const fin = info.fade_in > 0 && parts[0][0] < info.fade_in ? 0 : fade, fout = info.fade_out > 0 && parts.at(-1)[1] > info.duration - info.fade_out ? 0 : fade;
-  // Went on with this clip before: that video opens, as it was left.
-  const from = ed.from, now = from && quickNow(), had = await ownHad(info.path, from?.id);
+  // Went on with this clip before: that video opens, with what was changed here. If that can't go in, it's a new video.
+  let had = await ownHad(info.path, from);
+  if (had && !ownQuickParts(had.doc) && JSON.stringify(was) !== JSON.stringify(now)) had = null;
   await releaseEditor();
-  if (had) { await studioOpen(had.id, had.month); if (st.doc) { if (from) ownTake(from.was, now); else moSay(T("You went on with this clip before. This is that video.")); } return; }
+  if (had) { await studioOpen(had.id, had.month); if (st.doc) { if (!from) moSay(T("You went on with this clip before. This is that video.")); ownTake(was, now); } return; }
   const cams = [];
   await ownStart(shortName(c.name), 2560, 1440, async (doc) => {
     const [first, p] = await ownPut(doc, ownClip(c)), all = Math.floor(p.dur * FPS), m = first.m;
@@ -201,7 +206,14 @@ async function ownFromQuick() {
   ownCams(cams);
 }
 
-const ownHad = async (path, id) => { const v = await invoke("project_list").catch(() => []) || []; return v.find((x) => x.id === id) || v.find((x) => x.source === path); };
+/** The video that was made of only this clip (`id`: the one it came from), with its document. */
+async function ownHad(path, id) {
+  const v = await invoke("project_list").catch(() => []) || [];
+  for (const x of v.filter((x) => x.source === path).sort((a, b) => (b.id === id) - (a.id === id))) {
+    const doc = await invoke("project_load", { id: x.id }).catch(() => null);
+    if (doc && ownOne(doc)) return { ...x, doc };
+  }
+}
 /** A clip of the library, in the editor chosen in Settings. Here it is only kept once something changes. */
 async function openClip(c) {
   if (LV.now === 1 || editorOn()) return openEditor(c);

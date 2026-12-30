@@ -3449,8 +3449,8 @@ pub fn run() {
             }
             {
                 let st = handle.state::<AppState>();
-                let (cams, keep) = (camera::Cams::new(&st.obs.data_dir), st.sharing.outbox.cameras());
-                tauri::async_runtime::spawn_blocking(move || cams.clean(&keep));
+                let (cams, mut keep, data) = (camera::Cams::new(&st.obs.data_dir), st.sharing.outbox.cameras(), st.obs.data_dir.clone());
+                tauri::async_runtime::spawn_blocking(move || { keep.extend(project::own_files(&data)); cams.clean(&keep) });
             }
             #[cfg(not(windows))]
             tauri::async_runtime::spawn(modes::follow_devices(handle.clone()));

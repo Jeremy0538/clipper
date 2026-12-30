@@ -186,7 +186,7 @@ async function openEditor(c) {
   // Each open gets a number; an older open that is still loading stops as soon
   // as it sees a newer one, so tracks of two clips never get mixed.
   const gen = ++ed.opening;
-  ed.from = null;
+  ed.from = ed.was = null;
   ed.clip = c;   // the library entry (its star moves to the edited copy when the original goes)
   const stale = () => gen !== ed.opening;
   showView("editor");
@@ -216,6 +216,7 @@ async function openEditor(c) {
     ed.info = info; ed.start = 0; ed.end = info.duration;
     ed.view = { a: 0, b: info.duration }; ed.peaks = null; ed.drawKey = null;
     ed.segs = [{ a: 0, b: info.duration, keep: true }]; ed.undo = []; ed.redo = [];
+    const parts = quickParts();
     renderTimeline();
     loadStrip(info);
     ed.ctx = ed.ctx || new AudioContext();
@@ -238,6 +239,7 @@ async function openEditor(c) {
     uiLog(`editor ready: ${ed.tracks.length} tracks ${long ? "from their files" : "decoded"} (${ed.tracks.map((t) => `${t.s.name} ${(t.buf || info).duration.toFixed(1)}s`).join(", ")})`);
     await camera;
     if (stale()) return;
+    ed.was = { ...quickNow(), parts };   // ownvideos.js: what was changed here goes along to the big editor
     $("ed-status").textContent = "";
     $("ed-export").disabled = false;
   } catch (err) {
