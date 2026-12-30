@@ -285,7 +285,7 @@ function fmtSize(b) {
   return `${NUM(one ? Math.round(b * 10) / 10 : Math.round(b), one ? { minimumFractionDigits: 1, maximumFractionDigits: 1 } : undefined)} ${u[i]}`;
 }
 // A clip's date and time, in the language's style: "19 Dec 2026, 14:03" / "19 dec 2026, 14:03".
-const fmtWhen = (t) => new Date(t * 1000).toLocaleString(LOC(), { dateStyle: "medium", timeStyle: "short" });
+const fmtWhen = (t) => `${DAY(new Date(t * 1000), { dateStyle: "medium" })}, ${new Date(t * 1000).toLocaleTimeString(LOC(), { timeStyle: "short" })}`;
 
 function render() {
   const ready = status.obs === "ready";
@@ -1865,11 +1865,10 @@ function inline(t) {
 }
 // Releases that come with pictures: slides above the list (files in ui/whatsnew/<version>/).
 const WHATS_NEW_MEDIA = {
-  "0.6.0": [
-    { video: "intro.mp4", caption: "Clipper 0.6 in 15 seconds" },
-    { img: "library.jpg", caption: "Clips, recordings and screenshots in one place" },
-    { img: "clipping.jpg", caption: "Choose when Clipper clips (Settings → Clipping)" },
-    { img: "editor.jpg", caption: "Trim, cut and share in the editor" },
+  "0.10.0": [   // made by scripts/ui-preview/demo.sh
+    { img: "editor.jpg", caption: "The new editor: put clips together with text, music and effects" },
+    { img: "library.jpg", caption: "All your clips, recordings and screenshots in one place" },
+    { img: "settings.jpg", caption: "Game, Discord and microphone each on their own track" },
   ],
 };
 function whatsNewSlides(entries) {

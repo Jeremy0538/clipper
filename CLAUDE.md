@@ -66,8 +66,16 @@ scripts/release.sh 0.8.2 "What changed"                                         
   since the last seen version after an update (`changelog.rs`, `whats_new`); a unit test fails
   when the current version has no entry.
   A release can add pictures to that window: files in `ui/whatsnew/<version>/` plus an entry in
-  `WHATS_NEW_MEDIA` (ui/main.js) show as slides above the list (0.6.0 has an intro video + screenshots,
-  copies for the GitHub release notes in `docs/release/0.6.0/`).
+  `WHATS_NEW_MEDIA` (ui/main.js) show as slides above the list.
+  A line that is only for one system starts with "Windows: " or "Linux: " and goes last: the app and the release
+  notes (`scripts/notes.py`, called by release.sh and promote.sh) put those under their own heading (owner, 2026-12-30).
+- **Pictures:** `scripts/ui-preview/demo.sh` makes those of the README (`docs/images`) and of What's new again, from the page
+  as it is. Run it before a release when the look changed. The stills in `scripts/ui-preview/demo/` come from the owner's clips:
+  never one with a name, chat, face or desktop in it.
+- **Licences:** Clipper is MIT. OBS, FFmpeg and gpu-screen-recorder are GPL and stay separate programs, downloaded unchanged from
+  their makers: never put them in this repo or in a release. After a change of dependencies: `scripts/licenses.py` (THIRD-PARTY.txt).
+- **Sending clips between PCs:** `scripts/p2p-test.py` tests it over the real internet without the owner (`--vm`: with Windows,
+  `--relay`: without a direct way). Run all three after a change in `share_p2p.rs`, `outbox.rs` or `inbox.rs`.
 - **Version rule (owner, 2026-12-19; replaces the X.Y.0-only rule of 2026-11-06): every `X.Y.Z` is a
   release for everyone**, also a patch with small fixes (`0.8.1`, `0.8.2`). **Test builds carry a suffix:
   `X.Y.Z-test.N`** (pre-release). By semver `0.8.2-test.1 < 0.8.2`, so testers move on to the real
@@ -201,6 +209,7 @@ stream tag `name`.
   before 0.9.0 stays English until the user picks. Everything Clipper itself writes is translated (page, editor, setup
   guide, pop-ups, tray, error messages); the agent writes the Dutch for every new text in the same commit, and the test is
   strict. Dutch style: "je", "opslaan" for save, "Startgids", "Geluidsniveau"; dates and numbers in nl-NL.
+  English dates follow the PC's date setting (owner, 2026-12-30): "30 Dec", "Dec 30" with an American one (`I18N.DAY`, `i18n::month_first`).
 
 - No upload feature: "Share" on a clip copies it to the clipboard to paste in Discord, optionally
   made to fit Discord's limit first (free 20 MB, Nitro Basic 50 MB, Nitro 1 GB; checked 2026-11-02).

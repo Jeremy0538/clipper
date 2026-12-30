@@ -23,6 +23,6 @@ echo "MOCK.get_settings.language=\"$lang\";MOCK.get_settings.language_now=\"$lan
 sed -i 's#<link rel="stylesheet" href="style.css">#<link rel="stylesheet" href="style.css"><script src="../i18n-boot.js"></script><script src="../mock.js"></script>#' "$tmp/ui/index.html"
 [ -n "$js" ] && echo "setTimeout(async () => { $js }, 2500);" >> "$tmp/ui/main.js"
 browser=$(command -v chromium || command -v google-chrome-stable || command -v google-chrome)
-"$browser" --headless --disable-gpu --no-sandbox --force-prefers-reduced-motion --window-size="$size" \
+"$browser" --headless --disable-gpu --no-sandbox --force-prefers-reduced-motion --window-size="$size" --force-device-scale-factor="${SCALE:-1}" --allow-file-access-from-files \
   --virtual-time-budget=4000 --screenshot="$out" "file://$tmp/ui/index.html" 2>/dev/null
 echo "$out"

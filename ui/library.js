@@ -105,7 +105,7 @@ function periodStart(f) {
 const PERIODS = [["today", K("Today")], ["week", K("This week")], ["month", K("This month")], ["year", K("This year")]];
 // "r:2026-12-01:2026-12-19" = picked dates, both days included; "m:2026-12" a month; "y:2026" a year.
 const dayStart = (s) => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d); };
-const fmtDay = (s) => dayStart(s).toLocaleDateString(LOC(), { day: "numeric", month: "short", year: dayStart(s).getFullYear() === new Date().getFullYear() ? undefined : "numeric" });
+const fmtDay = (s) => DAY(dayStart(s), { day: "numeric", month: "short", year: dayStart(s).getFullYear() === new Date().getFullYear() ? undefined : "numeric" });
 function dateMatch(c, f) {
   if (!f) return true;
   const d = clipDate(c);
@@ -127,7 +127,7 @@ function dateLabel(f) {
 // On a card: "20 Dec, 14:03" (the year only when it isn't this year).
 function cardWhen(t) {
   const d = new Date(t * 1000);
-  const day = d.toLocaleDateString(LOC(), { day: "numeric", month: "short", year: d.getFullYear() === new Date().getFullYear() ? undefined : "numeric" });
+  const day = DAY(d, { day: "numeric", month: "short", year: d.getFullYear() === new Date().getFullYear() ? undefined : "numeric" });
   return `${day}, ${d.toLocaleTimeString(LOC(), { hour: "2-digit", minute: "2-digit" })}`;
 }
 

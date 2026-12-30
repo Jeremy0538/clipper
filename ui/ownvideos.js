@@ -44,7 +44,7 @@ async function ownStart(name, w, h, fill, keep) {
   await studioOpen(id, "", async () => { const doc = { ...blank(name, ""), w, h }; await fill?.(doc); return doc; });
   if (keep && st.doc && st.id === id) stSave();
 }
-const ownName = () => TF("Video of {date}", { date: new Date().toLocaleDateString(LOC(), { day: "numeric", month: "long" }) });
+const ownName = () => TF("Video of {date}", { date: DAY(new Date(), { day: "numeric", month: "long" }) });
 async function ownPut(doc, c) {
   const m = stUid(), p = await probeClip(c), i = { id: stUid(), m, in: 0, len: Math.max(6, Math.floor(p.dur * FPS)) };
   doc.media[m] = p; doc.items.push(i);

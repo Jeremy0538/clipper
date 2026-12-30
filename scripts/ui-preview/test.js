@@ -135,6 +135,11 @@
         if (!s || s.classList.contains("hidden") || s.textContent.trim().length < 20) fail(`Settings, ${b.dataset.sec}: empty`, lang);
       }
     }
+    const year = new Date().getFullYear(), days = () => ["en", "nl"].map((l) => (I18N.setLang(l), fmtDay(`${year}-12-30`)));
+    eq("the day first", days(), ["30 Dec", "30 dec"]);
+    window.CLIPPER_I18N.monthFirst = true;
+    eq("the month first in America, not in Dutch", days(), ["Dec 30", "30 dec"]);
+    window.CLIPPER_I18N.monthFirst = false; I18N.setLang("en");
     MOCK.changelog_all = [{ version: "1.0.0", items: ["Linux: penguin", "for **all**", "Windows: pane", "Library: select like in Windows"] }];
     await showWhatsNew(true);
     eq("What's new: Windows and Linux apart", [...$("whatsnew-list").children].map((e) => `${e.tagName} ${e.textContent}`), ["H3 Version 1.0.0", "UL for allLibrary: select like in Windows", "H4 Only on Windows", "UL Pane", "H4 Only on Linux", "UL Penguin"]);

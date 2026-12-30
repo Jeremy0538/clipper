@@ -16,6 +16,8 @@ them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 - Basic and Normal hide the tools they should hide again.
 - Clipper looks for updates every hour instead of every 6 hours, and soon again when there was no internet. The message stays longer, and comes back after your game.
 - Clips with a star stay safe from the storage limit, also when the list of stars got damaged.
+- Dates follow the date setting of your PC: 30 December, or December 30 in America.
+- Minecraft clips have the Minecraft logo, with every launcher and also on Linux.
 - Sending clips to an editor: strangers who know the code can't keep your friends out any more.
 - What's new shows apart what is only for Windows or only for Linux.
 - Settings → Help names the programs Clipper is built on, with their licences.

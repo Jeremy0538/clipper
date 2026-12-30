@@ -993,6 +993,55 @@ pub fn fixed_icon_exe(name: &str) -> Option<PathBuf> {
     candidates.into_iter().find(|p| p.is_file())
 }
 
+/// Minecraft's own logo. Every launcher downloads the game's files, and the logo is one of them, so this
+/// works for all of them; the program that runs is just Java. `args`: that Java's command line, if it runs.
+fn minecraft_logo(args: &[String]) -> Option<Vec<u8>> {
+    minecraft_assets(args).into_iter().chain(minecraft_folders().into_iter().map(|d| d.join("assets"))).find_map(|d| logo_in(&d))
+}
+
+/// Where the running game's files are: what the launcher says, or next to the libraries it loads
+/// (Prism and MultiMC don't say it on the command line).
+fn minecraft_assets(args: &[String]) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = args.windows(2).filter(|w| w[0] == "--assetsDir").map(|w| w[1].clone().into()).collect();
+    for a in args {
+        for p in a.split(if cfg!(windows) { ';' } else { ':' }) {
+            if let Some(n) = p.find("/libraries/").or_else(|| p.find("\\libraries\\")) {
+                let d = PathBuf::from(&p[..n]).join("assets");
+                if !v.contains(&d) { v.push(d) }
+            }
+        }
+    }
+    v
+}
+
+/// The folders of the launchers people use, for clips made before the logo was kept.
+fn minecraft_folders() -> Vec<PathBuf> {
+    let env = |k: &str| std::env::var_os(k).map(PathBuf::from);
+    let (home, data) = if cfg!(windows) { (env("USERPROFILE"), env("APPDATA")) } else { (env("HOME"), env("HOME").map(|h| h.join(".local/share"))) };
+    let mut v = vec![];
+    if let Some(d) = data {
+        v.extend([".minecraft", "PrismLauncher", "ModrinthApp/meta", "com.modrinth.theseus/meta", "ATLauncher", "gdlauncher_carbon/data"].map(|n| d.join(n)));
+    }
+    if let Some(h) = home {
+        v.extend([".minecraft", "curseforge/minecraft/Install", "Documents/curseforge/minecraft/Install",
+            ".var/app/org.prismlauncher.PrismLauncher/data/PrismLauncher", ".var/app/com.mojang.Minecraft/.minecraft"].map(|n| h.join(n)));
+    }
+    v
+}
+
+/// The biggest logo in one assets folder. Files there are named after their content; `indexes` says which is which.
+fn logo_in(assets: &std::path::Path) -> Option<Vec<u8>> {
+    let mut indexes: Vec<PathBuf> = fs::read_dir(assets.join("indexes")).ok()?.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "json")).collect();
+    indexes.sort_by_key(|p| std::cmp::Reverse(p.metadata().and_then(|m| m.modified()).ok()));
+    indexes.into_iter().find_map(|p| {
+        let v: serde_json::Value = serde_json::from_slice(&fs::read(p).ok()?).ok()?;
+        [256, 128, 64, 48, 32].iter().find_map(|n| {
+            let hash = v["objects"][format!("icons/icon_{n}x{n}.png")]["hash"].as_str().filter(|h| h.len() == 40 && h.bytes().all(|b| b.is_ascii_hexdigit()))?;
+            fs::read(assets.join("objects").join(&hash[..2]).join(hash)).ok().filter(|b| b.starts_with(b"\x89PNG"))
+        })
+    })
+}
+
 /// A launcher/installer/crash-reporter exe next to a game. Long names match
 /// anywhere ("UnityCrashHandler64"); short words only as a whole part of the
 /// name ("EAC.exe", "game_helper.exe"), so "CrashBandicoot" or "HaloReach" are
@@ -1051,7 +1100,8 @@ fn steam_game_exe(dir: &std::path::Path) -> Option<PathBuf> {
 pub fn exe_icons(skip: &std::collections::HashSet<String>) -> Vec<(String, Vec<u8>)> {
     let mut out = vec![];
     for name in ["Minecraft", "Lunar Client"] {
-        if let Some(png) = fixed_icon_exe(name).and_then(|p| exe_icon_png(&p)) {
+        let logo = if name == "Minecraft" { minecraft_logo(&[]) } else { None };
+        if let Some(png) = logo.or_else(|| fixed_icon_exe(name).and_then(|p| exe_icon_png(&p))) {
             out.push((name.to_string(), png));
         }
     }
@@ -1105,6 +1155,15 @@ pub fn exe_icon_png(path: &std::path::Path) -> Option<Vec<u8>> {
 /// The icon to show for a detected game or app: the launcher's for Minecraft
 /// and Lunar Client (their process is Java), otherwise the process's own.
 pub fn icon_for(name: &str, pid: u32) -> Option<Vec<u8>> {
+    if name == "Minecraft" {
+        let mut sys = sysinfo::System::new();
+        let pid = sysinfo::Pid::from_u32(pid);
+        sys.refresh_processes_specifics(sysinfo::ProcessesToUpdate::Some(&[pid]), true, sysinfo::ProcessRefreshKind::nothing().with_cmd(sysinfo::UpdateKind::Always));
+        let args: Vec<String> = sys.process(pid).map(|p| p.cmd().iter().map(|a| a.to_string_lossy().into_owned()).collect()).unwrap_or_default();
+        if let Some(png) = minecraft_logo(&args) {
+            return Some(png);
+        }
+    }
     if let Some(png) = fixed_icon_exe(name).and_then(|p| exe_icon_png(&p)) {
         return Some(png);
     }
@@ -1200,6 +1259,29 @@ mod server_tests {
         for g in ["CrashBandicoot.exe", "HaloReach.exe", "Reporter Game.exe", "RocketLeague.exe"] {
             assert!(!super::is_helper_exe(g), "{g}");
         }
+    }
+
+    /// Whatever launcher: said on the command line, or next to the libraries.
+    #[test]
+    fn minecraft_has_its_logo_with_every_launcher() {
+        let d = crate::testutil::TempDir::new("mc-logo");
+        let root = d.join("AnyLauncher");
+        let hash = "ab".repeat(20);
+        for p in ["assets/indexes", "assets/objects/ab"] { std::fs::create_dir_all(root.join(p)).unwrap() }
+        std::fs::write(root.join("assets/objects/ab").join(&hash), b"\x89PNG logo").unwrap();
+        let index = |hash: &str| std::fs::write(root.join("assets/indexes/34.json"), format!(r#"{{"objects":{{"icons/icon_16x16.png":{{"hash":"x"}},"icons/icon_128x128.png":{{"hash":"{hash}"}}}}}}"#)).unwrap();
+        index(&hash);
+        let (r, sep) = (root.to_string_lossy().into_owned(), if cfg!(windows) { ';' } else { ':' });
+        let slash = std::path::MAIN_SEPARATOR;
+        let class_path = format!("/other/x.jar{sep}{r}{slash}libraries{slash}org{slash}lwjgl.jar{sep}{r}{slash}libraries{slash}b.jar");
+        for args in [vec!["java".to_string(), "--assetsDir".into(), format!("{r}{slash}assets")], vec!["java".into(), "-cp".into(), class_path]] {
+            let v = super::minecraft_assets(&args);
+            assert_eq!(v, [root.join("assets")]);
+            assert_eq!(super::logo_in(&v[0]).unwrap(), b"\x89PNG logo");
+        }
+        assert!(super::minecraft_assets(&["java".into(), "--assetsDir".into()]).is_empty());
+        index("../../../../secret");   // not a file of the game
+        assert!(super::logo_in(&root.join("assets")).is_none());
     }
 
     #[test]

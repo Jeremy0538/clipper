@@ -36,7 +36,7 @@ const PANELS = {
       e.dataset.clip = key; e.tabIndex = 0; e.setAttribute("role", "button");
       add.innerHTML = ico("plus"); add.setAttribute("aria-label", T("Put on the timeline")); add.tabIndex = -1;
       t.append(add, mk("span", "st-in", T("In the video")));
-      e.append(t, mk("b", "", c.game), mk("small", "", `${c.who || c.folder} · ${new Date(c.made * 1000).toLocaleDateString(LOC(), { day: "numeric", month: "short" })}`));
+      e.append(t, mk("b", "", c.game), mk("small", "", `${c.who || c.folder} · ${DAY(new Date(c.made * 1000), { day: "numeric", month: "short" })}`));
       e.onpointerdown = (ev) => dragIn(ev, t, () => addClip(c), (f) => addClip(c, f));
       e.onkeydown = (ev) => { if (ev.key === "Enter") addClip(c); };
       return e;
