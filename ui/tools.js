@@ -350,10 +350,18 @@ TM.ask.push(() => {
 });
 TM.out.push([90, (d) => {
   if (!tmOnly || !tmHas()) return;
-  const { a, b } = st.range, isPic = (i) => !i.m || d.media[i.m].kind === "image";
+  const { a, b } = st.range, isPic = (i) => !i.m || i.still || d.media[i.m].kind === "image";
   // Off the front and the end of one thing; a zoom that has begun already goes on from there.
   const cut = (i, front, back) => {
-    if (front > 0) { if (!isPic(i)) i.in = val(i, "in") + front / FPS * val(i, "speed"); for (const z of i.zooms || []) z.at -= front; i.fin = 0; }
+    if (front > 0) {
+      if (!isPic(i)) i.in = val(i, "in") + front / FPS * val(i, "speed");
+      else for (const q of i.fx?.shakes || []) q.t -= front / FPS * val(i, "speed");
+      for (const z of i.zooms || []) z.at -= front;
+      for (const q of i.path || []) q.t -= front;
+      if (i.env) i.env = i.env.map(([t, v]) => [t - front / FPS, v]);
+      if (i.fxLoop) i.moveAt = (i.moveAt || 0) + front;
+      i.fin = 0;
+    }
     if (back > 0) i.fout = 0;
     i.len -= Math.max(0, front) + Math.max(0, back);
     return i.len > 0;
@@ -387,14 +395,14 @@ const tmSame = (i) => !!i.m && !isSound(i);
 const TM_SVG = (p) => `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${p}</svg>`;
 // [name of the setting, text, fields, fits on, at first on, changed on this clip, picture]
 const TM_GIVE = [
-  ["vol", K("Volume"), ["vol", "tv"], (i) => !!stMedia(i)?.tracks?.length, true, (i) => (i.vol ?? 1) !== 1 || !!i.tv, '<path d="M4 9.5v5h3.500L12 18.500v-13L7.500 9.500zM15.500 9a4 4 0 0 1 0 6M18 6.500a8 8 0 0 1 0 11"/>'],
+  ["vol", K("Volume"), ["vol", "tv"], (i) => !i.still && !!stMedia(i)?.tracks?.length, true, (i) => !i.still && ((i.vol ?? 1) !== 1 || !!i.tv), '<path d="M4 9.5v5h3.500L12 18.500v-13L7.500 9.500zM15.500 9a4 4 0 0 1 0 6M18 6.500a8 8 0 0 1 0 11"/>'],
   ["pic", K("Size and place"), ["s", "x", "y", "rot", "crop", "op"], tmSame, true, (i) => tmSame(i) && ["s", "x", "y", "rot", "crop", "op"].some((f) => i[f] !== undefined), '<path d="M4 9V4h5M20 15v5h-5M4 4l6 6M20 20l-6-6"/>'],
   ["fx", K("Clip effects"), ["fx"], tmSame, true, (i) => !!i.fx, '<path d="M5 19L15 9M13 7l4 4M18 3v4M16 5h4M7 5v3M5.500 6.500h3"/>'],
   ["fade", K("Fading"), ["fin", "fout"], () => true, true, (i) => !!(i.fin || i.fout), '<path d="M3 18L9 6h6l6 12z"/>'],
   ["look", K("Look"), ["font", "size", "color", "line", "box", "align"], (i) => !i.m, true, (i) => !i.m, '<path d="M5 6V4.500h14V6M12 4.500v15M9 19.500h6"/>'],
   ["place", K("Place"), ["x", "y", "rot"], (i) => !i.m, false, (i) => !i.m, '<path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/>'],
   ["zoom", K("Zooms"), ["zooms"], (i) => inMain(i.id), false, (i, main) => main && !!i.zooms?.length, '<circle cx="11" cy="11" r="6"/><path d="M15.500 15.500L20 20M11 8.500v5M8.500 11h5"/>'],
-  ["speed", K("Speed"), ["speed"], (i) => !!i.m && stMedia(i).kind !== "image", false, (i) => (i.speed ?? 1) !== 1, '<circle cx="12" cy="13" r="7.500"/><path d="M12 13l3.500-3.500M9.500 2.500h5"/>'],
+  ["speed", K("Speed"), ["speed"], (i) => !!i.m && !i.still && stMedia(i).kind !== "image", false, (i) => !i.still && (i.speed ?? 1) !== 1, '<circle cx="12" cy="13" r="7.500"/><path d="M12 13l3.500-3.500M9.500 2.500h5"/>'],
   ["trans", K("Transition"), ["trans"], (i) => inMain(i.id), false, (i, main) => main && !!i.trans, '<path d="M4 6l8 6-8 6zM20 6l-8 6 8 6z"/>'],
 ];
 let tmBrush = null;   // { id, video, from, main, parts }: the clip it comes from, as it was then
@@ -409,6 +417,8 @@ function tmPasteTo(list, parts) {
       // The volume per sound only when this clip has those sounds.
       if (k === "vol" && from.tv && !(stMedia(i).tracks.length > Math.max(...Object.keys(from.tv)))) { i.vol = from.vol ?? 1; continue; }
       if (k === "speed") { const len = i.len * val(i, "speed") / val(from, "speed"); i.speed = val(from, "speed"); i.len = clamp(Math.round(len), 6, room(i)); continue; }
+      // Not the shakes: their moments belong to that one clip.
+      if (k === "fx") { const own = i.fx?.shakes, { shakes, ...rest } = JSON.parse(JSON.stringify(from.fx || {})); if (Object.keys(rest).length) i.fx = rest; else delete i.fx; if (own) lookSet(i, "shakes", own); continue; }
       for (const q of fields) if (from[q] === undefined) delete i[q]; else i[q] = JSON.parse(JSON.stringify(from[q]));
     }
   }, { ripple: true });
@@ -468,10 +478,21 @@ async function tmReplace(i, c) {
   if (!m) return;
   i = findItem(i.id);
   if (!i) return;
-  const len = i.len;
+  const len = i.len, own = c.own && st.doc.media[m].own_cam, cam = own || await probeCam(c);
+  if (own) c = { ...c, camera_path: own.path, camera: own };
+  if (!st.doc || findItem(i.id) !== i) return;
   stEdit(() => {
+    // The camera and the loosened sound of the old clip go with it.
+    const old = st.doc.layers.filter((l) => tieOwner(l)?.i === i && (isCam(l) || stMedia(l).of));
+    st.doc.layers = st.doc.layers.filter((l) => !old.includes(l));
+    if (old.some((l) => stMedia(l).of)) delete i.vol;
+    // Volume points and shakes are kept as times in the file: they stay where they are on the clip.
+    const t0 = val(i, "in");
+    if (i.vp) i.vp = i.vp.map(([t, v]) => [t - t0, v]);
+    if (i.fx?.shakes) lookSet(i, "shakes", i.fx.shakes.map((q) => ({ ...q, t: q.t - t0 })));
     if (i.tv && !(st.doc.media[m].tracks.length > Math.max(...Object.keys(i.tv)))) delete i.tv;
     delete i.slow; i.m = m; i.in = 0; i.len = Math.min(len, room(i));
+    putCamera(c, i, cam);
   }, { ripple: true });
   moSay(i.len < len ? T("Replaced. The new clip is shorter.") : T("Replaced"));
 }
@@ -744,7 +765,15 @@ function tmReslow(id, fn, key = "slow" + Date.now()) {
   const cams = main ? st.doc.layers.filter((l) => (stMedia(l)?.camera_of && (stMedia(i).own ? stMedia(i).own_cam?.path === stMedia(l).path : stMedia(l).camera_of === stMedia(i).clip) || stMedia(l)?.of && tieOwner(l)?.i === i) && val(l, "speed") === val(i, "speed") && l.at < s + i.len && l.at + l.len > s).map((l) => [l, where(l.at - s), where(l.at + l.len - s)]) : [];
   const on = main ? [...st.doc.layers.filter((l) => !cams.some((c) => c[0] === l) && !tmMusic(l)), ...(st.doc.marks || []).flatMap((m) => [m, ...(m.end ? [{ get at() { return m.end; }, set at(v) { m.end = v; } }] : [])])].filter((l) => l.at >= s && l.at < s + i.len).map((l) => [l, where(l.at - s)]) : [];
   stEdit(() => {
+    const had = (i.slow || []).map((z) => ({ z, ...z }));
     fn(i);
+    // The other slow moments behind it stay at theirs too: they move up as much as the clip got longer there.
+    const same = (h) => i.slow.includes(h.z) && h.at === h.z.at && h.len === h.z.len && h.s === h.z.s, more = (v, at) => v.reduce((a, z) => a - (z.at < at ? tmGrow(z, z.len) : 0), 0);
+    const kept = had.filter(same), old = had.filter((h) => !kept.includes(h)), now = (i.slow || []).filter((z) => !kept.some((h) => h.z === z));
+    const move = () => { for (const h of kept) h.z.at = Math.round(h.at + more(now, h.at) - more(old, h.at)); };
+    move();
+    // A fast one takes more of the clip than it is long: it stops where the next one begins.
+    for (const z of now) for (const h of kept) if (h.at > z.at) while (z.len > 18 && z.at + z.len > h.z.at) { z.len--; move(); }
     if (!i.slow?.length) delete i.slow;
     const back = (x) => (i.slow ? tmLocal(i, x) : (x - val(i, "in")) / val(i, "speed") * FPS);
     i.len = Math.max(6, Math.round(back(end)));
@@ -759,12 +788,15 @@ function tmReslow(id, fn, key = "slow" + Date.now()) {
 }
 TM.tidy.push(() => {
   for (const [k, i] of st.doc.items.entries()) if (i.slow) {
-    // Not under a fade or a transition: there the picture belongs to two clips.
+    // Not under a fade or a transition: there the picture belongs to two clips. Its camera goes along.
+    const was = JSON.stringify(i.slow), cams = st.doc.layers.filter((l) => l.slow && tieOwner(l)?.i === i), at = tmStart(i), len = i.len;
     const lead = Math.max(val(i, "fin"), k ? i.trans?.len || 0 : 0), tail = Math.max(val(i, "fout"), st.doc.items[k + 1]?.trans?.len || 0);
     i.slow = i.slow.filter((z) => z.at < i.len && z.at + z.len > 0 && !(lead && z.at < lead && z.at + z.len < lead + 18) && !(tail && z.at > i.len - tail - 18));
     for (const z of i.slow) { if (lead && z.at < lead) { z.len -= lead - z.at; z.at = lead; } if (tail && z.at + z.len > i.len - tail) z.len = i.len - tail - z.at; }
     i.slow = i.slow.filter((z) => z.len >= 18);   // nothing left of it between two transitions
+    const same = JSON.stringify(i.slow) === was;
     if (!i.slow.length) delete i.slow;
+    if (!same) for (const l of cams) if (!staySlow(l, i, at, l.at - at, 1, Math.abs(l.at - at + l.len - len) <= 1)) st.doc.layers = st.doc.layers.filter((x) => x !== l);
   }
   for (const l of st.doc.layers) if (l.slow) { l.slow = l.slow.filter((z) => z.at < l.len && z.at + z.len > 0); if (!l.slow.length) delete l.slow; }
 });
@@ -854,7 +886,8 @@ TM.out.push([20, (d) => {
     const parts = tmPieces(i), m = d.media[i.m];
     parts.forEach(([from, to, sp], n) => {
       const p = { ...i, id: `${i.id}-${n}`, in: tmSrc(i, from), len: to - from, speed: sp, vol: 0, fin: n ? 0 : val(i, "fin"), fout: n < parts.length - 1 ? 0 : val(i, "fout") };
-      delete p.slow; delete p.tv; if (n) delete p.trans;
+      delete p.slow; delete p.tv; delete p.env; if (i.fxLoop) p.moveAt = (i.moveAt || 0) + from; if (n) delete p.trans;
+      if (i.fx?.shakes) p.fx = { ...i.fx, shakes: i.fx.shakes.map((q) => ({ ...q, t: p.in + (shakeAtOf(i, q) - from) / FPS * sp })) };
       if (i.zooms) p.zooms = i.zooms.filter((z) => z.at < to && z.at + z.len > from).map((z) => ({ ...z, at: z.at - from }));
       put(p, s + from);
     });
@@ -864,9 +897,10 @@ TM.out.push([20, (d) => {
     cuts.slice(1).forEach((to, n) => {
       const from = cuts[n], first = !n, last = n === cuts.length - 2, before = first && a.mix ? Math.min(a.len / 2, Math.floor(val(i, "in") / val(i, "speed") * FPS)) : 0, after = last && b.mix ? b.len / 2 : 0;
       const l = { id: `${i.id}-s${n}`, m: i.m + "-snd", at: s + from - before, lane: 0, in: tmSrc(i, from - before), len: to - from + before + after, vol: val(i, "vol"),
-        fin: first ? Math.max(val(i, "fin"), a.mix ? a.len : a.len / 2) : 0, fout: last ? Math.max(val(i, "fout"), b.mix ? b.len : b.len / 2) : 0 };
+        fin: first ? Math.max(val(i, "fin"), a.mix ? before + a.len / 2 : a.len / 2) : 0, fout: last ? Math.max(val(i, "fout"), b.mix ? b.len : b.len / 2) : 0 };
       l.speed = (tmSrc(i, to) - tmSrc(i, from)) * FPS / (to - from);
       if (i.tv) l.tv = i.tv;
+      if (i.env) l.env = i.env.map(([t, v]) => [t - (from - before) / FPS, v]);
       layers.push(l);
     });
   };

@@ -19,6 +19,59 @@ pub fn install_folder() -> Option<std::path::PathBuf> {
     linux::install_dir()
 }
 
+/// What the user made: the videos with their older versions, and the cameras of clips.
+#[cfg_attr(not(windows), allow(dead_code))]
+const MADE: [&str; 4] = ["projects", "projects-removed", "camera", "camera.json"];
+
+/// Empties Clipper's data folder but leaves what the user made. True: something of that is there.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn remove_data(dir: &std::path::Path) -> bool {
+    use std::fs;
+    let mut kept = false;
+    for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+        if MADE.iter().any(|m| e.file_name().eq_ignore_ascii_case(m)) {
+            // An empty folder is nothing to keep.
+            if fs::remove_dir(e.path()).is_err() { kept = true }
+            continue;
+        }
+        // The Clipper that was just stopped lets go of its files a moment later.
+        for _ in 0..20 {
+            let gone = if e.file_type().is_ok_and(|t| t.is_dir()) { fs::remove_dir_all(e.path()) } else { fs::remove_file(e.path()) };
+            if gone.is_ok() || !e.path().exists() { break }
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
+    }
+    if kept {
+        // A new install knows the folder by this (`data_folder`) and finds the videos again.
+        let _ = fs::create_dir_all(dir.join("logs")).and_then(|_| fs::write(dir.join("logs").join("clipper.log"), ""));
+    } else {
+        let _ = fs::remove_dir(dir);
+    }
+    kept
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn uninstall_keeps_the_videos() {
+        let d = crate::testutil::TempDir::new("uninstall");
+        let data = d.join("Clipper");
+        for f in ["projects/p-1/project.json", "camera/1.mp4", "camera.json", "settings.json", "obs/bin/obs64.exe", "logs/clipper.log"] {
+            std::fs::create_dir_all(data.join(f).parent().unwrap()).unwrap();
+            std::fs::write(data.join(f), "x").unwrap();
+        }
+        assert!(super::remove_data(&data));
+        assert!(data.join("projects/p-1/project.json").exists() && data.join("camera/1.mp4").exists() && data.join("camera.json").exists());
+        assert!(!data.join("settings.json").exists() && !data.join("obs").exists());
+        assert!(data.join("logs/clipper.log").exists(), "a new install knows the folder by it");
+        // Without videos nothing stays.
+        for f in ["projects", "camera"] { std::fs::remove_dir_all(data.join(f)).unwrap(); }
+        std::fs::remove_file(data.join("camera.json")).unwrap();
+        std::fs::create_dir(data.join("projects")).unwrap();
+        assert!(!super::remove_data(&data) && !data.exists());
+    }
+}
+
 #[cfg(not(windows))]
 #[path = "installer_linux.rs"]
 mod linux;
@@ -280,7 +333,7 @@ mod win {
             return;
         }
         let remove_data = message(
-            "Also remove Clipper's settings and its downloaded OBS and ffmpeg (about 500 MB)?",
+            "Also remove Clipper's settings and its downloaded OBS and ffmpeg (about 500 MB)?\n\nThe videos you made in the editor and your camera recordings stay.",
             true,
         );
         // Stop the installed Clipper (and with it, its OBS), not a portable copy elsewhere.
@@ -304,14 +357,17 @@ mod win {
         }
         let _ = hkcu.delete_subkey_all(UNINSTALL_KEY);
         let mut dirs: Vec<PathBuf> = install_dir().into_iter().collect();
+        let mut kept = String::new();
         if remove_data {
+            let mut remove = |dir: PathBuf| if super::remove_data(&dir) { kept += &format!("\n\nYour videos are still in {}.", dir.display()) };
             if let Some(a) = std::env::var_os("APPDATA") {
                 // Only ours: data_folder leaves another program's "Clipper" folder alone, so must we.
                 let ours = PathBuf::from(&a).join("Clipper");
                 if ours.join("settings.json").exists() || ours.join("logs").join("clipper.log").exists() {
-                    dirs.push(ours);
+                    remove(ours);
                 }
-                dirs.push(PathBuf::from(a).join("nl.jeremyklootwijk.clipper")); // before 0.8.2
+                let old = PathBuf::from(a).join("nl.jeremyklootwijk.clipper"); // before 0.8.2
+                if old.exists() { remove(old) }
             }
             if let Some(a) = std::env::var_os("LOCALAPPDATA") {
                 // The window's WebView2 data, %LOCALAPPDATA%\Clipper since 0.8.3 (only ours: it has EBWebView).
@@ -325,7 +381,7 @@ mod win {
         // This exe is in the install folder: delete it after we've exited.
         let rm: Vec<String> = dirs.iter().map(|d| format!("rmdir /s /q \"{}\"", d.display())).collect();
         // Show the message first: while it is open this exe still runs from the install folder.
-        message("Clipper has been removed.", false);
+        message(&format!("Clipper has been removed.{kept}"), false);
         let _ = Command::new("cmd")
             .raw_arg(format!("/c ping 127.0.0.1 -n 3 > nul & {}", rm.join(" & ")))
             .creation_flags(NO_WINDOW)

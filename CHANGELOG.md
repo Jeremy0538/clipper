@@ -4,6 +4,23 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.10.0-test.23
+
+- Exporting only a piece of your video keeps censored spots, slow moments, shakes and volumes in the right place.
+- Splitting, trimming or freezing a clip with a slow moment keeps its camera, volume and shakes in step.
+- Replace with another clip brings the camera of the new clip, not the old one.
+- A freeze frame shakes in the exported video too.
+- Slow moments in one clip don't move or overlap any more when you change one of them.
+- Copying a style to another clip doesn't copy its shakes.
+- A piece you marked with I and O is forgotten when you open another video.
+- Basic and Normal hide the tools they should hide again.
+- Clipper looks for updates every hour instead of every 6 hours, and soon again when there was no internet. The message stays longer, and comes back after your game.
+- Clips with a star stay safe from the storage limit, also when the list of stars got damaged.
+- Windows: removing Clipper leaves the videos you made and your camera recordings alone.
+- Clipper always comes back after an update, also when it was still saving a clip.
+- Linux: clips keep their date when they move to another drive.
+- Stop works right away when you export a video.
+
 ## 0.10.0-test.22
 
 - Basic, Normal and Advanced are in Settings → Editor now, not at the top of the editor. Basic opens a clip in the quick editor, Normal and Advanced open it in the big one.

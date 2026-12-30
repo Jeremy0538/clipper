@@ -24,7 +24,7 @@ function lookMatrix(fx) {
 /** A knock that dies out: where the picture is n frames after it began. x, y in heights, k = size. */
 function shakeAt(i, local) {
   for (const s of i.fx?.shakes || []) {
-    const n = local - (s.t - val(i, "in")) / val(i, "speed") * FPS;
+    const n = local - shakeAtOf(i, s);
     if (n < 0 || n >= s.len) continue;
     const a = .03 * s.s * (1 - n / s.len) ** 2;
     return { x: a * (.6 * Math.sin(n * .9) + .4 * Math.sin(n * 1.7 + 1)), y: a * (.6 * Math.sin(n * 1.1 + 2) + .4 * Math.sin(n * 2.1)), k: 1 + 2 * a };
@@ -150,7 +150,7 @@ function lookPanel() {
 }
 // ---------- the shake: a block of its own on the timeline ----------
 // st.zoom = "s0", "s1"…: that shake is the one you clicked, as a number is for a zoom.
-const shakeAtOf = (i, q) => (q.t - val(i, "in")) / val(i, "speed") * FPS;   // its first frame in the item
+const shakeAtOf = (i, q) => (i.slow ? tmLocal(i, q.t) : (q.t - val(i, "in")) / val(i, "speed") * FPS);   // its first frame in the item
 const shakeOn = () => { const i = only(), n = /^s\d/.test(st.zoom) ? +st.zoom.slice(1) : -1; return i?.fx?.shakes?.[n] ? { i, n, q: i.fx.shakes[n] } : null; };
 const shakeEdit = (id, n, f) => { const i = findItem(id), w = (i.fx?.shakes || []).map((q) => ({ ...q })); if (w[n]) { f(w[n]); lookSet(i, "shakes", w); } };
 function shakeOff() { const { i, n } = shakeOn(); st.zoom = null; stEdit(() => { const x = findItem(i.id); lookSet(x, "shakes", x.fx.shakes.filter((_, k) => k !== n)); }); }
@@ -187,7 +187,7 @@ function shakeDrag(d, by) {
   shakeEdit(i.id, n, (x) => {
     x.t = q.t; x.len = q.len;
     if (d.kind === "slen") x.len = Math.round(clamp(q.len + by, 10, Math.max(10, hi - a)));
-    else { at = clamp(a + by, lo, Math.max(lo, hi - q.len)); x.t = +(val(i, "in") + at / FPS * val(i, "speed")).toFixed(4); }
+    else { at = clamp(a + by, lo, Math.max(lo, hi - q.len)); x.t = +srcTime(i, at).toFixed(4); }
   });
   tlFillZooms(d.el, i); stSeek(d.start + Math.round(at));
 }
@@ -195,7 +195,7 @@ function shakeDrag(d, by) {
 function lookShake() {
   const now = Math.floor(st.t), sel = only(), m = sel && !inMain(sel.id) && canLook(sel) && now >= sel.at && now < sel.at + sel.len ? { i: sel, at: sel.at } : itemAt(now);
   if (!m || !canLook(m.i)) return moSay(T("Put a clip on the timeline first."));
-  const n = now - m.at, t = +(val(m.i, "in") + n / FPS * val(m.i, "speed")).toFixed(4), was = (m.i.fx?.shakes || []).filter((q) => { const a = shakeAtOf(m.i, q); return n + 45 <= a || n >= a + q.len; });
+  const n = now - m.at, t = +srcTime(m.i, n).toFixed(4), was = (m.i.fx?.shakes || []).filter((q) => { const a = shakeAtOf(m.i, q); return n + 45 <= a || n >= a + q.len; });
   const all = [...was, { t, len: 45, s: 1 }].sort((a, b) => a.t - b.t);
   if (!st.sel.has(m.i.id) || st.sel.size > 1) select(m.i.id);
   st.zoom = "s" + all.findIndex((q) => q.t === t);

@@ -3470,16 +3470,19 @@ pub fn run() {
             let h = handle.clone();
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(std::time::Duration::from_secs(15)).await;
-                // Again every 6 hours: Clipper often runs for days in the tray.
-                let mut told = String::new();
+                // And again: Clipper often runs for days in the tray.
+                let mut told = None;
                 loop {
                     let test = h.state::<AppState>().user.lock().await.test_builds;
-                    match updater::check(test).await {
+                    let found = updater::check(test).await;
+                    let again = updater::next_check(found.is_ok());
+                    match found {
                         Ok(Some(u)) => {
-                            clog!("update available: {}", u.version);
-                            // Once per version, also with pop-ups off: easy to miss otherwise.
-                            if told != u.version {
-                                told = u.version.clone();
+                            crate::log::clear("update check");
+                            let game = h.state::<AppState>().status.lock().await.game.is_some();
+                            // Also with pop-ups off: easy to miss otherwise.
+                            if updater::tell(&mut told, &u.version, game) {
+                                clog!("update available: {}", u.version);
                                 notify::notice(&h, i18n::k("Update available"), i18n::tf("Clipper {version} is ready to install", &[("version", &u.version)]));
                                 let _ = h.emit("update-available", u);
                             }
@@ -3487,7 +3490,7 @@ pub fn run() {
                         Ok(None) => { crate::log::clear("update check"); let _ = h.emit("update-checked", ()); }
                         Err(e) => crate::log::once("update check", &format!("update check failed: {e:#}")),
                     }
-                    tokio::time::sleep(std::time::Duration::from_secs(6 * 3600)).await;
+                    tokio::time::sleep(again).await;
                 }
             });
 

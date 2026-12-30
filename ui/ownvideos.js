@@ -209,7 +209,8 @@ async function ownFromQuick() {
 /** The video that was made of only this clip (`id`: the one it came from), with its document. */
 async function ownHad(path, id) {
   const v = await invoke("project_list").catch(() => []) || [];
-  for (const x of v.filter((x) => x.source === path).sort((a, b) => (b.id === id) - (a.id === id))) {
+  const same = v.filter((x) => x.source === path);
+  for (const x of (same.length ? same : v.filter((x) => x.source && sameFile(x.source, path))).sort((a, b) => (b.id === id) - (a.id === id))) {
     const doc = await invoke("project_load", { id: x.id }).catch(() => null);
     if (doc && ownOne(doc)) return { ...x, doc };
   }

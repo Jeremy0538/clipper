@@ -279,7 +279,9 @@ fn move_file(src: &Path, dst: &Path) -> std::io::Result<()> {
         return Ok(());
     }
     let part = part_name(dst);
-    if let Err(e) = fs::copy(src, &part).and_then(|_| fs::rename(&part, dst)) {
+    // Linux's copy gets today's date; the library sorts by it and the storage limit deletes by it.
+    let date = || fs::File::options().append(true).open(&part)?.set_modified(fs::metadata(src)?.modified()?);
+    if let Err(e) = fs::copy(src, &part).map(|_| { let _ = date(); }).and_then(|_| fs::rename(&part, dst)) {
         let _ = fs::remove_file(&part); // no half copy (disk full, file in use)
         return Err(e);
     }
@@ -750,21 +752,33 @@ impl Favorites {
     pub fn new(data_dir: &Path) -> Self {
         Self(data_dir.join("favorites.json"))
     }
+    /// To show; what changes or deletes something uses `read`.
     pub fn load(&self) -> Vec<String> {
-        let v: Vec<String> = fs::read_to_string(&self.0).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
-        // Keys (see fav_key); older files hold paths in other spellings.
-        v.iter().map(|p| fav_key(p)).collect()
+        crate::inbox::read_kept::<Vec<String>>(&self.0).unwrap_or_default().iter().map(|p| fav_key(p)).collect()
     }
-    /// Written to a temp file and renamed: a crash mid-write can't empty the list.
+    /// Err: which clips have a star isn't known now. Needs FAV_LOCK.
+    fn read(&self) -> std::io::Result<Vec<String>> {
+        use std::io::ErrorKind::{InvalidData, NotFound, UnexpectedEof};
+        let v: Vec<String> = match crate::inbox::read_kept(&self.0) {
+            // Damaged, and so is its copy: a new list. The clips from before it stay (`lost`).
+            Err(e) if matches!(e.kind(), InvalidData | NotFound | UnexpectedEof) => { fs::rename(&self.0, self.0.with_extension("lost.json"))?; vec![] }
+            r => r?,
+        };
+        // Keys (see fav_key); older files hold paths in other spellings.
+        Ok(v.iter().map(|p| fav_key(p)).collect())
+    }
+    /// Until when the stars were lost for good (seconds since 1970): a clip from before may have had one.
+    fn lost(&self) -> u64 {
+        fs::metadata(self.0.with_extension("lost.json")).and_then(|m| m.modified()).ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs())
+    }
     fn save(&self, v: &[String]) -> Result<(), String> {
-        let tmp = self.0.with_extension("json.tmp");
-        fs::write(&tmp, serde_json::to_string(v).unwrap_or_default()).map_err(|e| e.to_string())?;
-        fs::rename(&tmp, &self.0).map_err(|e| e.to_string())
+        crate::inbox::save_kept(&self.0, &v).map_err(|e| e.to_string())
     }
     pub fn set(&self, path: &str, on: bool) -> Result<(), String> {
         let _g = FAV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let key = fav_key(path);
-        let mut v = self.load();
+        let mut v = self.read().map_err(|e| e.to_string())?;
         v.retain(|p| *p != key);
         if on {
             v.push(key);
@@ -774,7 +788,7 @@ impl Favorites {
     /// After a rename: `from_key` is fav_key of the old path, taken before the rename.
     pub fn moved(&self, from_key: &str, to: &str) {
         let _g = FAV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let mut v = self.load();
+        let Ok(mut v) = self.read() else { return };
         if let Some(p) = v.iter_mut().find(|p| *p == from_key) {
             *p = fav_key(to);
             let _ = self.save(&v);
@@ -783,7 +797,7 @@ impl Favorites {
     /// After moving many files: (fav_key of the old path, new path).
     pub fn moved_many(&self, moves: &[(String, PathBuf)]) {
         let _g = FAV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let mut v = self.load();
+        let Ok(mut v) = self.read() else { return };
         let mut changed = false;
         for (from_key, to) in moves {
             if let Some(p) = v.iter_mut().find(|p| *p == from_key) {
@@ -813,14 +827,16 @@ impl Recorded {
         Self(data_dir.join("recorded.json"))
     }
     pub fn load(&self) -> std::collections::HashMap<String, u64> {
-        let m: std::collections::HashMap<String, u64> = fs::read_to_string(&self.0).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+        self.read().unwrap_or_default()
+    }
+    fn read(&self) -> std::io::Result<std::collections::HashMap<String, u64>> {
+        let m: std::collections::HashMap<String, u64> = crate::inbox::read_kept(&self.0)?;
         // Keys from before 0.6.4 may hold the long form of a network path.
-        m.into_iter().map(|(k, v)| (plain(&k), v)).collect()
+        Ok(m.into_iter().map(|(k, v)| (plain(&k), v)).collect())
     }
     fn save(&self, m: &std::collections::HashMap<String, u64>) {
-        let tmp = self.0.with_extension("json.tmp");
-        if fs::write(&tmp, serde_json::to_string(m).unwrap_or_default()).is_ok() {
-            let _ = fs::rename(&tmp, &self.0);
+        if let Err(e) = crate::inbox::save_kept(&self.0, m) {
+            crate::clog!("ERROR could not write {}: {e}", self.0.display());
         }
     }
     /// Recording time of an existing clip: stored for edits, else its file time.
@@ -834,7 +850,7 @@ impl Recorded {
     /// A new file made from footage recorded at `when`.
     pub fn set(&self, path: &Path, when: u64) {
         let _g = REC_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let mut m = self.load();
+        let Ok(mut m) = self.read() else { return };
         // Drop entries of files that are gone (deleted clips), but only where
         // the folder can be reached: a clip on an unplugged drive or an offline
         // network folder keeps its entry.
@@ -849,7 +865,7 @@ impl Recorded {
             crate::project::moved_many(d, moves);
         }
         let _g = REC_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let mut m = self.load();
+        let Ok(mut m) = self.read() else { return };
         let mut changed = false;
         for (from_key, to) in moves {
             if let Some(t) = m.remove(from_key) {
@@ -907,8 +923,13 @@ pub fn enforce_limit(dirs: &[PathBuf], limit_gb: f64, favorites: &Favorites, kee
         // The star is checked and the file deleted under the favorites lock, so
         // a clip starred while this runs is never deleted.
         let _g = FAV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        if Favorites::has(&favorites.load(), &c.path) {
-            continue;
+        match favorites.read() {
+            Ok(favs) if Favorites::has(&favs, &c.path) || c.modified <= favorites.lost() => continue,
+            Ok(_) => {}
+            Err(e) => {
+                crate::log::once("limit stars", &format!("ERROR storage limit: the stars can't be read ({e}); nothing is deleted"));
+                break;
+            }
         }
         if fs::remove_file(&c.path).is_ok() {
             remove_empty_folder(Path::new(&c.path), &roots);
@@ -963,6 +984,34 @@ mod plain_tests {
 
 #[cfg(test)]
 mod fav_tests {
+    #[test]
+    fn a_damaged_list_never_costs_a_starred_clip() {
+        let d = crate::testutil::TempDir::new("fav-damaged");
+        super::mark(&d).unwrap();
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        let (a, b) = (d.join("a.mp4"), d.join("b.mp4"));
+        for f in [&a, &b] {
+            std::fs::write(f, b"x").unwrap();
+            std::fs::File::options().append(true).open(f).unwrap().set_modified(old).unwrap();
+        }
+        let (favs, list) = (super::Favorites::new(&d), d.join("favorites.json"));
+        let limit = || super::enforce_limit(&[d.to_path_buf()], 0.000_000_000_1, &favs, &[]);
+        // Damaged without a copy: which clips have a star isn't known, so those of then stay.
+        std::fs::write(&list, "").unwrap();
+        assert_eq!(limit(), 0);
+        favs.set("/new.mp4", true).unwrap();
+        assert_eq!(limit(), 0, "also when there is a new list");
+        std::fs::remove_file(d.join("favorites.lost.json")).unwrap();
+        // With a copy: its stars count.
+        favs.set(&a.to_string_lossy(), true).unwrap();
+        favs.set("/elsewhere.mp4", true).unwrap();
+        std::fs::write(&list, "[\"/c").unwrap();
+        assert_eq!(limit(), 1);
+        assert!(a.exists() && !b.exists());
+        favs.set("/new.mp4", true).unwrap();
+        assert!(super::Favorites::has(&favs.load(), &a.to_string_lossy()));
+    }
+
     #[cfg(unix)]
     #[test]
     fn star_found_through_a_link() {

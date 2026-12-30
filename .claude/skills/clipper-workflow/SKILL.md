@@ -63,6 +63,7 @@ cd src-tauri
 cargo xwin check --tests --target x86_64-pc-windows-msvc   # Windows code + Windows-only tests (Linux `cargo check` skips them)
 cargo test                                          # unit tests (+ changelog entry check)
 cd .. && node --check ui/main.js ui/setup.js ui/editor.js ui/toast.js
+scripts/ui-preview/test.sh   # the big editor: known bugs + random edits, preview against export
 ```
 
 - **UI changes: look at them.** `scripts/ui-preview/shot.sh out.png ['js']`

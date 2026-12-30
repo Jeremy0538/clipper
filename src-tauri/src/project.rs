@@ -630,7 +630,6 @@ pub async fn project_export(app: AppHandle, state: State<'_, AppState>, id: Stri
     let look = load(&dir).map(|v| looks(&v));
     let p = render::parse(&data).map_err(|e| format!("{e:#}"))?;
     for m in p.media_used() { checked(&state, m)?; }
-    let tools = tools_of(&state).await?;
     // The group's editor has a folder of its own; everyone else finds the video in the library.
     let own = !crate::editor_mode::on();
     let out_dir = if own { state.clips_dir().join(crate::clips::VIDEOS) } else { state.sharing.inbox.dir().join("Videos") };
@@ -640,7 +639,11 @@ pub async fn project_export(app: AppHandle, state: State<'_, AppState>, id: Stri
     let (work, h, o) = (state.obs.data_dir.join("project-export"), app.clone(), out.clone());
     let _ = std::fs::remove_dir_all(&work);
     let w = work.clone();
-    let task = tokio::spawn(async move { render::export(&tools, &p, &w, &o, height, move |pct| { let _ = h.emit("project-progress", pct); }).await });
+    let task = tokio::spawn(async move {
+        // In here, so that Stop works during ffmpeg's first download too.
+        let tools = tools_of(&tauri::Manager::state(&h)).await.map_err(anyhow::Error::msg)?;
+        render::export(&tools, &p, &w, &o, height, move |pct| { let _ = h.emit("project-progress", pct); }).await
+    });
     *EXPORT.lock().unwrap() = Some(task.abort_handle());
     let r = task.await;
     let _ = std::fs::remove_dir_all(&work);

@@ -165,18 +165,44 @@ pub fn now() -> u64 {
 }
 
 /// Written next to it and renamed over it: a crash never leaves half a file.
-pub fn save_json<T: Serialize>(file: &Path, v: &T) {
+fn write_json<T: Serialize>(file: &Path, v: &T) -> std::io::Result<()> {
+    use std::io::Write;
     let tmp = file.with_extension("json.tmp");
-    let r = serde_json::to_vec_pretty(v).map_err(std::io::Error::other).and_then(|b| {
-        use std::io::Write;
-        let mut f = std::fs::File::create(&tmp)?;
-        f.write_all(&b)?;
-        f.sync_all()?;
-        std::fs::rename(&tmp, file)
-    });
-    if let Err(e) = r {
+    let b = serde_json::to_vec_pretty(v)?;
+    let mut f = std::fs::File::create(&tmp)?;
+    f.write_all(&b)?;
+    f.sync_all()?;
+    std::fs::rename(&tmp, file)
+}
+pub fn save_json<T: Serialize>(file: &Path, v: &T) {
+    if let Err(e) = write_json(file, v) {
         crate::clog!("ERROR could not write {}: {e}", file.display());
     }
+}
+
+/// For a list that clips depend on (stars). Err: it can't be read now, so nothing may be
+/// written over it or deleted because of it. Damaged: the copy from before the last change.
+pub fn read_kept<T: Default + serde::de::DeserializeOwned>(file: &Path) -> std::io::Result<T> {
+    for tries in 0.. {
+        match std::fs::read(file) {
+            Ok(b) => return serde_json::from_slice(&b).or_else(|e| {
+                crate::log::once(&file.to_string_lossy(), &format!("ERROR {} is damaged ({e}); using the copy from before", file.display()));
+                let _ = std::fs::copy(file, file.with_extension("broken.json"));
+                Ok(serde_json::from_slice(&std::fs::read(file.with_extension("bak.json"))?)?)
+            }),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
+            Err(e) if tries == 4 => return Err(e),
+            Err(_) => std::thread::sleep(std::time::Duration::from_millis(100)),
+        }
+    }
+    Ok(T::default())
+}
+/// Keeps what was there as "….bak.json", when that can be read.
+pub fn save_kept<T: Serialize>(file: &Path, v: &T) -> std::io::Result<()> {
+    if std::fs::read(file).is_ok_and(|b| serde_json::from_slice::<serde_json::Value>(&b).is_ok()) {
+        std::fs::copy(file, file.with_extension("bak.json"))?;
+    }
+    write_json(file, v)
 }
 
 /// Unreadable: kept as "….broken.json" instead of being lost at the next save.

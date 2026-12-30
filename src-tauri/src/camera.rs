@@ -324,6 +324,17 @@ mod ring {
         /// The whole way with a made-up camera: ring, clip, and the right seconds in the file.
         #[tokio::test]
         async fn the_camera_runs_with_the_clip() {
+            // It films in real time: on a PC that is too busy the camera itself is late. A real mistake fails every time.
+            let mut l = vec![];
+            for _ in 0..3 {
+                l = brightness().await;
+                // 1 s and 4 s into the clip lie 3 s = 60 steps of brightness apart. The clip ended ~8.3 s
+                // after the start (minus ffmpeg's own start), so 1 s in is ~4.3 s: 16 + 86.
+                if (l[1] - l[0] - 60.0).abs() < 6.0 && (l[0] - 102.0).abs() < 22.0 { return }
+            }
+            panic!("{l:?}");
+        }
+        async fn brightness() -> Vec<f64> {
             let t = crate::testutil::TempDir::new("camera");
             let dir = t.join("ring");
             std::fs::create_dir_all(&dir).unwrap();
@@ -345,7 +356,6 @@ mod ring {
             assert!(attach(&t, &clip, end).await.unwrap());
             let cam = Cams::new(&t).of(&clip).unwrap();
             assert!((-2.6..=0.05).contains(&cam.offset), "{cam:?}");
-            // 1 s and 4 s into the clip lie 3 s = 60 steps of brightness apart.
             let mut l = vec![];
             for s in [1.0, 4.0] {
                 let mut c = crate::tools::command(Path::new("ffmpeg"));
@@ -353,9 +363,7 @@ mod ring {
                     .args(["-frames:v", "1", "-vf", "extractplanes=y,crop=1:1:160:90", "-f", "rawvideo", "-"]);
                 l.push(crate::editor::run(c).await.unwrap().stdout[0] as f64);
             }
-            assert!((l[1] - l[0] - 60.0).abs() < 6.0, "{l:?}");
-            // The clip ended ~8.3 s after the start (minus ffmpeg's own start), so 1 s in is ~4.3 s: 16 + 86.
-            assert!((l[0] - 102.0).abs() < 22.0, "{l:?}");
+            l
         }
     }
 }

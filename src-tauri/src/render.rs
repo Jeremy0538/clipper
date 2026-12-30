@@ -152,7 +152,10 @@ pub fn parse(v: &serde_json::Value) -> Result<Project> {
         ensure!(i.m.is_empty() || p.media.contains_key(&i.m), "a clip without a file");
         ensure!(i.len > 0 && i.at >= 0 && [i.from, i.speed, i.vol, i.x, i.y, i.s, i.rot, i.op, i.w, i.h, i.amount].iter().all(|n| n.is_finite()), "bad numbers");
         // Standing still is playing so slowly that the next picture never comes.
-        i.speed = if i.still { 0.0001 } else { i.speed.clamp(0.1, 10.0) };
+        let speed = i.speed.clamp(0.1, 10.0);
+        i.speed = if i.still { 0.0001 } else { speed };
+        // Its shakes are at the page's speed.
+        if let (true, Some(fx)) = (i.still, &mut i.fx) { fx.still(i.from, 0.0001 / speed) }
         if i.still { i.vol = 0.0 }
         i.vol = i.vol.clamp(0.0, 10.0);
         ensure!(i.env.len() <= 4000 && i.env.iter().all(|p| p.0.is_finite() && (0.0..=10.0).contains(&p.1)) && i.env.windows(2).all(|w| w[0].0 <= w[1].0), "bad volume line");
