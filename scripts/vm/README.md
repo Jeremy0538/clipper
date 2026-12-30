@@ -49,6 +49,7 @@ $V down                                 # always shut it down when done (8 GB RA
   are removed first. Use it for installer, updater and data-folder migration tests.
 - `start` without `--skip-setup` on fresh data shows the setup guide; click through it with `click X Y`
   (screen pixels of the 1920x1200 screenshot) and `key`.
+- `editor-switch.js`: test of going between Basic and the big editor (run with `--js`, results: `vm.sh log | grep SWITCH`).
 - `--js FILE` runs JS in the page after 6 s (debug builds: `CLIPPER_DEV_JS_FILE`, use `invoke()` and
   `uiLog()`); `--view settings` opens a tab. Release builds ignore both.
 - `obs GetSceneItemList:'{"sceneName":"Clipper"}'` etc. talks to Clipper's OBS (password read from the VM).

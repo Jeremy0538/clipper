@@ -144,7 +144,7 @@ function settingsDirtyCheck() {
     if (!snap || cancelling || !settingsOpen()) return;
     try {
       const [s, g] = await Promise.all([tauriInvoke("get_settings"), tauriInvoke("list_games")]);
-      if (snap === settingsSnap) { setDirty(settingsDiffer(s, snap.s, g, snap.games)); settingsSync(s); }
+      if (snap === settingsSnap) { setDirty(settingsDiffer(s, snap.s, g, snap.games) || LV.now !== LV.was); settingsSync(s); }
     } catch (err) { uiLog("settings check: " + err); }
   }, 120);
 }
@@ -155,6 +155,7 @@ async function openSettings() {
   touchedGames.clear();
   setDirty(false);
   settingsViewOnOpen();
+  lvFirst(); LV.was = LV.now;
   clearTimeout(settingsCloseTimer);
   $("view-settings").classList.remove("hidden", "closing");
   $("tab-settings").classList.add("active");
@@ -177,6 +178,7 @@ function closeSettings() {
   $("tab-settings").classList.remove("active");
   meters(false);
   settingsSnap = null;
+  lvApply();
 }
 $("set-save").onclick = () => { flushAudio(true); closeSettings(); };   // every change is stored already
 $("set-cancel").onclick = $("set-x").onclick = () => cancelSettings();
@@ -185,6 +187,7 @@ async function cancelSettings() {
   const snap = settingsSnap;
   if (cancelling) return;
   await flushAudio(false);   // a slider moved just now: not stored, and now never
+  if (LV.was) lvSet(LV.was);
   if (!snap) return closeSettings();
   cancelling = true;
   const o = snap.s;
@@ -1849,7 +1852,7 @@ listen("open-clip", async ({ payload }) => {
   for (let i = 0; i < 3 && !c; i++) { await loadClips(); c = lastAll?.find((x) => x.path === payload.path); }
   if (!c) return;
   if (c.kind === "image") return openViewer(c);
-  await openEditor(c);
+  await (payload.play ? openEditor : openClip)(c);
   if (payload.play && ed.info?.path === c.path && edv.paused) togglePlay();
 });
 listen("error", (e) => say(e.payload));

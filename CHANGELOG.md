@@ -4,6 +4,15 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.10.0-test.22
+
+- Basic, Normal and Advanced are in Settings → Editor now, not at the top of the editor. Basic opens a clip in the quick editor, Normal and Advanced open it in the big one.
+- Going from Normal or Advanced to Basic opens the quick editor again, with your cuts, volumes, fade and camera. Text and effects stay in your video, and what you change in Basic goes along when you switch back.
+- The quick editor has a button for Settings too.
+- Opened a clip in Basic that you made a video of before? Your new cuts go into that video now, instead of getting lost.
+- A camera in a video stays when you delete the clip it came from.
+- Linux: your camera comes along with clips again when you use the new Discord.
+
 ## 0.10.0-test.21
 
 - The big editor is for everyone now, on Windows and Linux. Click Videos above your clips, or select clips and choose Combine, Make a video of them. Clipping goes on while you edit.

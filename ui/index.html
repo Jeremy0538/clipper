@@ -163,6 +163,7 @@
       <div class="ed-right"><span id="ed-status"></span>
         <button id="ed-undo" class="icon-btn" title="Undo (Ctrl+Z)" aria-label="Undo"><svg class="ico" viewBox="0 0 24 24"><path d="M9 5 4.5 9.5 9 14"/><path d="M5 9.5h9a5 5 0 0 1 0 10h-3"/></svg></button>
         <button id="ed-redo" class="icon-btn" title="Redo (Ctrl+Y)" aria-label="Redo"><svg class="ico" viewBox="0 0 24 24"><path d="m15 5 4.5 4.5L15 14"/><path d="M19 9.5h-9a5 5 0 0 0 0 10h3"/></svg></button>
+        <button id="ed-gear" class="icon-btn ed-gear" title="Settings" aria-label="Settings"></button>
         <button id="ed-send" class="iconbtn send-btn"></button>
         <button id="ed-delete" class="danger iconbtn trash" aria-label="Delete" title="Move this clip to the recycle bin and go to the next one (Shift+click: no question)"><svg class="ico" viewBox="0 0 24 24"><path d="M3.5 6.5h17"/><path d="M8.5 6.5V5a1.5 1.5 0 0 1 1.5-1.5h4A1.5 1.5 0 0 1 15.5 5v1.5"/><path d="M5.5 6.5l.9 12.6a2 2 0 0 0 2 1.9h7.2a2 2 0 0 0 2-1.9l.9-12.6"/><path d="M10 11v5.5M14 11v5.5"/></svg></button></div>
     </div>
@@ -663,6 +664,9 @@
     <section class="sec hidden" data-sec="editor" id="sec-editor">
       <h2>Editor</h2>
       <div id="ed-box" data-simple="editor">
+      <div class="group">
+        <div data-find="basic normal advanced basis normaal geavanceerd eenvoudig level simple" class="set"><label class="set-text" for="opt-level"><b>Which editor</b><small id="opt-level-hint" data-no-t></small></label><select id="opt-level" data-no-t></select></div>
+      </div>
       <div id="row-editor" class="hidden">
       <div class="group">
         <div data-find="editor compilation montage months maanden bewerken" class="set"><div class="set-text"><b>Editor mode</b><small>For the one in your group who makes the videos. Friends' clips come in here, sorted by month. Clipping is off meanwhile.</small></div><button id="editor-switch"></button></div>

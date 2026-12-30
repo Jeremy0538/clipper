@@ -166,7 +166,7 @@ const HP_TOPICS = [
   { id: "editors", in: "start", q: K("Basic, Normal or Advanced?"),
     w: "basic normal advanced simple level mode editor more buttons gone missing basic normaal geavanceerd eenvoudig simpel stand knop weg kwijt meer opties",
     has: ["Which editor"],
-    a: K("You choose it at the top. Basic is for putting clips together, Normal has the most used things and Advanced has everything. Your video stays the same."),
+    a: K("You choose it in Settings, under Editor. Basic is for putting clips together, Normal has the most used things and Advanced has everything. Your video stays the same."),
     no: K("Can't find a button? Then it is in a higher editor."),
     also: ["setgone", "grey"] },
   { id: "rightclick", in: "start", q: K("See everything you can do with a clip"),

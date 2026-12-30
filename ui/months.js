@@ -261,7 +261,7 @@ $("mo-gear").innerHTML = $("tab-settings").innerHTML;
 $("mo-gear").onclick = () => $("tab-settings").click();
 for (const b of document.querySelectorAll(".ed-gear")) {
   b.innerHTML = $("tab-settings").innerHTML;
-  b.onclick = () => { if (st.doc) stPause(); openSettings(); if (editorOn()) showSection("editor"); };
+  b.onclick = () => { if (st.doc) stPause(); else if (!edv.paused) togglePlay(); openSettings(); if (editorOn()) showSection("editor"); };
 }
 $("mo-copy").onclick = () => copyCode($("mo-copy"));
 async function copyCode(btn) {

@@ -78,7 +78,8 @@ function stHome() {
   showView("clips");   // or the months, for the group's editor
   if (editorOn()) moLoad(); else loadClips();
 }
-async function studioClose() {
+/** `to`: where to go instead of the clips. */
+async function studioClose(to = stHome) {
   if (!st.doc) return;
   stPause();
   await camClose();
@@ -92,7 +93,7 @@ async function studioClose() {
   await stSaveNow();
   stClosePlayer();
   st.doc = st.id = null;
-  stHome();
+  await to();
 }
 
 let saveTimer = 0, saving = null;
@@ -418,8 +419,9 @@ function putCamera(c, i, p) {   // inside the edit that puts the clip there, so 
   const p0 = c.camera.at;   // where the quick editor had it: left, top and width as a part of the picture
   if (p0 && !wait && i.fin) l.fin = i.fin;   // it fades with the clip, as in the quick editor
   if (p0 && i.fout && wait + len >= i.len) l.fout = i.fout;
-  if (p0) { l.s = 1; l.s = p0.w * st.doc.w / rectOf(l).w; const r = rectOf(l); l.x = p0.x + r.w / 2 / st.doc.w; l.y = p0.y + r.h / 2 / st.doc.h; }
+  if (p0) camAt(l, p0);
 }
+function camAt(l, p) { l.s = 1; l.s = p.w * st.doc.w / rectOf(l).w; const r = rectOf(l); l.x = p.x + r.w / 2 / st.doc.w; l.y = p.y + r.h / 2 / st.doc.h; }
 async function importFiles(sound) {
   try {
     const v = await invoke("project_import", { id: st.id, sound });
@@ -465,7 +467,7 @@ addEventListener("keydown", (e) => {
 // ---------- the buttons around it ----------
 for (const [id, k] of [["st-split", "split"], ["st-copy", "copy"], ["st-sort", "order"], ["st-out", "minus"], ["st-in", "plus"]]) $(id).insertAdjacentHTML("afterbegin", ico(k)); // keeps the text node, so i18n can still translate it
 $("st-del").innerHTML = TRASH;
-$("st-back").onclick = studioClose;
+$("st-back").onclick = () => studioClose();
 function stBack() {
   $("st-back").lastElementChild.textContent = editorOn() ? T("Months") : T("Clips");
   $("st-back").title = editorOn() ? T("Back to the months (Esc)") : T("Back to the clips (Esc)");

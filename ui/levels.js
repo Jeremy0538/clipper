@@ -1,8 +1,9 @@
 // Three editors in one: Basic, Normal and Advanced. They work on the same video; a lower one only
-// shows less. This file decides what is hidden, the other files don't know about it.
+// shows less. Chosen in Settings → Editor: Basic opens a clip in the quick editor, the others here.
+// This file decides what is hidden, the other files don't know about it.
 // It is loaded first, because its keys have to be asked before those of the editor.
 const LV = {
-  now: Math.min(3, Math.max(1, +localStorage.getItem("clipper-editor-level") || 2)),
+  now: Math.min(3, Math.max(1, +(localStorage.getItem("clipper-editor") || localStorage.getItem("clipper-editor-level")) || 1)), was: 0,
   names: [], about: [],
   // ---- from which editor on something is there. 2 = Normal, 3 = Advanced; what isn't here is in all three.
   // Written as in the code, in English. A text that doesn't exist (yet) does no harm.
@@ -25,7 +26,6 @@ const LV = {
 const lvAt = (list, x) => (list[3].includes(x) ? 3 : list[2].includes(x) ? 2 : 1);
 const lvWords = (o) => ({ 2: o[2].split(" "), 3: o[3].split(" ") });
 LV.keys = lvWords(LV.keys); LV.help = lvWords(LV.help);
-const lvSays = () => T(LV.names[LV.now - 1]);
 
 // ---------- keys ----------
 const lvBusy = () => typeof st === "object" && st.doc && !$("view-studio").classList.contains("hidden") && !settingsOpen() && $("st-ex").classList.contains("hidden");
@@ -34,12 +34,12 @@ addEventListener("keydown", (e) => {
   const at = lvAt(LV.keys, [(e.ctrlKey || e.metaKey) && "ctrl", e.altKey && "alt", e.shiftKey && "shift", e.key.toLowerCase()].filter(Boolean).join("+"));
   if (at <= LV.now) return;
   e.preventDefault(); e.stopImmediatePropagation();
-  if (!e.repeat) moSay(TF("This key works in the editor {name}. Choose it at the top.", { name: T(LV.names[at - 1]) }));
+  if (!e.repeat) moSay(TF("This key works in the editor {name}. Choose it in Settings.", { name: T(LV.names[at - 1]) }));
 }, true);
 
 addEventListener("DOMContentLoaded", () => {
   LV.names = [K("Basic"), K("Normal"), K("Advanced")];
-  LV.about = [K("Put clips together and add a transition"), K("Also text, photos, zoom and effects"), K("Everything")];
+  LV.about = [K("Cut a clip, or put clips together"), K("Also text, photos, zoom and effects"), K("Everything")];
   const view = $("view-studio"), boxes = [$("st-panel"), $("st-inspect")];
   // ---------- what is in the panels ----------
   // By the text on it, so a new block or button needs one word in the table and nothing else.
@@ -75,7 +75,7 @@ addEventListener("DOMContentLoaded", () => {
     old?.remove();
     if (!text) return;
     const b = mk("button", "lv-more", text);
-    b.type = "button"; b.title = T("Your video stays the same."); b.onclick = () => lvSet(at);
+    b.type = "button"; b.title = T("Choose it in Settings. Your video stays the same."); b.onclick = lvSettings;
     box.append(b);
   }
   const redo = () => { if (st.doc) for (const b of boxes) sift(b); };
@@ -98,17 +98,15 @@ addEventListener("DOMContentLoaded", () => {
     TM.loose = () => (LV.now < 3 && typeof tmMagnet === "boolean" && !tmMagnet ? false : loose());
   }
 
-  // ---------- choosing ----------
-  const pick = mk("div", "lv-pick"), small = mk("button", "lv-one");
-  pick.setAttribute("role", "group"); small.type = "button"; small.id = "lv-one";
-  const all = LV.names.map((n, k) => { const b = mk("button"); b.type = "button"; b.onclick = () => lvSet(k + 1); pick.append(b); return b; });
-  small.onclick = (e) => { e.stopPropagation(); stMenu(small, LV.names.map((n, k) => ({ label: T(n), sub: T(LV.about[k]), click: () => lvSet(k + 1) }))); };
-  $("st-saved").after(pick, small);
+  // ---------- choosing, in Settings ----------
+  $("opt-level").onchange = (e) => { lvSet(+e.target.value); settingsDirtyCheck(); };
+  function lvSettings() {
+    stPause(); openEditorSettings().then(() => $("opt-level").focus());
+  }
   function show() {
-    pick.setAttribute("aria-label", T("Which editor"));
-    all.forEach((b, k) => { b.textContent = T(LV.names[k]); b.title = T(LV.about[k]); b.classList.toggle("on", LV.now === k + 1); b.setAttribute("aria-pressed", String(LV.now === k + 1)); });
-    small.replaceChildren(mk("span", "", lvSays())); small.title = T("Which editor");
-    small.insertAdjacentHTML("beforeend", '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg>');
+    const pick = $("opt-level");
+    pick.replaceChildren(...LV.names.map((n, k) => new Option(T(n), k + 1)));
+    pick.value = LV.now; $("opt-level-hint").textContent = T(LV.about[LV.now - 1]);
     for (const n of [1, 2, 3]) view.classList.toggle("lv-" + n, LV.now === n);
     for (const b of $("st-tabs").children) b.classList.toggle("lv-off", (LV.tabs[b.dataset.tab] || 1) > LV.now);
     if (typeof stFitTools === "function") requestAnimationFrame(stFitTools);   // layout-bars.js: other buttons, other room
@@ -124,17 +122,26 @@ addEventListener("DOMContentLoaded", () => {
   }
   window.lvSet = (n) => {
     if (n === LV.now) return;
-    const less = n < LV.now;
-    LV.now = n; localStorage.setItem("clipper-editor-level", n);
+    LV.now = n; localStorage.setItem("clipper-editor", n);
     closeShare(); show();
     if (!st.doc) return;
     for (const f of typeof TM === "object" ? TM.esc : []) if (n < 3 && f()) break;   // a brush or a slip that is still on
     stTab((LV.tabs[st.tab] || 1) > n ? "clips" : st.tab, true); inspect(); redo();
-    const has = less ? used() : 0;
-    if (has > n) moSay(TF("Nothing is lost. What you made in {name} stays in your video.", { name: T(LV.names[has - 1]) }));
   };
-  const open = studioOpen;
+  /** Settings closed: what is open goes on in the editor that was chosen. */
+  window.lvApply = async () => {
+    const was = LV.was || LV.now, n = LV.now;
+    LV.was = 0;
+    if (was === n || editorOn()) return;
+    if (!st.doc) { if (n > 1 && ed.info && !$("view-editor").classList.contains("hidden")) await ownFromQuick(); return; }
+    const has = n < was ? used() : 0, stays = () => has > n && moSay(TF("Nothing is lost. What you made in {name} stays in your video.", { name: T(LV.names[has - 1]) }));
+    if (n > 1) return stays();
+    if (!ownQuickParts()) return moSay(T("Basic opens one clip at a time. This video has more in it, so it stays here."));
+    if (await ownToQuick()) stays();
+  };
   // The group's editor had every tool before this choice was there.
-  window.studioOpen = async (...a) => { if (editorOn() && !localStorage.getItem("clipper-editor-level")) lvSet(3); const r = await open(...a); if (st.doc && (LV.tabs[st.tab] || 1) > LV.now) stTab("clips", true); return r; };
+  window.lvFirst = () => { if (editorOn() && !localStorage.getItem("clipper-editor") && !localStorage.getItem("clipper-editor-level")) lvSet(3); };
+  const open = studioOpen;
+  window.studioOpen = async (...a) => { lvFirst(); const r = await open(...a); if (st.doc && (LV.tabs[st.tab] || 1) > LV.now) stTab("clips", true); return r; };
   I18N.onLang(show); show();
 });
