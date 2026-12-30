@@ -1,6 +1,6 @@
 [package]
 name = "clipper"
-version = "0.10.0-test.21"
+version = "0.10.0-test.22"
 edition = "2021"
 
 [lib]
