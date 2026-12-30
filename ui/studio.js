@@ -28,7 +28,7 @@ async function studioOpen(id, month, make) {
     let doc = await invoke("project_load", { id });
     const isNew = !doc;
     if (isNew) doc = make ? await make() : blank(TF("Compilation of {month}", { month: monthName(month) }), month);
-    Object.assign(st, { id, doc, t: 0, undo: [], redo: [], cut: null, zoom: null, tab: "clips", fresh: new Set(), saveState: "", leaveBad: false });
+    Object.assign(st, { id, doc, t: 0, undo: [], redo: [], cut: null, zoom: null, range: null, tab: "clips", fresh: new Set(), saveState: "", leaveBad: false });
     doc.layers ||= []; doc.known ||= [];
     tieAll(doc);
     st.sel.clear(); tlEls.clear(); $("st-lanes").replaceChildren();
@@ -173,11 +173,24 @@ function stayWith(l, i, start, off, was, inside) {
   let at = Math.round(off * k + front);
   if (!tieCuts(l, k)) { l.at = start + Math.max(0, at); return true; }
   const end = Math.abs(off + l.len - was.len) <= 1;   // it stops where the clip does
+  if ((i.slow || l.slow) && l.sync && tieLocked(l)) return staySlow(l, i, start, off, k, end);
   if (k !== 1) { l.speed = clamp(val(l, "speed") / k, .1, 10); l.len = Math.round(l.len * k); }
   const own = val(l, "speed"), cut = off < 0 ? Math.max(0, -start - at) : at < 0 ? -at : at > 0 && off === 0 ? -Math.min(at, Math.floor(val(l, "in") / own * FPS)) : 0;   // off < 0: a loose sound that begins before its clip
   if (cut) { l.in = Math.max(0, val(l, "in") + cut / FPS * own); l.len -= cut; at += cut; }
   if (end && i.len > at + l.len) l.len = Math.min(i.len - at, room(l));
   if (inside || end) l.len = Math.min(l.len, i.len - at);
+  l.at = start + at;
+  return l.len >= 6;
+}
+// The same for a clip with a slow moment: counting frames doesn't work there, so by the moments in the file.
+function staySlow(l, i, start, off, k, end) {
+  const { d } = l.sync, local = (t) => (i.slow ? tmLocal(i, t) : (t - val(i, "in")) / val(i, "speed") * FPS), last = srcTime(l, l.len) - d;
+  let at = Math.max(off < 0 ? -start : 0, Math.round(local(val(l, "in") - d)));
+  if (at > 0 && off === 0 && val(i, "in") + d >= 0) at = 0;   // the clip got more in front
+  l.speed = clamp(val(l, "speed") / k, .1, 10);
+  l.in = Math.max(0, srcTime(i, at) + d);
+  if (i.slow) l.slow = i.slow.map((z) => ({ ...z, at: z.at - at })); else delete l.slow;
+  l.len = Math.min(room(l), end ? i.len - at : Math.round(local(last)) - at, stMedia(l).of ? Infinity : i.len - at);
   l.at = start + at;
   return l.len >= 6;
 }
@@ -265,7 +278,7 @@ function cutItem(i, n) {
   if (i.still) b.in = i.in;
   if (main) st.doc.items.splice(st.doc.items.indexOf(i) + 1, 0, b); else { b.at = i.at + n; st.doc.layers.push(b); }
   if (i.path) b.path = i.path.map((q) => ({ ...q, t: q.t - n }));
-  if (i.fx?.shakes && !timed(i)) { lookSet(b, "shakes", i.fx.shakes.filter((q) => q.t >= n / FPS).map((q) => ({ ...q, t: q.t - n / FPS }))); lookSet(i, "shakes", i.fx.shakes.filter((q) => q.t < n / FPS)); }
+  if (i.fx?.shakes && !timed(i)) { const d = n / FPS * val(i, "speed"), t = val(i, "in") + d; lookSet(b, "shakes", i.fx.shakes.filter((q) => q.t >= t).map((q) => ({ ...q, t: q.t - d }))); lookSet(i, "shakes", i.fx.shakes.filter((q) => q.t < t)); }
   return b;
 }
 function stSplit() {
@@ -313,7 +326,7 @@ function trimItem(i, a, b) {
   if (a && i.zooms) i.zooms = i.zooms.filter((z) => z.at + z.len - a >= 12).map((z) => ({ ...z, at: Math.max(0, z.at - a), len: z.len - Math.max(0, a - z.at) }));
   i.len = clamp(i.len - a - b, 6, room(i));
   for (const q of i.path || []) q.t -= a;
-  if (a && i.fx?.shakes && !timed(i)) lookSet(i, "shakes", i.fx.shakes.map((q) => ({ ...q, t: q.t - a / FPS })));
+  if (a && i.fx?.shakes && !timed(i)) lookSet(i, "shakes", i.fx.shakes.map((q) => ({ ...q, t: q.t - a / FPS * sp })));
   return a;
 }
 let board = [];   // `md`: the file's entry, for pasting into another video
@@ -499,7 +512,7 @@ function stMenu(anchor, opts) {
 $("st-more").onclick = (e) => { e.stopPropagation(); const a = e.currentTarget; stMenu(a, [
   { label: T("Older versions"), sub: T("Go back to how the video was before."), click: () => versionsMenu(a) },
   { label: T("Make a copy"), sub: T("Try something without changing this one."), click: async () => {
-    try { await stSaveNow(); const id = await invoke("project_copy", { id: st.id, name: TF("{name} (copy)", { name: st.doc.name }) }); stClosePlayer(); st.doc = null; await studioOpen(id, ""); moSay(T("This is the copy.")); } catch (err) { say(err); }
+    try { await camClose(); await stSaveNow(); const id = await invoke("project_copy", { id: st.id, name: TF("{name} (copy)", { name: st.doc.name }) }); stClosePlayer(); st.doc = null; await studioOpen(id, ""); moSay(T("This is the copy.")); } catch (err) { say(err); }
   } },
   { label: T("Save as one file"), sub: T("With all clips in it, for another PC or to keep."), click: async () => {
     try { await stSaveNow(); if (await invoke("project_pack", { id: st.id })) moSay(T("The project file is ready.")); } catch (err) { say(err); }
@@ -507,7 +520,7 @@ $("st-more").onclick = (e) => { e.stopPropagation(); const a = e.currentTarget; 
   ...(st.doc.month ? [] : [{ label: T("Shape of the picture"), sub: T("Clips always fit in it, with black bars if needed."), any: true, click: () => stMenu(a, shapeOpts((w, h) => { Object.assign(st.doc, { w, h }); textCache.clear(); stSave(); dispatchEvent(new Event("resize")); stDraw(); inspect(); }, st.doc)) }]),
   ...pnMenu(),
   { label: T("Delete this video"), sub: T("Your clips stay. Only the timeline goes."), danger: true, click: () => stMenu(a, [
-    { label: T("Yes, delete this video"), danger: true, click: async () => { const id = st.id; clearTimeout(saveTimer); st.saveState = ""; if (saving) await saving; stClosePlayer(); st.doc = null; await invoke("project_delete", { id }).catch(say); stHome(); } },
+    { label: T("Yes, delete this video"), danger: true, click: async () => { const id = st.id; await camClose(); clearTimeout(saveTimer); st.saveState = ""; if (saving) await saving; stClosePlayer(); st.doc = null; await invoke("project_delete", { id }).catch(say); stHome(); } },
     { label: T("No, keep it"), click: () => {} }]) },
 ]); };
 async function versionsMenu(anchor) {
@@ -550,13 +563,16 @@ $("st-export").onclick = () => {
 };
 $("ex-cancel").onclick = $("ex-again").onclick = exHide;
 $("ex-go").onclick = async () => {
-  exShow("busy"); exPct(0);
+  exShow("busy"); exPct(0); exStopped = false;
   try {
     await loadFonts();
-    const data = tmExport(JSON.parse(JSON.stringify(st.doc)));
+    // The volumes first: after tmExport the clips aren't those of the video any more.
+    const doc = JSON.parse(JSON.stringify(st.doc));
+    await auExport(doc);
+    const data = tmExport(doc);
     for (const l of data.layers) if (!l.m) { const t = drawText(l); l.png = [await invoke("project_text", { id: st.id, layer: l.id, png: t.canvas.toDataURL("image/png") }), t.x, t.y]; } else await frameExport(l);
-    await auExport(data);
     await stSaveNow();
+    if (exStopped) throw "";   // nothing ran yet that the app could stop
     exFile = await invoke("project_export", { id: st.id, data, height: +document.querySelector("input[name=ex-size]:checked").value });
     exShow("done"); tmRun("done");
     const v = $("st-ex-v"); v.removeAttribute("poster"); v.src = videoSrc(exFile);
@@ -574,7 +590,8 @@ $("mo-open").onclick = async (e) => {
   b.disabled = false;
 };
 listen("project-progress", (e) => exPct(e.payload));
-$("ex-stop").onclick = () => invoke("project_export_stop");
+let exStopped = false;
+$("ex-stop").onclick = () => { exStopped = true; invoke("project_export_stop"); };
 $("ex-show").onclick = () => invoke("project_reveal", { path: exFile }).catch(say);
 
 I18N.onLang(() => { if (st.doc) { stTab(st.tab, true); stRefresh(false); savedText(); } });

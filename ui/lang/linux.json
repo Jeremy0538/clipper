@@ -8,5 +8,6 @@
   "Use the Windows default": { "en": "Use the system default", "nl": "Standaard van het systeem gebruiken" },
   "Windows": { "en": "System", "nl": "Systeem" },
   "Windows finds no camera on this PC.": { "en": "No camera found on this PC.", "nl": "Geen camera gevonden op deze pc." },
-  "Windows default": { "en": "System default", "nl": "Standaard van het systeem" }
+  "Windows default": { "en": "System default", "nl": "Standaard van het systeem" },
+  "Windows asks once whether Clipper may receive clips. Choose Yes.": { "en": "Clipping stops meanwhile, and your friends can send you clips.", "nl": "Clippen stopt zolang, en je vrienden kunnen je clips sturen." }
 }

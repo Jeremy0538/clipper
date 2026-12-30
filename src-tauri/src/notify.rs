@@ -13,7 +13,7 @@ const TOAST_H: f64 = 104.0;
 const PAD: f64 = 10.0;
 const MARGIN: f64 = 24.0;
 const SHOW_MS: u64 = 2600;
-/// Problems (and a silent clip) stay longer.
+/// Problems (and a silent clip, and a `notice`) stay longer.
 const PROBLEM_MS: u64 = 6000;
 /// A toast with buttons stays longer and is taller.
 const ASK_MS: u64 = 8000;
@@ -412,7 +412,7 @@ async fn show(app: &AppHandle, ok: bool, title: &str, detail: &str, with_sound: 
     let problem = !ok || kind_of(title) == "problems";
     let kind = if problem { "error" } else if with_sound { "saved" } else { "info" };
     send(app, json!({ "kind": kind, "title": display_title(title), "detail": detail, "theme": theme.0, "accent": theme.1, "accent_color": theme.2 }));
-    present(app, TOAST_H, if problem { PROBLEM_MS } else { SHOW_MS }, false).await;
+    present(app, TOAST_H, if problem || always { PROBLEM_MS } else { SHOW_MS }, false).await;
 }
 
 /// The screen of the active window (the game), so the pop-up shows where the

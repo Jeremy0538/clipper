@@ -48,7 +48,7 @@ jobs:
     runs-on: ubuntu-latest # GitHub's machine; the tests run in Arch, like the owner's PC
     container: archlinux:latest
     steps:
-      - run: pacman -Syu --noconfirm --needed base-devel git webkit2gtk-4.1 libayatana-appindicator librsvg xdotool ffmpeg
+      - run: pacman -Syu --noconfirm --needed base-devel git webkit2gtk-4.1 libayatana-appindicator librsvg xdotool ffmpeg chromium nodejs python dbus xorg-server-xvfb xorg-xauth procps-ng
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
@@ -57,3 +57,11 @@ jobs:
       - name: Unit tests
         working-directory: src-tauri
         run: cargo test --locked
+      - name: Editor page tests
+        run: |
+          git config --global --add safe.directory "$PWD"
+          scripts/ui-preview/test.sh
+      - name: The app itself, with a made-up recorder and game
+        run: |
+          (cd src-tauri && cargo build --locked)
+          scripts/linux-test.py

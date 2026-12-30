@@ -50,9 +50,9 @@ static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 /// request. Test builds are told apart by their `-test.N` suffix.
 pub async fn check(include_test_builds: bool) -> Result<Option<Update>> {
     let _one = ONE.lock().await;
-    // Forget an earlier result first: if this check fails or finds nothing, an
-    // update from another channel must not stay installable.
-    *FOUND.lock().unwrap() = None;
+    // An update from another channel must not stay installable, also when this check fails.
+    // One from this channel stays: the page still shows its Install button.
+    FOUND.lock().unwrap().take_if(|u| !include_test_builds && u.version.contains('-'));
     let found = find(include_test_builds).await?;
     *FOUND.lock().unwrap() = found.clone();
     Ok(found)
@@ -61,20 +61,23 @@ pub async fn check(include_test_builds: bool) -> Result<Option<Update>> {
 async fn find(include_test_builds: bool) -> Result<Option<Update>> {
     let web = client()?;
     let (feed, latest) = tokio::join!(
-        async { web.get(format!("https://github.com/{REPO}/releases.atom")).send().await?.error_for_status()?.text().await },
+        async { anyhow::Ok(web.get(format!("https://github.com/{REPO}/releases.atom")).send().await?.error_for_status()?.text().await?) },
         latest_tag(),
     );
     let mut versions = match &feed {
         Ok(text) => feed_versions(text),
         Err(_) => vec![],
     };
+    // Not "nothing new" when a page didn't answer: the feed's ten can all be test builds, with the
+    // release only on the other page.
+    let failed = feed.err().or(latest.as_ref().err().map(|e| anyhow::anyhow!("{e:#}")));
     versions.extend(latest.ok().flatten());
-    if versions.is_empty() {
-        // Neither page answered: offline, or GitHub is down.
-        bail!("{}", crate::i18n::tf("Could not reach GitHub: {error}", &[("error", &feed.err().map(|e| e.to_string()).unwrap_or_else(|| "no releases".into()))]));
+    let newer = candidates(versions, &current(), include_test_builds);
+    if let (true, Some(e)) = (newer.is_empty(), failed) {
+        bail!("{}", crate::i18n::tf("Could not reach GitHub: {error}", &[("error", &e)]));
     }
     // Only the newest: an older one is no update for someone who can get this.
-    if let Some(v) = candidates(versions, &current(), include_test_builds).first() {
+    if let Some(v) = newer.first() {
         let url = format!("https://github.com/{REPO}/releases/download/v{v}/{ASSET}");
         let resp = web.get(format!("{url}.sha256")).send().await?;
         if resp.status() == reqwest::StatusCode::NOT_FOUND {
@@ -98,7 +101,8 @@ async fn latest_tag() -> Result<Option<semver::Version>> {
         .build()?
         .get(format!("https://github.com/{REPO}/releases/latest"))
         .send()
-        .await?;
+        .await?
+        .error_for_status()?;
     Ok(resp.headers().get("location").and_then(|l| l.to_str().ok()).and_then(tag_version))
 }
 
@@ -190,6 +194,20 @@ pub fn found(version: &str) -> Option<Update> {
     FOUND.lock().unwrap().clone().filter(|u| u.version == version)
 }
 
+/// When to look again. Often: a release came up to 6 hours late (0.10.0-test.21), and right after
+/// a start there may be no internet yet.
+pub fn next_check(worked: bool) -> std::time::Duration {
+    std::time::Duration::from_secs(if worked { 60 * 60 } else { 5 * 60 })
+}
+
+/// Tell about a version once, and once more after a game: that can hide the pop-up.
+/// `told`: the version, and whether a game ran then.
+pub fn tell(told: &mut Option<(String, bool)>, version: &str, game: bool) -> bool {
+    let news = told.as_ref().is_none_or(|(v, in_game)| v != version || (*in_game && !game));
+    if news { *told = Some((version.into(), game)) }
+    news
+}
+
 fn exe_paths() -> Result<(PathBuf, PathBuf, PathBuf)> {
     let exe = std::env::current_exe()?;
     Ok((exe.with_extension("exe.new"), exe.with_extension("exe.old"), exe))
@@ -256,7 +274,8 @@ pub fn wait_for_previous() {
     else { return };
     let pid = sysinfo::Pid::from_u32(pid);
     let mut sys = sysinfo::System::new();
-    for _ in 0..100 {
+    // Longer than the old one waits for a clip that is still being stored (30 s, `clips_busy`).
+    for _ in 0..300 {
         sys.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[pid]), true);
         if sys.process(pid).is_none() {
             break;
@@ -298,6 +317,17 @@ mod tests {
         assert_eq!(candidates(all.clone(), &v("0.8.0"), false), vec![v("0.8.1")]);
         assert_eq!(candidates(all.clone(), &v("0.8.0"), true), vec![v("0.8.2-test.4"), v("0.8.1")]);
         assert!(candidates(all, &v("0.8.2-test.4"), true).is_empty());
+    }
+
+    #[test]
+    fn an_update_is_told_once_and_after_a_game() {
+        let mut told = None;
+        assert!(tell(&mut told, "1.0.0", true));
+        assert!(!tell(&mut told, "1.0.0", true), "still in the game");
+        assert!(tell(&mut told, "1.0.0", false), "the game is over");
+        assert!(!tell(&mut told, "1.0.0", false));
+        assert!(tell(&mut told, "1.0.1", false));
+        assert!(!tell(&mut told, "1.0.1", true));
     }
 
     #[test]

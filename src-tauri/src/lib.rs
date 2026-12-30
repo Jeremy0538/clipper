@@ -47,6 +47,8 @@ mod inbox;
 mod project;
 mod render;
 mod outbox;
+#[cfg(test)]
+mod p2p_live;
 mod share_p2p;
 #[cfg(windows)]
 mod session_end;
@@ -817,7 +819,6 @@ struct SettingsView {
     /// 0.10: editor mode, being the group's editor, and whether this PC can (Windows).
     editor_mode: bool,
     receive_clips: bool,
-    editor_possible: bool,
     clip_mode: settings::ClipMode,
     hotkey_label: String,
     record_hotkey_label: String,
@@ -940,8 +941,7 @@ async fn get_settings(state: tauri::State<'_, AppState>) -> Result<SettingsView,
         buffer_len: u.buffer_len(),
         clipping_enabled: u.clipping_enabled,
         editor_mode: editor_mode::on(),
-        receive_clips: u.receive_clips && editor_mode::possible(),
-        editor_possible: editor_mode::possible(),
+        receive_clips: u.receive_clips,
         clip_mode: u.mode(),
         hotkey_label: u.hotkey.label(),
         record_hotkey_label: u.record_hotkey.label(),
@@ -1674,6 +1674,16 @@ async fn report_summary_base(state: &AppState) -> String {
             u.custom_games.iter().map(|g| g.name.as_str()).collect::<Vec<_>>().join(", "),
         )
     }
+}
+
+/// Everything Clipper uses, with the licences.
+#[tauri::command(async)]
+fn open_licences(state: tauri::State<'_, AppState>) -> Result<(), String> {
+    let f = state.obs.data_dir.join("THIRD-PARTY.txt");
+    std::fs::write(&f, include_str!("../../THIRD-PARTY.txt")).map_err(|e| e.to_string())?;
+    let opener = if cfg!(windows) { "explorer" } else { "xdg-open" };
+    std::process::Command::new(opener).arg(f).spawn().map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 #[tauri::command]
@@ -3064,6 +3074,7 @@ fn state_file(s: Option<&Status>) {
 /// Clipper, for a key bound in the desktop's own settings.
 fn remote_action(app: &AppHandle, args: &[String]) -> bool {
     let Some(what) = args.iter().find(|a| matches!(a.as_str(), "--save" | "--record" | "--screenshot" | "--toggle")).cloned() else { return false };
+    if editor_mode::on() { return true } // like on Windows, where the keys are off then
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         match what.as_str() {
@@ -3128,7 +3139,7 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .invoke_handler(tauri::generate_handler![
             get_status, start_buffer, stop_buffer, save_clip, restart_recorder, list_clips, clip_thumb, get_settings, set_hotkey,
-            camera_test::test_camera, camera_test::list_cameras, set_camera, clip_camera, clip_camera_place, clip_camera_drop, set_camera_place, camera_state, set_buffer, set_option, open_log_folder, set_audio,
+            camera_test::test_camera, camera_test::list_cameras, set_camera, clip_camera, clip_camera_place, clip_camera_drop, set_camera_place, camera_state, set_buffer, set_option, open_log_folder, open_licences, set_audio,
             list_audio_devices, list_games, set_game_enabled, list_running_apps, add_custom_game, toggle_recording, list_monitors,
             set_screen_monitor, set_quality,
             remove_custom_game, set_meters,
@@ -3470,16 +3481,19 @@ pub fn run() {
             let h = handle.clone();
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(std::time::Duration::from_secs(15)).await;
-                // Again every 6 hours: Clipper often runs for days in the tray.
-                let mut told = String::new();
+                // And again: Clipper often runs for days in the tray.
+                let mut told = None;
                 loop {
                     let test = h.state::<AppState>().user.lock().await.test_builds;
-                    match updater::check(test).await {
+                    let found = updater::check(test).await;
+                    let again = updater::next_check(found.is_ok());
+                    match found {
                         Ok(Some(u)) => {
-                            clog!("update available: {}", u.version);
-                            // Once per version, also with pop-ups off: easy to miss otherwise.
-                            if told != u.version {
-                                told = u.version.clone();
+                            crate::log::clear("update check");
+                            let game = h.state::<AppState>().status.lock().await.game.is_some();
+                            // Also with pop-ups off: easy to miss otherwise.
+                            if updater::tell(&mut told, &u.version, game) {
+                                clog!("update available: {}", u.version);
                                 notify::notice(&h, i18n::k("Update available"), i18n::tf("Clipper {version} is ready to install", &[("version", &u.version)]));
                                 let _ = h.emit("update-available", u);
                             }
@@ -3487,7 +3501,7 @@ pub fn run() {
                         Ok(None) => { crate::log::clear("update check"); let _ = h.emit("update-checked", ()); }
                         Err(e) => crate::log::once("update check", &format!("update check failed: {e:#}")),
                     }
-                    tokio::time::sleep(std::time::Duration::from_secs(6 * 3600)).await;
+                    tokio::time::sleep(again).await;
                 }
             });
 

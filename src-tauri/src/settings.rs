@@ -298,7 +298,7 @@ impl UserSettings {
 
     /// The main switch, which editor mode overrules.
     pub fn clipping_on(&self) -> bool {
-        self.clipping_enabled && !(self.editor_mode && crate::editor_mode::possible())
+        self.clipping_enabled && !self.editor_mode
     }
 
     pub fn mode(&self) -> ClipMode {

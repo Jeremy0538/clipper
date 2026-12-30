@@ -183,7 +183,12 @@ impl Node {
     /// The key is this PC's identity: friends keep the editor's code, the editor keeps his friends.
     pub fn new(data_dir: &Path, inbox: Arc<Inbox>, videos: Arc<Inbox>) -> Result<Arc<Self>> {
         let f = data_dir.join("share-key");
-        let key = match std::fs::read(&f).ok().and_then(|b| <[u8; 32]>::try_from(b.as_slice()).ok()) {
+        let have = match std::fs::read(&f) {
+            // Not a new key when the file is there but can't be read: that loses every friend.
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e).context("this PC's key for sharing can't be read"),
+            r => r.ok().and_then(|b| <[u8; 32]>::try_from(b.as_slice()).ok()),
+        };
+        let key = match have {
             Some(b) => SecretKey::from_bytes(&b),
             None => {
                 let k = SecretKey::generate();
@@ -219,6 +224,8 @@ impl Node {
             .max_idle_timeout(Some(Duration::from_secs(20).try_into()?))
             .build();
         let b = if self.local { Endpoint::builder(presets::Minimal) } else { Endpoint::builder(presets::N0).relay_mode(relay()) };
+        // The test between two PCs, with only the slow server in between.
+        let b = if cfg!(test) && std::env::var_os("P2P_RELAY").is_some() { b.clear_ip_transports() } else { b };
         let ep = b.transport_config(t).alpns(vec![ALPN.to_vec()]).secret_key(self.key.clone()).bind().await?;
         *slot = Some(ep.clone());
         if !self.local {
@@ -237,14 +244,19 @@ impl Node {
         }
         let (me, server) = (self.clone(), ep.clone());
         tokio::spawn(async move {
-            // Strangers can connect too: only so many at once.
-            let slots = Arc::new(tokio::sync::Semaphore::new(32));
+            // Strangers can connect too: only so many at once, and never in the place of a friend.
+            let (slots, strangers) = (Arc::new(tokio::sync::Semaphore::new(64)), Arc::new(tokio::sync::Semaphore::new(16)));
             while let Some(inc) = server.accept().await {
                 let Ok(slot) = slots.clone().try_acquire_owned() else { inc.refuse(); continue };
-                let me = me.clone();
+                let (me, strangers) = (me.clone(), strangers.clone());
                 tokio::spawn(async move {
-                    let _slot = slot;
                     let Ok(Ok(c)) = tokio::time::timeout(ANSWER, async { inc.await }).await else { return };
+                    drop(slot);
+                    let id = c.remote_id().to_string();
+                    let _place = if me.inbox.may_send(&id) || me.videos.may_send(&id) { None } else {
+                        let Ok(p) = strangers.try_acquire_owned() else { return c.close(0u32.into(), b"busy") };
+                        Some(p)
+                    };
                     if let Err(e) = me.serve(&c).await {
                         // A friend's PC going to sleep is normal: only the reason, once in a while.
                         crate::log::once("clips from friends", &format!("a friend's connection ended: {e:#}"));

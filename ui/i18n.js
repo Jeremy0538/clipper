@@ -46,6 +46,8 @@ const I18N = (() => {
 
   // Dates and numbers follow the language: English as en-GB (19 Dec 2026, 14:03), Dutch nl-NL.
   const LOC = () => (lang === "nl" ? "nl-NL" : "en-GB");
+  // A day: "30 Dec", or "Dec 30" where the PC's date setting puts the month first.
+  const DAY = (d, opts) => d.toLocaleDateString(lang !== "nl" && boot.monthFirst ? "en-US" : LOC(), opts);
   const NUM = (x, opts) => Number(x).toLocaleString(LOC(), opts);
 
   function apply(rec, text) {
@@ -103,8 +105,8 @@ const I18N = (() => {
     for (const f of hooks) { try { f(l); } catch (e) { console.error(e); } }
   }
   document.documentElement.lang = lang;
-  return { T, TF, TP, TH, K, LOC, NUM, esc, scan, trDom, setLang, lang: () => lang, onLang: (f) => hooks.push(f) };
+  return { T, TF, TP, TH, K, LOC, DAY, NUM, esc, scan, trDom, setLang, lang: () => lang, onLang: (f) => hooks.push(f) };
 })();
-const { T, TF, TP, TH, K, LOC, NUM } = I18N;
+const { T, TF, TP, TH, K, LOC, DAY, NUM } = I18N;
 I18N.scan(document.body);
 I18N.trDom();

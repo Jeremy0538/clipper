@@ -44,7 +44,7 @@ async function ownStart(name, w, h, fill, keep) {
   await studioOpen(id, "", async () => { const doc = { ...blank(name, ""), w, h }; await fill?.(doc); return doc; });
   if (keep && st.doc && st.id === id) stSave();
 }
-const ownName = () => TF("Video of {date}", { date: new Date().toLocaleDateString(LOC(), { day: "numeric", month: "long" }) });
+const ownName = () => TF("Video of {date}", { date: DAY(new Date(), { day: "numeric", month: "long" }) });
 async function ownPut(doc, c) {
   const m = stUid(), p = await probeClip(c), i = { id: stUid(), m, in: 0, len: Math.max(6, Math.floor(p.dur * FPS)) };
   doc.media[m] = p; doc.items.push(i);
@@ -209,7 +209,8 @@ async function ownFromQuick() {
 /** The video that was made of only this clip (`id`: the one it came from), with its document. */
 async function ownHad(path, id) {
   const v = await invoke("project_list").catch(() => []) || [];
-  for (const x of v.filter((x) => x.source === path).sort((a, b) => (b.id === id) - (a.id === id))) {
+  const same = v.filter((x) => x.source === path);
+  for (const x of (same.length ? same : v.filter((x) => x.source && sameFile(x.source, path))).sort((a, b) => (b.id === id) - (a.id === id))) {
     const doc = await invoke("project_load", { id: x.id }).catch(() => null);
     if (doc && ownOne(doc)) return { ...x, doc };
   }

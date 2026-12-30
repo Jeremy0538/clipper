@@ -82,6 +82,13 @@ pub fn chain(fx: Option<&Fx>, flip: bool, image: bool) -> String {
     c
 }
 
+impl Fx {
+    /// A freeze frame plays `by` times as fast as the page says: its shakes keep their moment on the timeline.
+    pub fn still(&mut self, from: f64, by: f64) {
+        for s in &mut self.shakes { s.t = from + (s.t - from) * by }
+    }
+}
+
 /// The shakes in a piece of `n` frames from the clip's frame `first` on, as one `perspective`.
 pub fn shake(fx: &Fx, from: f64, speed: f64, first: i64, n: i64, w: i64, h: i64) -> String {
     let (mut a, mut x, mut y) = (String::from("0"), String::from("0"), String::from("0"));
@@ -174,6 +181,16 @@ mod tests {
         let at = |t, x, y| Point { t, x, y };
         tested("hide-path", hidden(&Hide { how: "soft", at: 2, len: 100, size: (0.3, 0.25), amount: 0.03, path: &[at(0, 0.25, 0.1), at(20, 0.3, 0.5), at(50, 0.6, 0.8)] }, 1720, 720, 0));
         tested("hide-blocks", hidden(&Hide { how: "blocks", at: 2, len: 100, size: (0.3, 0.25), amount: 0.03, path: &[at(0, 0.25, 0.12)] }, 1720, 720, 2));
+    }
+
+    #[test]
+    fn a_freeze_frame_keeps_its_shakes() {
+        let shakes = json!({ "shakes": [{ "t": 3.5, "len": 45, "s": 1 }] });
+        let mut fx: Fx = serde_json::from_value(shakes).unwrap();
+        let moving = shake(&fx, 3.0, 1.0, 0, 100, 1720, 720);
+        fx.still(3.0, 0.0001);
+        assert!(!moving.is_empty());
+        assert_eq!(shake(&fx, 3.0, 0.0001, 0, 100, 1720, 720), moving);
     }
 
     #[test]

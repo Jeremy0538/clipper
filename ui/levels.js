@@ -9,12 +9,12 @@ const LV = {
   // Written as in the code, in English. A text that doesn't exist (yet) does no harm.
   tabs: { text: 2, photos: 2, camera: 2, effects: 2 },
   text: {
-    2: ["Zoom", "Zoom in here", "Speed", "Fade", "Picture", "Effects", "More: size, place, crop", "Volume per sound", "Look", "Font", "Place", "Next to the clip", "Lay it over the clips", "Make it a piece of its own",
-      "Music softer while you talk", "Older versions", "Make a copy", "Copy / paste", "Cut before / after the line", "Start / end of a piece", "Start a chapter", "End the chapter", "2:Text"],
-    3: ["Slow moment here", "This moment", "Freeze the picture at the line", "Frozen picture", "While zoomed in", "What you set now", "How close at the end", "Direction", "cut:Color", "Take turns with my last ones",
-      "Put it under the T key", "This one is under the T key", "Dark edges", "Film bars", "Mirror", "Shake at the line", "Make a part softer or louder", "Remove all points",
+    2: ["Zoom", "Zoom in here", "Speed", "Fade", "Picture", "Effects", "More: size, place, crop", "Volume per sound", "Look", "Font", "Place", "Next to the clip", "Put above the clips", "Put between the clips",
+      "Music softer while you talk", "Older versions", "Make a copy", "Copy / paste", "Cut before / after the playhead", "Start / end of a piece", "Start a chapter", "End the chapter", "2:Text"],
+    3: ["Slow moment here", "This moment", "Freeze frame here", "Freeze frame", "While zoomed in", "Set", "How close at the end", "Direction", "cut:Color", "Alternate my last ones",
+      "Put it under the T key", "This one is under the T key", "Dark edges", "Film bars", "Mirror", "Shake at this moment", "Make a part softer or louder", "Remove all points",
       "Drag the line on the clip. Double-click it for a point, double-click a point to remove it.", "Volume per kind", "Loosen the sound from the clip", "Put the sound back in the clip",
-      "Give settings to other clips", "Choose another moment", "Switch off, but keep it", "Switch on", "Play around the line", "Back, stop, forward; again is faster", "Magnet on / off", "Switch off / on"],
+      "Give settings to other clips", "Choose another moment", "Switch off, but keep it", "Switch on", "Play around the playhead", "Back, stop, forward; again is faster", "Magnet on / off", "Switch off / on"],
   },
   keys: { 2: "ctrl+a ctrl+c ctrl+x ctrl+v ctrl+d i o m arrowup arrowdown shift+arrowup shift+arrowdown", 3: "j k l / n d alt+v alt+arrowleft alt+arrowright alt+shift+arrowleft alt+shift+arrowright" },
   trans: ["fade", "black", "blur", "cover", "wipe"],   // in Basic

@@ -285,7 +285,7 @@ function fmtSize(b) {
   return `${NUM(one ? Math.round(b * 10) / 10 : Math.round(b), one ? { minimumFractionDigits: 1, maximumFractionDigits: 1 } : undefined)} ${u[i]}`;
 }
 // A clip's date and time, in the language's style: "19 Dec 2026, 14:03" / "19 dec 2026, 14:03".
-const fmtWhen = (t) => new Date(t * 1000).toLocaleString(LOC(), { dateStyle: "medium", timeStyle: "short" });
+const fmtWhen = (t) => `${DAY(new Date(t * 1000), { dateStyle: "medium" })}, ${new Date(t * 1000).toLocaleTimeString(LOC(), { timeStyle: "short" })}`;
 
 function render() {
   const ready = status.obs === "ready";
@@ -1366,7 +1366,7 @@ async function syncFrame() {
 }
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => applyTheme(document.documentElement.dataset.theme || "system", { instant: true }));
 // Linux: the desktop draws the window's edge (syncFrame says so later; this avoids a flash of our own line).
-if (window.CLIPPER_I18N?.linux) document.documentElement.classList.add("native-frame");
+if (window.CLIPPER_I18N?.linux) { document.documentElement.classList.add("native-frame"); $("in-wall-row").remove(); }
 try {
   const t = localStorage.getItem("theme"), [a, o] = JSON.parse(localStorage.getItem("accent") || "[]");
   if (t) document.documentElement.dataset.theme = t;
@@ -1865,11 +1865,10 @@ function inline(t) {
 }
 // Releases that come with pictures: slides above the list (files in ui/whatsnew/<version>/).
 const WHATS_NEW_MEDIA = {
-  "0.6.0": [
-    { video: "intro.mp4", caption: "Clipper 0.6 in 15 seconds" },
-    { img: "library.jpg", caption: "Clips, recordings and screenshots in one place" },
-    { img: "clipping.jpg", caption: "Choose when Clipper clips (Settings → Clipping)" },
-    { img: "editor.jpg", caption: "Trim, cut and share in the editor" },
+  "0.10.0": [   // made by scripts/ui-preview/demo.sh
+    { img: "editor.jpg", caption: "The new editor: put clips together with text, music and effects" },
+    { img: "library.jpg", caption: "All your clips, recordings and screenshots in one place" },
+    { img: "settings.jpg", caption: "Game, Discord and microphone each on their own track" },
   ],
 };
 function whatsNewSlides(entries) {
@@ -1906,6 +1905,15 @@ function whatsNewSlides(entries) {
     if (e.key === "ArrowLeft") go(Math.max(0, cur() - 1));
   };
 }
+// What is only for Windows or Linux comes last, under its own line (scripts/notes.py does the same).
+function whatsNewParts(items) {
+  const parts = [["", []], ["Windows", []], ["Linux", []]];
+  for (const t of items) {
+    const m = t.match(/^(Windows|Linux): (.)/);
+    parts.find((p) => p[0] === (m ? m[1] : ""))[1].push(m ? m[2].toUpperCase() + t.slice(m[0].length) : t);
+  }
+  return parts.filter((p) => p[1].length);
+}
 // After an update: the versions since the last one seen. From Settings: every version.
 async function showWhatsNew(all = false) {
   const entries = await invoke(all ? "changelog_all" : "whats_new").catch(() => []);
@@ -1917,13 +1925,16 @@ async function showWhatsNew(all = false) {
   $("whatsnew-list").replaceChildren(...entries.flatMap((e) => {
     const h = document.createElement("h3");
     h.textContent = TF("Version {version}", { version: e.version });
-    const ul = document.createElement("ul");
-    ul.append(...e.items.map((t) => { const li = document.createElement("li"); li.append(inline(t)); return li; }));
-    return [h, ul];
+    return [h, ...whatsNewParts(e.items).flatMap(([os, items]) => {
+      const ul = document.createElement("ul");
+      ul.append(...items.map((t) => { const li = document.createElement("li"); li.append(inline(t)); return li; }));
+      return os ? [Object.assign(document.createElement("h4"), { textContent: TF("Only on {system}", { system: os }) }), ul] : [ul];
+    })];
   }));
   $("whatsnew").classList.remove("hidden");
   $("whatsnew").querySelector(".picker-scroll").scrollTop = 0;
 }
+$("licences").onclick = () => invoke("open_licences").catch(say);
 $("show-changelog").onclick = () => showWhatsNew(true);
 $("whatsnew-close").onclick = () => {
   $("whatsnew").classList.add("hidden");

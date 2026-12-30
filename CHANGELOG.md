@@ -4,6 +4,43 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.10.0
+
+- The big editor: put your clips together in one video, with transitions, zooms, slow motion, freeze frames, text, photos, effects and music. Click Videos above your clips. Clipping goes on while you edit.
+- Basic, Normal and Advanced (Settings → Editor): choose how much of the editor you see.
+- Hide a name or a chat with a spot that moves along with it.
+- Your camera comes along with your clips, as a video of its own that you can place, shrink or leave out.
+- One of you makes the videos? Friends send their clips straight to that PC, encrypted and without a website in between, and get the finished video back.
+- Editor mode for the one who makes the videos: the clips of all friends together, sorted by month.
+- Clips that are in a video, and clips with a star, stay safe from the storage limit.
+- Clipper finds new versions within the hour, and tells you again after your game.
+- Dates follow the date setting of your PC, and Minecraft clips have their logo with every launcher.
+- Windows: removing Clipper leaves the videos you made and your camera recordings alone.
+- Linux: all of this works on Linux too, also editor mode.
+
+## 0.10.0-test.23
+
+- Exporting only a piece of your video keeps censored spots, slow moments, shakes and volumes in the right place.
+- Splitting, trimming or freezing a clip with a slow moment keeps its camera, volume and shakes in step.
+- Replace with another clip brings the camera of the new clip, not the old one.
+- A freeze frame shakes in the exported video too.
+- Slow moments in one clip don't move or overlap any more when you change one of them.
+- Copying a style to another clip doesn't copy its shakes.
+- A piece you marked with I and O is forgotten when you open another video.
+- Basic and Normal hide the tools they should hide again.
+- Clipper looks for updates every hour instead of every 6 hours, and soon again when there was no internet. The message stays longer, and comes back after your game.
+- Clips with a star stay safe from the storage limit, also when the list of stars got damaged.
+- Dates follow the date setting of your PC: 30 December, or December 30 in America.
+- Minecraft clips have the Minecraft logo, with every launcher and also on Linux.
+- Sending clips to an editor: strangers who know the code can't keep your friends out any more.
+- What's new shows apart what is only for Windows or only for Linux.
+- Settings → Help names the programs Clipper is built on, with their licences.
+- Clipper always comes back after an update, also when it was still saving a clip.
+- Stop works right away when you export a video.
+- Windows: removing Clipper leaves the videos you made and your camera recordings alone.
+- Linux: editor mode. Friends can send their clips to you, and you make the video.
+- Linux: clips keep their date when they move to another drive.
+
 ## 0.10.0-test.22
 
 - Basic, Normal and Advanced are in Settings → Editor now, not at the top of the editor. Basic opens a clip in the quick editor, Normal and Advanced open it in the big one.

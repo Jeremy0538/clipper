@@ -73,16 +73,16 @@ function suShow() {
   $("view-setup").scrollTop = 0;
 }
 
-// The first step's choice (Windows): an editor needs none of the other steps.
+// The first step's choice: an editor needs none of the other steps.
 $("su-role").onchange = () => suRole();
 const suEditor = () => document.querySelector('input[name="su-role"]:checked')?.value === "editor";
 function suRole() {
-  const first = su.step === 0 && !$("su-role").classList.contains("hidden") && suEditor();
+  const first = su.step === 0 && suEditor();
   if (first) $("su-next").textContent = T("Start as the editor");
   else if (su.step < su.steps.length - 1) $("su-next").textContent = T("Next");
 }
 async function suNext() {
-  if (su.step || $("su-role").classList.contains("hidden")) return false;
+  if (su.step) return false;
   const editor = suEditor();
   if (editor === editorOn()) { if (editor) await setupClose(); return editor; }
   $("su-next").disabled = true;
@@ -117,7 +117,6 @@ function suFill() {
   $("su-mono").checked = !!a.mic_mono;
   radio("su-q", settings.quality);
   radio("su-mode", settings.clip_mode);
-  $("su-role").classList.toggle("hidden", !settings.editor_possible);
   radio("su-role", settings.editor_mode ? "editor" : "clipper");
   $("su-storage").value = String(settings.storage_limit_gb);
   $("su-autostart").checked = settings.autostart;

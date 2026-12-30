@@ -88,7 +88,35 @@ pub const fn k(en: &'static str) -> &'static str {
 pub fn init_script(lang: &str) -> String {
     // Texts that name Windows have another wording on Linux.
     let system = if cfg!(windows) { "null" } else { include_str!("../../ui/lang/linux.json") };
-    format!("window.CLIPPER_I18N = {{ lang: {}, nl: {}, linux: {system} }};", serde_json::Value::from(resolve(lang)), NL_JSON)
+    format!("window.CLIPPER_I18N = {{ lang: {}, monthFirst: {}, nl: {}, linux: {system} }};", serde_json::Value::from(resolve(lang)), month_first(), NL_JSON)
+}
+
+/// "December 30" instead of "30 December": what the user's own date setting says.
+#[cfg(windows)]
+fn month_first() -> bool {
+    use windows::Win32::Globalization::{GetLocaleInfoEx, LOCALE_SSHORTDATE};
+    let mut b = [0u16; 80];
+    let n = unsafe { GetLocaleInfoEx(windows::core::PCWSTR::null(), LOCALE_SSHORTDATE, Some(&mut b)) };
+    n > 0 && short_date_month_first(&String::from_utf16_lossy(&b[..n as usize]))
+}
+
+/// "M/d/yyyy" yes, "d-M-yyyy" and "yyyy-MM-dd" no.
+#[cfg(any(windows, test))]
+fn short_date_month_first(format: &str) -> bool {
+    format.trim_start().starts_with('M')
+}
+
+#[cfg(not(windows))]
+fn month_first() -> bool {
+    let set = ["LC_ALL", "LC_TIME", "LANG"].iter().find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty())).unwrap_or_default();
+    let zone = std::fs::read_link("/etc/localtime").map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    linux_month_first(&set, &zone)
+}
+
+/// en_US is what most Linux PCs have, also outside America: only with a clock from there it says something.
+#[cfg(not(windows))]
+fn linux_month_first(locale: &str, zone: &str) -> bool {
+    locale.starts_with("en_US") && ["/America/", "/US/", "/Pacific/Honolulu"].iter().any(|z| zone.contains(z))
 }
 
 #[cfg(test)]
@@ -97,6 +125,18 @@ mod tests {
     use regex::Regex;
     use std::collections::BTreeSet;
     use std::path::Path;
+
+    #[test]
+    fn dates_follow_the_users_setting() {
+        assert!(short_date_month_first("M/d/yyyy"));
+        assert!(!short_date_month_first("d-M-yyyy") && !short_date_month_first("yyyy-MM-dd"));
+        #[cfg(not(windows))]
+        {
+            assert!(linux_month_first("en_US.UTF-8", "/usr/share/zoneinfo/America/New_York"));
+            assert!(!linux_month_first("en_US.UTF-8", "/usr/share/zoneinfo/Europe/Amsterdam"));
+            assert!(!linux_month_first("nl_NL.UTF-8", "/usr/share/zoneinfo/America/New_York"));
+        }
+    }
 
     fn unescape(s: &str) -> String {
         let mut out = String::new();

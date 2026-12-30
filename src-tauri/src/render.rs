@@ -152,7 +152,10 @@ pub fn parse(v: &serde_json::Value) -> Result<Project> {
         ensure!(i.m.is_empty() || p.media.contains_key(&i.m), "a clip without a file");
         ensure!(i.len > 0 && i.at >= 0 && [i.from, i.speed, i.vol, i.x, i.y, i.s, i.rot, i.op, i.w, i.h, i.amount].iter().all(|n| n.is_finite()), "bad numbers");
         // Standing still is playing so slowly that the next picture never comes.
-        i.speed = if i.still { 0.0001 } else { i.speed.clamp(0.1, 10.0) };
+        let speed = i.speed.clamp(0.1, 10.0);
+        i.speed = if i.still { 0.0001 } else { speed };
+        // Its shakes are at the page's speed.
+        if let (true, Some(fx)) = (i.still, &mut i.fx) { fx.still(i.from, 0.0001 / speed) }
         if i.still { i.vol = 0.0 }
         i.vol = i.vol.clamp(0.0, 10.0);
         ensure!(i.env.len() <= 4000 && i.env.iter().all(|p| p.0.is_finite() && (0.0..=10.0).contains(&p.1)) && i.env.windows(2).all(|w| w[0].0 <= w[1].0), "bad volume line");
@@ -761,12 +764,13 @@ mod tests {
         }
     }
 
-    /// Everything at once through the real ffmpeg: cargo test --lib render_real -- --ignored --nocapture
-    /// CLIPPER_TEST_OUT = a folder (made if needed); out.mp4 stays there to look at.
+    /// Everything at once through the real ffmpeg.
+    /// CLIPPER_TEST_OUT = a folder (made if needed): out.mp4 stays there to look at.
+    #[cfg(not(windows))]
     #[tokio::test]
-    #[ignore]
     async fn render_real() {
-        let d = PathBuf::from(std::env::var("CLIPPER_TEST_OUT").unwrap());
+        let tmp = crate::testutil::TempDir::new("render-real");
+        let d = std::env::var("CLIPPER_TEST_OUT").map_or(tmp.to_path_buf(), PathBuf::from);
         std::fs::create_dir_all(&d).unwrap();
         let tools = crate::tools::ensure(&d, |_| {}).await.unwrap();
         let mk = |args: &str, name: &str| { let mut c = std::process::Command::new(&tools.ffmpeg); c.args(["-v", "error", "-y"]).args(args.split(' ')).arg(d.join(name)); assert!(c.status().unwrap().success()) };

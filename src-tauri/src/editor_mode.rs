@@ -12,11 +12,6 @@ pub fn on() -> bool {
     ON.load(Ordering::SeqCst)
 }
 
-/// Editor mode is Windows only (owner, 2026-12-22); on Linux for tests.
-pub fn possible() -> bool {
-    cfg!(windows) || std::env::var_os("CLIPPER_DEV_EDITOR").is_some()
-}
-
 /// Next to the clips folder: never inside it, so no storage limit or library touches it.
 fn inbox_dir(clips_dir: &std::path::Path) -> PathBuf {
     clips_dir.parent().unwrap_or(clips_dir).join("Clipper Editor")
@@ -33,14 +28,14 @@ pub struct Sharing {
 
 /// At the start of Clipper.
 pub fn setup(app: &AppHandle, data_dir: &std::path::Path, clips_dir: &std::path::Path, user: &crate::UserSettings) -> anyhow::Result<Sharing> {
-    ON.store(user.editor_mode && possible(), Ordering::SeqCst);
+    ON.store(user.editor_mode, Ordering::SeqCst);
     let dir = if user.inbox_dir.is_empty() { inbox_dir(clips_dir) } else { PathBuf::from(&user.inbox_dir) };
     if user.receive_clips {
         let _ = app.asset_protocol_scope().allow_directory(&dir, true);
     }
     let h = app.clone();
     let told = std::sync::Mutex::new(std::time::Instant::now());
-    let inbox = inbox::Inbox::new(data_dir, dir, user.receive_clips && possible(), move |progress| {
+    let inbox = inbox::Inbox::new(data_dir, dir, user.receive_clips, move |progress| {
         if progress {
             let mut t = told.lock().unwrap();
             if t.elapsed().as_millis() < 700 { return }
@@ -96,7 +91,7 @@ pub fn setup(app: &AppHandle, data_dir: &std::path::Path, clips_dir: &std::path:
         videos_in.trust(&e.id);
         reachable(node.clone()); // the editor can bring a video at any time
     }
-    if user.receive_clips && possible() {
+    if user.receive_clips {
         listen(app, node.clone(), data_dir.to_path_buf());
     }
     Ok(Sharing { inbox, outbox, node, videos_in, videos_out })
@@ -157,9 +152,6 @@ pub fn apply_keys(u: &crate::UserSettings) {
 /// `on`: editor mode or the normal clipper. `receive`: be (or stay) the group's editor.
 #[tauri::command]
 pub async fn set_editor_mode(app: AppHandle, state: State<'_, AppState>, on: bool, receive: bool) -> Result<(), String> {
-    if !possible() {
-        return Err(i18n::t("Editor mode is only on Windows"));
-    }
     if state.status.lock().await.recording {
         return Err(i18n::t("Stop the recording first"));
     }
@@ -221,7 +213,7 @@ pub async fn set_editor_mode(app: AppHandle, state: State<'_, AppState>, on: boo
 pub async fn editor_firewall(ask: bool) -> bool {
     tauri::async_runtime::spawn_blocking(move || {
         let ok = crate::firewall::allowed() || (ask && crate::firewall::allow());
-        crate::clog!("Windows Firewall: Clipper {}", if ok { "allowed" } else { "has no rule" });
+        if cfg!(windows) { crate::clog!("Windows Firewall: Clipper {}", if ok { "allowed" } else { "has no rule" }); }
         ok
     }).await.unwrap_or(false)
 }

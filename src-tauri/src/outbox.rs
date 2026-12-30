@@ -676,6 +676,9 @@ mod tests {
         assert!(a.inbox.view().clips.is_empty() && e.inbox.view().clips.is_empty());
         a.out.tell_uploaded(&got[0].clip.id);
         until("on YouTube", || e.vout.view().items[0].why == "uploaded").await;
+        // Another editor chosen: the one before can't put anything here any more.
+        a.vin.trust(&x.node.code());
+        assert!(!a.vin.may_send(&e.node.code()) && a.vin.may_send(&x.node.code()));
     }
 
     /// Cut off halfway, the editor comes back, and it goes on where it was.
@@ -704,6 +707,35 @@ mod tests {
         until("arrived", || { a.out.poke(); sent(&a.out) == 1 }).await;
         let v = e.inbox.view();
         assert_eq!(share_p2p::sha_of(Path::new(&v.clips[0].path)).unwrap(), sha);
+    }
+
+    /// Someone who found the editor's code, and a friend who is sent away while sending.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn strangers_get_nothing_in() {
+        let d = TempDir::new("p2p-strangers");
+        let (e, a, x) = (pc(&d, "editor", true), pc(&d, "a", false), pc(&d, "x", false));
+        for p in [&a, &x] { meet(&p.node, &e.node).await; }
+        let id = share_p2p::parse_code(&e.node.code()).unwrap();
+        let file = d.join("x.mp4");
+        std::fs::write(&file, vec![5; 30_000_000]).unwrap();
+        let offer = Offer { sha: share_p2p::sha_of(&file).unwrap(), size: 30_000_000, ext: "mp4".into(), game: "Portal".into(), made: 5, ..Default::default() };
+        // Not allowed, and offers a clip all the same; or says it is the editor with a video.
+        for (video, gate) in [(false, Gate::Waiting), (true, Gate::Closed)] {
+            let c = x.node.connect(id).await.unwrap();
+            assert_eq!(share_p2p::greet(&c, "Sem", "123456", video, vec![]).await.unwrap(), gate);
+            assert!(tokio::time::timeout(Duration::from_secs(2), share_p2p::give(&c, &offer, &file, || true, |_| {})).await.map_or(true, |r| r.is_err()));
+        }
+        // Holds every place a stranger can have: the friend still comes in.
+        let mut held = vec![];
+        for _ in 0..80 { if let Ok(c) = x.node.connect(id).await { held.push(c) } }
+        e.inbox.greet(&a.node.code(), "Sem", "654321");
+        e.inbox.set_friend(&a.node.code(), true, "654321");
+        let c = tokio::time::timeout(Duration::from_secs(5), a.node.connect(id)).await.unwrap().unwrap();
+        assert_eq!(share_p2p::greet(&c, "Sem", "", false, vec![]).await.unwrap(), Gate::Allowed);
+        // Sent away halfway: nothing of it becomes a clip.
+        let r = share_p2p::give(&c, &offer, &file, || true, |at| if at > 1_000_000 { e.inbox.set_friend(&a.node.code(), false, ""); }).await;
+        assert!(r.is_err(), "{r:?}");
+        assert!(e.inbox.view().clips.is_empty() && e.vin.view().clips.is_empty());
     }
 
     #[test]
