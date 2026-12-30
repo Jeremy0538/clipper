@@ -1906,6 +1906,15 @@ function whatsNewSlides(entries) {
     if (e.key === "ArrowLeft") go(Math.max(0, cur() - 1));
   };
 }
+// What is only for Windows or Linux comes last, under its own line (scripts/notes.py does the same).
+function whatsNewParts(items) {
+  const parts = [["", []], ["Windows", []], ["Linux", []]];
+  for (const t of items) {
+    const m = t.match(/^(Windows|Linux): (.)/);
+    parts.find((p) => p[0] === (m ? m[1] : ""))[1].push(m ? m[2].toUpperCase() + t.slice(m[0].length) : t);
+  }
+  return parts.filter((p) => p[1].length);
+}
 // After an update: the versions since the last one seen. From Settings: every version.
 async function showWhatsNew(all = false) {
   const entries = await invoke(all ? "changelog_all" : "whats_new").catch(() => []);
@@ -1917,13 +1926,16 @@ async function showWhatsNew(all = false) {
   $("whatsnew-list").replaceChildren(...entries.flatMap((e) => {
     const h = document.createElement("h3");
     h.textContent = TF("Version {version}", { version: e.version });
-    const ul = document.createElement("ul");
-    ul.append(...e.items.map((t) => { const li = document.createElement("li"); li.append(inline(t)); return li; }));
-    return [h, ul];
+    return [h, ...whatsNewParts(e.items).flatMap(([os, items]) => {
+      const ul = document.createElement("ul");
+      ul.append(...items.map((t) => { const li = document.createElement("li"); li.append(inline(t)); return li; }));
+      return os ? [Object.assign(document.createElement("h4"), { textContent: TF("Only on {system}", { system: os }) }), ul] : [ul];
+    })];
   }));
   $("whatsnew").classList.remove("hidden");
   $("whatsnew").querySelector(".picker-scroll").scrollTop = 0;
 }
+$("licences").onclick = () => invoke("open_licences").catch(say);
 $("show-changelog").onclick = () => showWhatsNew(true);
 $("whatsnew-close").onclick = () => {
   $("whatsnew").classList.add("hidden");

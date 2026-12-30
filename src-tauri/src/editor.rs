@@ -182,7 +182,7 @@ pub fn keep_strip(root: &Path, key: &str, made: &Path, list: &[(f64, String)]) -
     kept_strip(root, key)
 }
 
-#[derive(Default, Deserialize, Debug)]
+#[derive(Default, Clone, Deserialize, Debug)]
 pub struct ExportRequest {
     pub path: String,
     pub start: f64,
@@ -1353,5 +1353,66 @@ mod camera_tests {
         cut_camera(&tools, &cam, &[(0.0, 2.0), (3.5, 4.5)], &loose).await.unwrap();
         let v = [at(loose.clone(), 0.5, 0.5, 0.5).await, at(loose.clone(), 0.5, 0.5, 1.5).await, at(loose, 0.5, 0.5, 2.5).await];
         assert!(v[0] < 25 && (90..170).contains(&v[1]) && v[2] > 220, "{v:?}");
+    }
+}
+
+#[cfg(all(test, not(windows)))]
+mod quick_editor_tests {
+    use super::*;
+
+    async fn ff(args: &str, out: &Path) {
+        let mut c = command(Path::new("ffmpeg"));
+        c.args(["-v", "error", "-y"]).args(args.split(' ')).arg(out);
+        run(c).await.unwrap();
+    }
+    /// How loud one tone is on a track (dB), from `at` for half a second. 440 Hz = the game, 880 Hz = the mic.
+    async fn loud(f: &Path, track: usize, at: f64, tone: u32) -> f64 {
+        let mut c = command(Path::new("ffmpeg"));
+        c.args(["-ss", &at.to_string(), "-t", "0.5", "-i"]).arg(f).args(["-map", &format!("0:a:{track}"), "-af", &format!("bandpass=f={tone}:width_type=h:w=20,bandpass=f={tone}:width_type=h:w=20,volumedetect"), "-f", "null", "-"]);
+        let e = String::from_utf8_lossy(&run(c).await.unwrap().stderr).into_owned();
+        e.split("mean_volume: ").nth(1).unwrap().split(' ').next().unwrap().parse().unwrap()
+    }
+
+    /// Cut, volumes, fade, a size limit and combining, on a clip as Clipper records it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn what_the_quick_editor_makes() {
+        let t = crate::testutil::TempDir::new("quick");
+        let tools = Tools { ffmpeg: "ffmpeg".into(), ffprobe: "ffprobe".into() };
+        let (clip, mute) = (t.join("Portal 2026-12-01 10-00-00.mp4"), t.join("mute.mp4"));
+        // Red for 4 s, then blue. Tracks: Mix (both tones), Game, Mic.
+        ff("-f lavfi -i color=red:s=640x360:r=30:d=4 -f lavfi -i color=blue:s=640x360:r=30:d=4 -f lavfi -i sine=440:d=8:r=48000 -f lavfi -i sine=880:d=8:r=48000 -filter_complex [0][1]concat=n=2[v];[2]asplit[g][g2];[3]asplit[m][m2];[g2][m2]amix[x] -map [v] -map [x] -map [g] -map [m] -metadata:s:a:0 handler_name=Mix -metadata:s:a:1 handler_name=Game -metadata:s:a:2 handler_name=Mic -pix_fmt yuv420p -g 30 -c:a aac", &clip).await;
+        ff("-f lavfi -i color=white:s=320x240:r=30:d=2 -pix_fmt yuv420p", &mute).await;
+        let info = open(&tools, &t.join("cache"), &clip).await.unwrap();
+        assert_eq!(info.sources.len(), 2, "Game and Mic have their own volume");
+        let base = ExportRequest { path: info.path.clone(), start: 0.0, end: info.duration, ..Default::default() };
+
+        // 1-2 s (red) and 5-7 s (blue) kept, the game silent.
+        let cut = export(&tools, &t, &info, &ExportRequest { keep: vec![(1.0, 2.0), (5.0, 7.0)], volumes: vec![0.0, 1.0], ..base.clone() }, |_| {}).await.unwrap();
+        let i = open(&tools, &t.join("cache2"), &cut).await.unwrap();
+        assert!((i.duration - 3.0).abs() < 0.1, "{} s", i.duration);
+        assert_eq!(i.sources.iter().map(|s| s.name.clone()).collect::<Vec<_>>(), info.sources.iter().map(|s| s.name.clone()).collect::<Vec<_>>());
+        // The Mix follows the volumes; the game's own track stays as it was, for a next edit.
+        let (game, mic, own) = (loud(&cut, 0, 1.0, 440).await, loud(&cut, 0, 1.0, 880).await, loud(&cut, 1, 1.0, 440).await);
+        assert!(game < mic - 30.0 && mic > -35.0 && own > -35.0, "in the Mix: game {game}, mic {mic}; the game's own track {own}");
+        let (red, blue) = (luma_at(&tools, &cut, 0.5).await, luma_at(&tools, &cut, 2.0).await);
+        assert!(red > blue + 20.0, "red {red}, blue {blue}");
+
+        // The size limit holds, and the whole clip is still there.
+        let fit = export(&tools, &t, &info, &ExportRequest { target_mb: Some(0.5), ..base.clone() }, |_| {}).await.unwrap();
+        assert!(std::fs::metadata(&fit).unwrap().len() <= 500_000 && (probe(&tools, &fit).await.unwrap().duration - 8.0).abs() < 0.1);
+
+        // Faded twice is faded once.
+        let once = export(&tools, &t, &info, &ExportRequest { fade: 0.5, ..base.clone() }, |_| {}).await.unwrap();
+        let i1 = probe(&tools, &once).await.unwrap();
+        let twice = export(&tools, &t, &i1, &ExportRequest { path: i1.path.clone(), fade: 0.5, ..base }, |_| {}).await.unwrap();
+        let (a, b) = (luma_at(&tools, &once, 0.25).await, luma_at(&tools, &twice, 0.25).await);
+        assert!((a - b).abs() <= 6.0, "fade applied twice: {a} and {b}");
+
+        // Together with a clip of another shape and without sound.
+        let both = combine(&tools, &t, &[clip.clone(), mute], |_| {}).await.unwrap();
+        let i = probe(&tools, &both).await.unwrap();
+        assert!((i.duration - 10.0).abs() < 0.15 && (i.width, i.height) == (640, 360), "{} s, {}x{}", i.duration, i.width, i.height);
+        assert!(loud(&both, 0, 1.0, 440).await > -40.0 && loud(&both, 0, 9.0, 440).await < -60.0);
+        assert!(clip.is_file(), "the clip itself stays");
     }
 }

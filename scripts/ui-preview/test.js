@@ -123,6 +123,24 @@
     }
   }
 
+  // ---------- every page ----------
+  // Opens each page of Settings in both languages: nothing may break or stay empty.
+  async function pages() {
+    for (const lang of ["nl", "en"]) {
+      I18N.setLang(lang);
+      await openSettings();
+      for (const b of document.querySelectorAll(".set-nav button")) {
+        b.click(); await sleep(50);
+        const s = document.querySelector(`.sec[data-sec="${b.dataset.sec}"]`);
+        if (!s || s.classList.contains("hidden") || s.textContent.trim().length < 20) fail(`Settings, ${b.dataset.sec}: empty`, lang);
+      }
+    }
+    MOCK.changelog_all = [{ version: "1.0.0", items: ["Linux: penguin", "for **all**", "Windows: pane", "Library: select like in Windows"] }];
+    await showWhatsNew(true);
+    eq("What's new: Windows and Linux apart", [...$("whatsnew-list").children].map((e) => `${e.tagName} ${e.textContent}`), ["H3 Version 1.0.0", "UL for allLibrary: select like in Windows", "H4 Only on Windows", "UL Pane", "H4 Only on Linux", "UL Penguin"]);
+    $("whatsnew-close").click();
+  }
+
   // ---------- random edits ----------
   async function random(seed) {
     let s = seed * 7919; const R = () => { s = (s * 1103515245 + 12345) & 0x7fffffff; return s / 0x7fffffff; }, int = (a, b) => Math.floor(a + R() * (b - a + 1)), pick = (v) => v[int(0, v.length - 1)];
@@ -171,6 +189,7 @@
 
   setTimeout(async () => {
     try { await known(); } catch (e) { fail("known: broke", e.stack); }
+    try { await pages(); } catch (e) { fail("pages: broke", e.stack); }
     for (let n = 0; n < ROUNDS; n++) try { await random(SEED + n); } catch (e) { fail("a round broke", `seed ${SEED + n}: ${e.stack}`); }
     for (const e of new Set(window.ERRORS || [])) fail("error on the page: " + e, "");
     for (const [name, [n, more]] of bad) out.push(`FAIL ${name} (${n}×)\n     ${String(more).slice(0, 700)}`);

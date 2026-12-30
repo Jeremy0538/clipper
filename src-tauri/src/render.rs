@@ -764,12 +764,13 @@ mod tests {
         }
     }
 
-    /// Everything at once through the real ffmpeg: cargo test --lib render_real -- --ignored --nocapture
-    /// CLIPPER_TEST_OUT = a folder (made if needed); out.mp4 stays there to look at.
+    /// Everything at once through the real ffmpeg.
+    /// CLIPPER_TEST_OUT = a folder (made if needed): out.mp4 stays there to look at.
+    #[cfg(not(windows))]
     #[tokio::test]
-    #[ignore]
     async fn render_real() {
-        let d = PathBuf::from(std::env::var("CLIPPER_TEST_OUT").unwrap());
+        let tmp = crate::testutil::TempDir::new("render-real");
+        let d = std::env::var("CLIPPER_TEST_OUT").map_or(tmp.to_path_buf(), PathBuf::from);
         std::fs::create_dir_all(&d).unwrap();
         let tools = crate::tools::ensure(&d, |_| {}).await.unwrap();
         let mk = |args: &str, name: &str| { let mut c = std::process::Command::new(&tools.ffmpeg); c.args(["-v", "error", "-y"]).args(args.split(' ')).arg(d.join(name)); assert!(c.status().unwrap().success()) };

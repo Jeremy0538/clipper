@@ -378,3 +378,24 @@ pub async fn list_devices(obs: &ObsClient, output: bool) -> Result<Vec<Device>> 
         }))
         .collect())
 }
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    /// Every sound is in the Mix and on the track that carries its name, and OBS writes those tracks.
+    #[test]
+    fn every_sound_has_its_own_track() {
+        let app = |name: &str| crate::games::AppRef { name: name.into(), exe: format!("{name}.exe"), window: format!("{name}:x:{name}.exe") };
+        let a = AudioSettings { game_mode: GameAudioMode::Game, discord_enabled: true, mic_enabled: true, apps: vec![app("Spotify"), app("Chrome"), app("Third")], ..Default::default() };
+        let (names, v) = (track_names(&a), specs(Path::new(""), &a));
+        for (input, track) in [(GAME_AUDIO, "Game"), (DISCORD, "Discord"), (MIC, "Mic"), (APP_INPUTS[0], "Spotify"), (APP_INPUTS[1], "Chrome")] {
+            let own = names.iter().find(|(_, n)| n == track).unwrap().0;
+            assert_eq!(v.iter().find(|s| s.name == input).unwrap().tracks, [1, own], "{input}");
+        }
+        assert_eq!((names.len(), track_mask(&a)), (6, 0b111111));
+        // Switched off: no input at all.
+        let off = AudioSettings { game_mode: GameAudioMode::Off, discord_enabled: false, mic_enabled: false, apps: vec![], ..a };
+        assert!(specs(Path::new(""), &off).iter().all(|s| s.tracks.is_empty()));
+    }
+}

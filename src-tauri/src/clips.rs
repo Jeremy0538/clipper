@@ -477,7 +477,7 @@ pub fn mp4_duration(p: &Path) -> Option<f64> {
             } else if size == 0 {
                 size = end - at; // to the end of the file
             }
-            if size < head || at + size > end {
+            if size < head || size > end - at {
                 return None;
             }
             if &h[4..8] == want {
@@ -984,6 +984,19 @@ mod plain_tests {
 
 #[cfg(test)]
 mod fav_tests {
+    /// A clip can come from someone else's PC: a size that runs over must not go round and round.
+    #[test]
+    fn a_made_up_mp4_has_no_length() {
+        let d = crate::testutil::TempDir::new("mp4-bad");
+        let p = d.join("x.mp4");
+        for size in [u64::MAX, u64::MAX - 15, u64::MAX - 23, 0, 15] {
+            let mut b = vec![0, 0, 0, 8, b'f', b'r', b'e', b'e', 0, 0, 0, 16, b'f', b'r', b'e', b'e', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, b'f', b'r', b'e', b'e'];
+            b.extend(size.to_be_bytes());
+            std::fs::write(&p, b).unwrap();
+            assert_eq!(super::mp4_duration(&p), None, "{size}");
+        }
+    }
+
     #[test]
     fn a_damaged_list_never_costs_a_starred_clip() {
         let d = crate::testutil::TempDir::new("fav-damaged");

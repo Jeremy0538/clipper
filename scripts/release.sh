@@ -16,6 +16,7 @@ set -euo pipefail
 case ":$PATH:" in *":$HOME/.cargo/bin:"*) ;; *) export PATH="$HOME/.cargo/bin:$PATH" ;; esac
 cd "$(dirname "$0")/.."
 ver=${1:?version}; notes=${2:?notes}
+# What changed comes from CHANGELOG.md, split in everyone, Windows and Linux: "notes" is only the introduction (and what to test).
 [[ $ver =~ ^[0-9]+\.[0-9]+\.[0-9]+(-test\.[0-9]+)?$ ]] || { echo "version must be X.Y.Z or X.Y.Z-test.N" >&2; exit 1; }
 [[ -z ${3:-} ]] || { echo "no flags: X.Y.Z is a release, X.Y.Z-test.N a test build" >&2; exit 1; }
 if [[ $ver == *-test.* ]]; then flag=--prerelease; else flag=--latest; fi
@@ -24,6 +25,7 @@ if [[ $ver == *-test.* ]]; then flag=--prerelease; else flag=--latest; fi
 [[ $(git branch --show-current) == main ]] || { echo "run this on main (merge the batch PR first)" >&2; exit 1; }
 # Every release needs its "What's new" entry (the app shows it after updating).
 grep -qx "## $ver" CHANGELOG.md || { echo "CHANGELOG.md has no '## $ver' entry" >&2; exit 1; }
+notes+=$'\n\n## What\'s new\n\n'"$(python3 scripts/notes.py "$ver")"
 sed -i "0,/^version = \".*\"/s//version = \"$ver\"/" src-tauri/Cargo.toml
 sed -i "s/\"version\": \"[^\"]*\"/\"version\": \"$ver\"/" src-tauri/tauri.conf.json
 # Unit tests first (one of them checks the CHANGELOG entry for this version).

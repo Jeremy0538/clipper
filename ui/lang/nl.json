@@ -1,4 +1,8 @@
 {
+ "Licences": "Licenties",
+ "OBS Studio and FFmpeg, which record and edit your clips, and gpu-screen-recorder on Linux. They are separate programs with their own licences.": "OBS Studio en FFmpeg, die je clips opnemen en bewerken, en gpu-screen-recorder op Linux. Het zijn losse programma's met hun eigen licenties.",
+ "Only on {system}": "Alleen op {system}",
+ "Thanks to": "Met dank aan",
  "\"Only the game\" keeps music, YouTube and notifications out of your clips.": "\"Alleen de game\" houdt muziek, YouTube en meldingen uit je clips.",
  "\"Screen I'm using\" moves along to the screen where you're working.": "\"Scherm dat ik gebruik\" gaat mee naar het scherm waar je werkt.",
  "1 file is ready to send": "1 bestand staat klaar om te versturen",

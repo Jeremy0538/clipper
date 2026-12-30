@@ -47,6 +47,8 @@ mod inbox;
 mod project;
 mod render;
 mod outbox;
+#[cfg(test)]
+mod p2p_live;
 mod share_p2p;
 #[cfg(windows)]
 mod session_end;
@@ -1676,6 +1678,16 @@ async fn report_summary_base(state: &AppState) -> String {
     }
 }
 
+/// Everything Clipper uses, with the licences.
+#[tauri::command(async)]
+fn open_licences(state: tauri::State<'_, AppState>) -> Result<(), String> {
+    let f = state.obs.data_dir.join("THIRD-PARTY.txt");
+    std::fs::write(&f, include_str!("../../THIRD-PARTY.txt")).map_err(|e| e.to_string())?;
+    let opener = if cfg!(windows) { "explorer" } else { "xdg-open" };
+    std::process::Command::new(opener).arg(f).spawn().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 #[tauri::command]
 fn open_log_folder() -> Result<(), String> {
     let dir = log::path().and_then(|p| p.parent()).ok_or("no log folder")?;
@@ -3128,7 +3140,7 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .invoke_handler(tauri::generate_handler![
             get_status, start_buffer, stop_buffer, save_clip, restart_recorder, list_clips, clip_thumb, get_settings, set_hotkey,
-            camera_test::test_camera, camera_test::list_cameras, set_camera, clip_camera, clip_camera_place, clip_camera_drop, set_camera_place, camera_state, set_buffer, set_option, open_log_folder, set_audio,
+            camera_test::test_camera, camera_test::list_cameras, set_camera, clip_camera, clip_camera_place, clip_camera_drop, set_camera_place, camera_state, set_buffer, set_option, open_log_folder, open_licences, set_audio,
             list_audio_devices, list_games, set_game_enabled, list_running_apps, add_custom_game, toggle_recording, list_monitors,
             set_screen_monitor, set_quality,
             remove_custom_game, set_meters,
