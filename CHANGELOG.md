@@ -24,6 +24,7 @@ them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 - Clipper always comes back after an update, also when it was still saving a clip.
 - Stop works right away when you export a video.
 - Windows: removing Clipper leaves the videos you made and your camera recordings alone.
+- Linux: editor mode. Friends can send their clips to you, and you make the video.
 - Linux: clips keep their date when they move to another drive.
 
 ## 0.10.0-test.22

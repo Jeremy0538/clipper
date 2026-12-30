@@ -21,6 +21,10 @@ One key saves the moment, and the editor turns your clips into a video.
 
 </div>
 
+> [!NOTE]
+> **Clipper is made with AI.** Nearly all of its code and texts, this page too, are written by an AI (Claude). A person decides what
+> Clipper does and tries it out. Do you prefer apps without AI? Then you know it before you install.
+
 ## Why Clipper
 
 - **It starts by itself.** Start a game and Clipper is ready. It knows Steam, Epic, GOG, Ubisoft, EA, Battle.net, Riot and Xbox games, and Minecraft with every launcher.
@@ -59,7 +63,7 @@ Press **Copy** and paste the clip in Discord, or drag it there. Too big? Clipper
 
 ### Edit for your friends
 
-One of you makes the videos? Friends send their clips straight to the editor's PC, without a website in between. The connection is encrypted, and the editor lets each friend in once, with a six-digit code. The finished video goes back the same way. *(The editor receives on Windows. Sending works on both.)*
+One of you makes the videos? Friends send their clips straight to the editor's PC, without a website in between. The connection is encrypted, and the editor lets each friend in once, with a six-digit code. The finished video goes back the same way. All of it works on Windows and Linux.
 
 ## Install
 

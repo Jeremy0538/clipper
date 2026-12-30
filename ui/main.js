@@ -1366,7 +1366,7 @@ async function syncFrame() {
 }
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => applyTheme(document.documentElement.dataset.theme || "system", { instant: true }));
 // Linux: the desktop draws the window's edge (syncFrame says so later; this avoids a flash of our own line).
-if (window.CLIPPER_I18N?.linux) document.documentElement.classList.add("native-frame");
+if (window.CLIPPER_I18N?.linux) { document.documentElement.classList.add("native-frame"); $("in-wall-row").remove(); }
 try {
   const t = localStorage.getItem("theme"), [a, o] = JSON.parse(localStorage.getItem("accent") || "[]");
   if (t) document.documentElement.dataset.theme = t;

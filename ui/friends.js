@@ -67,5 +67,5 @@ wallShow = function (ok) { frWall(ok); $("in-wall").textContent = T("Allow…");
 const frOut = outDraw;
 outDraw = function () { frOut(); frHeads(); };
 const frPage = editorPage;
-editorPage = function () { frPage(); $("ed-send-part").classList.remove("hidden"); $("in-stop-row").classList.remove("hidden"); $("fr-off").classList.toggle("hidden", !!settings.receive_clips || !settings.editor_possible); frHeads(); };
+editorPage = function () { frPage(); $("ed-send-part").classList.remove("hidden"); $("in-stop-row").classList.remove("hidden"); $("fr-off").classList.toggle("hidden", !!settings.receive_clips); frHeads(); };
 I18N.onLang(() => { friendsDraw.is = ""; friendsDraw(); });

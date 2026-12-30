@@ -819,7 +819,6 @@ struct SettingsView {
     /// 0.10: editor mode, being the group's editor, and whether this PC can (Windows).
     editor_mode: bool,
     receive_clips: bool,
-    editor_possible: bool,
     clip_mode: settings::ClipMode,
     hotkey_label: String,
     record_hotkey_label: String,
@@ -942,8 +941,7 @@ async fn get_settings(state: tauri::State<'_, AppState>) -> Result<SettingsView,
         buffer_len: u.buffer_len(),
         clipping_enabled: u.clipping_enabled,
         editor_mode: editor_mode::on(),
-        receive_clips: u.receive_clips && editor_mode::possible(),
-        editor_possible: editor_mode::possible(),
+        receive_clips: u.receive_clips,
         clip_mode: u.mode(),
         hotkey_label: u.hotkey.label(),
         record_hotkey_label: u.record_hotkey.label(),
@@ -3076,6 +3074,7 @@ fn state_file(s: Option<&Status>) {
 /// Clipper, for a key bound in the desktop's own settings.
 fn remote_action(app: &AppHandle, args: &[String]) -> bool {
     let Some(what) = args.iter().find(|a| matches!(a.as_str(), "--save" | "--record" | "--screenshot" | "--toggle")).cloned() else { return false };
+    if editor_mode::on() { return true } // like on Windows, where the keys are off then
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         match what.as_str() {

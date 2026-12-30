@@ -299,7 +299,7 @@
         <h2>Welcome to Clipper</h2>
         <p class="lead">Clipper keeps the last minutes of your game ready. Press one key and that moment is saved as a clip. This guide takes about a minute.</p>
         <div class="lang-pick" id="su-lang" role="radiogroup" aria-label="Language"></div>
-        <div class="choices su-role hidden" id="su-role" role="radiogroup" aria-label="What do you use Clipper for?">
+        <div class="choices su-role" id="su-role" role="radiogroup" aria-label="What do you use Clipper for?">
           <label class="choice"><input type="radio" name="su-role" value="clipper"><b>I clip my games</b><small>What most people choose.</small></label>
           <label class="choice"><input type="radio" name="su-role" value="editor"><b>I make the videos from my friends' clips</b><small>Editor mode: their clips come in here, sorted by month. You can change this later in Settings.</small></label>
         </div>
@@ -667,7 +667,7 @@
       <div class="group">
         <div data-find="basic normal advanced basis normaal geavanceerd eenvoudig level simple" class="set"><label class="set-text" for="opt-level"><b>Which editor</b><small id="opt-level-hint" data-no-t></small></label><select id="opt-level" data-no-t></select></div>
       </div>
-      <div id="row-editor" class="hidden">
+      <div id="row-editor">
       <div class="group">
         <div data-find="editor compilation montage months maanden bewerken" class="set"><div class="set-text"><b>Editor mode</b><small>For the one in your group who makes the videos. Friends' clips come in here, sorted by month. Clipping is off meanwhile.</small></div><button id="editor-switch"></button></div>
       </div>
@@ -683,7 +683,7 @@
           <div class="set" id="friends-none"><div class="set-text"><small>Nobody has used your code yet.</small></div></div><div id="friends"></div>
           <div class="set"><div class="set-text"><b>Your code</b><small>Friends paste this in their Clipper: Settings → Editor.</small><code id="in-code" class="path" data-no-t></code></div><button id="fr-code">Show the whole code</button><button id="in-copy">Copy the code</button></div>
           <div class="set"><div class="set-text"><b>Folder</b><code id="in-dir" class="path" data-no-t></code></div><button id="in-open">Open the folder</button></div>
-          <div data-find="firewall antivirus" class="set"><div class="set-text"><b>Windows Firewall</b><small>Has to let friends' clips in, also in another virus scanner.</small></div></div>
+          <div data-find="firewall antivirus" class="set" id="in-wall-row"><div class="set-text"><b>Windows Firewall</b><small>Has to let friends' clips in, also in another virus scanner.</small></div></div>
           <div class="set hidden" id="in-stop-row"><div class="set-text"><b>Stop being the editor</b><small>Friends can't send you clips any more. The clips you have stay.</small></div><button id="in-stop">Stop</button></div>
         </div>
         </div>

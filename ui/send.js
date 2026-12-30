@@ -192,8 +192,7 @@ function wallShow(ok) {
 
 // Called when settings load and when the page opens.
 function editorPage() {
-  const possible = !!settings.editor_possible, on = editorOn(), receive = !!settings.receive_clips;
-  $("row-editor").classList.toggle("hidden", !possible);
+  const on = editorOn(), receive = !!settings.receive_clips;
   $("editor-switch").textContent = on ? T("Turn off…") : T("Turn on…");
   $("ed-receive").classList.toggle("hidden", !receive);
   $("ed-send-part").classList.toggle("hidden", on);

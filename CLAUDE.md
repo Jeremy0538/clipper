@@ -72,6 +72,7 @@ scripts/release.sh 0.8.2 "What changed"                                         
 - **Pictures:** `scripts/ui-preview/demo.sh` makes those of the README (`docs/images`) and of What's new again, from the page
   as it is. Run it before a release when the look changed. The stills in `scripts/ui-preview/demo/` come from the owner's clips:
   never one with a name, chat, face or desktop in it.
+- **AI notice:** the README says near the top that Clipper is made with AI (owner, 2026-12-30: not everyone wants that). Keep it there.
 - **Licences:** Clipper is MIT. OBS, FFmpeg and gpu-screen-recorder are GPL and stay separate programs, downloaded unchanged from
   their makers: never put them in this repo or in a release. After a change of dependencies: `scripts/licenses.py` (THIRD-PARTY.txt).
 - **Sending clips between PCs:** `scripts/p2p-test.py` tests it over the real internet without the owner (`--vm`: with Windows,
@@ -210,6 +211,9 @@ stream tag `name`.
   guide, pop-ups, tray, error messages); the agent writes the Dutch for every new text in the same commit, and the test is
   strict. Dutch style: "je", "opslaan" for save, "Startgids", "Geluidsniveau"; dates and numbers in nl-NL.
   English dates follow the PC's date setting (owner, 2026-12-30): "30 Dec", "Dec 30" with an American one (`I18N.DAY`, `i18n::month_first`).
+
+- Editor mode is on Windows and Linux (owner, 2026-12-30; before: Windows only). On Linux there is no firewall rule to make, and
+  `clipper --save` and the other key commands do nothing while it is on (`remote_action`).
 
 - No upload feature: "Share" on a clip copies it to the clipboard to paste in Discord, optionally
   made to fit Discord's limit first (free 20 MB, Nitro Basic 50 MB, Nitro 1 GB; checked 2026-11-02).
