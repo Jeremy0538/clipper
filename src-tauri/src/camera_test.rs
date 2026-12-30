@@ -115,7 +115,29 @@ mod sys {
                 }
             }
         }
+        let wire: BTreeSet<u32> = out.values().flatten().copied().filter(|p| comm(*p) == "pipewire").collect();
+        if !wire.is_empty() {
+            match Command::new("pw-dump").output().map_err(anyhow::Error::from).and_then(|o| Ok(serde_json::from_slice(&o.stdout)?)) {
+                Ok(dump) => through_pipewire(&mut out, &wire, &dump),
+                Err(e) => clog!("camera: pw-dump: {e}"),
+            }
+        }
         out
+    }
+
+    /// The new Discord doesn't open the camera itself: PipeWire does, for it. In place of
+    /// PipeWire come the programs that get the picture. `dump`: what `pw-dump` says.
+    pub(super) fn through_pipewire(open: &mut BTreeMap<String, BTreeSet<u32>>, wire: &BTreeSet<u32>, dump: &serde_json::Value) {
+        let all: Vec<_> = dump.as_array().into_iter().flatten().collect();
+        let props = |id: &serde_json::Value| all.iter().find(|o| !id.is_null() && o["id"] == *id).map(|o| &o["info"]["props"]);
+        for (dev, pids) in open.iter_mut().filter(|(_, p)| !p.is_disjoint(wire)) {
+            let path = format!("/dev/{dev}");
+            let readers: BTreeSet<u32> = all.iter().map(|o| &o["info"])
+                .filter(|l| props(&l["output-node-id"]).is_some_and(|n| n["api.v4l2.path"] == path.as_str()))
+                .filter_map(|l| props(&props(&l["input-node-id"])?["client.id"])?["pipewire.sec.pid"].as_u64())
+                .map(|p| p as u32).collect();
+            if !readers.is_empty() { pids.retain(|p| !wire.contains(p)); pids.extend(readers) }
+        }
     }
 
     /// The cameras a program looks at. ffmpeg, OBS and scripts that feed a virtual camera
@@ -484,6 +506,34 @@ mod tests {
         assert_eq!(used(&[("video0", &[1])]), ["video0"]);
         assert_eq!(used(&[("video0", &[3]), ("video10", &[1, 2]), ("video11", &[2])]), ["video10"]);
         assert!(used(&[("video10", &[2])]).is_empty());
+    }
+
+    /// As the new Discord does it: 7 = PipeWire, 1 = Discord, 2 = the ffmpeg behind both cameras.
+    #[cfg(not(windows))]
+    #[test]
+    fn finds_who_gets_the_camera_through_pipewire() {
+        use std::collections::{BTreeMap, BTreeSet};
+        let set = |p: &[u32]| p.iter().copied().collect::<BTreeSet<u32>>();
+        let mut open: BTreeMap<_, _> = [("video10", set(&[2, 7])), ("video11", set(&[2])), ("video12", set(&[7]))].map(|(d, p)| (d.to_string(), p)).into();
+        let dump = serde_json::json!([
+            { "id": 91, "info": { "props": { "api.v4l2.path": "/dev/video10", "client.id": 33 } } },
+            { "id": 92, "info": { "props": { "api.v4l2.path": "/dev/video12", "client.id": 33 } } },
+            { "id": 144, "info": { "props": { "node.name": "discord-camera", "client.id": 109 } } },
+            { "id": 109, "info": { "props": { "pipewire.sec.pid": 1 } } },
+            { "id": 150, "info": { "output-node-id": 91, "input-node-id": 144, "props": {} } },
+        ]);
+        sys::through_pipewire(&mut open, &set(&[7]), &dump);
+        assert_eq!(open["video10"], set(&[1, 2]));
+        assert_eq!(open["video11"], set(&[2]));
+        assert_eq!(open["video12"], set(&[7])); // nobody found: PipeWire stays
+    }
+
+    /// Who looks at the cameras of this PC right now. Opens none. `cargo test -- --ignored --nocapture cameras_here`
+    #[cfg(not(windows))]
+    #[test]
+    #[ignore]
+    fn cameras_here() {
+        for (d, p) in sys::open_cameras() { println!("{d}: {:?}", p.iter().map(|p| std::fs::read_to_string(format!("/proc/{p}/comm")).unwrap_or_default().trim().to_string()).collect::<Vec<_>>()) }
     }
 
     #[cfg(not(windows))]

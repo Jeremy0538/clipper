@@ -950,7 +950,7 @@ function clipCard(c) {
     if (lbSticky || dragJustEnded()) return;   // the card's own click selects it; a drag is no click
     if (selecting) lbClear();
     lbFrom = c.path;
-    isImg ? openViewer(c) : openEditor(c);
+    isImg ? openViewer(c) : openClip(c);
   };
   // While selecting, a click anywhere on the card picks it.
   el.addEventListener("click", (e) => { if (lbSticky && !dragJustEnded() && !e.target.closest(".actions button, .star, input")) lbToggleSelect(c.path); });

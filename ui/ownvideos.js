@@ -62,27 +62,129 @@ async function ownFrom(paths) {
   ownCams(cams);
 }
 // The camera of your own clips lies over them, as a friend's does. Not a step of Undo.
-function ownCams(list) {
+function ownCams(list, keep = true) {
   if (!st.doc || !list.some((x) => x[2])) return;
   for (const [c, i, cam] of list) if (cam && st.doc.items.includes(i)) putCamera({ ...c, camera_path: cam.path, camera: cam }, i, cam);
-  stDraw(); stTab(st.tab, true); stSave();
+  stDraw(); stTab(st.tab, true); if (keep) stSave();
+}
+
+// ---------- between the quick editor and this one ----------
+const itemEnd = (i) => srcTime(i, i.len), moving = () => st.doc.items.filter((i) => !i.still);
+/** The parts of the clip that are in the video, or null: it holds more than one clip of your own. */
+function ownQuickParts() {
+  const v = moving(), m = v[0] && stMedia(v[0]);
+  if (st.doc.month || !m?.own || m.gone || v.some((i) => stMedia(i)?.path !== m.path)) return null;
+  const out = [];
+  for (const [a, b] of v.map((i) => [srcTime(i, 0), itemEnd(i)]).sort((x, y) => x[0] - y[0])) {
+    const last = out.at(-1);
+    if (last && a < last[1] - 1.5 / FPS) last[1] = Math.max(last[1], b); else out.push([a, b]);
+  }
+  return out;
+}
+const quickParts = () => keptParts().map(([a, b]) => [Math.max(a, ed.start), Math.min(b, ed.end)]).filter(([a, b]) => b - a > .05);
+const quickNow = () => ({ parts: quickParts(), vols: ed.tracks.map((t) => [t.s.index, t.gain.gain.value]), fade: $("ed-fade").checked, cam: clipCamPlace() && { ...clipCamPlace() } });
+const ownCamsOf = () => { const p = stMedia(moving()[0])?.own_cam?.path; return st.doc.layers.filter((l) => p && isCam(l) && stMedia(l).path === p); };
+
+/** Basic: the video closes, kept as it is, and its clip opens in the quick editor with the same cuts. */
+async function ownToQuick() {
+  const parts = ownQuickParts(), v = moving(), m = stMedia(v[0]), id = st.id;
+  if (!lastAll) await loadClips();
+  const c = lastAll?.find((c) => c.path === m.path) || lastAll?.find((c) => sameFile(c.path, m.path));
+  if (!c) { moSay(T("This file is gone")); return false; }
+  const l = ownCamsOf()[0], r = l && rectOf(l), cam = r && { x: r.x / st.doc.w, y: r.y / st.doc.h, w: r.w / st.doc.w };
+  const vol = val(v[0], "vol"), tv = v[0].tv, fade = val(v[0], "fin") > 0 || val(v.at(-1), "fout") > 0;
+  let there = false;
+  if (!st.doc.source) { st.doc.source = { path: m.path }; stSave(); }
+  await studioClose(async () => {
+    await openEditor(c);
+    if (ed.clip !== c || !ed.info) return;
+    const d = ed.info.duration, segs = [];
+    let at = 0;
+    for (const [a, b] of parts.map((p) => p.map(snap))) {
+      if (a - at > .5 / fps()) segs.push({ a: at, b: a, keep: false }); else if (segs.length) segs.at(-1).b = a;
+      segs.push({ a: segs.length ? a : at, b, keep: true }); at = b;
+    }
+    if (d - at > .5 / fps()) segs.push({ a: at, b: d, keep: false }); else segs.at(-1).b = d;
+    ed.start = snap(parts[0][0]); ed.end = Math.min(d, segs.findLast((s) => s.keep).b);
+    // What is before the start and behind the end is trimmed, not a part that was cut out.
+    if (!segs[0].keep) { segs.shift(); segs[0].a = 0; }
+    if (!segs.at(-1).keep) { segs.pop(); segs.at(-1).b = d; }
+    ed.segs = segs;
+    ed.tracks.forEach((t) => { t.gain.gain.value = vol * (tv ? tv[t.s.index] ?? 0 : 1); });
+    $("ed-fade").checked = fade;
+    if (ec.cam) { ec.on = !!cam; if (cam) ec.cam.place = cam; ecSync(); }
+    renderTracks(); ed.drawKey = ed.marksKey = null; renderTimeline(); jumpTo(ed.start);
+    ed.from = { id, was: quickNow() };
+    there = true;
+  });
+  return there;
+}
+
+/** What was changed in the quick editor goes into the video; the rest of it stays. One step of Undo. */
+function ownTake(was, now) {
+  const same = (k) => JSON.stringify(was[k]) === JSON.stringify(now[k]), key = "quick" + Date.now();
+  if (Object.keys(was).every(same) || !ownQuickParts()) return;
+  const edit = (fn) => stEdit(fn, { ripple: true, key, anim: false });
+  if (!same("parts")) {
+    // Every part belongs to the piece of the video it has the most of, or else the nearest.
+    const mine = new Map(moving().map((i) => [i, []]));
+    for (const p of now.parts) {
+      const over = (i) => Math.min(p[1], itemEnd(i)) - Math.max(p[0], srcTime(i, 0));
+      mine.get([...mine.keys()].reduce((a, b) => (over(b) > over(a) ? b : a))).push(p);
+    }
+    const local = (i, t) => Math.round(i.slow ? tmLocal(i, t) : (t - val(i, "in")) / val(i, "speed") * FPS), pieces = [];
+    // Give back first, then cut in two, then take off: so what lies on it stays at its moment.
+    edit(() => { for (const [i, ps] of mine) if (ps.length) trimItem(i, Math.min(0, local(i, ps[0][0])), Math.min(0, i.len - local(i, ps.at(-1)[1]))); });
+    edit(() => { for (const [i, ps] of mine) {
+      let rest = i;
+      ps.forEach((p, n) => {
+        pieces.push([rest, p]);
+        const at = ps[n + 1] && local(rest, p[1]);
+        if (at) rest = cutItem(rest, clamp(at, 6, rest.len - 6));
+      });
+    } });
+    edit(() => {
+      for (const [i, p] of pieces) { const end = i.len - local(i, p[1]), front = local(i, p[0]); trimItem(i, 0, Math.max(0, end)); trimItem(i, Math.max(0, front), 0); }
+      const keep = new Set(pieces.map(([i]) => i));
+      st.doc.items = st.doc.items.filter((i) => i.still || keep.has(i));
+    });
+  }
+  edit(() => {
+    const v = moving(), cams = ownCamsOf();
+    if (!same("vols")) for (const i of v) ownVols(i, stMedia(i).tracks, now.vols);
+    if (!same("fade")) {
+      const n = now.fade ? Math.round(Math.min(.5, v.reduce((a, i) => a + i.len, 0) / FPS / 3) * FPS) : 0;
+      for (const [i, k] of [[v[0], "fin"], [v.at(-1), "fout"]]) { i[k] = Math.min(n, i.len); for (const l of cams) if (tieOwner(l)?.i === i) l[k] = i[k]; }
+    }
+    if (!same("cam")) {
+      if (!now.cam) st.doc.layers = st.doc.layers.filter((l) => !cams.includes(l));
+      else for (const l of cams) { delete l.path; camAt(l, now.cam); }
+      if (now.cam && !cams.length) for (const i of v) { const o = stMedia(i).own_cam; if (o) putCamera({ own: true, path: stMedia(i).path, camera_path: o.path, camera: { ...o, at: now.cam } }, i, o); }
+    }
+  });
+  moSay(T("What you changed in Basic is in your video now. Ctrl+Z goes back."));
+}
+// Without a mix every sound is named, or only the first would be heard. `vols`: [track, volume].
+function ownVols(i, tracks, vols) {
+  const same = vols.every(([, v]) => Math.abs(v - 1) < .001), mix = /^mix$/i.test(tracks[0] || "");
+  delete i.tv; delete i.vol;
+  if (tracks.length === 1) { if (!same) i.vol = vols[0]?.[1] ?? 1; } else if (vols.length && !(same && mix)) i.tv = Object.fromEntries(vols);
 }
 
 /** From the quick editor: the same cuts, volumes and fade go along. */
-async function ownFromQuick(level) {
+async function ownFromQuick() {
   const c = ed.clip, info = ed.info;
   if (!c || !info || ed.busy || st.opening) return;
-  const parts = keptParts().map(([a, b]) => [Math.max(a, ed.start), Math.min(b, ed.end)]).filter(([a, b]) => b - a > .05);
+  const parts = quickParts();
   if (!parts.length) { $("ed-status").textContent = T("Nothing left to save: every part is cut out"); return; }
   const vols = ed.tracks.map((t) => [t.s.index, t.gain.gain.value]), place = clipCamPlace();
   // As the quick editor saves it: an end that fades already isn't faded twice.
   const secs = parts.reduce((n, [a, b]) => n + b - a, 0), fade = $("ed-fade").checked ? Math.round(Math.min(.5, secs / 3) * FPS) : 0;
   const fin = info.fade_in > 0 && parts[0][0] < info.fade_in ? 0 : fade, fout = info.fade_out > 0 && parts.at(-1)[1] > info.duration - info.fade_out ? 0 : fade;
-  if (level) lvSet(level);
   // Went on with this clip before: that video opens, as it was left.
-  const had = (await invoke("project_list").catch(() => []))?.find((v) => v.source === info.path);
+  const from = ed.from, now = from && quickNow(), had = await ownHad(info.path, from?.id);
   await releaseEditor();
-  if (had) { await studioOpen(had.id, had.month); if (st.doc) moSay(T("You went on with this clip before. This is that video.")); return; }
+  if (had) { await studioOpen(had.id, had.month); if (st.doc) { if (from) ownTake(from.was, now); else moSay(T("You went on with this clip before. This is that video.")); } return; }
   const cams = [];
   await ownStart(shortName(c.name), 2560, 1440, async (doc) => {
     const [first, p] = await ownPut(doc, ownClip(c)), all = Math.floor(p.dur * FPS), m = first.m;
@@ -90,17 +192,29 @@ async function ownFromQuick(level) {
     doc.source = { path: p.path };
     // Every edge is rounded once, so no frame falls out between two pieces.
     doc.items = parts.map(([a, b]) => { const from = Math.round(a * FPS), to = Math.min(all, Math.round(b * FPS)); return { id: stUid(), m, in: from / FPS, len: Math.max(6, to - from) }; });
-    for (const i of doc.items) {
-      // Without a mix every sound is named, or only the first would be heard.
-      const same = vols.every(([, v]) => Math.abs(v - 1) < .001), mix = /^mix$/i.test(p.tracks[0] || "");
-      if (p.tracks.length === 1) { if (!same) i.vol = vols[0]?.[1] ?? 1; } else if (vols.length && !(same && mix)) i.tv = Object.fromEntries(vols);
-    }
+    for (const i of doc.items) ownVols(i, p.tracks, vols);
     if (fin) doc.items[0].fin = Math.min(fin, doc.items[0].len);
     if (fout) doc.items.at(-1).fout = Math.min(fout, doc.items.at(-1).len);
     // The camera only when it was in the picture, and where it was.
     if (place && p.own_cam) for (const i of doc.items) cams.push([ownClip(c), i, { ...p.own_cam, at: place }]);
   }, true);
   ownCams(cams);
+}
+
+const ownHad = async (path, id) => { const v = await invoke("project_list").catch(() => []) || []; return v.find((x) => x.id === id) || v.find((x) => x.source === path); };
+/** A clip of the library, in the editor chosen in Settings. Here it is only kept once something changes. */
+async function openClip(c) {
+  if (LV.now === 1 || editorOn()) return openEditor(c);
+  if (st.opening) return;
+  const had = await ownHad(c.path), cams = [];
+  if (had) return studioOpen(had.id, had.month);
+  await ownStart(shortName(c.name), 2560, 1440, async (doc) => {
+    const own = ownClip(c), [i, p] = await ownPut(doc, own);
+    if (p.w && p.h) Object.assign(doc, { w: even(p.w), h: even(p.h) });
+    doc.source = { path: p.path };
+    if (p.own_cam) cams.push([own, i, p.own_cam]);
+  });
+  ownCams(cams, false);
 }
 
 // ---------- Videos, above the library ----------
@@ -116,22 +230,7 @@ async function ownMenu(a) {
 }
 $("my-videos").onclick = (e) => { e.stopPropagation(); ownMenu(e.currentTarget); };
 
-// ---------- the quick editor ----------
-{
-  const pick = mk("div", "lv-pick"), small = mk("button", "lv-one"), names = [K("Basic"), K("Normal"), K("Advanced")], about = [K("Put clips together and add a transition"), K("Also text, photos, zoom and effects"), K("Everything")];
-  pick.setAttribute("role", "group"); small.type = "button";
-  const all = names.map((n, k) => { const b = mk("button", k ? "" : "on"); b.type = "button"; b.setAttribute("aria-pressed", String(!k)); if (k) b.onclick = () => ownFromQuick(k + 1); pick.append(b); return b; });
-  small.onclick = (e) => { e.stopPropagation(); stMenu(small, names.map((n, k) => ({ label: T(n), sub: k ? T(about[k]) : T("What you see now"), any: true, click: () => k && ownFromQuick(k + 1) }))); };
-  $("ed-status").after(pick, small);
-  const show = () => {
-    pick.setAttribute("aria-label", T("Which editor")); small.title = T("Which editor");
-    all.forEach((b, k) => { b.textContent = T(names[k]); b.title = k ? T(about[k]) : T("What you see now"); });
-    small.replaceChildren(mk("span", "", T("Basic")));
-    small.insertAdjacentHTML("beforeend", '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg>');
-  };
-  I18N.onLang(show); show();
-  $("ed-add").onclick = () => ownFromQuick(0);
-}
+$("ed-add").onclick = ownFromQuick;
 
 // ---------- the clips folder moves while a video is open ----------
 // Rust writes the new places in the kept video (also when an old one is saved after that); the one

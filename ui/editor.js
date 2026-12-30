@@ -186,6 +186,7 @@ async function openEditor(c) {
   // Each open gets a number; an older open that is still loading stops as soon
   // as it sees a newer one, so tracks of two clips never get mixed.
   const gen = ++ed.opening;
+  ed.from = null;
   ed.clip = c;   // the library entry (its star moves to the edited copy when the original goes)
   const stale = () => gen !== ed.opening;
   showView("editor");
@@ -207,7 +208,7 @@ async function openEditor(c) {
   edv.src = videoSrc(c.path);
   edv.playbackRate = ed.rate;
   showPaused();   // a new source drops the "pause" event still waiting: the button said "playing"
-  clipCamOpen(c.path, stale);
+  const camera = clipCamOpen(c.path, stale);
   try {
     const info = await invoke("editor_open", { path: c.path });
     if (stale()) return;
@@ -235,6 +236,8 @@ async function openEditor(c) {
     renderTimeline();
     if (edv.paused) stopAudio(); else if (edv.readyState >= 3) startAudio();   // already playing: the sound joins in
     uiLog(`editor ready: ${ed.tracks.length} tracks ${long ? "from their files" : "decoded"} (${ed.tracks.map((t) => `${t.s.name} ${(t.buf || info).duration.toFixed(1)}s`).join(", ")})`);
+    await camera;
+    if (stale()) return;
     $("ed-status").textContent = "";
     $("ed-export").disabled = false;
   } catch (err) {
