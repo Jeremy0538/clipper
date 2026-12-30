@@ -4,6 +4,20 @@ Shown in the app after an update ("What's new"), and used as the notes of a
 stable release (`scripts/promote.sh`). Short, for players: what changed for
 them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
+## 0.10.0
+
+- The big editor: put your clips together in one video, with transitions, zooms, slow motion, freeze frames, text, photos, effects and music. Click Videos above your clips. Clipping goes on while you edit.
+- Basic, Normal and Advanced (Settings → Editor): choose how much of the editor you see.
+- Hide a name or a chat with a spot that moves along with it.
+- Your camera comes along with your clips, as a video of its own that you can place, shrink or leave out.
+- One of you makes the videos? Friends send their clips straight to that PC, encrypted and without a website in between, and get the finished video back.
+- Editor mode for the one who makes the videos: the clips of all friends together, sorted by month.
+- Clips that are in a video, and clips with a star, stay safe from the storage limit.
+- Clipper finds new versions within the hour, and tells you again after your game.
+- Dates follow the date setting of your PC, and Minecraft clips have their logo with every launcher.
+- Windows: removing Clipper leaves the videos you made and your camera recordings alone.
+- Linux: everything above works here too, also editor mode.
+
 ## 0.10.0-test.23
 
 - Exporting only a piece of your video keeps censored spots, slow moments, shakes and volumes in the right place.

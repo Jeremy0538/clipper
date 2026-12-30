@@ -213,7 +213,7 @@ pub async fn set_editor_mode(app: AppHandle, state: State<'_, AppState>, on: boo
 pub async fn editor_firewall(ask: bool) -> bool {
     tauri::async_runtime::spawn_blocking(move || {
         let ok = crate::firewall::allowed() || (ask && crate::firewall::allow());
-        crate::clog!("Windows Firewall: Clipper {}", if ok { "allowed" } else { "has no rule" });
+        if cfg!(windows) { crate::clog!("Windows Firewall: Clipper {}", if ok { "allowed" } else { "has no rule" }); }
         ok
     }).await.unwrap_or(false)
 }
