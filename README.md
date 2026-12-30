@@ -86,7 +86,7 @@ The first time, Clipper downloads OBS Studio (about 190 MB), which does the reco
    ./clipper-linux-x86_64
    ```
 
-3. Bind the keys in your Hyprland config to `clipper --save`, `clipper --record`, `clipper --screenshot` and `clipper --toggle`.
+3. That is all: Clipper puts its keys in Hyprland by itself, and your games get them too. Want a key of your own? Bind it to `clipper --save`, `--record`, `--screenshot` or `--toggle`.
 
 ## Keys
 

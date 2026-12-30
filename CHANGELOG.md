@@ -16,7 +16,7 @@ them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 - Clipper finds new versions within the hour, and tells you again after your game.
 - Dates follow the date setting of your PC, and Minecraft clips have their logo with every launcher.
 - Windows: removing Clipper leaves the videos you made and your camera recordings alone.
-- Linux: everything above works here too, also editor mode.
+- Linux: all of this works on Linux too, also editor mode.
 
 ## 0.10.0-test.23
 

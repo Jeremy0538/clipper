@@ -154,4 +154,55 @@ mod tests {
         let e = super::desktop_entry(std::path::Path::new("/home/a b/100%/clipper"), "--hidden");
         assert!(e.contains("Exec=\"/home/a b/100%%/clipper\" --hidden\n"), "{e}");
     }
+
+    /// Installing, updating and removing in a home of its own. HOME counts for a whole process,
+    /// so this test starts itself once more with another one.
+    #[test]
+    fn installs_and_removes_itself() {
+        use std::{fs, os::unix::fs::PermissionsExt, path::Path, process::Command};
+        if std::env::var_os("CLIPPER_TEST_HOME").is_none() {
+            let home = crate::testutil::TempDir::new("install-linux");
+            let out = Command::new(std::env::current_exe().unwrap()).args(["--exact", "installer::linux::tests::installs_and_removes_itself", "--nocapture"])
+                .env("CLIPPER_TEST_HOME", "1").env("HOME", &*home).env_remove("XDG_DATA_HOME").env_remove("XDG_CONFIG_HOME").env_remove("CLIPPER_DATA_DIR").output().unwrap();
+            let said = String::from_utf8_lossy(&out.stdout) + String::from_utf8_lossy(&out.stderr);
+            return assert!(out.status.success() && said.contains("1 passed"), "{said}");
+        }
+        let home = super::home().unwrap();
+        // A "Clipper" that says its version and does nothing else.
+        let program = |at: &Path, version: &str| {
+            fs::create_dir_all(at.parent().unwrap()).unwrap();
+            fs::write(at, format!("#!/bin/sh\necho clipper {version}\n")).unwrap();
+            fs::set_permissions(at, fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        let now = crate::updater::current().to_string();
+        let (download, target) = (home.join("Downloads/clipper"), super::installed_exe().unwrap());
+        let (menu, link) = (home.join(".local/share/applications/clipper.desktop"), home.join(".local/bin/clipper"));
+        let autostart = home.join(".config/autostart/clipper.desktop");
+
+        program(&download, &now);
+        assert!(super::install_if_needed(&download).unwrap());
+        assert_eq!(super::version_of(&target).unwrap().to_string(), now);
+        assert!(fs::read_to_string(&menu).unwrap().contains(&*target.to_string_lossy()));
+        assert_eq!(fs::read_link(&link).unwrap(), target);
+        assert!(!super::install_if_needed(&target).unwrap()); // the installed one just runs
+
+        program(&target, "0.0.1"); // an older one is replaced, a newer one stays
+        assert!(super::install_if_needed(&download).unwrap());
+        assert_eq!(super::version_of(&target).unwrap().to_string(), now);
+        program(&target, "999.0.0");
+        assert!(super::install_if_needed(&download).unwrap());
+        assert_eq!(super::version_of(&target).unwrap().major, 999);
+
+        crate::autostart::apply(true, true).unwrap();
+        assert!(fs::read_to_string(&autostart).unwrap().contains("--hidden"));
+        super::uninstall();
+        assert!([&target, &menu, &link, &autostart].iter().all(|p| fs::symlink_metadata(p).is_err()));
+        assert!(download.is_file());
+
+        // Someone else's `clipper` command is never taken over or removed.
+        program(&link, "1.0.0");
+        super::install_if_needed(&download).unwrap();
+        super::uninstall();
+        assert!(link.is_file());
+    }
 }

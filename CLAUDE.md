@@ -77,6 +77,8 @@ scripts/release.sh 0.8.2 "What changed"                                         
   their makers: never put them in this repo or in a release. After a change of dependencies: `scripts/licenses.py` (THIRD-PARTY.txt).
 - **Sending clips between PCs:** `scripts/p2p-test.py` tests it over the real internet without the owner (`--vm`: with Windows,
   `--relay`: without a direct way). Run all three after a change in `share_p2p.rs`, `outbox.rs` or `inbox.rs`.
+- **Clipper on Linux:** `scripts/linux-test.py` (after `cargo build`, about a minute, also in CI) runs the real app with a made-up
+  recorder, Hyprland, microphones and game: clips, recordings, keys, crashes, another screen, editor mode. Nothing of the PC is used.
 - **Version rule (owner, 2026-12-19; replaces the X.Y.0-only rule of 2026-11-06): every `X.Y.Z` is a
   release for everyone**, also a patch with small fixes (`0.8.1`, `0.8.2`). **Test builds carry a suffix:
   `X.Y.Z-test.N`** (pre-release). By semver `0.8.2-test.1 < 0.8.2`, so testers move on to the real

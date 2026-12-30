@@ -498,7 +498,7 @@ mod linux {
     pub fn set(slot: Slot, h: &Hotkey) {
         KEYS.lock().unwrap()[slot as usize] = (!h.is_none()).then(|| h.clone());
         if STARTED.load(Ordering::SeqCst) {
-            std::thread::spawn(bind);
+            std::thread::spawn(|| bind(false));
         }
     }
 
@@ -538,12 +538,18 @@ mod linux {
         if out.status.success() && said == "ok" { Ok(()) } else { Err(said) }
     }
 
-    fn bind() {
-        static ONE: Mutex<()> = Mutex::new(());
-        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    /// `again`: also when nothing changed (Hyprland forgets the keys when its config reloads).
+    fn bind(again: bool) {
+        static LAST: Mutex<String> = Mutex::new(String::new());
+        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
         let keys: Vec<_> = SLOTS.into_iter().filter_map(|s| Some((s, KEYS.lock().unwrap()[s as usize].clone()?))).collect();
-        match eval(&lua(&keys)) {
+        let code = lua(&keys);
+        if !again && bound() && *last == code {
+            return;
+        }
+        match eval(&code) {
             Ok(()) => {
+                *last = code;
                 BOUND.store(true, Ordering::SeqCst);
                 crate::clog!("keys: {} in Hyprland", keys.len());
             }
@@ -572,11 +578,11 @@ mod linux {
         STARTED.store(true, Ordering::SeqCst);
         std::thread::spawn(move || loop {
             if let Ok(s) = UnixStream::connect(format!("{run}/hypr/{sig}/.socket2.sock")) {
-                bind();
+                bind(true);
                 for line in BufReader::new(s).split(b'\n').map_while(Result::ok) {
                     let line = String::from_utf8_lossy(&line);
                     if line.starts_with("configreloaded") {
-                        bind();
+                        bind(true);
                     } else if let Some(name) = line.strip_prefix("custom>>clipper,") {
                         let Some(slot) = SLOTS.into_iter().find(|s| format!("{s:?}") == name) else { continue };
                         if !matches!(slot, Slot::Clip | Slot::Short | Slot::Long) || ARMED.load(Ordering::SeqCst) {
