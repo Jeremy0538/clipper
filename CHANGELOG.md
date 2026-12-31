@@ -20,6 +20,13 @@ them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 - Windows: removing Clipper leaves the videos you made and your camera recordings alone.
 - Linux: all of this works on Linux too, also editor mode.
 
+## 0.10.0-test.28
+
+- Settings has one view: the short Simple page is gone. Everything is where it was, in the side bar.
+- Advanced editor: a slider for the speed, from ¼× to 4×.
+- Advanced editor: the three dots are on the left of the buttons at the top, and New video and Open a project file stand apart in the Videos menu.
+- The buttons above your clips are all the same height, and the gear looks the same everywhere.
+
 ## 0.10.0-test.27
 
 - Advanced editor: a camera button under the picture (or the P key) saves what you see as a screenshot, with texts, effects and camera.

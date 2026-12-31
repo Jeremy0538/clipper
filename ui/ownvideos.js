@@ -235,8 +235,8 @@ async function ownMenu(a) {
   const to = (f) => () => (st.doc ? studioClose(f) : f());
   stMenu(a, [
     { label: T("New video"), sub: T("Put your clips together"), any: true, click: () => stMenu(a, shapeOpts((w, h) => to(() => ownStart(ownName(), w, h))())) },
-    ...v.filter((x) => x.id !== st.id).map((x) => ({ label: x.name, sub: `${stTime(x.len)} · ${TF("Last changed {when}", { when: fmtWhen(x.modified) })}`, any: true, click: to(() => studioOpen(x.id, x.month)) })),
-    { label: T("Open a project file"), any: true, click: async () => { try { const id = await invoke("project_unpack"); if (id) await to(() => studioOpen(id, ""))(); } catch (err) { say(err); } } },
+    ...v.filter((x) => x.id !== st.id).map((x, n) => ({ line: !n, label: x.name, sub: `${stTime(x.len)} · ${TF("Last changed {when}", { when: fmtWhen(x.modified) })}`, any: true, click: to(() => studioOpen(x.id, x.month)) })),
+    { line: true, label: T("Open a project file"), any: true, click: async () => { try { const id = await invoke("project_unpack"); if (id) await to(() => studioOpen(id, ""))(); } catch (err) { say(err); } } },
   ]);
 }
 $("my-videos").onclick = $("st-switch").onclick = (e) => { e.stopPropagation(); ownMenu(e.currentTarget); };

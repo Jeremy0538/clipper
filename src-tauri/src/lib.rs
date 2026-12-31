@@ -341,14 +341,6 @@ async fn set_share_mb(state: tauri::State<'_, AppState>, mb: u32) -> Result<(), 
     u.save(&state.settings_file).map_err(|e| e.to_string())
 }
 
-/// Settings opens in Simple (true) or Advanced (false). A view choice: not undone by Cancel.
-#[tauri::command]
-async fn set_simple_settings(state: tauri::State<'_, AppState>, on: bool) -> Result<(), String> {
-    let mut u = state.user.lock().await;
-    u.simple_settings = on;
-    u.save(&state.settings_file).map_err(|e| e.to_string())
-}
-
 /// The settings of a new install: Settings shows a reset button next to a value
 /// that differs, and Simple counts what was changed in Advanced.
 #[tauri::command]
@@ -856,7 +848,6 @@ struct SettingsView {
     accent_color: String,
     ui_scale: f64,
     share_mb: u32,
-    simple_settings: bool,
     screen_monitor: String,
     quality: String,
     version: String,
@@ -980,7 +971,6 @@ async fn get_settings(state: tauri::State<'_, AppState>) -> Result<SettingsView,
         accent_color: u.accent_color.clone(),
         ui_scale: u.ui_scale,
         share_mb: u.share_mb,
-        simple_settings: u.simple_settings,
         screen_monitor: u.screen_monitor.clone(),
         quality: u.quality.clone(),
         version: env!("CARGO_PKG_VERSION").to_string(),
@@ -3224,7 +3214,7 @@ pub fn run() {
             pick_report_files, paste_report_files, paste_report_picture, editor_open, editor_export, editor_close, editor_track, editor_peaks, editor_thumbs, editor_thumbs_dense, editor_frame, ui_log, set_frame_color,
             screenshot, rename_clip, set_favorite, set_storage_limit, combine_clips, finish_setup,
             send_report, share_clip, pick_folder, set_clips_dir, whats_new, changelog_all,
-            set_clipping_enabled, set_clip_mode, set_hdr, toast_action, set_toast_kind, page_ready, set_ui_scale, set_share_mb, shared_sizes, set_language, prepare_share, start_clip_drag, clip_drag_let_go, set_simple_settings, setting_defaults,
+            set_clipping_enabled, set_clip_mode, set_hdr, toast_action, set_toast_kind, page_ready, set_ui_scale, set_share_mb, shared_sizes, set_language, prepare_share, start_clip_drag, clip_drag_let_go, setting_defaults,
             editor_mode::set_editor_mode, editor_mode::editor_firewall, editor_mode::inbox_state, editor_mode::inbox_friend, editor_mode::inbox_seen,
             editor_mode::inbox_open, editor_mode::outbox_state, project::project_list, project::project_load, project::project_save, project::project_delete, project::project_copy, project::project_rename, project::project_pack, project::project_unpack, project::project_fonts,
             project::project_versions, project::project_version, project::project_import, project::project_cam, project::project_cam_done, project::project_cam_left, project::project_probe, project::project_strip,

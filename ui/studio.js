@@ -547,6 +547,7 @@ function stMenu(anchor, opts, title) {
   const menu = mk("div", "share-menu mo-menu");
   if (title) menu.append(mk("div", "share-head", title));
   for (const o of opts) {
+    if (o.line) menu.append(mk("i", "menu-line"));
     const b = mk("button", "share-opt" + (o.danger ? " danger-opt" : "")), s = mk("span");
     s.append(mk("b", "", o.label)); if (o.sub) s.append(mk("small", "", o.sub));
     b.append(s);

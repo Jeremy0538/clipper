@@ -182,7 +182,7 @@
       hide: () => addLayer({ hide: "soft", text: "", x: .5, y: .5, w: .2, h: .1, amount: .05, len: 200, path: [{ t: 0, x: .1, y: .1 }, { t: 90, x: .8, y: .3 }, { t: 180, x: .3, y: .9 }] }, int(0, total())),
       shake: () => { select(any().id); stSeek(int(0, total())); lookShake(); stPause(); }, row: () => trackAdd(int(0, 2) === 0), rowgo: () => { const n = int(0, tlRows().up - 1); trackDrop({ n, sound: false, v: trackOn(false, n) }); }, style: () => { select(mainOne().id); styleDo(pick(Object.keys(STYLES))); stPause(); }, zoom: () => { const i = mainOne(); if (i.len > 60 && !i.zooms?.length) stEdit(() => { i.zooms = [{ at: int(0, 20), len: 40, s: 2, x: .3, y: .6, ease: 10 }]; }); },
       still: () => { stSeek(int(0, mainLen())); stillAdd(); }, slow: () => { const i = mainOne(); if (stMedia(i).kind === "video" && !i.still) { stSeek(tmStart(i) + int(0, i.len)); tmSlowAdd(i.id); } },
-      speed: () => { const i = mainOne(); if (stMedia(i).kind !== "video" || i.still) return; select(i.id); const b = [...document.querySelectorAll("#st-side button, #st-props button, #st-insp button")].filter((x) => /^(½×|1.5×|2×|Normal)$/.test(x.textContent)); if (b.length) pick(b).click(); },
+      speed: () => { const i = mainOne(); if (stMedia(i).kind !== "video" || i.still) return; select(i.id); const b = [...document.querySelectorAll("#st-inspect .st-chips button")].filter((x) => /^(½×|1[.,]5×|2×|Normal|Normaal)$/.test(x.textContent)); if (b.length) pick(b).click(); },
       vp: () => { const i = any(); if (stMedia(i)?.tracks?.length && !i.vp) auDip(i); }, loose: () => { const i = mainOne(); if (stMedia(i).tracks.length && !i.still) { select(i.id); [...document.querySelectorAll("button")].find((x) => x.textContent === "Loosen the sound from the clip")?.click(); } },
       cut: () => { const a = int(0, total() - 1); st.range = { a, b: Math.min(total(), a + int(6, 200)) }; if (st.range.a > 6) tmCutOut(); st.range = null; },
       replace: async () => { const i = mainOne(); if (stMedia(i).kind === "video") await tmReplace(i, { own: true, path: "/b.mp4", id: "", made: 1, game: "B", duration: 20 }); },
@@ -214,6 +214,13 @@
     await open({ media: { a: clip("/a.mp4") }, items: [{ id: "a", m: "a", in: 0, len: 600 }], layers: [] }); select(null);
     eq("nothing picked: Delete says why", [$("st-del").disabled, $("st-del").title], [true, T("Click something on the timeline first")]);
     select("a"); eq("picked: Delete says what it does", [$("st-del").disabled, $("st-del").title], [false, T("Delete what is selected (Delete)")]);
+    // The speed slider: changes on letting go, one step, and dragging far and back loses nothing.
+    const sp = () => [...document.querySelectorAll("#st-inspect input[type=range]")].find((r) => r.min === "-2"), on = () => sp().closest(".st-block").querySelector(".st-chips .on")?.textContent, c = () => st.doc.items[0], len0 = c().len, steps0 = st.undo.length;
+    sp().focus(); for (const v of [2, -2, 1]) { sp().value = v; sp().oninput(); }
+    eq("the speed waits for letting go", [c().speed ?? 1, c().len, st.undo.length - steps0], [1, len0, 0]);
+    sp().onchange(); eq("speed 2× from the slider", [c().speed, c().len, on(), st.undo.length - steps0], [2, Math.round(len0 / 2), "2×", 1]);
+    stUndo(); eq("one Undo, slider and buttons back too", [c().speed ?? 1, c().len, sp().value, on()], [1, len0, "0", T("Normal")]);
+    sp().value = 1; sp().onchange(); eq("the slider still works after Undo", [c().speed, on()], [2, "2×"]); stUndo(); sp().blur();
     const was = st.id, list = MOCK.project_list, load = MOCK.project_load, save = MOCK.project_save, saved = [];
     MOCK.project_list = [{ id: was, name: "This one", len: 1, modified: 1 }, { id: "other", name: "Other one", len: 1, modified: 1 }];
     MOCK.project_load = (x) => (x.id === "other" ? { ...blank("Other one", ""), w: 1920, h: 1080 } : null); MOCK.project_save = (x) => { saved.push([x.id, x.data.name]); };

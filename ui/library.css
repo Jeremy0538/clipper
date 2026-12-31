@@ -2,7 +2,8 @@
 #view-clips, #view-months { padding:12px 18px 18px; }
 .lib-top { display:flex; align-items:center; gap:6px; min-height:var(--h-md); margin-bottom:8px; }
 #clip-count { font-size:13px; font-weight:500; color:var(--dim); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; font-variant-numeric:tabular-nums; }
-#open-folder { width:var(--h-md); height:var(--h-md); }
+.lib-top > button { height:var(--h-md); }
+#open-folder { width:var(--h-md); }
 #open-folder svg.ico { width:19px; height:19px; }
 
 .lib { position:relative; margin-bottom:14px; }

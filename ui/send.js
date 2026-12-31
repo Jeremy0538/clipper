@@ -111,8 +111,7 @@ function outDraw() {
 $("send-queue").onclick = () => openEditorSettings();
 async function openEditorSettings() {
   await openSettings();
-  if (setViewNow === "simple") $("ed-box").scrollIntoView({ block: "center" });
-  else showSection("editor");
+  showSection("editor");
 }
 
 // ---------- Settings → Editor ----------

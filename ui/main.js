@@ -276,7 +276,7 @@ function showSection(name) {
   for (const b of document.querySelectorAll(".set-nav button")) b.classList.toggle("active", b.dataset.sec === name);
   for (const s of document.querySelectorAll(".sec")) s.classList.toggle("hidden", s.dataset.sec !== name);
   document.querySelector(".set-body").scrollTop = 0;
-  if (name !== "simple") localStorage.setItem("clipper-set-sec", name);   // Advanced opens there next time
+  localStorage.setItem("clipper-set-sec", name);   // Settings opens there next time
 }
 for (const b of document.querySelectorAll(".set-nav button")) b.onclick = () => { findClear(); showSection(b.dataset.sec); };
 

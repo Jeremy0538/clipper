@@ -1,14 +1,9 @@
 // Settings layout (0.9.0, part 9 of the redesign), loaded after main.js, which keeps the
 // controls, their commands, Save/Cancel (settingsSnap) and showSection.
-// - Simple (one short page) or Advanced (side bar + search), picked in the footer and
-//   remembered (`simple_settings`). Simple borrows the real rows: each row marked
-//   data-simple="<slot>" moves into that slot of the Simple page and back, so every
-//   control keeps its one id and handler.
-// - Search filters the rows of every Advanced page (row text + data-find words).
+// - Search filters the rows of every page (row text + data-find words).
 // - A reset button next to a value that differs from a new install's (`setting_defaults`).
 // - Rows that only matter with another setting (data-need) fold away.
 let setDefaults = null;
-let setViewNow = "advanced";
 const SET_LAST = "clipper-set-sec";
 // Editor mode hides the pages about clipping (months.css).
 const lastSection = () => {
@@ -17,64 +12,17 @@ const lastSection = () => {
 };
 const setNarrow = matchMedia("(max-width: 740px)");
 
-// ---------- Simple / Advanced ----------
-const rowHomes = new Map();   // row → the comment that marks its place in Advanced
-function placeRows(simple) {
-  for (const row of document.querySelectorAll("#view-settings [data-simple]")) {
-    if (simple) {
-      if (!rowHomes.has(row)) { const mark = document.createComment("home"); row.before(mark); rowHomes.set(row, mark); }
-      document.querySelector(`#view-settings [data-slot="${row.dataset.simple}"]`).append(row);
-    } else if (rowHomes.has(row)) {
-      rowHomes.get(row).replaceWith(row);
-      rowHomes.delete(row);
-    }
-  }
-}
+I18N.onLang(() => { if (setDefaults) syncResets(settings); });
 
-function showSetView(v) {
-  setViewNow = v;
-  const simple = v === "simple";
-  document.querySelector("#view-settings .settings").classList.toggle("simple", simple);
-  for (const b of $("set-view").querySelectorAll("button")) {
-    b.classList.toggle("on", b.dataset.v === v);
-    b.setAttribute("aria-checked", String(b.dataset.v === v));
-  }
-  pillSync();
-  findClear();
-  placeRows(simple);
-  showSection(simple ? "simple" : lastSection());
-}
-
-// The selection slides to the other button (220 ms; the CSS skips it with reduced motion).
-function pillSync() {
-  const on = $("set-view").querySelector("button.on"), pill = $("set-view").querySelector(".pill");
-  if (!on || !on.offsetWidth) return;
-  pill.style.width = on.offsetWidth + "px";
-  pill.style.transform = `translateX(${on.offsetLeft - 2}px)`;
-}
-for (const b of $("set-view").querySelectorAll("button")) {
-  b.onclick = () => {
-    if (b.dataset.v === setViewNow) return;
-    showSetView(b.dataset.v);
-    const on = b.dataset.v === "simple";
-    if (settings) settings.simple_settings = on;
-    invoke("set_simple_settings", { on }).catch(say);
-  };
-}
-$("simple-adv").onclick = () => $("set-view").querySelector('[data-v="advanced"]').click();
-$("simple-setup").onclick = () => setupOpen();
-addEventListener("resize", pillSync);
-I18N.onLang(() => { requestAnimationFrame(pillSync); if (setDefaults) syncResets(settings); });
-
-// Called by openSettings: the view the user had, Advanced on its last page.
+// Called by openSettings: the last page again.
 function settingsViewOnOpen() {
-  showSetView(settings?.simple_settings && !settings.editor_mode ? "simple" : "advanced");
-  requestAnimationFrame(pillSync);
+  findClear();
+  showSection(lastSection());
   if (!setDefaults) invoke("setting_defaults").then((d) => { setDefaults = d; settingsSync(settings); }).catch(() => {});
 }
 
-// Save and Cancel appear once something differs from when Settings opened, and fade
-// (150 ms) once everything is back; they are disabled at once.
+// Save and Cancel come up once something differs from when Settings opened, and go
+// once everything is back; they are disabled at once.
 function setDirty(on) {
   $("set-foot").classList.toggle("dirty", on);
   $("set-save").disabled = $("set-cancel").disabled = !on;
@@ -82,31 +30,7 @@ function setDirty(on) {
 
 // After every change (settingsDirtyCheck, with fresh settings from Rust).
 function settingsSync(s) {
-  if (!s || !setDefaults) return;
   syncResets(s);
-  const changed = advChanged(s, setDefaults);
-  $("adv-changed").classList.toggle("hidden", !changed.length);
-  $("adv-changed-text").textContent = TP(changed.length, "1 setting changed in Advanced", "{n} settings changed in Advanced");
-  $("adv-changed-show").onclick = () => { $("set-view").querySelector('[data-v="advanced"]').click(); showSection(changed[0]); };
-}
-
-// Settings that are only in Advanced and differ from a new install, by page (not the
-// theme or language: those are a taste, not something to find back).
-function advChanged(s, d) {
-  const a = s.audio || {}, da = d.audio || {}, J = JSON.stringify;
-  return [
-    ["clipping", s.clip_mode !== (d.clip_mode || "games")], ["clipping", s.quality !== d.quality],
-    ["clipping", !!s.hdr !== !!d.hdr], ["clipping", !!s.clip_camera !== !!d.clip_camera], ["clipping", !!s.camera_share !== !!d.camera_share], ["clipping", (s.camera_id || "") !== (d.camera_id || "")], ["clipping", s.screen_monitor !== d.screen_monitor],
-    ["keys", J(s.master_hotkey) !== J(d.master_hotkey)], ["keys", J(s.buffer_hotkey) !== J(d.buffer_hotkey)],
-    ["general", s.autostart !== d.autostart], ["general", s.autostart_tray !== d.autostart_tray], ["general", s.close_to_tray !== d.close_to_tray],
-    ["appearance", uiScale(s) !== uiScale(d)], ["appearance", !!s.hide_titlebar !== !!d.hide_titlebar],
-    ["notifications", s.sound !== d.sound], ["notifications", s.toast !== d.toast], ["notifications", (s.toast_off || []).length > 0],
-    ["audio", a.game_volume !== da.game_volume], ["audio", a.discord_volume !== da.discord_volume], ["audio", a.mic_volume !== da.mic_volume],
-    ["audio", a.mic_boost_db !== da.mic_boost_db], ["audio", a.mic_noise_suppression !== da.mic_noise_suppression],
-    ["audio", !!a.mic_mono !== !!da.mic_mono], ["audio", (a.apps || []).length > 0],
-    ["sharing", s.storage_limit_gb !== d.storage_limit_gb], ["sharing", !!s.clips_dir_custom],
-    ["updates", s.test_builds !== d.test_builds],
-  ].filter(([, on]) => on).map(([sec]) => sec);
 }
 
 // ---------- reset buttons ----------
@@ -169,7 +93,7 @@ function foldNeeds() {
   if (settings) fold($("toast-kinds"), !!settings.toast);
 }
 
-// ---------- search (Advanced) ----------
+// ---------- search ----------
 // Every page at once, only the rows that match every word; headings and groups
 // without a match fold away. A page in the side bar ends the search.
 function findRun() {
@@ -178,7 +102,7 @@ function findRun() {
   $("view-settings").classList.add("finding");
   for (const b of document.querySelectorAll(".set-nav button")) b.classList.remove("active");
   let hits = 0;
-  for (const sec of document.querySelectorAll("#view-settings .sec:not(.simple)")) {
+  for (const sec of document.querySelectorAll("#view-settings .sec")) {
     const title = sec.querySelector("h2")?.textContent || "";
     let n = 0;
     for (const row of sec.querySelectorAll(".set")) {
@@ -203,7 +127,7 @@ function findClear(keepText) {
   $("view-settings").classList.remove("finding");
   for (const el of document.querySelectorAll("#view-settings .miss")) el.classList.remove("miss");
   $("set-none").classList.add("hidden");
-  if (setViewNow === "advanced") showSection(lastSection());
+  showSection(lastSection());
 }
 $("set-find").addEventListener("input", findRun);
 $("set-find").addEventListener("keydown", (e) => {

@@ -116,18 +116,33 @@ function inspect() {
 }
 let layFor = "", lookFor = "";   // what those tabs were made for
 const lookKind = () => { const i = st.doc && lookOn()[0]; return i && !i.m ? "text" : ""; };
-function slider(label, { min, max, step = 1, get, set, fmt, key, tick }) {
+// `late`: the change is made on letting go, once (with what lies on the clip moving along).
+function slider(label, { min, max, step = 1, get, set, fmt, key, tick, late }) {
   const row = mk("label", "st-row"), head = mk("span", "", label), out = mk("output"), r = mk("input");
   r.type = "range"; Object.assign(r, { min, max, step, value: get() });
   const show = () => { out.textContent = fmt(+r.value); };
   // With the arrow keys a step is smaller than the pull of the middle: only the mouse sticks there.
   let keys = false;
   r.onkeydown = () => { keys = true; }; r.onpointerdown = () => { keys = false; };
-  r.oninput = () => { let v = +r.value; if (tick != null && !keys && Math.abs(v - tick) < (max - min) * .02) r.value = v = tick; show(); stEdit(() => set(v), { key, anim: false }); };
-  onSync(r, () => { if (document.activeElement !== r) { r.value = get(); show(); } });
+  r.oninput = () => { let v = +r.value; if (tick != null && !keys && Math.abs(v - tick) < (max - min) * .02) r.value = v = tick; show(); if (!late) stEdit(() => set(v), { key, anim: false }); };
+  if (late) r.onchange = () => stEdit(() => set(+r.value), { ...late, key });
+  onSync(r, () => { if (late || document.activeElement !== r) { r.value = get(); show(); } });
   show();
   head.append(out); row.append(head, r);
   return row;
+}
+const SPEEDS = [[.25, "¼×"], [.5, "½×"], [1, K("Normal")], [1.5, ""], [2, "2×"], [4, "4×"]];
+// The clip keeps the same piece of the file, so its zooms and slow moments go along.
+function speedSet(i, s) {
+  const k = val(i, "speed") / s;
+  for (const z of [...(i.zooms || []), ...(i.slow || [])]) { z.at = Math.round(z.at * k); z.len = Math.round(z.len * k); }
+  i.speed = s; i.len = clamp(Math.round(i.len * k), 6, room(i));
+}
+function speedBlock(i, main) {
+  const now = () => findItem(i.id) || i, times = (s) => `${s.toLocaleString(LOC())}×`, snap = (x) => Math.round(2 ** x * 20) / 20;   // the middle of the slider is the normal speed
+  const c = chips("", SPEEDS.map(([s, t]) => [s, t ? T(t) : times(s)]), val(i, "speed"), (s) => stEdit(() => speedSet(now(), s), { ripple: main }));
+  onSync(c, () => c.querySelectorAll("button").forEach((b, n) => { const on = SPEEDS[n][0] === val(now(), "speed"); b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on)); }));
+  return block(T("Speed"), slider(T("How fast"), { min: -2, max: 2, step: .01, get: () => Math.log2(val(now(), "speed")), set: (x) => speedSet(now(), snap(x)), fmt: (x) => times(snap(x)), key: "speed" + i.id, tick: 0, late: { ripple: main } }), c);
 }
 // Until `e` is no longer in the panel; without that, old sliders keep listening for ever.
 function onSync(e, f) {
@@ -237,11 +252,7 @@ function itemPanel(i) {
   if (main) v.push(zoomBlock(i), ...tmPanel("zoomed", i));
   if (!main && m.kind === "video") v.push(placeBlock(i));
   v.push(volumeBlock(i));
-  if (m.kind !== "image") v.push(block(T("Speed"), chips("", [[.25, "¼×"], [.5, "½×"], [1, T("Normal")], [1.5, `${(1.5).toLocaleString(LOC())}×`], [2, "2×"], [4, "4×"]], val(i, "speed"), (s) => stEdit(() => {
-    const len = i.len * val(i, "speed") / s;
-    for (const z of [...(i.zooms || []), ...(i.slow || [])]) { z.at = Math.round(z.at * val(i, "speed") / s); z.len = Math.round(z.len * val(i, "speed") / s); }
-    i.speed = s; i.len = clamp(Math.round(len), 6, room(i));
-  }, { ripple: main }))));
+  if (m.kind !== "image") v.push(speedBlock(i, main));
   v.push(...tmPanel("speed", i), main || m.kind === "audio" ? fadeBlock(i) : moveBlock(i));
   if (m.kind !== "audio") {
     // A frozen picture has no sound (volumeBlock gave null) and no speed.
