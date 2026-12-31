@@ -56,7 +56,7 @@ function camBox(area, box, { get, set, ratio, done }) {
 }
 
 // ---------- the simple editor ----------
-const ec = { cam: null, on: true, sure: 0 };
+const ec = { cam: null, on: true };
 const ecv = $("ed-cam-video"), ecArea = $("ed-cam-area"), ecBox = $("ed-cam");
 const ecRatio = () => (ecv.videoWidth ? ecv.videoWidth / ecv.videoHeight : 16 / 9);
 const ecDraw = camBox(ecArea, ecBox, { get: () => ec.cam?.place, set: (p) => { ec.cam.place = p; }, ratio: ecRatio,
@@ -92,7 +92,6 @@ function clipCamClose() {
   if (!ec.cam) return;
   ec.cam = null; ec.path = null;
   ecv.pause(); ecv.removeAttribute("src"); ecv.load();
-  ecDrop(false);
   ecSync();
 }
 // Follows the clip: the same moment while it plays, is paused or is scrubbed (editor.js tick).
@@ -112,20 +111,12 @@ function ecFollow() {
 // For the export: where it goes, or null (then the new clip keeps it as a loose video).
 const clipCamPlace = () => (ecShown() ? ec.cam.place : null);
 $("ed-cam-on").onchange = (e) => { ec.on = e.target.checked; ecSync(); };
-function ecDrop(ask) {
-  clearTimeout(ec.sure);
-  ec.asked = ask;
-  $("ed-cam-drop").textContent = ask ? T("Yes, delete it") : T("Delete");
-  $("ed-cam-drop").classList.toggle("danger", ask);
-  if (ask) ec.sure = setTimeout(() => ecDrop(false), 4000);
-}
-$("ed-cam-drop").onclick = async () => {
-  if (!ec.asked) return ecDrop(true);
+holdTo($("ed-cam-drop"), async () => {
   const path = ec.path;
   clipCamClose();
   try { await invoke("clip_camera_drop", { path }); say(T("The camera of this clip is deleted.")); loadClips(); }
   catch (err) { say(err); clipCamOpen(path, () => ed.info?.path !== path); }   // still there: show it again
-};
+});
 listen("clip-camera", () => loadClips());
 
 // ---------- Settings → Clipping, and the question ----------
@@ -137,7 +128,6 @@ const drawAsk = camPick($("cam-ask-place"), $("cam-ask-box"), askPlace, () => {}
 async function saveCamPlace(place) {
   try { await invoke("set_camera_place", { place }); settings.camera_place = place; } catch (err) { say(err); }
 }
-let camNow = "off";
 function camState(s) {
   camNow = s;
   $("clip-cam-state").textContent = !settings?.clip_camera ? T("Only while your camera is on in Discord. It is a loose video with your clip: you choose later whether it stays.")
@@ -146,7 +136,8 @@ function camState(s) {
       denied: T("Windows blocks the camera for apps. Allow it in Windows Settings → Privacy & security → Camera."),
       busy: T("Another program is looking at your camera. Close it and Clipper tries again.") }[s] || T("Waits until you clip and your camera is on in Discord.");
 }
-listen("camera-state", (e) => camState(e.payload));
+listen("camera-state", (e) => { camState(e.payload); syncDock(); });
+$("q-cam").onclick = () => ($("q-cam").classList.contains("warn") ? (openSettings(), showSection("clipping"), $("clip-cam").scrollIntoView({ block: "center" })) : setOption("clip_camera", !settings.clip_camera).then(clipCamSettings, say));
 function clipCamSettings() {
   const can = (settings.camera_possible && camList.length > 0) || settings.clip_camera;
   $("clip-cam").classList.toggle("hidden", !can && !camList.length && !settings.camera_id);
@@ -165,13 +156,13 @@ function clipCamSettings() {
   $("opt-camera_share").checked = settings.camera_share;
   setPlace.v = settings.camera_place;
   drawSet();
-  invoke("camera_state").then(camState).catch(() => {});
+  syncDock();
+  invoke("camera_state").then(camState).then(() => syncDock()).catch(() => {});
 }
 $("opt-clip_camera").onchange = (e) => setOption("clip_camera", e.target.checked).then(clipCamSettings, say);
 $("su-cam-on").onchange = (e) => setOption("clip_camera", e.target.checked).then(clipCamSettings, say);
 $("opt-camera_share").onchange = (e) => setOption("camera_share", e.target.checked).catch(say);
 // Which camera, and can Clipper see it while Discord uses it (camera_test.rs)? In Settings and in the guide.
-let camList = [];
 async function loadCameras() {
   camList = await invoke("list_cameras").catch(() => null) || [];
   if (settings) clipCamSettings();
@@ -256,5 +247,5 @@ function camSendAsk(paths) {
     $("cam-send-with").focus({ preventScroll: true });
   });
 }
-I18N.onLang(() => { ecDrop(false); if (settings) camState(camNow); });
+I18N.onLang(() => { if (settings) camState(camNow); });
 if (settings) clipCamSettings();

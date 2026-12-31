@@ -7,7 +7,9 @@ them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 ## 0.10.0
 
 - The big editor: put your clips together in one video, with transitions, zooms, slow motion, freeze frames, text, photos, effects and music. Click Videos above your clips. Clipping goes on while you edit.
-- Basic, Normal and Advanced (Settings → Editor): choose how much of the editor you see.
+- Simple or Advanced (Settings → Editor): choose how much of the editor you see.
+- Report a problem sends your report, logs, pictures and clips right from Clipper. No browser and no account needed.
+- Linux: Clipper quits along when the PC goes off, without a pop-up about the tray.
 - Hide a name or a chat with a spot that moves along with it.
 - Your camera comes along with your clips, as a video of its own that you can place, shrink or leave out.
 - One of you makes the videos? Friends send their clips straight to that PC, encrypted and without a website in between, and get the finished video back.
@@ -17,6 +19,62 @@ them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 - Dates follow the date setting of your PC, and Minecraft clips have their logo with every launcher.
 - Windows: removing Clipper leaves the videos you made and your camera recordings alone.
 - Linux: all of this works on Linux too, also editor mode.
+
+## 0.10.0-test.28
+
+- Settings has one view: the short Simple page is gone. Everything is where it was, in the side bar.
+- Advanced editor: a slider for the speed, from ¼× to 4×.
+- Advanced editor: the three dots are on the left of the buttons at the top, and New video and Open a project file stand apart in the Videos menu.
+- The buttons above your clips are all the same height, and the gear looks the same everywhere.
+
+## 0.10.0-test.27
+
+- Advanced editor: a camera button under the picture (or the P key) saves what you see as a screenshot, with texts, effects and camera.
+- Advanced editor: search in the clips from friends too, and the panel keeps its width when you switch. The name of the video is always in a box.
+- Report a problem: Clipper says it when a file doesn't fit, and "Sent" goes away by itself.
+- Settings: you can hide your editor code again.
+- Windows: when the page stops, Clipper loads it again instead of staying black.
+- Your camera has a button in the bar at the bottom, next to the microphone.
+- Advanced editor: the panels slide open and closed, the play buttons have a bar of their own, and Settings is on the far right.
+- Zooming in: drag the picture to move it, scroll to go closer, and choose how it goes, such as Bounce or Slowly closer.
+- Effects: ready-made edits, such as Cinema with film bars that slide in and out.
+- Advanced editor: the settings on the right are clear groups that fold open and closed.
+- Deleting something for good: hold the button until its edge is full, instead of answering a question.
+- Take a clip out of a video: what lay on it goes too, and Clipper asks which transition stays when they were different.
+- Advanced editor: layers of your own. Add or delete a row, and choose its name, color and height.
+- Advanced editor: drag a clip onto a sound row to put only its sound there.
+- More grey buttons say why you can't use them.
+- Advanced editor: a nicer menu on the names of the rows, and bigger photos when there are only a few.
+- Advanced editor: Delete has its name on it, and Videos (to open another one) is at the top right.
+- Fixed: the full screen button of the advanced editor did nothing.
+- Fixed: the help for swapping a clip got stuck after the right mouse button.
+
+## 0.10.0-test.26
+
+- Saving a picture from a clip in the editor shows it: the picture flashes and flies into the camera button.
+- Report a problem: paste a screenshot or copied files with Ctrl+V.
+- Windows: games from Ubisoft Connect show their own picture.
+- Your camera is in the video from the very first frame. The first one was without it, also in the picture that a chat app shows.
+- Editor: open another video right from the one you are in, with the arrow next to its name. A pencil shows that you can change the name.
+- Editor: a button you can't use now says why when you point at it, and texts fit in the panel on the left again.
+- Settings: friends and clips in clearer words, and "Invite a friend" copies your code.
+- Editor: the panel on the left has its own box again, and more room between "From friends" / "My clips" and the clips.
+
+## 0.10.0-test.25
+
+- Report a problem: you can add clips too, not only pictures. Clipper makes a big clip smaller by itself.
+- Report a problem: what you type while a report is being sent is no longer lost.
+- Report a problem shows what you added: click a picture or a clip to see it big. Add files opens in the folder you picked from last time.
+- Settings → Editor is tidier: Which editor and Editor mode are one block, and what you rarely need is under More.
+- Windows: when a game keeps the graphics card so busy that the recorder is slow to stop, Clipper waits for it. A report now also shows whether the recorder kept up.
+
+## 0.10.0-test.24
+
+- Report a problem (Settings → Help) sends your report right from Clipper, with your pictures and the logs. No browser, no GitHub account, nothing to drag.
+- Two editors instead of three: Simple and Advanced, the same names as in Settings. Did you use Normal? You are in Advanced now, with everything you had.
+- The first time you open a clip or a video, Clipper asks which of the two you want. You can change it later in Settings → Editor.
+- Linux: when your PC goes off, Clipper quits along with it, without the pop-up that it runs in the tray.
+- Reports and the log say more about what went wrong, and less about what went fine.
 
 ## 0.10.0-test.23
 

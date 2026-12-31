@@ -50,7 +50,7 @@ mod outbox;
 #[cfg(test)]
 mod p2p_live;
 mod share_p2p;
-#[cfg(windows)]
+#[cfg_attr(not(windows), path = "session_end_linux.rs")]
 mod session_end;
 mod soundapps;
 mod updater;
@@ -341,14 +341,6 @@ async fn set_share_mb(state: tauri::State<'_, AppState>, mb: u32) -> Result<(), 
     u.save(&state.settings_file).map_err(|e| e.to_string())
 }
 
-/// Settings opens in Simple (true) or Advanced (false). A view choice: not undone by Cancel.
-#[tauri::command]
-async fn set_simple_settings(state: tauri::State<'_, AppState>, on: bool) -> Result<(), String> {
-    let mut u = state.user.lock().await;
-    u.simple_settings = on;
-    u.save(&state.settings_file).map_err(|e| e.to_string())
-}
-
 /// The settings of a new install: Settings shows a reset button next to a value
 /// that differs, and Simple counts what was changed in Advanced.
 #[tauri::command]
@@ -465,6 +457,12 @@ impl Drop for Storing {
 /// A clip was asked for and isn't in its folder yet: quitting waits for it.
 fn clips_busy() -> bool {
     STORING.load(Ordering::SeqCst) > 0 || CLIP_LEN.lock().unwrap().is_some_and(|(t, _)| t.elapsed() < std::time::Duration::from_secs(30))
+}
+
+/// A saved file for the log: too short, empty or a full drive shows at once.
+fn saved_line(p: &std::path::Path) -> String {
+    let gb = p.parent().and_then(inbox::free_space).unwrap_or(0) as f64 / 1e9;
+    format!("{} ({:.1} s, {:.1} MB, {gb:.0} GB free)", p.display(), clips::mp4_duration(p).unwrap_or(0.0), std::fs::metadata(p).map(|m| m.len()).unwrap_or(0) as f64 / 1e6)
 }
 
 /// The length a saved replay should get, if it was asked for recently.
@@ -850,7 +848,6 @@ struct SettingsView {
     accent_color: String,
     ui_scale: f64,
     share_mb: u32,
-    simple_settings: bool,
     screen_monitor: String,
     quality: String,
     version: String,
@@ -974,7 +971,6 @@ async fn get_settings(state: tauri::State<'_, AppState>) -> Result<SettingsView,
         accent_color: u.accent_color.clone(),
         ui_scale: u.ui_scale,
         share_mb: u.share_mb,
-        simple_settings: u.simple_settings,
         screen_monitor: u.screen_monitor.clone(),
         quality: u.quality.clone(),
         version: env!("CARGO_PKG_VERSION").to_string(),
@@ -1278,11 +1274,11 @@ async fn set_option(state: tauri::State<'_, AppState>, name: String, value: bool
 async fn set_audio(app: AppHandle, state: tauri::State<'_, AppState>, audio: AudioSettings) -> Result<(), String> {
     let audio = {
         let mut u = state.user.lock().await;
+        clog!("audio settings: {}", log::changed(&u.audio, &audio));
         u.audio = audio.clone();
         u.save(&state.settings_file).map_err(|e| e.to_string())?;
         u.audio_for(pergame::active().as_deref())   // a running game may have its own game sound
     };
-    clog!("audio settings: {audio:?}");
     let tracks_changed = {
         let mut s = state.obs.settings.lock().unwrap();
         let changed = recorder::sources_differ(&s.audio, &audio);
@@ -1524,47 +1520,45 @@ fn set_frame_color(app: AppHandle, color: String) -> bool {
     }
 }
 
-/// Report a problem: open a filled-in GitHub issue (personal
-/// details removed) in the browser; the user checks it and presses Submit.
-#[tauri::command]
-async fn report_github(app: AppHandle, text: String, pictures: Option<Vec<String>>) -> Result<(), String> {
-    use tauri_plugin_clipboard_manager::ClipboardExt;
-    clog!("problem report via GitHub: {}", text.chars().take(300).collect::<String>().replace('\n', " / "));
-    let pics = report::check_pictures(&pictures.unwrap_or_default()).map_err(|e| format!("{e:#}"))?;
-    let summary = report_summary(&app.state::<AppState>()).await;
-    // The logs as a file to drag into the issue (pasting was often skipped);
-    // with pictures, a folder holding the zip and the pictures.
-    let data_dir = app.state::<AppState>().obs.data_dir.clone();
-    let s = summary.clone();
-    let n = pics.len();
-    let made = tauri::async_runtime::spawn_blocking(move || {
-        if pics.is_empty() { report::report_zip(&data_dir, &s).map(|z| (None, z)) } else { report::report_folder(&data_dir, &s, &pics).map(|(d, z)| (Some(d), z)) }
-    }).await.map_err(|e| e.to_string())?;
-    let (folder, zip) = match made {
-        Ok((d, z)) => (d, Some(z)),
-        Err(e) if n > 0 => return Err(i18n::tf("Could not put the pictures together: {error}", &[("error", &format!("{e:#}"))])),
-        Err(e) => {
-            clog!("ERROR report zip: {e:#}");
-            (None, None)
-        }
-    };
-    let zip_name = zip.as_ref().and_then(|z| z.file_name()).map(|n| n.to_string_lossy().into_owned());
-    let (url, log) = report::github_issue(&text, &summary, zip_name.as_deref(), n);
-    app.clipboard().write_text(log).map_err(|e| i18n::tf("Could not copy the log: {error}", &[("error", &e)]))?;
-    // Explorer shows the zip (or the folder with the pictures) to drag into the issue: without
-    // it the log was never attached (0.6.9-0.6.11 tried without; owner wants it back).
-    match (&folder, &zip) {
-        (Some(d), _) => {
-            let opener = if cfg!(windows) { "explorer" } else { "xdg-open" };
-            let _ = std::process::Command::new(opener).arg(d).spawn();
-        }
-        (None, Some(z)) => { let _ = clips::reveal(z); }
-        _ => {}
+/// Videos of a report that are bigger than `mb` become smaller copies in `dir` (`report-progress`: pct).
+/// Gives what the originals were, for the status.
+async fn shrink_videos(app: &AppHandle, files: &mut [std::path::PathBuf], mb: f64, dir: &std::path::Path) -> Result<String, String> {
+    let mut were = String::new();
+    for (n, f) in files.iter_mut().enumerate().filter(|(_, f)| report::is_video(f) && needs_fit(f, mb)) {
+        let tools = tools_for(app).await?;
+        let info = editor::probe(&tools, f).await.map_err(|e| i18n::tf("Could not read the clip: {error}", &[("error", &format!("{e:#}"))]))?;
+        were += &format!("\nfile-{} was {:.0} MB: {}x{}, {:.0} fps, {:.1} s{}, sounds {:?}", n + 1, std::fs::metadata(&*f).map_or(0.0, |m| m.len() as f64 / 1e6),
+            info.width, info.height, info.fps, info.duration, if info.hdr { ", HDR" } else { "" }, info.sources.iter().map(|t| t.name.as_str()).collect::<Vec<_>>());
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        let req = editor::ExportRequest { path: info.path.clone(), end: info.duration, target_mb: Some(mb), ..Default::default() };
+        let h = app.clone();
+        *f = editor::export(&tools, dir, &info, &req, move |pc| { let _ = h.emit("report-progress", pc); }).await
+            .map_err(|e| { clog!("ERROR problem report: {e:#}"); i18n::tf("Could not make the copy: {error}", &[("error", &format!("{e:#}"))]) })?;
     }
-    tauri::async_runtime::spawn_blocking(move || report::open_in_browser(&url))
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| i18n::tf("Could not open the browser: {error}", &[("error", &e)]))
+    Ok(were)
+}
+
+/// Report a problem: the text, the logs (personal details removed), pictures and videos go to Clipper's server.
+#[tauri::command]
+async fn send_report(app: AppHandle, state: tauri::State<'_, AppState>, text: String, files: Vec<String>) -> Result<(), String> {
+    clog!("problem report: {}", text.chars().take(300).collect::<String>().replace('\n', " / "));
+    let (mut files, mb) = report::check_files(&files).map_err(|e| format!("{e:#}"))?;
+    let summary = report_summary(&state).await;
+    let (data_dir, t) = (state.obs.data_dir.clone(), text.clone());
+    let copies = data_dir.join("report-files");
+    let made = shrink_videos(&app, &mut files, mb, &copies).await;
+    let zip = match made {
+        Ok(were) => tauri::async_runtime::spawn_blocking(move || report::report_zip(&data_dir, &t, &(summary + &were), &files))
+            .await.map_err(|e| e.to_string()).and_then(|r| r.map_err(|e| format!("{e:#}"))),
+        Err(e) => Err(e),
+    };
+    let _ = std::fs::remove_dir_all(&copies);
+    let zip = zip?;
+    let size = zip.len();
+    report::send(&text, zip).await.map_err(|e| format!("{e:#}"))?;
+    clog!("problem report sent ({} KB)", size / 1024);
+    let _ = std::fs::remove_dir_all(state.obs.data_dir.join(report::PASTED));
+    Ok(())
 }
 
 /// Loudest level per input (dB) in the last ~10 s, from every meter event OBS sends: the
@@ -1662,7 +1656,7 @@ async fn report_summary_base(state: &AppState) -> String {
         let obs = state.obs.settings.lock().unwrap().clone();
         format!(
             "---\nVersion {} · {} · {}\nStatus: OBS {} · clipping {} · recording {} · screen mode {} · game {}\n\
-             Quality {} ({}x{}, encoder {}{}) · buffer {} s · screen {}\nAudio: {}\nAdded apps: {}",
+             Quality {} ({}x{}, encoder {}{}) · buffer {} s · screen {}\nChanged settings (the rest is as Clipper comes): {}",
             env!("CARGO_PKG_VERSION"),
             std::env::consts::OS,
             chrono::Local::now().format("%Y-%m-%d %H:%M:%S"),
@@ -1670,8 +1664,7 @@ async fn report_summary_base(state: &AppState) -> String {
             u.quality, obs.width, obs.height, gpu::detect().label(),
             format!("{}{}", if obs.force_cpu { ", forced CPU" } else { "" }, if obs.hdr { ", HDR (AV1)" } else { "" }),
             u.buffer_secs, u.screen_monitor,
-            serde_json::to_string(&u.audio).unwrap_or_default(),
-            u.custom_games.iter().map(|g| g.name.as_str()).collect::<Vec<_>>().join(", "),
+            log::changed(&settings::UserSettings::default(), &u),
         )
     }
 }
@@ -1909,7 +1902,7 @@ async fn start_clip_drag(app: AppHandle, paths: Vec<String>, max_mb: Option<f64>
         image::load_from_memory_with_format(&png, image::ImageFormat::Png).ok().map(|i| i.into_rgba8()).filter(|i| i.width() <= 512 && i.height() <= 512)
     });
     let pic = drag_picture(&app, first, files.len(), accent.unwrap_or([245; 3]), badge).await;
-    clog!("drag: {} in {} ms", if pic.is_some() { "own picture" } else { "no own picture" }, t.elapsed().as_millis());
+    if pic.is_none() || t.elapsed().as_millis() > 500 { clog!("drag: {} in {} ms", if pic.is_some() { "own picture" } else { "no own picture" }, t.elapsed().as_millis()); }
     #[cfg(windows)]
     let hwnd = app.get_webview_window("main").and_then(|w| w.hwnd().ok()).map(|h| h.0 as isize).unwrap_or(0);
     let (tx, rx) = tokio::sync::oneshot::channel();
@@ -1946,7 +1939,7 @@ async fn start_clip_drag(app: AppHandle, paths: Vec<String>, max_mb: Option<f64>
         false => (false, tauri::async_runtime::spawn_blocking(hypr::cursor_in_own).await.ok().flatten()),
     };
     let dropped = dropped && at.is_none();
-    clog!("drag: {n} file(s) {}", if dropped { "dropped" } else if at.is_some() { "let go in Clipper" } else { "cancelled" });
+    if dropped { clog!("drag: {n} file(s) dropped"); }
     Ok((dropped, at))
 }
 
@@ -1966,6 +1959,32 @@ fn allow_camera(w: &tauri::WebviewWindow) {
             Ok(())
         }));
         let _ = core.add_PermissionRequested(&ask, &mut 0);
+    });
+}
+
+/// The page runs in a process of its own. When that stops, the window stays black until Clipper is
+/// started again: load the page again, and say it in the log. (Its other processes come back by themselves.)
+#[cfg(windows)]
+fn revive_page(w: &tauri::WebviewWindow) {
+    use webview2_com::{Microsoft::Web::WebView2::Win32::*, ProcessFailedEventHandler};
+    let label = w.label().to_string();
+    let _ = w.with_webview(move |v| unsafe {
+        let Ok(core) = v.controller().CoreWebView2() else { return };
+        let last = std::sync::Mutex::new(None::<std::time::Instant>);
+        let failed = ProcessFailedEventHandler::create(Box::new(move |core, args| {
+            let (Some(core), Some(args)) = (core, args) else { return Ok(()) };
+            let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
+            args.ProcessFailedKind(&mut kind)?;
+            clog!("ERROR page process failed ({label}): kind {}", kind.0);
+            if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED {
+                // A page that stops again right away isn't loaded over and over.
+                let mut last = last.lock().unwrap();
+                if last.is_none_or(|t| t.elapsed().as_secs() > 20) { core.Reload()? }
+                *last = Some(std::time::Instant::now());
+            }
+            Ok(())
+        }));
+        let _ = core.add_ProcessFailed(&failed, &mut 0);
     });
 }
 
@@ -2096,17 +2115,59 @@ async fn pick_folder(app: AppHandle, start: Option<String>) -> Result<Option<Str
     Ok(picked.and_then(|p| p.into_path().ok()).map(|p| p.to_string_lossy().into_owned()))
 }
 
-/// Pictures for a problem report; starts in the Screenshots folder.
+/// A file for a problem report; `pic` is a video's still (none without ffmpeg).
+#[derive(Serialize)]
+struct ReportFile {
+    path: String,
+    video: bool,
+    pic: Option<String>,
+    mb: f64,
+}
+
+/// Pictures and videos for a problem report; opens in the folder of the last time. The page may
+/// show what was picked, wherever it is.
 #[tauri::command]
-async fn pick_pictures(app: AppHandle) -> Result<Vec<String>, String> {
+async fn pick_report_files(app: AppHandle, start: Option<String>) -> Result<Vec<ReportFile>, String> {
     use tauri_plugin_dialog::DialogExt;
-    let st = app.state::<AppState>();
-    let shots = st.clips_dir().join(clips::SCREENSHOTS);
-    let start = if shots.is_dir() { shots } else { st.clips_dir() };
-    let d = app.dialog().file().set_title(i18n::t("Add pictures to the report"))
-        .add_filter(i18n::t("Pictures"), &["png", "jpg", "jpeg", "gif", "webp"]).set_directory(start);
+    let mut d = app.dialog().file().set_title(i18n::t("Add files to the report"))
+        .add_filter(i18n::t("Pictures and videos"), &["png", "jpg", "jpeg", "gif", "webp", "mp4", "mkv", "mov"]);
+    if let Some(s) = start.filter(|s| std::path::Path::new(s).is_dir()) { d = d.set_directory(s) }
     let picked = tauri::async_runtime::spawn_blocking(move || d.blocking_pick_files()).await.map_err(|e| e.to_string())?;
-    Ok(picked.unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()).map(|p| p.to_string_lossy().into_owned()).collect())
+    Ok(report_files(&app, picked.unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok())).await)
+}
+
+/// The files that were copied in Explorer, for a paste in the problem report.
+#[tauri::command]
+async fn paste_report_files(app: AppHandle) -> Result<Vec<ReportFile>, String> {
+    let all = tauri::async_runtime::spawn_blocking(clips::copied_files).await.map_err(|e| e.to_string())?;
+    Ok(report_files(&app, all.into_iter().filter(|p| p.is_file() && report::takes(p))).await)
+}
+
+/// A picture on the clipboard (a screenshot) for the problem report, as the page got it.
+#[tauri::command]
+async fn paste_report_picture(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<Vec<ReportFile>, String> {
+    let ext = request.headers().get("x-ext").and_then(|v| v.to_str().ok()).filter(|e| ["png", "jpeg", "gif", "webp"].contains(e)).ok_or("not a picture")?;
+    let tauri::ipc::InvokeBody::Raw(b) = request.body() else { return Err("no data".into()) };
+    let dir = app.state::<AppState>().obs.data_dir.join(report::PASTED);
+    let p = dir.join(format!("{}.{ext}", now_ms()));
+    std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&p, b)).map_err(|e| e.to_string())?;
+    Ok(report_files(&app, std::iter::once(p)).await)
+}
+
+/// The report takes six; the page says so when there are more.
+async fn report_files(app: &AppHandle, all: impl Iterator<Item = std::path::PathBuf>) -> Vec<ReportFile> {
+    let data = app.state::<AppState>().obs.data_dir.clone();
+    let mut files = vec![];
+    for p in all.take(report::FILES_MAX + 1) {
+        let _ = app.asset_protocol_scope().allow_file(&p);
+        let video = report::is_video(&p);
+        let pic = match tools::installed(&data).filter(|_| video) {
+            Some(t) => thumbs::thumb(&t, &data.join("thumbs"), &p).await.ok().map(|t| t.0),
+            None => None,
+        };
+        files.push(ReportFile { mb: std::fs::metadata(&p).map_or(0.0, |m| m.len() as f64 / 1e6), path: p.to_string_lossy().into_owned(), video, pic });
+    }
+    files
 }
 
 #[derive(Serialize)]
@@ -2496,16 +2557,13 @@ async fn editor_thumbs(app: AppHandle) -> Result<Vec<(f64, String)>, String> {
     let info = st.editor.lock().await.clone().ok_or_else(|| i18n::t("No clip is open in the editor"))?;
     let tools = tools_for(&app).await?;
     let cache = std::path::PathBuf::from(&info.cache);
-    let t0 = std::time::Instant::now();
     if let Some(all) = thumbs::key(std::path::Path::new(&info.path)).and_then(|k| editor::kept_strip(&st.obs.data_dir.join("editor-strips"), &k)) {
-        clog!("editor: {} filmstrip images kept from before", all.len());
         return Ok(all);
     }
     let th = editor_job(&st, async move { editor::keyframe_thumbs(&tools, std::path::Path::new(&info.path), &cache, info.start, info.hdr).await })
-        .await
-        .unwrap_or_default();
-    clog!("editor: {} scrub images in {:.1} s", th.len(), t0.elapsed().as_secs_f64());
-    Ok(th)
+        .await;
+    if th.as_ref().is_some_and(|t| t.is_empty()) { clog!("editor: no scrub images"); }
+    Ok(th.unwrap_or_default())
 }
 
 /// More scrub images (about 900 for the whole clip), after editor_thumbs. Stopped when
@@ -2520,7 +2578,6 @@ async fn editor_thumbs_dense(app: AppHandle) -> Result<Vec<(f64, String)>, Strin
     if let Some(all) = editor::kept_strip(&root, &key) {
         return Ok(all);
     }
-    let t0 = std::time::Instant::now();
     let th = editor_job(&st, async move {
         // Its own work folder; it gets the clip's name when all pictures are there.
         let work = root.join(format!("{key}.{}", std::path::Path::new(&info.cache).file_name().and_then(|n| n.to_str()).unwrap_or("0")));
@@ -2532,7 +2589,7 @@ async fn editor_thumbs_dense(app: AppHandle) -> Result<Vec<(f64, String)>, Strin
     })
     .await
     .ok_or("stopped")?;
-    clog!("editor: {} filmstrip images in {:.1} s", th.len(), t0.elapsed().as_secs_f64());
+    if th.is_empty() { clog!("editor: no filmstrip images"); }
     Ok(th)
 }
 
@@ -2687,6 +2744,7 @@ async fn watch_events(app: AppHandle) {
             Event::Buffer { active, state } => {
                 hotkey::set_armed(active);
                 clog!("buffer {}", state.name());
+                modes::STOPPING.store(state == Output::Stopping, Ordering::SeqCst);
                 // Skipped right after "Clipper on/off" or "Game detected": they said it already.
                 if state == Output::Started {
                     notify::session_start();
@@ -2731,6 +2789,14 @@ async fn watch_events(app: AppHandle) {
                     }
                 }
                 clog!("OBS wrote {}", src.display());
+                #[cfg(windows)]
+                {
+                    let (h, asked) = (app.clone(), CLIP_LEN.lock().unwrap().map(|(t, _)| t.elapsed().as_secs_f64()));
+                    tauri::async_runtime::spawn(async move {
+                        let up = recorder::keeping_up(&h.state::<AppState>().obs).await.unwrap_or_default();
+                        clog!("{}recorder: {} s after the key, {up}", if asked.is_some_and(|s| s > 5.0) { "WARN " } else { "" }, asked.map_or("?".into(), |s| format!("{s:.1}")));
+                    });
+                }
                 store_clip(&app, src.to_string_lossy().into_owned()).await;
             }
             Event::Record { active, state, path } => {
@@ -2778,7 +2844,7 @@ async fn watch_events(app: AppHandle) {
                             drop(storing);
                             match adopted.map_err(anyhow::Error::from).and_then(|r| r) {
                                 Ok(p) => {
-                                    clog!("recording saved: {}", p.display());
+                                    clog!("recording saved: {}", saved_line(&p));
                                     notify::saved(&app, "recording", p.clone(), what);
                                     let _ = app.emit("clip-saved", p.to_string_lossy());
                                     captured(&app, &p, "recording");
@@ -2843,6 +2909,7 @@ async fn watch_events(app: AppHandle) {
             Event::Disconnected => {
                 clog!("OBS websocket disconnected");
                 hotkey::set_armed(false);
+                modes::STOPPING.store(false, Ordering::SeqCst);
                 {
                     let st = app.state::<AppState>();
                     st.rec_busy.store(false, Ordering::SeqCst);
@@ -3007,7 +3074,7 @@ async fn store_clip(app: &AppHandle, src: String) {
         drop(storing);
         match stored {
             Ok(p) => {
-                clog!("clip saved: {}", p.display());
+                clog!("clip saved: {}", saved_line(&p));
                 notify::saved(&app, "clip", p.clone(), folder);
                 let _ = app.emit("clip-saved", p.to_string_lossy());
                 captured(&app, &p, "clip");
@@ -3136,7 +3203,6 @@ pub fn run() {
             }
         }))
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_clipboard_manager::init())
         .invoke_handler(tauri::generate_handler![
             get_status, start_buffer, stop_buffer, save_clip, restart_recorder, list_clips, clip_thumb, get_settings, set_hotkey,
             camera_test::test_camera, camera_test::list_cameras, set_camera, clip_camera, clip_camera_place, clip_camera_drop, set_camera_place, camera_state, set_buffer, set_option, open_log_folder, open_licences, set_audio,
@@ -3145,14 +3211,14 @@ pub fn run() {
             remove_custom_game, set_meters,
             delete_clip, hold_delete, reveal_clip, open_clips_folder, game_icons,
             check_update, install_update, set_theme, set_accent, set_clip_len, set_game_override,
-            pick_pictures, editor_open, editor_export, editor_close, editor_track, editor_peaks, editor_thumbs, editor_thumbs_dense, editor_frame, ui_log, set_frame_color,
+            pick_report_files, paste_report_files, paste_report_picture, editor_open, editor_export, editor_close, editor_track, editor_peaks, editor_thumbs, editor_thumbs_dense, editor_frame, ui_log, set_frame_color,
             screenshot, rename_clip, set_favorite, set_storage_limit, combine_clips, finish_setup,
-            report_github, share_clip, pick_folder, set_clips_dir, whats_new, changelog_all,
-            set_clipping_enabled, set_clip_mode, set_hdr, toast_action, set_toast_kind, page_ready, set_ui_scale, set_share_mb, shared_sizes, set_language, prepare_share, start_clip_drag, clip_drag_let_go, set_simple_settings, setting_defaults,
+            send_report, share_clip, pick_folder, set_clips_dir, whats_new, changelog_all,
+            set_clipping_enabled, set_clip_mode, set_hdr, toast_action, set_toast_kind, page_ready, set_ui_scale, set_share_mb, shared_sizes, set_language, prepare_share, start_clip_drag, clip_drag_let_go, setting_defaults,
             editor_mode::set_editor_mode, editor_mode::editor_firewall, editor_mode::inbox_state, editor_mode::inbox_friend, editor_mode::inbox_seen,
             editor_mode::inbox_open, editor_mode::outbox_state, project::project_list, project::project_load, project::project_save, project::project_delete, project::project_copy, project::project_rename, project::project_pack, project::project_unpack, project::project_fonts,
             project::project_versions, project::project_version, project::project_import, project::project_cam, project::project_cam_done, project::project_cam_left, project::project_probe, project::project_strip,
-            project::project_wave, project::project_loud, project::project_track, project::project_text, project::project_export, project::project_export_stop, project::project_reveal,
+            project::project_wave, project::project_loud, project::project_track, project::project_text, project::project_export, project::project_frame, project::project_export_stop, project::project_reveal,
             editor_mode::editor_pair, editor_mode::editor_name, editor_mode::editor_unpair,
             editor_mode::send_to_editor, editor_mode::outbox_cancel, editor_mode::outbox_retry,
             editor_mode::videos_state, editor_mode::video_send, editor_mode::video_cancel, editor_mode::video_upload, editor_mode::video_uploaded
@@ -3166,6 +3232,8 @@ pub fn run() {
             std::fs::create_dir_all(&data_dir)?;
             // First, so whatever goes wrong below (an unreadable settings.json) is logged.
             log::init(log::prepare(&data_dir));
+            #[cfg(not(windows))]
+            session_end::watch(handle.clone());
             if let Some(m) = moved {
                 clog!("{m}");
             }
@@ -3197,6 +3265,8 @@ pub fn run() {
             let _main = main.build()?;
             #[cfg(windows)]
             allow_camera(&_main);
+            #[cfg(windows)]
+            revive_page(&_main);
             #[cfg(not(windows))]
             {
                 webkit::follow_screen_rate(&_main);
@@ -3269,7 +3339,14 @@ pub fn run() {
             let _ = std::fs::remove_dir_all(data_dir.join("editor-cache"));
             clean_share_dir(&data_dir);
             report::forget_todoist(&data_dir);
-            clog!("data {} | clips {}", data_dir.display(), clips_dir.display());
+            clog!("data {} | clips {} ({:.0} GB free)", data_dir.display(), clips_dir.display(), inbox::free_space(&clips_dir).unwrap_or(0) as f64 / 1e9);
+            let screens = app.available_monitors().unwrap_or_default();
+            clog!("screens: {}", screens.iter().map(|m| format!("{}x{} at {:.0}%", m.size().width, m.size().height, m.scale_factor() * 100.0)).collect::<Vec<_>>().join(", "));
+            std::thread::spawn(|| {
+                use sysinfo::{CpuRefreshKind, MemoryRefreshKind, RefreshKind, System};
+                let s = System::new_with_specifics(RefreshKind::nothing().with_cpu(CpuRefreshKind::nothing()).with_memory(MemoryRefreshKind::nothing().with_ram()));
+                clog!("PC: {}, {}, {:.0} GB memory", System::long_os_version().unwrap_or_default(), s.cpus().first().map(|c| c.brand().trim()).unwrap_or("?"), s.total_memory() as f64 / 1e9);
+            });
             if !user.clips_dir.is_empty() && clips_dir == default_clips_dir {
                 clog!("ERROR chosen clips folder {} is not available; using {}", user.clips_dir, clips_dir.display());
             }
@@ -3442,6 +3519,7 @@ pub fn run() {
             tauri::async_runtime::spawn(recover_leftovers(handle.clone(), std::time::SystemTime::now()));
             {
                 let dir = handle.state::<AppState>().obs.data_dir.join("thumbs");
+                let _ = std::fs::remove_dir_all(dir.with_file_name(report::PASTED));   // pasted, but never sent
                 tauri::async_runtime::spawn_blocking(move || thumbs::prune(&dir, 3000));
             }
             tauri::async_runtime::spawn(autobuffer::run(handle.clone()));
@@ -3574,7 +3652,21 @@ pub fn run() {
                 let _ = window.hide();
                 static TOLD: AtomicBool = AtomicBool::new(false);
                 if window.label() == "main" && !TOLD.swap(true, Ordering::SeqCst) {
-                    notify::info(window.app_handle(), i18n::k("Clipper runs in the tray"), "");
+                    let app = window.app_handle().clone();
+                    // Linux desktops close every window before the PC goes off: that is no choice for the tray.
+                    // Only a few seconds later it is known (they wait up to 2.5 s for the windows).
+                    #[cfg(not(windows))]
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_secs(4));
+                        if session_end::ending() {
+                            clog!("the window was closed because the PC goes off: quitting");
+                            app.exit(0);
+                        } else if app.get_webview_window("main").is_some_and(|w| !w.is_visible().unwrap_or(true)) {
+                            notify::info(&app, i18n::k("Clipper runs in the tray"), "");
+                        }
+                    });
+                    #[cfg(windows)]
+                    notify::info(&app, i18n::k("Clipper runs in the tray"), "");
                 }
             }
         })
@@ -3615,6 +3707,7 @@ pub fn run() {
                 hotkey::unbind();
                 state_file(None);
             }
+            log::quit();
         }
     });
 }

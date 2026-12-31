@@ -75,6 +75,15 @@ pub async fn save_buffer(rec: &ObsManager) -> Result<()> {
     r.map(drop)
 }
 
+/// Can the recorder keep up? Pictures it missed since it started: with a game that takes the whole
+/// graphics card the clip stands still, and saving waits for the pictures that are behind.
+pub async fn keeping_up(rec: &ObsManager) -> Option<String> {
+    let v = call(rec, "GetStats", json!({})).await.ok()?;
+    Some(format!("missed {}/{} pictures (graphics card busy), {}/{} (encoder behind), {:.1} ms a picture, {:.0} fps",
+        v["renderSkippedFrames"], v["renderTotalFrames"], v["outputSkippedFrames"], v["outputTotalFrames"],
+        v["averageFrameRenderTime"].as_f64().unwrap_or(0.0), v["activeFps"].as_f64().unwrap_or(0.0)))
+}
+
 /// How long the buffer runs; applies the next time it starts.
 pub async fn set_buffer_len(rec: &ObsManager, secs: u32) -> Result<()> {
     call(rec, "SetProfileParameter", json!({

@@ -91,9 +91,7 @@ function vidMenu(e, v, at) {
     null, ...send,
     { label: T("Show the exported video"), off: !v.file, click: run(() => invoke("project_reveal", { path: v.file })) },
     { label: T("Save as one file"), sub: T("With all clips in it, for another PC or to keep."), click: run(async () => { if (await invoke("project_pack", { id: v.id })) moSay(T("The project file is ready.")); }) },
-    null, { label: T("Delete this video"), sub: T("Your clips stay. Only the timeline goes."), danger: true, click: () => tmMenu(x, y, [
-      { label: T("Yes, delete this video"), danger: true, click: run(() => invoke("project_delete", { id: v.id })) },
-      { label: T("No, keep it"), click: () => {} }], v.name) },
+    null, { label: T("Delete this video"), sub: T("Hold the button. Your clips stay."), danger: true, hold: true, click: run(() => invoke("project_delete", { id: v.id })) },
   ], v.name);
 }
 const vidRename = (v, x, y) => nameBox(T("Name of the video"), v.name, 80, x, y, (name) => { if (name) invoke("project_rename", { id: v.id, name }).catch(say); });

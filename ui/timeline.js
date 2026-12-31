@@ -2,10 +2,28 @@
 const TL = { ruler: 24, lane: 36, main: 62, gap: 4, pad: 14 };
 const tlEls = new Map();
 const tlBox = $("st-tl");
-const tlRows = () => ({ up: Math.max(1, ...st.doc.layers.filter((l) => !isSound(l)).map((l) => l.lane + 1)), down: Math.max(1, ...st.doc.layers.filter(isSound).map((l) => l.lane + 1)) });
+// A row someone added stays when it is empty (`keep`), and has its own height (`h`, times the normal one).
+const tlKept = (sound) => (st.doc.rows?.[sound ? "s" : "v"] || []).flatMap((r, n) => (r?.keep ? [n] : []));
+const tlCount = (sound) => Math.max(0, ...st.doc.layers.filter((l) => isSound(l) === sound).map((l) => l.lane + 1), ...tlKept(sound).map((n) => n + 1));
+const tlRows = () => ({ up: Math.max(1, tlCount(false)), down: Math.max(1, tlCount(true)) });
+const tlTimes = (r) => clamp(+r?.h || 1, .5, 3);
+const tlLane = (sound, n) => Math.max(18, Math.round(TL.lane * tlTimes(st.doc.rows?.[sound ? "s" : "v"]?.[n])));
+const tlMain = () => Math.max(30, Math.round(TL.main * tlTimes(st.doc.rows?.c)));
+/** Where a row begins, from the top of the clips: above them (less than 0) or below. */
+function tlOff(sound, n) {
+  let y = sound ? tlMain() + TL.gap : 0;
+  for (let k = 0; k < (sound ? n : n + 1); k++) y += (sound ? 1 : -1) * (tlLane(sound, k) + TL.gap);
+  return y;
+}
+/** The row that begins nearest to there. */
+function tlNear(sound, y) {
+  let n = 0;
+  while (n < 99 && Math.abs(tlOff(sound, n + 1) - y) < Math.abs(tlOff(sound, n) - y)) n++;
+  return n;
+}
 const tlTop = (i, rows = tlRows()) => {
-  const step = TL.lane + TL.gap, main = TL.ruler + rows.up * step;
-  return i === "main" || inMain(i.id) ? main : isSound(i) ? main + TL.main + TL.gap + i.lane * step : TL.ruler + (rows.up - 1 - i.lane) * step;
+  const main = TL.ruler - tlOff(false, rows.up - 1);
+  return i === "main" || inMain(i.id) ? main : main + tlOff(isSound(i), i.lane);
 };
 const tlX = (f) => TL.pad + f * st.pps;
 const tlFrame = (clientX) => { const r = tlBox.getBoundingClientRect(); return (clientX - r.left + tlBox.scrollLeft - TL.pad) / st.pps; };
@@ -26,16 +44,17 @@ function tlMake(i) {
 function tlDraw(anim) {
   if (!st.doc) return;
   tlRowsFit();
-  const rows = tlRows(), s = starts(), step = TL.lane + TL.gap, lanes = $("st-lanes"), live = new Set(), move = anim && motionOk() && !tlDrag;
+  const rows = tlRows(), s = starts(), lanes = $("st-lanes"), live = new Set(), move = anim && motionOk() && !tlDrag;
   $("st-tl-in").style.width = tlX(total()) + Math.max(200, tlBox.clientWidth * .5) + "px";
-  $("st-tl-in").style.height = TL.ruler + (rows.up + rows.down) * step + TL.main + TL.gap + 8 + "px";
+  $("st-tl-in").style.height = tlTop("main", rows) + tlOff(true, rows.down) + 8 + "px";
+  tlBox.style.setProperty("--tl-main", tlMain() + "px");
   const put = (i, at) => {
     live.add(i.id);
     let e = tlEls.get(i.id), fresh = !e;
     if (fresh) { e = tlMake(i); tlEls.set(i.id, e); lanes.append(e); }
     const left = tlX(at), w = Math.max(6, i.len * st.pps - 1), top = tlTop(i, rows), old = e.at;
     e.at = { left, w, top };
-    e.style.left = left + "px"; e.style.width = w + "px"; e.style.top = top + "px";
+    e.style.left = left + "px"; e.style.width = w + "px"; e.style.top = top + "px"; e.style.height = (inMain(i.id) ? tlMain() : tlLane(isSound(i), i.lane)) + "px";
     const name = tlLabel(i);
     if (e.name !== name) { e.querySelector(".tl-name").textContent = e.name = name; }
     e.classList.toggle("gone", !!stMedia(i)?.gone);
@@ -53,7 +72,7 @@ function tlDraw(anim) {
   const cuts = st.doc.items.slice(1).map((i, k) => {
     const b = mk("button", "tl-cut" + (i.trans ? " on" : "")), d = transOf(k + 1);
     b.innerHTML = i.trans ? fxIco(i.trans.kind) : ico("plus"); b.dataset.cut = i.id;
-    b.style.left = tlX(s[k + 1]) + "px"; b.style.top = tlTop("main", rows) + TL.main / 2 + "px";
+    b.style.left = tlX(s[k + 1]) + "px"; b.style.top = tlTop("main", rows) + tlMain() / 2 + "px";
     b.title = i.trans ? TF("Transition: {name}", { name: transName(i.trans.kind) }) : T("Add a transition");
     b.setAttribute("aria-label", b.title);
     // Too close together to be buttons.
@@ -102,14 +121,14 @@ function tlPicturesNow() {
   for (const [id, e] of tlEls) {
     const i = findItem(id), m = stMedia(i);
     if (!i || !m || m.gone || e.at.left > to || e.at.left + e.at.w < from) continue;
-    const h = inMain(id) ? TL.main : TL.lane, per = FPS / val(i, "speed") * st.pps, strip = e.querySelector(".tl-strip"), wave = e.querySelector(".tl-wave");
+    const h = inMain(id) ? tlMain() : tlLane(isSound(i), i.lane), per = FPS / val(i, "speed") * st.pps, strip = e.querySelector(".tl-strip"), wave = e.querySelector(".tl-wave");
     if (strip) {
       const tw = h * 16 / 9;
       if (m.kind === "image") { strip.style.cssText = `background:url("${CSS.escape ? encodeURI(convertFileSrc(m.path)).replace(/"/g, "%22") : ""}") 0 0 / auto 100% repeat-x`; }
       else {
         const v = artOf(m, "strip");
         if (v) {
-          const [file, n, every] = v, a = Math.max(0, Math.floor((from - e.at.left) / tw)), b = Math.min(Math.ceil(e.at.w / tw), Math.ceil((to - e.at.left) / tw)), key = [file, a, b, per, val(i, "in"), JSON.stringify(i.slow)].join();
+          const [file, n, every] = v, a = Math.max(0, Math.floor((from - e.at.left) / tw)), b = Math.min(Math.ceil(e.at.w / tw), Math.ceil((to - e.at.left) / tw)), key = [file, h, a, b, per, val(i, "in"), JSON.stringify(i.slow)].join();
           if (strip.key !== key) {
             strip.key = key;
             const url = `url("${convertFileSrc(file)}")`, tiles = [];
@@ -155,7 +174,7 @@ function stTick() {
     const x = tlX(st.t) - tlBox.scrollLeft;
     if (x > tlBox.clientWidth - 60 || x < 0) tlBox.scrollLeft = tlX(st.t) - 80;
     if (st.stopAt && st.t >= st.stopAt) { st.stopAt = null; stPause(); }
-  } else $("st-split").disabled = !splitAt().length;
+  } else stCanSplit();
   tmRun("tick"); pickBox();
 }
 tlBox.addEventListener("scroll", () => { tlPictures(); tlRuler(); $("st-ruler").style.transform = `translate(${tlBox.scrollLeft}px,${tlBox.scrollTop}px)`; });
@@ -296,7 +315,10 @@ function tlMove(e) {
   }
   const dx = (f - d.f0) * st.pps, dy = e.clientY - d.y;
   if (d.main) {
-    d.dx = dx; d.dy = clamp(dy, -14, 14);
+    // On the sound rows: only its sound goes there, and the clip stays.
+    const low = d.group.length === 1 && LV.now > 1 && looseCan(i) && e.clientY - tlBox.getBoundingClientRect().top + tlBox.scrollTop > tlTop("main") + tlOff(true, 0);
+    if (low !== !!d.low) { d.low = low; tlBox.classList.toggle("to-sound", low); }
+    d.dx = dx; d.dy = low ? tlMain() * .6 : clamp(dy, -14, 14);
     d.el.style.transform = `translate(${d.dx}px,${d.dy}px)`;
     // Past the middle of a neighbour: they change places. Several clips move as one block.
     const g = d.group, len = g.reduce((a, x) => a + x.len, 0), mid = d.start + (f - d.f0) + len / 2, rest = d.order.filter((x) => !g.includes(x));
@@ -327,8 +349,7 @@ function tlMove(e) {
     l.at = from + i.at - d.start;
     if (el) { el.style.left = tlX(l.at) + "px"; el.at.left = tlX(l.at); }
   }
-  const up = isSound(i) ? 1 : -1;
-  i.lane = Math.max(0, base.lane + up * Math.round(dy / (TL.lane + TL.gap)));
+  i.lane = tlNear(isSound(i), tlOff(isSound(i), base.lane) + dy);
   d.el.style.left = tlX(i.at) + "px"; d.el.at.left = tlX(i.at);
   d.el.style.transform = `translateY(${dy}px)`;
 }
@@ -383,6 +404,10 @@ function tlUp(e) {
   const now = shot();
   const from = d.el.getBoundingClientRect();
   d.el.style.transform = "";
+  if (d.low) {
+    tlBox.classList.remove("to-sound");
+    if (e.type === "pointerup") { [st.doc.items, st.doc.layers] = JSON.parse(d.was); landing(); return looseSound(findItem(d.i.id)); }
+  }
   if (now === d.was) { tlDraw(false); return landing(); }
   const after = JSON.parse(now);
   [st.doc.items, st.doc.layers] = JSON.parse(d.was);
@@ -415,8 +440,9 @@ function dragIn(e, el, click, drop) {
   const place = (v) => {
     const r = tlBox.getBoundingClientRect(), y = v.clientY - r.top + tlBox.scrollTop, inside = v.clientX > r.left && v.clientX < r.right && v.clientY > r.top && v.clientY < r.bottom;
     if (!inside) return null;
-    const main = tlTop("main"), rows = tlRows();
-    return { f: Math.max(0, tlFrame(v.clientX)), main: y >= main - 4 && y < main + TL.main + 4, lane: Math.max(0, rows.up - 1 - Math.floor((y - TL.ruler) / (TL.lane + TL.gap))) };
+    const main = tlTop("main"); let lane = 0;
+    while (lane < tlRows().up - 1 && y - main < tlOff(false, lane)) lane++;
+    return { f: Math.max(0, tlFrame(v.clientX)), main: y >= main - 4 && y < main + tlMain() + 4, lane };
   };
   const paint = () => { ghost.style.transform = `translate(${pos.x}px,${pos.y}px) scale(${size})`; };
   const step = () => {

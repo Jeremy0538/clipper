@@ -63,7 +63,7 @@ const PANELS = {
   help: () => helpPanel(),
 };
 function filesPanel(sound) {
-  const add = mk("button", "primary wide", sound ? T("Add sound") : T("Add photos or videos")), grid = mk("div", sound ? "st-list" : "st-grid");
+  const add = mk("button", sound ? "primary wide" : "wide st-import", sound ? T("Add sound") : T("Add photos or videos")), grid = mk("div", sound ? "st-list" : "st-grid");
   add.onclick = () => importFiles(sound);
   for (const [k, m] of Object.entries(st.doc.media)) {
     if (!m.added || (m.kind === "audio") !== sound) continue;
@@ -76,20 +76,37 @@ function filesPanel(sound) {
     e.onkeydown = (ev) => { if (ev.key === "Enter") mediaLayer(k, st.t); };
     grid.append(e);
   }
+  grid.classList.toggle("few", grid.childElementCount < 5);   // room enough: bigger
   const v = [add, grid];
   return sound ? auPanel(v) : v;
 }
 
 // ---------- right ----------
+const NEW_ROWS = ".st-row, .st-zoomed, .fx-looks", panelRow = (e) => e.className + (e.querySelector("span")?.firstChild?.textContent || "");
+// Every group folds open and closed, and stays that way for the next clip. The first three are open.
+const foldKept = () => { try { return JSON.parse(localStorage.getItem("st-folds")) || {}; } catch { return {}; } };
+function foldPut(b, open, slide) {
+  b.classList.toggle("shut", !open); b.firstChild.setAttribute("aria-expanded", String(open));
+  if (slide && open && motionOk()) for (const e of [...b.children].slice(1)) e.animate([{ height: 0, opacity: 0, overflow: "clip" }, { height: e.offsetHeight + "px", opacity: 1, overflow: "clip" }], { duration: 200, easing: EASE });
+}
+function foldable(b, n) {
+  const h = b.firstChild, name = h.textContent;
+  b.classList.add("st-fold"); h.tabIndex = 0; h.setAttribute("role", "button");
+  foldPut(b, !!b.querySelector(".st-zoomed.on") || (foldKept()[name] ?? n < 3));
+  h.onclick = () => { const open = b.classList.contains("shut"); foldPut(b, open, true); localStorage.setItem("st-folds", JSON.stringify({ ...foldKept(), [name]: open })); };
+  h.onkeydown = (e) => { if (e.key === "Enter" && e.target === h) { e.preventDefault(); h.click(); } };
+}
 let shown = "";
 function inspect() {
   if (!st.doc) return;
   const i = only(), box = $("st-inspect"), key = st.cut ? "cut" + st.cut : i ? i.id : "n" + st.sel.size;
   // While a slider is held or a text is typed, its own controls stay.
   if (box.contains(document.activeElement) && box.contains(document.activeElement) && key === shown && /^(range|textarea)$/.test(document.activeElement.type)) return box.dispatchEvent(new Event("st-sync"));
-  const open = key === shown && box.querySelector("details")?.open, top = key === shown ? box.scrollTop : 0;
+  const had = key === shown && new Set([...box.querySelectorAll(NEW_ROWS)].map(panelRow)), top = key === shown ? box.scrollTop : 0;
   box.replaceChildren(...(st.cut ? cutPanel() : i ? itemPanel(i) : st.sel.size ? manyPanel() : [wholeVideo(), hint(T("Click a clip or a text on the timeline to change it.")), keysList()]));
-  if (open && box.querySelector("details")) box.querySelector("details").open = true;
+  if (i) [...box.children].filter((b) => b.matches(".st-block") && b.firstChild?.tagName === "H3").forEach(foldable);
+  // What a choice added unrolls.
+  if (had && motionOk()) for (const e of box.querySelectorAll(NEW_ROWS)) if (!had.has(panelRow(e)) && e.offsetHeight) e.animate([{ height: 0, opacity: 0, overflow: "clip" }, { height: e.offsetHeight + "px", opacity: 1, overflow: "clip" }], { duration: 200, easing: EASE });
   box.scrollTop = top;
   document.body.classList.toggle("st-has-sel", !!(st.cut || st.sel.size));
   if (key !== shown) for (const [n, e] of [...box.children].entries()) if (motionOk()) e.animate([{ opacity: 0, transform: "translateX(12px)" }, { opacity: 1, transform: "none" }], { duration: 200, delay: Math.min(n, 6) * 18, easing: EASE, fill: "backwards" });
@@ -99,18 +116,33 @@ function inspect() {
 }
 let layFor = "", lookFor = "";   // what those tabs were made for
 const lookKind = () => { const i = st.doc && lookOn()[0]; return i && !i.m ? "text" : ""; };
-function slider(label, { min, max, step = 1, get, set, fmt, key, tick }) {
+// `late`: the change is made on letting go, once (with what lies on the clip moving along).
+function slider(label, { min, max, step = 1, get, set, fmt, key, tick, late }) {
   const row = mk("label", "st-row"), head = mk("span", "", label), out = mk("output"), r = mk("input");
   r.type = "range"; Object.assign(r, { min, max, step, value: get() });
   const show = () => { out.textContent = fmt(+r.value); };
   // With the arrow keys a step is smaller than the pull of the middle: only the mouse sticks there.
   let keys = false;
   r.onkeydown = () => { keys = true; }; r.onpointerdown = () => { keys = false; };
-  r.oninput = () => { let v = +r.value; if (tick != null && !keys && Math.abs(v - tick) < (max - min) * .02) r.value = v = tick; show(); stEdit(() => set(v), { key, anim: false }); };
-  onSync(r, () => { if (document.activeElement !== r) { r.value = get(); show(); } });
+  r.oninput = () => { let v = +r.value; if (tick != null && !keys && Math.abs(v - tick) < (max - min) * .02) r.value = v = tick; show(); if (!late) stEdit(() => set(v), { key, anim: false }); };
+  if (late) r.onchange = () => stEdit(() => set(+r.value), { ...late, key });
+  onSync(r, () => { if (late || document.activeElement !== r) { r.value = get(); show(); } });
   show();
   head.append(out); row.append(head, r);
   return row;
+}
+const SPEEDS = [[.25, "¼×"], [.5, "½×"], [1, K("Normal")], [1.5, ""], [2, "2×"], [4, "4×"]];
+// The clip keeps the same piece of the file, so its zooms and slow moments go along.
+function speedSet(i, s) {
+  const k = val(i, "speed") / s;
+  for (const z of [...(i.zooms || []), ...(i.slow || [])]) { z.at = Math.round(z.at * k); z.len = Math.round(z.len * k); }
+  i.speed = s; i.len = clamp(Math.round(i.len * k), 6, room(i));
+}
+function speedBlock(i, main) {
+  const now = () => findItem(i.id) || i, times = (s) => `${s.toLocaleString(LOC())}×`, snap = (x) => Math.round(2 ** x * 20) / 20;   // the middle of the slider is the normal speed
+  const c = chips("", SPEEDS.map(([s, t]) => [s, t ? T(t) : times(s)]), val(i, "speed"), (s) => stEdit(() => speedSet(now(), s), { ripple: main }));
+  onSync(c, () => c.querySelectorAll("button").forEach((b, n) => { const on = SPEEDS[n][0] === val(now(), "speed"); b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on)); }));
+  return block(T("Speed"), slider(T("How fast"), { min: -2, max: 2, step: .01, get: () => Math.log2(val(now(), "speed")), set: (x) => speedSet(now(), snap(x)), fmt: (x) => times(snap(x)), key: "speed" + i.id, tick: 0, late: { ripple: main } }), c);
 }
 // Until `e` is no longer in the panel; without that, old sliders keep listening for ever.
 function onSync(e, f) {
@@ -156,12 +188,13 @@ function zoomBlock(i) {
   (i.zooms || []).forEach((z, k) => {
     const on = st.zoom === k, c = mk("div", "st-zoomed" + (on ? " on" : ""));
     if (!on) { c.append(btn(TF("Zoom at {time}", { time: stTime(z.at) }), () => { st.zoom = k; stSeek(starts()[st.doc.items.indexOf(i)] + z.at + Math.floor(z.len / 2)); tlMarks(); inspect(); }, "wide")); v.push(c); return; }
-    c.append(hint(T("Click in the video where to zoom.")),
-      slider(T("How close"), { min: 110, max: 500, step: 5, get: () => z.s * 100, set: (x) => { cur(i, k).s = x / 100; }, fmt: (x) => (x / 100).toLocaleString(LOC(), { maximumFractionDigits: 1 }) + "×", key: "zs" + i.id + k }),
+    c.append(hint(T("Click in the video what to look at. Drag to move it, scroll to go closer.")),
+      chips(T("Effect"), Object.entries(ZOOM_WAYS).map(([w, name]) => [w, T(name)]), zoomWay(z), (w) => zoomTo(i.id, k, w)),
+      slider(T("How close"), { min: 110, max: 500, step: 5, get: () => (z.way === "slow" ? z.to : z).s * 100, set: (x) => { const q = cur(i, k); (q.way === "slow" ? q.to : q).s = x / 100; }, fmt: (x) => (x / 100).toLocaleString(LOC(), { maximumFractionDigits: 1 }) + "×", key: "zs" + i.id + k }),
       slider(T("How long"), { min: 12, max: Math.max(12, i.len - z.at), get: () => z.len, set: (x) => { cur(i, k).len = x; }, fmt: secsText, key: "zl" + i.id + k }),
       slider(T("Zoom in and out time"), { min: 1, max: 60, get: () => z.ease, set: (x) => { cur(i, k).ease = x; }, fmt: (x) => (x < 4 ? T("At once") : secsText(x)), key: "ze" + i.id + k }),
       ...tmPanel("zoom", i, k),
-      btn(T("Remove this zoom"), () => { st.zoom = null; stEdit(() => { i.zooms.splice(k, 1); if (!i.zooms.length) delete i.zooms; }); }, "small"));
+      btn(T("Remove this zoom"), () => { st.zoom = null; stEdit(() => { i.zooms.splice(k, 1); if (!i.zooms.length) delete i.zooms; }); }, "danger wide"));
     v.push(c);
   });
   const add = btn(T("Zoom in here"), () => {
@@ -175,6 +208,27 @@ function zoomBlock(i) {
   return block(T("Zoom"), ...v, add);
 }
 const cur = (i, k) => i.zooms[k];
+// How a zoom goes. The first three are only its time; `bounce` goes a little too far and back (player.js and
+// render.rs), and `way` is a zoom that moves (`to`) without going anywhere else.
+const ZOOM_WAYS = { smooth: K("Smooth"), fast: K("Fast"), once: K("At once"), bounce: K("Bounce"), slow: K("Slowly closer"), back: K("Slowly back") };
+const zoomWay = (z) => z.way || (z.bounce ? "bounce" : z.ease < 4 ? "once" : z.ease <= 10 ? "fast" : "smooth");
+function zoomTo(id, k, w) {
+  stEdit(() => {
+    const z = findItem(id).zooms[k], s = z.way === "slow" ? z.to.s : z.s;
+    if (z.way || w === "slow" || w === "back") delete z.to;
+    delete z.way; delete z.bounce; z.s = s; z.ease = { fast: 8, once: 1, bounce: 18, back: 8 }[w] || 20;
+    if (w === "bounce") z.bounce = true;
+    if (w === "slow") { z.way = w; z.to = { x: z.x, y: z.y, s }; z.s = 1.1; }
+    if (w === "back") { z.way = w; z.to = { x: z.x, y: z.y, s: 1.1 }; }
+  });
+  const i = findItem(id), z = i.zooms[k], at = tmStart(i) + z.at;
+  inspect(); stSeek(Math.max(0, at - 20)); st.stopAt = at + z.len + 15; stPlay();
+}
+/** The part of a zoom you are setting now: how it is, or where it ends. */
+const zoomPart = (z) => (z.way === "slow" || z.to && !z.way && tmEnd ? z.to : z);
+function zoomEdit(id, k, f, opts) {
+  stEdit(() => { const z = findItem(id).zooms[k], q = zoomPart(z); f(q); if (z.way) { z.x = z.to.x = q.x; z.y = z.to.y = q.y; } }, opts);
+}
 // Nothing selected: how long the video is and how many clips are in it.
 function wholeVideo() {
   const head = mk("div", "st-title"), n = st.doc.items.length;
@@ -198,11 +252,7 @@ function itemPanel(i) {
   if (main) v.push(zoomBlock(i), ...tmPanel("zoomed", i));
   if (!main && m.kind === "video") v.push(placeBlock(i));
   v.push(volumeBlock(i));
-  if (m.kind !== "image") v.push(block(T("Speed"), chips("", [[.25, "¼×"], [.5, "½×"], [1, T("Normal")], [1.5, `${(1.5).toLocaleString(LOC())}×`], [2, "2×"], [4, "4×"]], val(i, "speed"), (s) => stEdit(() => {
-    const len = i.len * val(i, "speed") / s;
-    for (const z of [...(i.zooms || []), ...(i.slow || [])]) { z.at = Math.round(z.at * val(i, "speed") / s); z.len = Math.round(z.len * val(i, "speed") / s); }
-    i.speed = s; i.len = clamp(Math.round(len), 6, room(i));
-  }, { ripple: main }))));
+  if (m.kind !== "image") v.push(speedBlock(i, main));
   v.push(...tmPanel("speed", i), main || m.kind === "audio" ? fadeBlock(i) : moveBlock(i));
   if (m.kind !== "audio") {
     // A frozen picture has no sound (volumeBlock gave null) and no speed.
@@ -315,12 +365,26 @@ $("st-frame").addEventListener("pointerdown", (e) => {
   const r = $("st-frame").getBoundingClientRect(), px = (e.clientX - r.left) / r.width, py = (e.clientY - r.top) / r.height, i = picked(), z = i && st.zoom != null && i.zooms?.[st.zoom];
   stPause();
   if (z) {
-    // What is under the mouse goes to the middle.
-    const k = st.doc.items.indexOf(i), now = zoomAt(i, Math.floor(st.t) - starts()[k]) || { s: 1, x: .5, y: .5 };
-    const to = (p, f) => { const src = f * (1 - 1 / now.s) + p / now.s; return clamp((src - .5 / z.s) / (1 - 1 / z.s), 0, 1); };
-    const x = to(px, now.x), y = to(py, now.y);
-    stEdit(() => { Object.assign(i.zooms[st.zoom], { x, y }); });
-    return stSeek(starts()[k] + z.at + Math.floor(z.len / 2));
+    e.preventDefault();
+    const id = i.id, k = st.zoom, now = zoomAt(i, Math.floor(st.t) - tmStart(i)) || { s: 1, x: .5, y: .5 }, q = { ...zoomPart(z) }, key = "zd" + Date.now();
+    let moved = false;
+    // The picture goes along with the mouse.
+    const move = (v) => {
+      const dx = v.clientX - e.clientX, dy = v.clientY - e.clientY;
+      if (!moved) { if (Math.hypot(dx, dy) < 4) return; moved = true; tmZoomShow(findItem(id), z); }
+      zoomEdit(id, k, (o) => { o.x = clamp(q.x - dx / r.width / (q.s - 1), 0, 1); o.y = clamp(q.y - dy / r.height / (q.s - 1), 0, 1); }, { key, anim: false });
+      lastAt = Date.now();
+    };
+    const up = (v) => {
+      removeEventListener("pointermove", move); removeEventListener("pointerup", up); removeEventListener("pointercancel", up);
+      if (moved || v.type !== "pointerup") return;
+      // A click: what is under the mouse goes to the middle.
+      const to = (p, f) => { const src = f * (1 - 1 / now.s) + p / now.s; return clamp((src - .5 / q.s) / (1 - 1 / q.s), 0, 1); };
+      zoomEdit(id, k, (o) => { o.x = to(px, now.x); o.y = to(py, now.y); });
+      const n = findItem(id); tmZoomShow(n, n.zooms[k]);
+    };
+    addEventListener("pointermove", move); addEventListener("pointerup", up); addEventListener("pointercancel", up);
+    return;
   }
   const corner = e.target.id === "st-size", mine = i && boxOf(i), inside = (q) => q && px * st.doc.w >= q.x && px * st.doc.w <= q.x + q.w && py * st.doc.h >= q.y && py * st.doc.h <= q.y + q.h;
   let it = corner || inside(mine) ? i : null;
@@ -344,4 +408,11 @@ $("st-frame").addEventListener("pointerdown", (e) => {
   addEventListener("pointermove", move); addEventListener("pointerup", up); addEventListener("pointercancel", up);
   e.preventDefault();
 });
+$("st-frame").addEventListener("wheel", (e) => {
+  const i = st.doc && picked(), k = st.zoom, z = i && k != null && i.zooms?.[k];
+  if (!z || !e.deltaY) return;
+  e.preventDefault(); stPause();
+  zoomEdit(i.id, k, (o) => { o.s = clamp(o.s * (e.deltaY < 0 ? 1.06 : 1 / 1.06), 1.1, 5); }, { key: "zw" + i.id + k, anim: false });
+  const n = findItem(i.id); tmZoomShow(n, n.zooms[k]);
+}, { passive: false });
 $("st-frame").addEventListener("dblclick", () => { if (only() && !only().m) $("st-inspect").querySelector("textarea")?.focus(); });

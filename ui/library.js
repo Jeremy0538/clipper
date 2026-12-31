@@ -696,8 +696,8 @@ function syncSelection() {
   $("sel-combine").disabled = !canCombine;
   $("sel-combine").title = canCombine ? T("Join the selected videos into one, in the order of their numbers")
     : selected.some(isImage) ? T("Screenshots can't be combined: select only videos") : T("Select two or more videos to join them into one");
-  $("sel-delete").disabled = !selected.length;
-  $("sel-send").disabled = !selected.length || selected.every(isImage);
+  stCan("sel-delete", selected.length, "", T("Select something first"));
+  stCan("sel-send", selected.length && !selected.every(isImage), "", selected.length ? T("Screenshots can't be sent: select a video too") : T("Select something first"));
   for (const el of document.querySelectorAll("#clips > .clip")) {
     const i = selected.indexOf(el.dataset.path);
     const was = el.classList.contains("selected");
@@ -1236,4 +1236,4 @@ syncSelection();
 // Started here, not in main.js: their answers redraw the library, which must be loaded by then.
 loadClips();
 loadIcons();
-loadGames();
+settingsReady.then(loadGames);   // its rows show the settings

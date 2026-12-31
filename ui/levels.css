@@ -1,4 +1,4 @@
-/* Three editors in one (levels.js). What is not in the chosen one gets .lv-off or is named here. */
+/* Two editors in one (levels.js). What is not in the chosen one gets .lv-off or is named here. */
 .lv-off { display:none !important; }
 .lv-1 :is(#st-copy, #tm-tools, #st-pick, .tl-side, .tm-l, .tm-r), .lv-2 :is(#tm-snap, #tm-give) { display:none !important; }
 :is(.lv-1, .lv-2) :is(.au-grip, .au-line, #au-meter, #tm-map) { display:none !important; }
@@ -7,3 +7,6 @@
 .st-head #st-name { text-overflow:ellipsis; } .st-head > button { flex-shrink:0; }
 .lv-more { align-self:stretch; width:100%; min-height:32px; margin-top:12px; background:transparent; border:1px dashed var(--ctl-border); color:var(--dim); font-size:12.5px; }
 .lv-more:hover { color:var(--fg); }
+#lv-ask .cam-ask-body { overflow:visible; }
+#lv-ask button { display:grid; justify-content:start; justify-items:start; gap:2px; height:auto; padding:12px 14px; text-align:left; white-space:normal; }
+#lv-ask small { color:var(--dim); font-size:12.5px; font-weight:400; }

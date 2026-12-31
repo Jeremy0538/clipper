@@ -22,7 +22,7 @@ const tmKept = (v) => TM.keep.forEach((k, n) => { if (v?.[n]) st.doc[k] = v[n]; 
 const tmSnaps = (not) => TM.snaps.flatMap((f) => f(not));
 const tmPanel = (where, ...a) => (TM.panel[where] || []).flatMap((f) => f(...a) || []).filter(Boolean);
 const tmSpeed = (i, local) => (i.slow && TM.speed ? TM.speed(i, local) : val(i, "speed"));
-const tmExport = (data) => { for (const [, f] of [...TM.out].sort((a, b) => a[0] - b[0])) f(data); return data; };
+const tmExport = (data, until = Infinity) => { for (const [n, f] of [...TM.out].sort((a, b) => a[0] - b[0])) if (n < until) f(data); return data; };
 const tmMusic = (l) => isSound(l) && l.len > 15 * FPS && !stMedia(l)?.of;   // stays where it is; `of`: the sound of a clip, that goes along
 const tmStart = (i) => (inMain(i.id) ? starts()[st.doc.items.indexOf(i)] : i.at);
 const tmWhen = (f) => document.addEventListener("DOMContentLoaded", f);
@@ -57,7 +57,7 @@ const TM_PIC = {
   71: '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5M8.5 11l2 2 3.5-3.5"/>',
   90: '<path d="M5 7h14M9.5 7V4.5h5V7M7 7l1 13h8l1-13"/>',
 };
-// `rows`: { label, key, sub, on, danger, off, click }, or null for a line.
+// `rows`: { label, key, sub, val (at the right), pic (else by `g`), on, danger, off, click }, or null for a line.
 function tmMenu(x, y, rows, title) {
   closeShare();
   const menu = mk("div", "share-menu mo-menu tm-menu");
@@ -68,12 +68,13 @@ function tmMenu(x, y, rows, title) {
     if (!o) { line = !!menu.querySelector("button"); continue; }
     if (line) { menu.append(mk("hr")); line = false; }
     const b = mk("button", "share-opt" + (o.danger ? " danger-opt" : "") + (o.on ? " on" : "")), s = mk("span");
-    if (TM_PIC[o.g]) b.innerHTML = `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${TM_PIC[o.g]}</svg>`;
+    const pic = o.pic || TM_PIC[o.g]; if (pic) b.innerHTML = `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${pic}</svg>`;
     b.setAttribute("role", "menuitem"); b.disabled = !!o.off;
     s.append(mk("b", "", o.label)); if (o.sub) s.append(mk("small", "", o.sub));
     b.append(s);
     if (o.key) b.append(mk("kbd", "", o.key));
-    b.onclick = (e) => { e.stopPropagation(); closeShare(); o.click(); };
+    if (o.val) b.append(mk("i", "tm-val", o.val));
+    if (o.hold) holdTo(b, () => { closeShare(); o.click(); }); else b.onclick = (e) => { e.stopPropagation(); closeShare(); o.click(); };
     b.onpointermove = () => { if (!b.disabled && document.activeElement !== b) b.focus({ preventScroll: true }); };
     menu.append(b);
   }
@@ -147,7 +148,7 @@ addEventListener("keydown", (e) => {
   if (open?.classList.contains("tm-box")) { if (!/^F\d/.test(e.key)) e.stopImmediatePropagation(); return; }
   if (open) {
     const v = [...open.querySelectorAll("button:not(:disabled)")], n = v.indexOf(document.activeElement);
-    if (e.key === "Enter" || e.key === " ") { stop(); return v[n]?.click(); }
+    if (e.key === "Enter" || e.key === " ") { stop(); return v[n]?.hold ? v[n].hold(e) : v[n]?.click(); }
     stop();
     const to = { ArrowDown: n + 1, ArrowUp: n < 0 ? v.length - 1 : n - 1, Home: 0, End: v.length - 1, Tab: n + (e.shiftKey ? -1 : 1) }[e.key];
     if (to != null) v[(to + v.length) % v.length]?.focus();
@@ -260,7 +261,7 @@ TM.tick.push(() => {
 const tmFrame = (by) => { tmStop(); stSeek(st.t + by); tlShow(st.t); };
 Object.assign(TM.keys, {
   l: (e) => { if (!e.repeat) tmForward(); }, k: tmStop, j: (e) => { if (!e.repeat) tmBackward(); },
-  space: () => (tmBack ? tmStop() : false), arrowup: () => tmCut(-1), arrowdown: () => tmCut(1), "/": tmAround, f: () => $("st-full").click(),
+  space: () => (tmBack ? tmStop() : false), arrowup: () => tmCut(-1), arrowdown: () => tmCut(1), "/": tmAround, f: () => $("st-full").click(), p: () => stShot(),
   ",": () => tmFrame(-1), ".": () => tmFrame(1),
 });
 TM.menu.push((c) => (c.i || c.cut ? [] : [{ g: 60, label: T("Play around the playhead"), key: "/", off: !total(), click: tmAround }, { g: 61, label: T("To the cut before"), key: "↑", click: () => tmCut(-1) }, { g: 62, label: T("To the next cut"), key: "↓", click: () => tmCut(1) }]));
@@ -294,7 +295,7 @@ function tmRangeDraw() {
   r.b = Math.min(r.b, total()); r.a = Math.min(r.a, r.b);
   const w = (r.b - r.a) * st.pps, [go, x] = tmShade.querySelectorAll("button");
   for (const e of [tmBand, tmShade]) { e.style.left = tlX(r.a) + "px"; e.style.width = w + "px"; }
-  tmShade.style.setProperty("--mid", tlTop("main") + TL.main / 2 - 24 + "px");
+  tmShade.style.setProperty("--mid", tlTop("main") + tlMain() / 2 - 24 + "px");
   // Long music plays on, so the red stops above it.
   const hit = st.doc.layers.filter((l) => isSound(l) && l.at < r.b && l.at + l.len > r.a), low = Math.max(0, ...hit.filter((l) => !tmMusic(l)).map((l) => tlTop(l))), top = Math.min(...hit.filter(tmMusic).map((l) => tlTop(l)));
   tmShade.style.bottom = "auto"; tmShade.style.height = top < Infinity && top > low ? top - 26 + "px" : "calc(100% - 24px)";
@@ -913,31 +914,19 @@ TM.out.push([20, (d) => {
 // ---------- 19i: a zoom that moves ----------
 // A zoom that moves: `to` = { x, y, s } is where it ends. player.js and render.rs do the sums.
 let tmEnd = false;
-const tmZoomShow = (i, z) => stSeek(tmStart(i) + (z.to && tmEnd ? z.at + z.len - Math.max(2, Math.min(z.ease, z.len / 2)) : z.at + Math.min(z.ease, Math.floor(z.len / 2))));
+const tmZoomShow = (i, z) => stSeek(tmStart(i) + ((z.way ? z.way === "slow" : z.to && tmEnd) ? z.at + z.len - Math.max(2, Math.min(z.ease, z.len / 2)) : z.at + Math.min(z.ease, Math.floor(z.len / 2))));
 (TM.panel.zoom ||= []).push((i, k) => {
   const z = i.zooms[k], id = i.id, now = () => findItem(id).zooms[k];
-  const v = [chips(T("While zoomed in"), [[0, T("Stand still")], [1, T("Move along")]], z.to ? 1 : 0, (on) => {
+  const v = [chips(T("While zoomed in"), [[0, T("Stand still")], [1, T("Move along")]], z.to && !z.way ? 1 : 0, (on) => {
     tmEnd = !!on;
-    stEdit(() => { const q = now(); if (on) q.to = q.to || { x: q.x, y: q.y, s: q.s }; else delete q.to; });
+    stEdit(() => { const q = now(); if (q.way) { q.s = zoomPart(q).s; q.ease = 20; delete q.way; delete q.to; } if (on) q.to = q.to || { x: q.x, y: q.y, s: q.s }; else delete q.to; });
     if (on) moSay(T("Click in the video where the zoom ends."));
     tmZoomShow(findItem(id), now());
   })];
-  if (z.to) v.push(chips(T("Set"), [[0, T("Start of the zoom")], [1, T("End of the zoom")]], tmEnd ? 1 : 0, (end) => { tmEnd = !!end; inspect(); tmZoomShow(findItem(id), now()); }),
+  if (z.to && !z.way) v.push(chips(T("Set"), [[0, T("Start of the zoom")], [1, T("End of the zoom")]], tmEnd ? 1 : 0, (end) => { tmEnd = !!end; inspect(); tmZoomShow(findItem(id), now()); }),
     tmEnd ? slider(T("How close at the end"), { min: 110, max: 500, step: 5, get: () => now().to.s * 100, set: (x) => { now().to.s = x / 100; }, fmt: (x) => (x / 100).toLocaleString(LOC(), { maximumFractionDigits: 1 }) + "×", key: "zt" + id + k }) : null);
   return v;
 });
-// A click in the video, while the end is what you set: what is under the mouse goes to the middle there.
-$("st-frame").addEventListener("pointerdown", (e) => {
-  const i = st.doc && only(), k = st.zoom, z = i && k != null && i.zooms?.[k];
-  if (e.button !== 0 || !z?.to) return;
-  if (!tmEnd) { setTimeout(() => { const n = findItem(i.id); if (n?.zooms?.[k]) tmZoomShow(n, n.zooms[k]); }, 0); return; }
-  e.stopImmediatePropagation(); e.preventDefault(); stPause();
-  const r = $("st-frame").getBoundingClientRect(), now = zoomAt(i, Math.floor(st.t) - tmStart(i)) || { s: 1, x: .5, y: .5 };
-  const to = (p, f) => { const src = f * (1 - 1 / now.s) + p / now.s; return clamp((src - .5 / z.to.s) / (1 - 1 / z.to.s), 0, 1); };
-  const x = to((e.clientX - r.left) / r.width, now.x), y = to((e.clientY - r.top) / r.height, now.y);
-  stEdit(() => { Object.assign(findItem(i.id).zooms[k].to, { x, y }); });
-  tmZoomShow(findItem(i.id), findItem(i.id).zooms[k]);
-}, true);
 TM.draw.push(() => { for (const [id, e] of tlEls) { const i = findItem(id); for (const b of e.querySelectorAll(".tl-zoom")) b.classList.toggle("tm-moves", !!i?.zooms?.[b.dataset.zoom]?.to); } });
 
 // ---------- 19j: the whole video in a strip ----------

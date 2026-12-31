@@ -76,7 +76,8 @@ pub fn detect() -> Vendor {
 /// Prefer a dedicated GPU: NVIDIA, then AMD, then Intel.
 #[cfg(windows)]
 fn probe() -> Vendor {
-    use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE};
+    use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIDevice, IDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE};
+    use windows::core::Interface;
     let mut ids = vec![];
     unsafe {
         if let Ok(f) = CreateDXGIFactory1::<IDXGIFactory1>() {
@@ -84,6 +85,9 @@ fn probe() -> Vendor {
             while let Ok(a) = f.EnumAdapters1(i) {
                 if let Ok(d) = a.GetDesc1() {
                     if d.Flags & (DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32) == 0 {
+                        let v = a.CheckInterfaceSupport(&IDXGIDevice::IID).unwrap_or(0);
+                        crate::clog!("graphics card: {}, driver {}.{}.{}.{}, {} MB", String::from_utf16_lossy(&d.Description).trim_end_matches('\0'),
+                            v >> 48, v >> 32 & 0xffff, v >> 16 & 0xffff, v & 0xffff, d.DedicatedVideoMemory >> 20);
                         ids.push(d.VendorId);
                     }
                 }
@@ -105,5 +109,8 @@ fn probe() -> Vendor {
 /// Linux development: this machine has an NVIDIA card.
 #[cfg(not(windows))]
 fn probe() -> Vendor {
+    if let Ok(v) = std::fs::read_to_string("/proc/driver/nvidia/version") {
+        crate::clog!("graphics driver: {}", v.split("  Release").next().unwrap_or_default()); // after that: the name of the PC
+    }
     if std::path::Path::new("/proc/driver/nvidia").exists() { Vendor::Nvidia } else { Vendor::Cpu }
 }

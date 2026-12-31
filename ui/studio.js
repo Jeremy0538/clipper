@@ -5,7 +5,7 @@ const I = {
   split: '<path d="M12 3v18"/><path d="M8.5 7H4v10h4.5M15.5 7H20v10h-4.5"/>', copy: '<rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 5.5v-1h-11v11h1"/>',
   order: '<path d="M4 7h10M4 12h7M4 17h4"/><path d="M17.5 6v12m0 0-3-3m3 3 3-3"/>', plus: '<path d="M12 5v14M5 12h14"/>', minus: '<path d="M5 12h14"/>',
   text: '<path d="M5 6.5V5h14v1.5M12 5v14M9 19h6"/>', photo: '<rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="m4 16 4.5-4.5 4 4 2.5-2.5 5 5"/><circle cx="15.5" cy="9.5" r="1.3"/>',
-  sound: '<path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/>', trans: '<path d="M4 6l8 6-8 6V6ZM20 6l-8 6 8 6V6Z"/>',
+  sound: '<path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/>', trans: '<rect x="3" y="5.5" width="11.5" height="13" rx="2.5"/><rect x="9.5" y="5.5" width="11.5" height="13" rx="2.5"/><path d="M9.500 8a2.500 2.500 0 0 1 2.500-2.500h2.500V16a2.500 2.500 0 0 1-2.500 2.500H9.500Z" fill="currentColor" stroke="none" opacity=".45"/>',
   wand: '<path d="M4 20 14.5 9.5M17 3v4M15 5h4M20 11v3M18.500 12.5h3M9 3v3M7.500 4.5h3"/>',
   clips: '<rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M10 9.5v5l4.5-2.5L10 9.5Z"/>', help: '<circle cx="12" cy="12" r="8.5"/><path d="M9.7 9.6a2.4 2.4 0 1 1 3.4 2.3c-.8.4-1.1.9-1.1 1.7M12 16.6v.1"/>',
   zoom: '<circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5M10.5 8v5M8 10.5h5"/>', camera: '<rect x="3.5" y="7" width="12" height="10" rx="2"/><path d="m15.5 11 5-3v8l-5-3"/>',
@@ -205,7 +205,7 @@ function stTidy() {
   }
   // No empty lanes.
   for (const snd of [true, false]) {
-    const mine = st.doc.layers.filter((l) => isSound(l) === snd), used = [...new Set(mine.map((l) => l.lane))].sort((a, b) => a - b);
+    const mine = st.doc.layers.filter((l) => isSound(l) === snd), used = [...new Set([...mine.map((l) => l.lane), ...tlKept(snd)])].sort((a, b) => a - b);
     for (const l of mine) l.lane = used.indexOf(l.lane);
     const r = st.doc.rows?.[snd ? "s" : "v"];
     if (r) st.doc.rows[snd ? "s" : "v"] = used.map((n) => r[n] || null);
@@ -229,12 +229,19 @@ function stRefresh(anim) {
   tlDraw(anim); stDraw(); stButtons(); inspect();
   if (st.tab === "clips") panelMarks();
 }
+const stCanSplit = () => stCan("st-split", splitAt().length, T("Split the clip at the playhead (S)"), T("Put the playhead on a clip to split it"));
 function stButtons() {
-  $("st-undo").disabled = !st.undo.length; $("st-redo").disabled = !st.redo.length;
-  $("st-del").disabled = $("st-copy").disabled = !st.sel.size && !st.cut;
-  $("st-split").disabled = !splitAt().length;
-  $("st-export").disabled = !total();
-  $("st-sort").disabled = inOrder();
+  const some = st.sel.size > 0 || !!st.cut, pick = T("Click something on the timeline first");
+  stCan("st-undo", st.undo.length, T("Undo (Ctrl+Z)"), T("Nothing to undo"));
+  stCan("st-redo", st.redo.length, T("Redo (Ctrl+Y)"), T("Nothing to redo"));
+  stCan("st-del", some, T("Delete what is selected (Delete)"), pick);
+  stCan("st-copy", some, T("Put a copy next to it (Ctrl+C, Ctrl+V)"), pick);
+  stCanSplit();
+  const none = total() ? "" : T("Put a clip on the timeline first");
+  // Not at the same time: both draw the texts into the same files.
+  stCan("st-shot", total() && !stShooting, T("Screenshot of this frame (P)"), none);
+  stCan("st-export", total() && !stShooting, "", none);
+  stCan("st-sort", !inOrder(), T("Put all clips in the order they were made"), T("The clips are in order already"));
   $("st-empty").classList.toggle("hidden", total() > 0);
 }
 function select(id, more = false) {
@@ -297,14 +304,54 @@ function stDelete() {
   if (!st.sel.size) return;
   const gone = new Set(st.sel), before = st.doc.layers.length, layers = st.doc.layers.filter((l) => gone.has(l.id)).length;
   // Stay at the spot where it was.
-  const s = starts(), k = st.doc.items.findIndex((i) => gone.has(i.id));
+  const s = starts(), k = st.doc.items.findIndex((i) => gone.has(i.id)), was = [...st.doc.items]; let ask = [];
   stEdit(() => {
+    dropOver(gone, s);
     st.doc.items = st.doc.items.filter((i) => !gone.has(i.id));
+    ask = mendTrans(was);
     st.doc.layers = st.doc.layers.filter((l) => !gone.has(l.id));
     st.sel.clear();
     if (k >= 0) st.t = s[k];
   }, { ripple: true });
   if (before - layers > st.doc.layers.length) moSay(T("Deleted, with everything on the clip."));
+  if (ask.length) setTimeout(() => st.doc && askTrans(ask));   // after the click that deleted it
+}
+// What lay on a clip that goes doesn't move on to the clip that comes after it.
+function dropOver(gone, s) {
+  const v = st.doc.items, off = new Set();
+  for (const l of st.doc.layers) {
+    if (gone.has(l.id) || tieOwner(l) || tmMusic(l)) continue;
+    const a = v.findIndex((_, n) => l.at >= s[n] && l.at < s[n + 1]);
+    if (a < 0) continue;
+    if (gone.has(v[a].id)) { if (s[a + 1] - l.at >= l.len / 2) off.add(l); continue; }
+    const cut = v.findIndex((i, n) => n > a && gone.has(i.id) && s[n] < l.at + l.len);
+    if (cut > 0) l.len = Math.max(6, s[cut] - l.at);
+  }
+  if (off.size) st.doc.layers = st.doc.layers.filter((l) => !off.has(l));
+}
+/** Between two clips that are next to each other now: the transition that was on both sides of what is gone
+ *  stays. Were they different, then there is none, and it comes back in the list to ask about. */
+function mendTrans(was) {
+  const ask = [], look = (t) => (t ? [fxKind(t.kind), t.dir, t.color].join() : "");
+  st.doc.items.forEach((n, k) => {
+    const p = st.doc.items[k - 1], j = was.indexOf(n);
+    if (was[j - 1] === p) return;
+    if (!p) { delete n.trans; return; }
+    // One that belongs to the ready-made edit of a clip that is gone, goes with it.
+    const mine = (t) => (t?.by && was.some((i) => i.id === t.by && !st.doc.items.includes(i)) ? undefined : t);
+    const a = mine(was[was.indexOf(p) + 1].trans), b = mine(n.trans);
+    if (look(a) === look(b)) { if (!b) delete n.trans; return; }
+    delete n.trans; ask.push({ id: n.id, a, b });
+  });
+  return ask;
+}
+function askTrans(ask) {
+  const one = ask.length === 1 && ask[0], cut = one && tlBox.querySelector(`[data-cut="${one.id}"]:not(.hidden)`);
+  const put = (side) => stEdit(() => { for (const x of ask) { const i = findItem(x.id); if (i && x[side]) i.trans = { ...x[side] }; } });
+  const row = (side, name, sub) => (one && !one[side] ? [] : [{ label: one ? transName(one[side].kind) : name, sub: one ? sub : "", any: true, click: () => put(side) }]);
+  // stMenu: the menu of the right mouse button isn't there in Simple.
+  stMenu(cut || $("st-del"), [...row("a", T("The one before it"), T("Was before the clip")), ...row("b", T("The one after it"), T("Was after the clip")), { label: T("No transition"), any: true, click: () => {} },
+    ...(one ? [{ label: T("Choose another one"), any: true, click: () => { st.sel.clear(); st.cut = one.id; tlMarks(); stButtons(); inspect(); stTab("trans"); } }] : [])], T("Which transition goes here now?"));
 }
 // Q and W: throw away the part before or after the playhead.
 function stTrimTo(left) {
@@ -479,7 +526,7 @@ addEventListener("keydown", (e) => {
 
 // ---------- the buttons around it ----------
 for (const [id, k] of [["st-split", "split"], ["st-copy", "copy"], ["st-sort", "order"], ["st-out", "minus"], ["st-in", "plus"]]) $(id).insertAdjacentHTML("afterbegin", ico(k)); // keeps the text node, so i18n can still translate it
-$("st-del").innerHTML = TRASH;
+$("st-del").insertAdjacentHTML("afterbegin", TRASH);
 $("st-back").onclick = () => studioClose();
 function stBack() {
   $("st-back").lastElementChild.textContent = editorOn() ? T("Months") : T("Clips");
@@ -495,19 +542,21 @@ $("st-full").onclick = () => (document.fullscreenElement ? document.exitFullscre
 $("st-in").onclick = () => tlZoom(1.4); $("st-out").onclick = () => tlZoom(1 / 1.4); $("st-fit").onclick = () => tlFit(true);
 $("st-name").onchange = () => { st.doc.name = $("st-name").value.trim() || st.doc.name; $("st-name").value = st.doc.name; stSave(); };
 $("st-name").onkeydown = (e) => { if (e.key === "Enter") e.target.blur(); };
-function stMenu(anchor, opts) {
+function stMenu(anchor, opts, title) {
   closeShare();
   const menu = mk("div", "share-menu mo-menu");
+  if (title) menu.append(mk("div", "share-head", title));
   for (const o of opts) {
+    if (o.line) menu.append(mk("i", "menu-line"));
     const b = mk("button", "share-opt" + (o.danger ? " danger-opt" : "")), s = mk("span");
     s.append(mk("b", "", o.label)); if (o.sub) s.append(mk("small", "", o.sub));
     b.append(s);
-    b.onclick = (e) => { e.stopPropagation(); closeShare(); o.click(); };
+    if (o.hold) holdTo(b, () => { closeShare(); o.click(); }); else b.onclick = (e) => { e.stopPropagation(); closeShare(); o.click(); };
     menu.append(b);
   }
   document.body.append(menu);
   const r = anchor.getBoundingClientRect(), m = menu.getBoundingClientRect();
-  menu.style.top = `${clamp(r.bottom + 4, 4, innerHeight - m.height - 4)}px`; menu.style.left = `${Math.max(4, r.right - m.width)}px`;
+  menu.style.top = `${clamp(r.bottom + 4, 4, innerHeight - m.height - 4)}px`; menu.style.left = `${Math.max(12, r.right - m.width)}px`;
 }
 $("st-more").onclick = (e) => { e.stopPropagation(); const a = e.currentTarget; stMenu(a, [
   { label: T("Older versions"), sub: T("Go back to how the video was before."), click: () => versionsMenu(a) },
@@ -519,9 +568,7 @@ $("st-more").onclick = (e) => { e.stopPropagation(); const a = e.currentTarget; 
   } },
   ...(st.doc.month ? [] : [{ label: T("Shape of the picture"), sub: T("Clips always fit in it, with black bars if needed."), any: true, click: () => stMenu(a, shapeOpts((w, h) => { Object.assign(st.doc, { w, h }); textCache.clear(); stSave(); dispatchEvent(new Event("resize")); stDraw(); inspect(); }, st.doc)) }]),
   ...pnMenu(),
-  { label: T("Delete this video"), sub: T("Your clips stay. Only the timeline goes."), danger: true, click: () => stMenu(a, [
-    { label: T("Yes, delete this video"), danger: true, click: async () => { const id = st.id; await camClose(); clearTimeout(saveTimer); st.saveState = ""; if (saving) await saving; stClosePlayer(); st.doc = null; await invoke("project_delete", { id }).catch(say); stHome(); } },
-    { label: T("No, keep it"), click: () => {} }]) },
+  { label: T("Delete this video"), sub: T("Hold the button. Your clips stay."), danger: true, hold: true, click: async () => { const id = st.id; await camClose(); clearTimeout(saveTimer); st.saveState = ""; if (saving) await saving; stClosePlayer(); st.doc = null; await invoke("project_delete", { id }).catch(say); stHome(); } },
 ]); };
 async function versionsMenu(anchor) {
   const v = await invoke("project_versions", { id: st.id }).catch(() => []);
@@ -562,6 +609,31 @@ $("st-export").onclick = () => {
   $("ex-go").focus();
 };
 $("ex-cancel").onclick = $("ex-again").onclick = exHide;
+// The texts and frames as pictures: what you see is what is exported.
+async function drawnExport(data, go = () => true) {
+  for (const l of data.layers) if (!go()) return; else if (!l.m) { const t = drawText(l); l.png = [await invoke("project_text", { id: st.id, layer: l.id, png: t.canvas.toDataURL("image/png") }), t.x, t.y]; } else await frameExport(l);
+}
+// The picture at the line as a screenshot, made like the video itself.
+let stShooting = false;
+async function stShot() {
+  if (stShooting || !st.doc || !total()) return;
+  const id = st.id, here = () => st.doc && st.id === id, t = clamp(Math.floor(st.t + 1e-6), 0, total() - 1);
+  stShooting = true; stButtons();
+  snapFlash($("st-frame"));
+  try {
+    await loadFonts();
+    if (!here()) return;
+    const data = tmExport(JSON.parse(JSON.stringify(st.doc)), 90);   // not cut to the chosen piece
+    data.layers = data.layers.filter((l) => !isSound(l) && l.at <= t && t < l.at + l.len);
+    await drawnExport(data, here);
+    if (!here()) return;   // another video was opened: its size and texts are not these
+    const file = await invoke("project_frame", { data, time: t }), pic = new Image();   // "clip-saved" shows the message
+    pic.src = convertFileSrc(file);
+    pic.decode().then(() => { if (here()) snapFly($("st-frame"), $("st-shot"), pic, pic.naturalWidth, pic.naturalHeight); }, () => {});
+  } catch (err) { if (here()) say(TF("Could not save the frame: {error}", { error: err })); }
+  finally { stShooting = false; if (st.doc) stButtons(); }
+}
+$("st-shot").onclick = stShot;
 $("ex-go").onclick = async () => {
   exShow("busy"); exPct(0); exStopped = false;
   try {
@@ -570,7 +642,7 @@ $("ex-go").onclick = async () => {
     const doc = JSON.parse(JSON.stringify(st.doc));
     await auExport(doc);
     const data = tmExport(doc);
-    for (const l of data.layers) if (!l.m) { const t = drawText(l); l.png = [await invoke("project_text", { id: st.id, layer: l.id, png: t.canvas.toDataURL("image/png") }), t.x, t.y]; } else await frameExport(l);
+    await drawnExport(data);
     await stSaveNow();
     if (exStopped) throw "";   // nothing ran yet that the app could stop
     exFile = await invoke("project_export", { id: st.id, data, height: +document.querySelector("input[name=ex-size]:checked").value });

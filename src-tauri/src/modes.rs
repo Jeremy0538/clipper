@@ -255,6 +255,9 @@ pub async fn stop_buffer(app: &AppHandle) -> Result<(), String> {
     r.map(|_| ())
 }
 
+/// The recorder was told to stop the buffer and isn't done yet.
+pub static STOPPING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// The modes that clip the screen by themselves start it here.
 pub async fn start_screen_buffer(app: &AppHandle) -> Result<(), String> {
     enter_screen(app).await?;

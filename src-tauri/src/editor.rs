@@ -601,6 +601,8 @@ pub async fn run_with_progress(mut c: tokio::process::Command, total: f64, progr
     Ok(if status.success() { None } else { Some(err) })
 }
 
+/// (Its first picture is moved to the very start, see `setpts` below: a cut falls between two camera
+/// pictures, and the clip would begin with a frame without a camera.)
 /// The camera's part of `a..b` of the clip: (seek in its file, seconds to wait, length); None when it wasn't on.
 fn cam_part(offset: f64, a: f64, b: f64) -> Option<(f64, f64, f64)> {
     let (seek, wait) = ((a - offset).max(0.0), (offset - a).max(0.0));
@@ -619,7 +621,7 @@ pub async fn cut_camera(tools: &Tools, cam: &crate::camera::Cam, ranges: &[(f64,
             match cam_part(cam.offset, a, b) {
                 Some((seek, wait, len)) => {
                     c.args(["-ss", &format!("{seek:.3}"), "-t", &format!("{len:.3}"), "-i"]).arg(&cam.file);
-                    graph.push(format!("[{input}:v:0]setpts=PTS+{wait:.3}/TB,scale=1280:720:force_original_aspect_ratio=decrease[c{k}];[b{k}][c{k}]overlay=(W-w)/2:(H-h)/2:eof_action=repeat[p{k}]"));
+                    graph.push(format!("[{input}:v:0]setpts='if(N,PTS,0)+{wait:.3}/TB',scale=1280:720:force_original_aspect_ratio=decrease[c{k}];[b{k}][c{k}]overlay=(W-w)/2:(H-h)/2:eof_action=repeat[p{k}]"));
                     input += 1;
                 }
                 None => graph.push(format!("[b{k}]null[p{k}]")),
@@ -773,7 +775,7 @@ pub async fn export(
                 // Colours first: a normal picture laid over an HDR one would come out wrong.
                 let under = if info.hdr { graph.push(format!("{}{TONEMAP}[sd{k}]", pictures[k])); format!("[sd{k}]") } else { pictures[k].clone() };
                 let w = ((place.w * info.width as f64 / 2.0).round() as u32 * 2).max(2);
-                graph.push(format!("[{input}:v:0]setpts=PTS+{wait:.3}/TB,scale={w}:-2[cam{k}]"));
+                graph.push(format!("[{input}:v:0]setpts='if(N,PTS,0)+{wait:.3}/TB',scale={w}:-2[cam{k}]"));
                 // The same sums as ui/clipcam.js: the bottom never falls outside the picture.
                 graph.push(format!("{under}[cam{k}]overlay=x=W*{:.5}:y='max(0,min(H*{:.5},H-h))':eof_action=pass[pic{k}]", place.x, place.y));
                 pictures[k] = format!("[pic{k}]");
@@ -1326,7 +1328,7 @@ mod camera_tests {
         run(a).await.unwrap();
         // Camera: grey for 2 s, then white; it began 1 s into the clip.
         let mut b = command(Path::new("ffmpeg"));
-        b.args(["-v", "error", "-y", "-f", "lavfi", "-i", "color=gray:s=320x180:r=30:d=2", "-f", "lavfi", "-i", "color=white:s=320x180:r=30:d=2",
+        b.args(["-v", "error", "-y", "-f", "lavfi", "-i", "color=gray:s=320x180:r=10:d=2", "-f", "lavfi", "-i", "color=white:s=320x180:r=10:d=2",
             "-filter_complex", "[0][1]concat=n=2", "-pix_fmt", "yuv420p", "-g", "15"]).arg(&file);
         run(b).await.unwrap();
         let info = open(&tools, &t.join("cache"), &clip).await.unwrap();
@@ -1349,6 +1351,10 @@ mod camera_tests {
         let cut = export(&tools, &t, &info, &req(parts.clone(), Some(place)), |_| {}).await.unwrap();
         let v = [at(cut.clone(), 0.6, 0.8, 0.5).await, at(cut, 0.6, 0.8, 1.5).await];
         assert!((90..170).contains(&v[0]) && v[1] > 220, "{v:?}");
+        // A cut between two camera pictures: the first frame has the camera, too.
+        let between = export(&tools, &t, &info, &req(vec![(1.53, 2.5)], Some(place)), |_| {}).await.unwrap();
+        let v = at(between, 0.6, 0.8, 0.0).await;
+        assert!((90..170).contains(&v), "{v}");
         let loose = t.join("loose.mp4");
         cut_camera(&tools, &cam, &[(0.0, 2.0), (3.5, 4.5)], &loose).await.unwrap();
         let v = [at(loose.clone(), 0.5, 0.5, 0.5).await, at(loose.clone(), 0.5, 0.5, 1.5).await, at(loose, 0.5, 0.5, 2.5).await];

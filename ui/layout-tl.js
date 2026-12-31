@@ -16,7 +16,7 @@ function tlRowsFit() {
   TL.lane = lane; TL.main = main;
   for (const e of tlBox.querySelectorAll(".tl-strip")) e.key = "";   // the pictures get the new size
   tlBox.classList.toggle("low", TL.lane <= 28);   // low rows get smaller corners
-  tlBox.style.setProperty("--tl-lane", TL.lane + "px"); tlBox.style.setProperty("--tl-main", TL.main + "px");
+  tlBox.style.setProperty("--tl-lane", TL.lane + "px");
 }
 // How high it can be: the picture, or the panels where they are above it, keep some room.
 function tlHighest() {

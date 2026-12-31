@@ -56,7 +56,8 @@ function lookText(r, i) {
 }
 function lookDraw(r, i, local) {
   const fx = lookOff ? null : i.fx, main = inMain(i.id), W = st.doc.w, H = st.doc.h, z = main && fx?.bars ? zoomAt(i, local) : null, k = main && fx?.shakes ? shakeAt(i, local) : null;
-  const key = JSON.stringify([r.css, i.frame, !main && moveAny(i), fx, i.flip, scale, z, lookOff]);
+  const bars = main && fx?.bars ? fx.bars * (fx.barsGo ? fadeAt(i.len, fx.barsGo, fx.barsGo, local) ** 2 * (3 - 2 * fadeAt(i.len, fx.barsGo, fx.barsGo, local)) : 1) : 0;
+  const key = JSON.stringify([r.css, i.frame, !main && moveAny(i), fx, i.flip, scale, z, lookOff, bars]);
   if (r.lookKey !== key) {
     r.lookKey = key;
     const q = rectOf(i), [l, t] = val(i, "crop"), m = stMedia(i), rot = val(i, "rot");
@@ -80,7 +81,7 @@ function lookDraw(r, i, local) {
     for (const top of [true, false]) {
       const b = part(top ? "bar1" : "bar2", main && fx?.bars);
       if (!b) continue;
-      const s = z?.s || 1, zy = z?.y ?? .5, edge = zy + ((top ? fx.bars : 1 - fx.bars) - zy) / s;
+      const s = z?.s || 1, zy = z?.y ?? .5, edge = zy + ((top ? bars : 1 - bars) - zy) / s;
       b.top = top ? "-1px" : edge * 100 + "%"; b.bottom = top ? (1 - edge) * 100 + "%" : "-1px";
     }
   }
@@ -114,6 +115,37 @@ function lookDo(f) {
   if (!st.sel.size && innerWidth > 900) select(v[0].id);
   inspect(); lookMarks();
 }
+// Ready-made edits: a look with bars, a zoom, a shake and the transitions around the clip in one click.
+// What such an edit adds is marked `by` that clip, and goes when it is switched off. What was there stays.
+const STYLES = {
+  cinema: { name: K("Cinema"), fx: { look: "movie", bars: .11, barsGo: 45, vig: .3 } },
+  action: { name: K("Action"), fx: { look: "vivid", sharp: .4 }, zoom: "hit", trans: "whip" },
+  memory: { name: K("Memory"), fx: { look: "old", vig: .7 }, zoom: "slow", trans: "flash" },
+  dream: { name: K("Dream"), fx: { look: "warm", bri: .1 }, zoom: "slow", trans: "blur" },
+  drama: { name: K("Drama"), fx: { look: "gray", bars: .11, barsGo: 45, vig: .5 }, zoom: "slow", trans: "black" },
+  night: { name: K("Night"), fx: { look: "cold", bri: -.12, vig: .9 }, trans: "fade" },
+};
+function styleSet(i, k) {
+  const S = STYLES[k], v = st.doc.items, n = v.indexOf(i), around = n < 0 ? [] : [n > 0 && i, v[n + 1]].filter(Boolean);
+  const own = (i.fx?.shakes || []).filter((s) => !s.by);
+  if (i.fx?.style || S) i.fx = { ...S?.fx, ...(S ? { style: k } : {}), ...(own.length ? { shakes: own } : {}) };
+  if (i.fx && !Object.keys(i.fx).length) delete i.fx;
+  if (i.zooms) { i.zooms = i.zooms.filter((z) => !z.by); if (!i.zooms.length) delete i.zooms; }
+  for (const x of around) if (x.trans?.by === i.id) delete x.trans;
+  if (!S || n < 0) return;
+  if (S.zoom && !i.zooms && i.len >= 30) i.zooms = [S.zoom === "hit" ? { at: 0, len: Math.min(50, i.len), s: 1.35, x: .5, y: .5, ease: 18, bounce: true, by: i.id }
+    : { at: 0, len: i.len, s: 1, x: .5, y: .5, ease: 1, way: "slow", to: { x: .5, y: .5, s: 1.18 }, by: i.id }];
+  if (S.zoom === "hit" && !own.length) i.fx.shakes = [{ t: +srcTime(i, 0).toFixed(4), len: Math.min(45, i.len), s: 1, by: i.id }];
+  if (S.trans) for (const x of around) x.trans ||= { kind: S.trans, len: FX[S.trans].len, ...(FX[S.trans].dirs ? { dir: "left" } : {}), by: i.id };
+}
+function styleDo(k) {
+  const v = lookOn(), on = v.length && v.every((i) => i.fx?.style === k);
+  st.zoom = null;
+  lookDo((i) => styleSet(i, on ? "" : k));
+  if (on || v.length !== 1) return;
+  const at = inMain(v[0].id) ? tmStart(v[0]) : v[0].at;
+  stSeek(Math.max(0, at - 30)); st.stopAt = at + Math.min(v[0].len, 180); stPlay();
+}
 const LOOK_TEXT = [["shadow", K("Shadow"), 1], ["glow", K("Glow"), 1]];
 const lookHas = (i, k) => (LOOK_TEXT.some((x) => x[0] === k) ? !i.m : !!i.m);   // which of these a text has, and which a picture
 const LOOK_MORE = [["sharp", K("Sharper"), .5], ["vig", K("Dark edges"), .6], ["bars", K("Film bars"), .09]];
@@ -146,7 +178,9 @@ function lookPanel() {
   more.append(mirror);
   const shake = btn(T("Shake at this moment"), lookShake, "wide");
   setTimeout(lookMarks);
-  return [block(T("Color"), grid), block(T("Extra"), more, shake), ...(window.hidePanel?.() || [])];
+  const ready = mk("div", "fx-looks");
+  ready.append(...Object.entries(STYLES).map(([k, s]) => { const b = tile(T(s.name), s.fx, false, () => styleDo(k)); b.dataset.style = k; return b; }));
+  return [i && !i.m ? null : block(T("Ready-made"), ready), block(T("Color"), grid), block(T("Extra"), more, shake), ...(window.hidePanel?.() || [])].filter(Boolean);
 }
 // ---------- the shake: a block of its own on the timeline ----------
 // st.zoom = "s0", "s1"…: that shake is the one you clicked, as a number is for a zoom.
@@ -221,6 +255,7 @@ function shakePanel(i) {
 (TM.panel.place ||= []).push((i) => shakePanel(i));
 function lookMarks() {
   const v = st.doc ? lookOn() : [], mark = (b, on) => { b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on)); };
+  for (const b of document.querySelectorAll("#st-panel [data-style]")) mark(b, v.length > 0 && v.every((i) => i.fx?.style === b.dataset.style));
   for (const b of document.querySelectorAll("#st-panel [data-look]")) mark(b, v.length > 0 && v.every((i) => (i.fx?.look || "") === b.dataset.look));
   for (const b of document.querySelectorAll("#st-panel [data-more]")) mark(b, v.length > 0 && v.every((i) => (b.dataset.more === "flip" ? i.flip : i.fx?.[b.dataset.more])));
 }
@@ -234,7 +269,7 @@ function lookBlock(i) {
   if (fx.look) v.push(slider(T((LOOKS[fx.look] || LOOKS[""]).name), { min: 5, max: 150, get: () => (i.fx?.la ?? 1) * 100, set: (x) => lookSet(i, "la", x / 100), fmt: pctText, key: "fxla" + i.id, tick: 100 }));
   if (fx.sharp) v.push(s(T("Sharper"), "sharp", 5, 100));
   if (fx.vig) v.push(s(T("Dark edges"), "vig", 10, 100));
-  if (fx.bars) v.push(s(T("Film bars"), "bars", 2, 25));
+  if (fx.bars) v.push(s(T("Film bars"), "bars", 2, 25), main && chips("", [[0, T("Always there")], [45, T("Slide in and out")]], fx.barsGo ? 45 : 0, (x) => stEdit(() => lookSet(i, "barsGo", x))));
   if (fx.shadow) v.push(s(T("Shadow"), "shadow", 10, 200));
   if (fx.glow) v.push(s(T("Glow"), "glow", 10, 150));
   const d = mk("details", "st-more"); d.append(mk("summary", "", T("Light and color")), s(T("Light"), "bri", -100, 100), s(T("Contrast"), "con", -50, 50), s(T("Color"), "sat", -100, 60), s(T("Warmer"), "warm", -100, 100));
@@ -244,6 +279,6 @@ function lookBlock(i) {
   hold.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); off(true); } }; hold.onkeyup = () => off(false);
   const v2 = [hold];
   if (main && i.fx && st.doc.items.length > 1) v2.push(btn(T("The same on all clips"), () => { const { shakes, ...rest } = i.fx; stEdit(() => { for (const x of st.doc.items) if (x !== i && canLook(x)) { const own = x.fx?.shakes; if (Object.keys(rest).length) x.fx = { ...rest }; else delete x.fx; if (own) lookSet(x, "shakes", own); } }); moSay(T("Now on all clips. Ctrl+Z goes back.")); }, "wide"));
-  v2.push(btn(T("All effects off"), () => stEdit(() => { delete i.fx; delete i.flip; }), "wide"));
+  v2.push(btn(T("All effects off"), () => stEdit(() => { styleSet(i, ""); delete i.fx; delete i.flip; }), "wide"));
   return block(T("Effects"), ...v, d, ...v2);
 }

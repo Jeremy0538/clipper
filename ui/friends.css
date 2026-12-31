@@ -1,6 +1,9 @@
 /* Settings → Editor: clips with friends, in two groups (friends.js). */
 .fr-grp { margin-bottom:12px; }
 .fr-head { display:flex; justify-content:flex-start; gap:12px; width:100%; height:auto; min-height:56px; padding:9px 16px; border:0; border-radius:0; background:transparent; text-align:left; --bc:transparent; }
+.fr-top { display:flex; align-items:center; padding-right:16px; }
+.fr-top > .fr-head { flex:1; min-width:0; }
+.fr-top > #in-copy { flex:none; }
 .fr-head > svg { flex:none; width:16px; height:16px; color:var(--dim); transition:rotate .16s; }
 .fr-head[aria-expanded=true] > svg { rotate:90deg; }
 .fr-head > span:nth-of-type(1) { flex:1; min-width:0; }
@@ -13,6 +16,7 @@
 #fr-wall svg { flex:none; width:22px; height:22px; color:var(--warn, #d9890b); }
 #fr-me-in > .set:first-child, #fr-them-in > .group:first-child { border-top:1px solid var(--line); }
 #fr-them-in .group { border-width:1px 0 0; border-radius:0; }
+#fr-them.hidden + #fr-them-in > .group:first-child { border-top:0; }
 #fr-them-in h3 { margin:14px 16px 8px; }
 #friends { display:grid; grid-template-columns:repeat(auto-fill, minmax(230px, 1fr)); gap:8px; padding:12px 16px; border-top:1px solid var(--line); }
 #friends.hidden { display:none; }
@@ -29,4 +33,11 @@
 .fr-x svg { width:15px; height:15px; }
 .fr-more { grid-column:1 / -1; justify-self:start; }
 #fr-code { flex:none; }
-@media (max-width:760px) { #fr-asking .set, #fr-me-in > .set { flex-wrap:wrap; } #fr-asking .set-text, #fr-me-in > .set > .set-text { flex-basis:100%; } }
+#fr-det { border-top:1px solid var(--line); }
+#fr-det summary { display:flex; align-items:center; gap:12px; min-height:44px; padding:0 16px; color:var(--dim); font-size:13px; cursor:pointer; list-style:none; }
+#fr-det summary:hover { color:var(--fg); }
+#fr-det summary:focus-visible { outline-offset:-2px; }
+#fr-det summary svg { width:16px; height:16px; transition:rotate .16s; }
+#fr-det[open] summary svg { rotate:90deg; }
+#fr-det .set { border-top:1px solid var(--line); }
+@media (max-width:760px) { #fr-asking .set, #fr-me-in .set { flex-wrap:wrap; } #fr-asking .set-text, #fr-me-in .set > .set-text { flex-basis:100%; } }

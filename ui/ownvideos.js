@@ -15,18 +15,14 @@ const friendClips = () => (mo.data ? moClips() : []).filter((c) => !st.doc.month
 // ---------- the Clips tab ----------
 function ownPanel(card) {
   const friends = friendClips(), both = friends.length > 0 || !!st.doc.month, own = !both || OV.from === "own", out = [];
-  if (both) out.push(chips("", [["friends", T("From friends")], ["own", T("My clips")]], own ? "own" : "friends", (v) => { OV.from = v; OV.max = 60; stTab("clips", true); }));
+  if (both) { out.push(chips("", [["friends", T("From friends")], ["own", T("My clips")]], own ? "own" : "friends", (v) => { OV.from = v; OV.max = 60; stTab("clips", true); })); out[0].classList.add("au-chips", "own-from"); }
   const grid = mk("div", "st-grid");
-  if (!own) {
-    if (!friends.length) return [...out, hint(T("No clips yet. They come in by themselves."))];
-    grid.append(...friends.map(card));
-    return [...out, grid];
-  }
-  if (!lastAll) { loadClips().then(() => { if (st.doc && st.tab === "clips" && lastAll) stTab("clips", true); }); return out; }
+  if (!own && !friends.length) return [...out, hint(T("No clips yet. They come in by themselves."))];
+  if (own && !lastAll) { loadClips().then(() => { if (st.doc && st.tab === "clips" && lastAll) stTab("clips", true); }); return out; }
   const find = mk("input"), none = hint(T("No clips found.")), more = mk("button", "wide", T("Show more"));
   find.type = "text"; find.value = OV.find; find.placeholder = T("Search clips"); find.setAttribute("aria-label", T("Search clips")); find.autocomplete = "off"; find.spellcheck = false;
   const fill = () => {
-    const words = lbNorm(OV.find).split(/\s+/).filter(Boolean), all = ownClips().filter((c) => { const t = lbNorm(`${c.game} ${c.folder}`); return words.every((w) => t.includes(w)); });
+    const words = lbNorm(OV.find).split(/\s+/).filter(Boolean), all = (own ? ownClips() : friends).filter((c) => { const t = lbNorm(`${c.game} ${c.folder || ""} ${c.who || ""}`); return words.every((w) => t.includes(w)); });
     grid.replaceChildren(...all.slice(0, OV.max).map(card));
     none.classList.toggle("hidden", all.length > 0); more.classList.toggle("hidden", all.length <= OV.max);
   };
@@ -90,7 +86,7 @@ const quickParts = () => keptParts().map(([a, b]) => [Math.max(a, ed.start), Mat
 const quickNow = () => ({ parts: quickParts(), vols: ed.tracks.map((t) => [t.s.index, t.gain.gain.value]), fade: $("ed-fade").checked, cam: clipCamPlace() && { ...clipCamPlace() } });
 const ownCamsOf = () => { const p = stMedia(moving()[0])?.own_cam?.path; return st.doc.layers.filter((l) => p && isCam(l) && stMedia(l).path === p); };
 
-/** Basic: the video closes, kept as it is, and its clip opens in the quick editor with the same cuts. */
+/** Simple: the video closes, kept as it is, and its clip opens in the quick editor with the same cuts. */
 async function ownToQuick() {
   const parts = ownQuickParts(), v = moving(), m = stMedia(v[0]), id = st.id;
   if (!lastAll) await loadClips();
@@ -167,7 +163,7 @@ function ownTake(was, now) {
       if (now.cam && !cams.length) for (const i of v) { const o = stMedia(i).own_cam; if (o) putCamera({ own: true, path: stMedia(i).path, camera_path: o.path, camera: { ...o, at: now.cam } }, i, o); }
     }
   });
-  moSay(T("What you changed in Basic is in your video now. Ctrl+Z goes back."));
+  moSay(T("What you changed in Simple is in your video now. Ctrl+Z goes back."));
 }
 // Without a mix every sound is named, or only the first would be heard. `vols`: [track, volume].
 function ownVols(i, tracks, vols) {
@@ -235,13 +231,15 @@ const shapeOpts = (pick, now) => SHAPES.map(([label, sub, w, h]) => ({ label: no
 async function ownMenu(a) {
   if (document.querySelector(".share-menu:not(.closing)")) return closeShare();
   const v = await invoke("project_list").catch(() => []) || [];
+  // From inside a video: that one is saved and closed first. It stays open when it can't be saved.
+  const to = (f) => () => (st.doc ? studioClose(f) : f());
   stMenu(a, [
-    { label: T("New video"), sub: T("Put your clips together"), any: true, click: () => stMenu(a, shapeOpts((w, h) => ownStart(ownName(), w, h))) },
-    ...v.map((x) => ({ label: x.name, sub: `${stTime(x.len)} · ${TF("Last changed {when}", { when: fmtWhen(x.modified) })}`, any: true, click: () => studioOpen(x.id, x.month) })),
-    { label: T("Open a project file"), any: true, click: async () => { try { const id = await invoke("project_unpack"); if (id) await studioOpen(id, ""); } catch (err) { say(err); } } },
+    { label: T("New video"), sub: T("Put your clips together"), any: true, click: () => stMenu(a, shapeOpts((w, h) => to(() => ownStart(ownName(), w, h))())) },
+    ...v.filter((x) => x.id !== st.id).map((x, n) => ({ line: !n, label: x.name, sub: `${stTime(x.len)} · ${TF("Last changed {when}", { when: fmtWhen(x.modified) })}`, any: true, click: to(() => studioOpen(x.id, x.month)) })),
+    { line: true, label: T("Open a project file"), any: true, click: async () => { try { const id = await invoke("project_unpack"); if (id) await to(() => studioOpen(id, ""))(); } catch (err) { say(err); } } },
   ]);
 }
-$("my-videos").onclick = (e) => { e.stopPropagation(); ownMenu(e.currentTarget); };
+$("my-videos").onclick = $("st-switch").onclick = (e) => { e.stopPropagation(); ownMenu(e.currentTarget); };
 
 $("ed-add").onclick = ownFromQuick;
 

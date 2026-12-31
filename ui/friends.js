@@ -1,34 +1,38 @@
 // Settings → Editor (5a): clips with friends in two groups that fold in and out. What needs an
 // answer (a friend who asks, Windows that stops the clips) shows while a group is folded, too.
-const frOpen = { me: true, them: true, ...JSON.parse(localStorage.getItem("fr-open") || "{}") };
+const frOpen = JSON.parse(localStorage.getItem("fr-fold") || "{}");
+const frIs = (k) => frOpen[k] ?? true;
 const FR_MANY = 8;
-let frAll = false, frAsk = "", frCode = false;
+let frAll = false, frCode = false;
 const frFace = (name) => { const e = mk("i", "fr-face", ([...name.trim()][0] || "?").toUpperCase()); e.title = name; return e; };
 function frHead(k, sub, names) {
-  const b = $("fr-" + k), open = frOpen[k], who = b.querySelector(".fr-who");
+  const b = $("fr-" + k), open = frIs(k), who = b.querySelector(".fr-who");
   b.setAttribute("aria-expanded", String(open));
   $("fr-" + k + "-in").classList.toggle("hidden", !open);
   b.querySelector("small").textContent = sub;
   who.replaceChildren(...(open ? [] : names.slice(0, 5).map(frFace)));
   if (!open && names.length > 5) who.append(mk("i", "fr-face more", "+" + (names.length - 5)));
 }
-for (const k of ["me", "them"]) $("fr-" + k).onclick = () => { frOpen[k] = !frOpen[k]; localStorage.setItem("fr-open", JSON.stringify(frOpen)); frHeads(); };
+for (const k of ["me", "them"]) $("fr-" + k).onclick = () => { frOpen[k] = !frIs(k); localStorage.setItem("fr-fold", JSON.stringify(frOpen)); frHeads(); };
 function frHeads() {
   const ok = (mo.data?.friends || []).filter((f) => f.state === "allowed"), ed = out.editor;
   frHead("me", ok.length ? TP(ok.length, "{n} friend sends you clips", "{n} friends send you clips") : T("Nobody sends you clips yet"), ok.map((f) => f.name));
-  frHead("them", ed ? ed.gate === "allowed" ? T("You send clips to your editor") : sendLine() : T("You don't send clips to anybody yet"), []);
+  // Without an editor there is one row, to add one: nothing to fold.
+  $("fr-them").classList.toggle("hidden", !ed);
+  if (ed) frHead("them", ed.gate === "allowed" ? T("You send clips to your editor") : sendLine(), []);
+  else $("fr-them-in").classList.remove("hidden");
 }
 friendsDraw = function () {
   if (!mo.data) return;
-  const code = mo.data.code, is = JSON.stringify([mo.data.friends.map((f) => [f.id, f.name, f.state, f.needs]), I18N.lang(), frAll, frAsk]);
+  const code = mo.data.code, is = JSON.stringify([mo.data.friends.map((f) => [f.id, f.name, f.state, f.needs]), I18N.lang(), frAll]);
   $("in-code").textContent = frCode ? code : code.slice(0, 4) + "…";
-  $("fr-code").classList.toggle("hidden", frCode);
+  $("fr-code").textContent = frCode ? T("Hide the code") : T("Show the whole code");
   $("in-dir").textContent = mo.data.dir;
   frHeads();
   if (is === friendsDraw.is) return;   // the editor may be typing in it
   friendsDraw.is = is;
   const by = (s) => mo.data.friends.filter((f) => f.state === s).sort((a, b) => a.name.localeCompare(b.name));
-  const allow = (f, on) => async (e) => { e.currentTarget.disabled = true; frAsk = ""; await invoke("inbox_friend", { id: f.id, allow: on }).catch(say); friendsDraw.is = ""; moLoad(); };
+  const allow = (f, on) => async (e) => { e.currentTarget.disabled = true; await invoke("inbox_friend", { id: f.id, allow: on }).catch(say); friendsDraw.is = ""; moLoad(); };
   $("fr-asking").replaceChildren(...by("asking").map((f) => {
     const row = mk("div", "set"), text = mk("div", "set-text"), no = mk("button", "", T("Don't allow"));
     text.append(mk("b", "", TF("{name} wants to send you clips", { name: f.name })));
@@ -44,15 +48,10 @@ friendsDraw = function () {
     const on = f.state === "allowed", box = mk("div", "fr-one" + (on ? "" : " off")), text = mk("span", "fr-name");
     text.append(mk("b", "", f.name), mk("small", "", on ? T("Sends you clips") : T("Can't send you clips")));
     box.append(frFace(f.name), text);
-    if (frAsk === f.id) {
-      const no = mk("button", "small danger", T("Don't allow any more?"));
-      no.onclick = allow(f, false);
-      no.onkeydown = (e) => { if (e.key === "Escape") { e.stopPropagation(); frAsk = ""; friendsDraw(); } };
-      box.append(no); requestAnimationFrame(() => no.focus());
-    } else if (on) {
+    if (on) {
       const x = mk("button", "iconbtn fr-x");
       x.innerHTML = '<svg class="ico" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>'; x.title = T("Don't allow any more"); x.setAttribute("aria-label", TF("Don't allow {name} any more", { name: f.name }));
-      x.onclick = () => { frAsk = f.id; friendsDraw(); };
+      holdTo(x, allow(f, false));
       box.append(x);
     } else if (f.needs) { const c = checkField(f); text.lastChild.replaceWith(c.hint); box.classList.add("wide"); box.append(c.box, c.yes); }
     else { const b = mk("button", "small", T("Allow")); b.onclick = allow(f, true); box.append(b); }
@@ -60,7 +59,7 @@ friendsDraw = function () {
   }));
   if (list.length > show.length) { const b = mk("button", "fr-more", TF("Show all {n}", { n: list.length })); b.onclick = () => { frAll = true; friendsDraw(); }; $("friends").append(b); }
 };
-$("fr-code").onclick = () => { frCode = true; friendsDraw(); };
+$("fr-code").onclick = () => { frCode = !frCode; friendsDraw(); };
 // Windows Firewall only shows when it stops the clips.
 const frWall = wallShow;
 wallShow = function (ok) { frWall(ok); $("in-wall").textContent = T("Allow…"); $("fr-wall").classList.toggle("hidden", !!ok); };

@@ -14,12 +14,14 @@ const touchedGames = new Set();   // games switched in Settings since it opened
 async function invoke(cmd, args, options) {
   if (cmd === "set_game_enabled" && args?.name) touchedGames.add(args.name);
   try { return await tauriInvoke(cmd, args, options); }
+  catch (e) { if (cmd !== "ui_log" && e && e !== "stopped") uiLog(`${cmd} failed: ${e}`); throw e; }   // what the user got to see, also in a report
   finally { if (SETTING_CMD.test(cmd)) settingsDirtyCheck(); }
 }
 const { listen } = window.__TAURI__.event;
 const $ = (id) => document.getElementById(id);
 let status = { obs: "", buffer: false, game: null };
 let settings = null;
+let camNow = "off", camList = [];   // clipcam.js fills them; the bar at the bottom shows them
 
 // The bottom bar's left side shows one of three panels: what Clipper follows (who),
 // what was just saved (note, with Copy) or a short message (msg). Messages go away
@@ -48,9 +50,20 @@ function say(t) {
   // Long enough to read: about 2 s plus a little per word, at most 6 s.
   dk.msgTimer = setTimeout(back, Math.min(6000, 1800 + 45 * t.length));
 }
-const uiLog = (m) => invoke("ui_log", { msg: String(m) }).catch(() => {});
-window.addEventListener("error", (e) => uiLog(`error: ${e.message} @ ${e.filename}:${e.lineno}`));
-window.addEventListener("unhandledrejection", (e) => uiLog(`unhandled: ${e.reason}`));
+/** A button that can't be used now says why. */
+function stCan(id, can, does, why) { const b = $(id), t = can ? does : why; b.disabled = !can; if (b.title !== t) b.title = t; }
+const uiLogged = new Map();   // the same line at most once a minute: an error in every frame would push the rest out of the log
+function uiLog(m) {
+  m = String(m); const now = performance.now();
+  if (now - uiLogged.get(m) < 60000) return;
+  if (uiLogged.size > 200) uiLogged.clear();
+  uiLogged.set(m, now);
+  tauriInvoke("ui_log", { msg: m }).catch(() => {});
+}
+const where = (e) => (e?.stack ? " | " + e.stack.split("\n").slice(0, 5).map((l) => l.trim()).join(" < ") : "");
+// "ResizeObserver loop" is the browser's own remark: nothing is wrong.
+window.addEventListener("error", (e) => { if (!e.message.startsWith("ResizeObserver loop")) uiLog(`error: ${e.message} @ ${e.filename}:${e.lineno}${where(e.error)}`); });
+window.addEventListener("unhandledrejection", (e) => uiLog(`unhandled: ${e.reason}${where(e.reason)}`));
 
 // Everything clickable answers a click the same way: a short, small dip
 // (restarted on each click), no bounce. Buttons to 96 %; clip thumbnails and
@@ -263,7 +276,7 @@ function showSection(name) {
   for (const b of document.querySelectorAll(".set-nav button")) b.classList.toggle("active", b.dataset.sec === name);
   for (const s of document.querySelectorAll(".sec")) s.classList.toggle("hidden", s.dataset.sec !== name);
   document.querySelector(".set-body").scrollTop = 0;
-  if (name !== "simple") localStorage.setItem("clipper-set-sec", name);   // Advanced opens there next time
+  localStorage.setItem("clipper-set-sec", name);   // Settings opens there next time
 }
 for (const b of document.querySelectorAll(".set-nav button")) b.onclick = () => { findClear(); showSection(b.dataset.sec); };
 
@@ -373,6 +386,11 @@ function syncDock(quiet) {
     q("q-mic", a.mic_enabled, micBad ? T("Microphone not found (click to fix)")
       : a.mic_enabled ? T("Microphone: recorded (click to stop)") : T("Microphone: not recorded (click to record)"), ready && !micBad);
     $("q-mic").classList.toggle("warn", micBad);
+    // Only for who has a camera: Clipper asked them once whether it comes along.
+    const camBad = settings.clip_camera && ["gone", "denied", "busy"].includes(camNow);
+    $("q-cam").classList.toggle("hidden", !settings.clip_camera && !(settings.camera_possible && (camList.length || settings.camera_asked)));
+    q("q-cam", settings.clip_camera, camBad ? $("clip-cam-state").textContent : settings.clip_camera ? T("Camera with your clips: on (click to turn off)") : T("Camera with your clips: off (click to turn on)"));
+    $("q-cam").classList.toggle("warn", camBad);
     q("q-discord", a.discord_enabled, a.discord_enabled ? T("Discord audio: recorded (click to stop)") : T("Discord audio: not recorded (click to record)"), ready);
     q("q-mode", settings.clipping_enabled, settings.clipping_enabled ? TF("Clipping on: {mode} (click to change)", { mode: T(MODE_NAMES[settings.clip_mode]) })
       : T("Clipping is turned off (click to change)"));
@@ -788,23 +806,32 @@ function refreshIcons() {
 const clipTime = new Map(); // path -> recorded (s): edits keep the original's time
 const byAge = (a, b) => (clipTime.get(a) ?? 0) - (clipTime.get(b) ?? 0) || a.localeCompare(b);
 const isImage = (path) => /\.(png|jpe?g)$/i.test(path);
-// Delete buttons are trash cans. The first click arms one: it turns red and
-// says "Sure?"; a second click within 3 s deletes. Returns whether it was armed.
+// What can't be undone is done by holding its button: the edge fills, and only then it happens. A short
+// click says so. (What Undo brings back is one click.)
+const HOLD_MS = 800;
+function holdTo(b, run) {
+  let timer = 0, done = false;
+  const stop = () => { clearTimeout(timer); timer = 0; b.classList.remove("holding"); };
+  b.hold = (e) => {
+    if (timer || b.disabled || e?.repeat) return;
+    done = false; b.classList.add("holding");
+    timer = setTimeout(() => { done = true; stop(); run({ currentTarget: b }); }, HOLD_MS);
+  };
+  b.classList.add("hold");
+  b.addEventListener("pointerdown", (e) => { if (e.button === 0) b.hold(); });
+  b.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); b.hold(e); } });
+  for (const n of ["pointerup", "pointerleave", "pointercancel", "keyup", "blur"]) b.addEventListener(n, stop);
+  b.onclick = (e) => {
+    e.stopPropagation();
+    if (done) { done = false; return; }
+    document.querySelector(".hold-tip")?.remove();
+    const t = document.createElement("div"), r = b.getBoundingClientRect();
+    t.className = "hold-tip"; t.setAttribute("role", "status"); t.textContent = T("Keep holding"); document.body.append(t);
+    t.style.left = Math.min(innerWidth - t.offsetWidth - 6, Math.max(6, r.left + (r.width - t.offsetWidth) / 2)) + "px"; t.style.top = (r.top > 40 ? r.top - t.offsetHeight - 6 : r.bottom + 6) + "px";
+    setTimeout(() => t.remove(), 1400);
+  };
+}
 const TRASH = '<svg class="ico" viewBox="0 0 24 24"><path d="M3.5 6.5h17"/><path d="M8.5 6.5V5a1.5 1.5 0 0 1 1.5-1.5h4A1.5 1.5 0 0 1 15.5 5v1.5"/><path d="M5.5 6.5l.9 12.6a2 2 0 0 0 2 1.9h7.2a2 2 0 0 0 2-1.9l.9-12.6"/><path d="M10 11v5.5M14 11v5.5"/></svg>';
-function armTrash(btn, text = T("Sure?")) {
-  if (btn.classList.contains("armed")) return true;
-  btn.classList.add("armed");
-  const s = document.createElement("span");
-  s.className = "sure"; s.textContent = text;
-  btn.append(s);
-  btn.armTimer = setTimeout(() => disarmTrash(btn), 3000);
-  return false;
-}
-function disarmTrash(btn) {
-  clearTimeout(btn.armTimer);
-  btn.classList.remove("armed");
-  btn.querySelector(".sure")?.remove();
-}
 // Windows can't move a file to the recycle bin while a <video> still has it
 // open: let go of it everywhere (editor, thumbnails) first.
 function releaseMedia(path) {
@@ -926,12 +953,16 @@ function slideIn(el, dir) {
 }
 
 // ---------- screenshot viewer ----------
-// A screenshot opens big over the app; ← → go through the screenshots shown.
+// A screenshot opens big over the app; ← → go through the screenshots shown. The files of a
+// problem report (`list`) open in it too, videos with their own controls.
 let viewing = null;
-function viewList() { return shownClips.filter((c) => c.kind === "image"); }
+function viewList() { return viewing?.list || shownClips.filter((c) => c.kind === "image"); }
 function openViewer(c) {
   viewing = c;
-  $("viewer-img").src = convertFileSrc(c.path);
+  const v = $("viewer-video");
+  v.classList.toggle("hidden", !c.video); $("viewer-img").classList.toggle("hidden", !!c.video);
+  if (c.video) { v.src = videoSrc(c.path); $("viewer-img").removeAttribute("src"); }
+  else { v.removeAttribute("src"); v.load(); $("viewer-img").src = convertFileSrc(c.path); }
   $("viewer-name").textContent = shortName(c.name);
   $("viewer-name").title = c.name;
   const list = viewList(), i = list.findIndex((x) => x.path === c.path);
@@ -943,11 +974,12 @@ function closeViewer() {
   viewing = null;
   $("viewer").classList.add("hidden");
   $("viewer-img").removeAttribute("src");
+  $("viewer-video").removeAttribute("src"); $("viewer-video").load();
 }
 function stepViewer(d) {
   const list = viewList(), i = list.findIndex((x) => x.path === viewing?.path);
   const next = list[i + d];
-  if (next) { openViewer(next); slideIn($("viewer-img"), d); }
+  if (next) { openViewer({ ...next, list: viewing.list }); slideIn($(next.video ? "viewer-video" : "viewer-img"), d); }
 }
 $("viewer-prev").onclick = (e) => { e.stopPropagation(); stepViewer(-1); };
 $("viewer-next").onclick = (e) => { e.stopPropagation(); stepViewer(1); };
@@ -967,7 +999,6 @@ let listening = false;
 async function loadSettings() {
   settings = await invoke("get_settings");
   syncKeyLabels();
-  reportSync();
   const sl = $("storage-limit");
   if (![...sl.options].some((o) => +o.value === settings.storage_limit_gb)) sl.add(new Option(settings.storage_limit_gb + " GB", settings.storage_limit_gb));
   sl.value = String(settings.storage_limit_gb);
@@ -1080,7 +1111,7 @@ function syncClipKeys() {
     if (sel.value !== String(settings[w + "_secs"])) sel.value = String(settings[w + "_secs"]);
   }
   const both = ["short", "long"].every((w) => !$("row-" + w).classList.contains("hidden") || extraKey(w));
-  $("add-clip-key").disabled = both;
+  stCan("add-clip-key", !both, "", T("You have both extra keys already"));
   $("buffer-keeps").textContent = TF("The buffer keeps {len}", { len: lenText(bufferLen()) });
   $("save-more").classList.toggle("hidden", !extraKey("short") && !extraKey("long"));
 }
@@ -1211,51 +1242,86 @@ for (const name of ["sound", "toast", "autostart", "autostart_tray", "close_to_t
 $("logs").onclick = () => invoke("open_log_folder").catch(say);
 
 // ---------- report a problem ----------
-function reportSync() {
-  $("report-send").textContent = T("Report on GitHub");
-}
-// Pictures for the report (paths; shown as name chips with a remove button).
-let reportPics = [];
-function renderReportPics() {
-  const box = $("report-pics");
-  box.replaceChildren(...reportPics.map((p, i) => {
-    const c = document.createElement("span");
+// Pictures and videos for the report.
+let reportFiles = [];   // {path, video, pic, name}
+function renderReportFiles() {
+  $("report-files").replaceChildren(...reportFiles.map((f, i) => {
+    const c = document.createElement("div"), see = document.createElement("button"), n = document.createElement("span"), x = document.createElement("button");
     c.className = "report-pic";
-    const n = document.createElement("span");
-    n.textContent = p.split(/[\\/]/).pop();
-    n.title = p;
-    const x = document.createElement("button");
-    x.className = "iconbtn"; x.title = T("Remove"); x.setAttribute("aria-label", T("Remove picture"));
+    see.className = "report-see"; see.title = T("View"); see.setAttribute("aria-label", TF("View {name}", { name: f.name }));
+    const pic = f.video ? f.pic : f.path;
+    if (pic) { const im = document.createElement("img"); im.alt = ""; im.src = convertFileSrc(pic); see.append(im); }
+    if (f.video) see.insertAdjacentHTML("beforeend", '<svg class="ico" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>');
+    see.onclick = () => openViewer({ ...f, list: reportFiles });
+    n.textContent = f.name;
+    n.title = f.path;
+    x.className = "iconbtn"; x.title = T("Remove"); x.setAttribute("aria-label", T("Remove file"));
     x.innerHTML = '<svg class="ico" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>';
-    x.onclick = () => { reportPics.splice(i, 1); renderReportPics(); };
-    c.append(n, x);
+    x.onclick = () => { reportFiles.splice(i, 1); renderReportFiles(); };
+    c.append(see, n, x);
     return c;
   }));
-  $("report-add-pics").disabled = reportPics.length >= 6;
+  $("report-add").disabled = reportFiles.length >= 6;
+  $("report-add").title = reportFiles.length >= 6 ? T("At most 6 files.") : T("Or paste them here (Ctrl+V)");
 }
-$("report-add-pics").onclick = async () => {
+$("report-add").onclick = async () => {
   try {
-    const picked = await invoke("pick_pictures");
-    for (const p of picked) if (!reportPics.includes(p)) reportPics.push(p);
-    if (reportPics.length > 6) { reportPics = reportPics.slice(0, 6); say(T("At most 6 pictures.")); }
-    renderReportPics();
-  } catch (err) { say(err); }
+    const picked = await invoke("pick_report_files", { start: localStorage.getItem("report-dir") });
+    if (picked.length) localStorage.setItem("report-dir", picked[0].path.replace(/[^\\/]+$/, ""));
+    addReportFiles(picked);
+  } catch (err) { reportSay(err); }
 };
+// Next to the buttons: the bar at the bottom is behind Settings. Gone after a while.
+function reportSay(t, stays) {
+  clearTimeout(reportSay.timer);
+  $("report-status").textContent = t;
+  if (!stays) reportSay.timer = setTimeout(() => { $("report-status").textContent = ""; }, 6000);
+}
+// At most 6, and pictures of 20 MB together (videos are made smaller, each takes at least 1): as `check_files`.
+function addReportFiles(files, name) {
+  const room = (p) => [...reportFiles, p].reduce((n, f) => n + (f.video ? 1 : f.mb), 0) <= 20;
+  let many = false, big = false;
+  for (const p of files) {
+    if (reportFiles.some((f) => f.path === p.path)) continue;
+    if (reportFiles.length >= 6) many = true;
+    else if (!room(p)) big = true;
+    else reportFiles.push({ ...p, name: name || p.path.split(/[\\/]/).pop() });
+  }
+  if (many) reportSay(T("At most 6 files. The rest wasn't added."));
+  else if (big) reportSay(T("Pictures may be 20 MB together. What didn't fit wasn't added."));
+  renderReportFiles();
+}
+// Ctrl+V on the Help page: files copied in Explorer (the page doesn't get their place on the disk,
+// so Clipper asks Windows), or a picture that is on the clipboard itself.
+async function reportPaste(e) {
+  const d = e.clipboardData, types = [...(d?.types || [])];
+  if (!$("report-text").offsetParent || viewing || $("report-send").disabled) return;
+  if (types.includes("text/plain") && !types.includes("text/uri-list") || !d.files.length && !types.includes("text/uri-list")) return;
+  e.preventDefault();
+  const pics = [...d.files].filter((f) => /^image\/(png|jpeg|gif|webp)$/.test(f.type));   // before the first await: gone after it
+  try {
+    const files = await invoke("paste_report_files");
+    if (files.length) return addReportFiles(files);
+    for (const f of pics) addReportFiles(await invoke("paste_report_picture", new Uint8Array(await f.arrayBuffer()), { headers: { "x-ext": f.type.slice(6) } }), T("Pasted picture"));
+    if (!pics.length) reportSay(T("Only pictures and videos can go along."));
+  } catch (err) { reportSay(err); }
+}
+document.addEventListener("paste", reportPaste);
 $("report-send").onclick = async () => {
   const text = $("report-text").value.trim();
-  if (!text) return say(T("Describe the problem first."));
-  const btn = $("report-send");
-  btn.disabled = true;
+  if (!text) return reportSay(T("Describe the problem first."));
+  // Nothing changes on the way: all of it is gone once it was sent.
+  const busy = (on) => { for (const id of ["report-text", "report-add", "report-send"]) $(id).disabled = on; $("report-files").inert = on; };
+  busy(true);
+  const un = await listen("report-progress", (e) => reportSay(e.payload < 100 ? TF("Preparing {pct}%", { pct: e.payload }) : T("Sending…"), true));
   try {
-    await invoke("report_github", { text, pictures: reportPics });
-    $("report-status").textContent = reportPics.length
-      ? T("Opened in your browser. Select everything in the \"Clipper report\" folder that opened and drag it into the report, then press Create.")
-      : T("Opened in your browser. Drag the selected \"Clipper report\" file from the window that opened into the report, then press Create.");
+    reportSay(T("Sending…"), true);
+    await invoke("send_report", { text, files: reportFiles.map((f) => f.path) });
+    reportSay(T("Sent, thank you!"));
     $("report-text").value = "";
-    reportPics = [];
-    renderReportPics();
-  } catch (err) { $("report-status").textContent = TF("Not sent: {error}", { error: err }); }
-  btn.disabled = false;
+    reportFiles = [];
+  } catch (err) { reportSay(TF("Not sent: {error}", { error: err }), true); }
+  un(); busy(false); renderReportFiles();
 };
 
 // ---------- window frame ----------
@@ -1299,7 +1365,7 @@ async function setLanguage(lang) {
 // texts are done by I18N itself).
 I18N.onLang(() => {
   if (settings) {
-    syncKeyLabels(); reportSync(); syncHdr(); syncStartup(); renderAudioApps(settings.audio); loadMonitors();
+    syncKeyLabels(); syncHdr(); syncStartup(); renderAudioApps(settings.audio); loadMonitors();
     syncClipping();   // also the dock (render) and the quick buttons
   } else render();
   renderGames();
@@ -1713,7 +1779,7 @@ function renderAudioApps(a) {
     row.append(name, slider, meter, rm);
     return row;
   }));
-  $("add-audio-app").disabled = a.apps.length >= 2;
+  stCan("add-audio-app", a.apps.length < 2, "", T("At most two extra apps"));
 }
 $("add-audio-app").onclick = async () => {
   // Discord has its own source; apps already added aren't offered twice.
@@ -1937,14 +2003,15 @@ async function showWhatsNew(all = false) {
 $("licences").onclick = () => invoke("open_licences").catch(say);
 $("show-changelog").onclick = () => showWhatsNew(true);
 $("whatsnew-close").onclick = () => {
-  $("whatsnew").classList.add("hidden");
+  $("whatsnew").classList.add("hidden"); uiLog("what's new closed");
   $("wn-slides").querySelectorAll("video").forEach((v) => v.pause());
   clipCamAsk();
 };
 
 // The questions after it live in scripts that load later (clipcam.js): wait for those.
 const scriptsLoaded = new Promise((r) => (document.readyState === "loading" ? document.addEventListener("DOMContentLoaded", r, { once: true }) : r()));
-loadSettings().then(() => invoke("get_status")).then((s) => { status = s; render(); return scriptsLoaded; }).then(() => showWhatsNew());
+const settingsReady = loadSettings();
+settingsReady.then(() => invoke("get_status")).then((s) => { status = s; render(); return scriptsLoaded; }).then(() => showWhatsNew());
 // Scrollbars show while scrolling and fade from view a moment after (see style.css).
 document.addEventListener("scroll", (e) => {
   const el = e.target === document ? document.scrollingElement : e.target;
@@ -1973,7 +2040,7 @@ setTimeout(() => {
   const f = (t) => { from ||= t; if (t - from < 1000) { n++; requestAnimationFrame(f); } else uiLog(`page: ${Math.round(n * 1000 / (t - from))} fps`); };
   requestAnimationFrame(f);
 }, 4000);
-for (const el of document.querySelectorAll(".view:not(#view-settings), .set-body, .ed-scroll, .picker-scroll")) {
+for (const el of document.querySelectorAll(".view:not(#view-settings), .set-body, .ed-scroll, .picker-scroll, #st-inspect")) {
   el.addEventListener("scroll", () => scrollEdges(el), { passive: true });
   new ResizeObserver(() => scrollEdges(el)).observe(el);
   new MutationObserver(() => scrollEdges(el)).observe(el, { childList: true, subtree: true });

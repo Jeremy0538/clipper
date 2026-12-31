@@ -11,4 +11,5 @@
 .fx-still-vig { position:absolute; inset:0; background:radial-gradient(farthest-corner, transparent 35%, rgb(0 0 0 / .85)); }
 .fx-still-bars { position:absolute; inset:0; border:solid #000; border-width:7px 0; }
 .fx-looks.two { grid-template-columns:repeat(2, minmax(0, 1fr)); }
+.fx-looks:has(> [data-style]) .fx-still { aspect-ratio:16/10; }
 #st-panel .st-block + .st-block { margin-top:8px; }

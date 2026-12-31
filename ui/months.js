@@ -263,13 +263,11 @@ for (const b of document.querySelectorAll(".ed-gear")) {
   b.innerHTML = $("tab-settings").innerHTML;
   b.onclick = () => { if (st.doc) stPause(); else if (!edv.paused) togglePlay(); openSettings(); if (editorOn()) showSection("editor"); };
 }
-$("mo-copy").onclick = () => copyCode($("mo-copy"));
-async function copyCode(btn) {
+$("mo-copy").onclick = copyCode;
+async function copyCode() {
   try {
     await navigator.clipboard.writeText(mo.data.code);
-    const was = T("Copy the code");
-    btn.textContent = T("Copied");
-    setTimeout(() => { btn.textContent = was; }, 1800);
+    say(T("Code copied. Your friend pastes it in Clipper: Settings → Editor."));
   } catch (err) { say(T("Copying didn't work. Select the code and press Ctrl+C.")); }
 }
 

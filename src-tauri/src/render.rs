@@ -48,6 +48,9 @@ pub struct Zoom {
     y: f64,
     /// Frames to go in, and the same to go out.
     ease: i64,
+    /// A little too far, and back.
+    #[serde(default)]
+    bounce: bool,
     /// Where a zoom that moves ends up.
     to: Option<ZoomEnd>,
 }
@@ -265,7 +268,9 @@ fn zoom(zs: &[Zoom], first: i64, w: i64, h: i64) -> Option<String> {
         };
         let end = z.to.as_ref().map_or((z.s, z.x, z.y), |t| (t.s, t.x, t.y));
         let s = go(z.s.clamp(1.0, 10.0) - 1.0, end.0.clamp(1.0, 10.0) - 1.0);
-        let k = format!("(1-1/(1+{s}*(st(0,clip(min((on-{a})/{e},({b}-on)/{e}),0,1))*ld(0)*(3-2*ld(0)))))");
+        let p = format!("st(0,clip(min((on-{a})/{e},({b}-on)/{e}),0,1))");
+        let soft = if z.bounce { format!("({p}*0+1+2.70158*pow(ld(0)-1,3)+1.70158*pow(ld(0)-1,2))") } else { format!("({p}*ld(0)*(3-2*ld(0)))") };
+        let k = format!("(1-1/(1+{s}*{soft}))");
         let (x, y) = (go(z.x.clamp(0.0, 1.0), end.1.clamp(0.0, 1.0)), go(z.y.clamp(0.0, 1.0), end.2.clamp(0.0, 1.0)));
         x0 += &format!("+{w}*{x}*{k}");
         x1 += &format!("-{w}*(1-{x})*{k}");
@@ -348,7 +353,17 @@ impl Graph {
         if let Some(z) = zoom(&i.zooms, first, w, h) { c += &format!(",{z}") }
         // The bars stay where they are while the picture zooms.
         if let Some(b) = i.fx.as_ref().map(|f| (f.bars.clamp(0.0, 0.45) * h as f64).round() as i64).filter(|b| *b > 0) {
-            c += &format!(",drawbox=0:0:{w}:{b}:black:fill,drawbox=0:{}:{w}:{b}:black:fill", h - b);
+            let go = i.fx.as_ref().map_or(0, |f| f.bars_go);
+            if go > 0 {
+                // They slide in at the start of the clip and out at its end.
+                let p = format!("st(0,clip(min((n+{first})/{go},({}-n)/{go}),0,1))*ld(0)*(3-2*ld(0))", i.len - first);
+                self.chains.push(format!("{c}[{out}z]"));
+                self.chains.push(format!("color=black:s={w}x{b}:r=60,trim=end_frame={n},format=yuv420p,split[{out}u][{out}v]"));
+                self.chains.push(format!("[{out}z][{out}u]overlay=0:'{b}*({p})-{b}':eof_action=repeat[{out}y]"));
+                c = format!("[{out}y][{out}v]overlay=0:'{h}-{b}*({p})':eof_action=repeat,format=yuv420p");
+            } else {
+                c += &format!(",drawbox=0:0:{w}:{b}:black:fill,drawbox=0:{}:{w}:{b}:black:fill", h - b);
+            }
         }
         // "Through a color" is half on each side of the cut.
         let half = |k: usize| p.trans(k).and_then(|(kind, l)| {
@@ -695,6 +710,27 @@ pub async fn export(tools: &Tools, p: &Project, work: &Path, out: &Path, height:
     Ok(())
 }
 
+/// Frame `t` of the video as a PNG, exactly as the export makes it.
+pub async fn still(tools: &Tools, p: &Project, t: i64, work: &Path, out: &Path) -> Result<()> {
+    std::fs::create_dir_all(work)?;
+    let t = t.max(0);
+    let s = match p.pieces().into_iter().find(|s| (s.at..s.at + s.len).contains(&t)) {
+        // A transition counts its own frames, so it is made whole.
+        Some(s) if s.b.is_some() => s,
+        Some(s) => Piece { at: t, len: 1, ..s },
+        None => Piece { at: t, len: 1, a: None, b: None },
+    };
+    let (mut g, n) = (graph(p, &s, p.h), t - s.at);
+    let last = g.chains.last_mut().context("an empty picture")?;
+    *last = last.replace("[out]", &format!(",trim=start_frame={n}:end_frame={},scale=in_color_matrix=bt709:in_range=tv:out_range=pc,format=rgb24[out]", n + 1));
+    let part = out.with_extension("part.png");
+    let mut c = ffmpeg(tools, &g, &work.join("still.txt"))?;
+    c.args(["-frames:v", "1", "-update", "1", "-f", "image2", "-c:v", "png"]).arg(&part);
+    let r = editor::run(c).await.and_then(|_| Ok(std::fs::rename(&part, out)?));
+    if r.is_err() { let _ = std::fs::remove_file(&part); }
+    r
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -806,6 +842,30 @@ mod tests {
         is(125, 200, 100, red, "not zoomed yet"); is(150, 200, 100, black, "zoomed at the left edge: the bar is twice as wide"); is(150, 240, 100, red, "next to it"); is(172, 200, 100, (203, 0, 0), "zoomed out again");
         is(179, 430, 180, (13, 0, 0), "through black"); is(230, 430, 180, blue, "turned"); is(230, 60, 30, black, "around the turned clip");
         is(299, 5, 5, green, "text layer at the very end"); is(325, 430, 200, black, "after the clips");
+        // A saved picture is the same as that frame of the video: plain, with a layer, in a transition, zoomed, turned, at the end.
+        for n in [5usize, 30, 60, 64, 150, 179, 230, 299, 325] {
+            let png = d.join(format!("still{n}.png"));
+            still(&tools, &p, n as i64, &d.join("work-still"), &png).await.unwrap();
+            let mut c = command(&tools.ffmpeg);
+            c.args(["-v", "error", "-i"]).arg(&png).args(["-vf", "format=rgb24", "-f", "rawvideo", "-"]);
+            let one = editor::run(c).await.unwrap().stdout;
+            assert_eq!(one.len(), size);
+            let off = one.iter().zip(&raw[n * size..]).map(|(a, b)| (*a as i64 - *b as i64).abs()).sum::<i64>() as f64 / size as f64;
+            assert!(off < 6.0, "still {n} differs {off:.1} from the video");
+        }
+        // Bars that slide in and out, and a zoom that goes a little too far and back.
+        let p = parse(&json!({ "w": 860, "h": 360, "media": { "a": { "path": f("a.mp4"), "kind": "video", "dur": 4.0, "w": 640, "h": 360, "tracks": [] } },
+            "items": [{ "m": "a", "len": 60, "fx": { "bars": 0.2, "barsGo": 20 }, "zooms": [{ "at": 0, "len": 60, "ease": 18, "s": 1.2, "x": 0.5, "y": 0.5, "bounce": true }] }], "layers": [] })).unwrap();
+        for (n, x, y, want, what) in [(0, 430, 2, red, "no bar yet"), (30, 430, 66, black, "the bar at the top"), (30, 430, 294, black, "and below"), (30, 430, 80, red, "under the bar"), (5, 430, 5, black, "on its way"), (5, 430, 20, red, "not further"),
+            (58, 430, 10, red, "nearly gone again"), (10, 43, 180, red, "too far"), (30, 43, 180, black, "and back"), (30, 52, 180, red, "1.2 times as big")] {
+            let png = d.join("bars.png");
+            still(&tools, &p, n, &d.join("work-still"), &png).await.unwrap();
+            let mut c = command(&tools.ffmpeg);
+            c.args(["-v", "error", "-i"]).arg(&png).args(["-vf", "format=rgb24", "-f", "rawvideo", "-"]);
+            let one = editor::run(c).await.unwrap().stdout;
+            let o = (y * 860 + x) * 3;
+            assert!((one[o] as i32 - want.0).abs() < 60, "{what}: frame {n} at {x},{y} is {}", one[o]);
+        }
         // The sound is exactly as long, and is there from the first to the last clip.
         let mut c = command(&tools.ffmpeg);
         c.args(["-v", "error", "-i"]).arg(&out).args(["-ac", "1", "-f", "s16le", "-"]);

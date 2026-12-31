@@ -190,23 +190,27 @@ fn index_registry() -> Vec<SteamGame> {
     let subkeys = |root: &RegKey, path: &str| -> Vec<RegKey> {
         root.open_subkey(path).map(|k| k.enum_keys().flatten().filter_map(|n| k.open_subkey(n).ok()).collect()).unwrap_or_default()
     };
+    const UNINSTALL: &str = "SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall";
     let val = |k: &RegKey, n: &str| k.get_value::<String, _>(n).unwrap_or_default();
     for k in subkeys(&hklm, "SOFTWARE\\WOW6432Node\\GOG.com\\Games") {
         let exe = icon_path(&val(&k, "exe"));
         out.extend(lib_game(&val(&k, "gameName"), &val(&k, "path"), "GOG").map(|g| SteamGame { exe, ..g }));
     }
-    for k in subkeys(&hklm, "SOFTWARE\\WOW6432Node\\Ubisoft\\Launcher\\Installs") {
+    let installs = hklm.open_subkey("SOFTWARE\\WOW6432Node\\Ubisoft\\Launcher\\Installs");
+    for (id, k) in installs.iter().flat_map(|i| i.enum_keys().flatten().filter_map(|n| Some((n.clone(), i.open_subkey(&n).ok()?)))) {
         let d = val(&k, "InstallDir");
+        // The game's own picture, as Windows' list of programs shows it; many of the exe files have none.
+        let exe = hklm.open_subkey(format!("{UNINSTALL}\\Uplay Install {id}")).ok().and_then(|u| icon_path(&val(&u, "DisplayIcon")));
         // Ubisoft stores no name: the folder's own name ("Assassin's Creed Valhalla").
         let name = d.replace('\\', "/").trim_end_matches('/').rsplit('/').next().unwrap_or("").to_string();
-        out.extend(lib_game(&name, &d, "Ubisoft Connect"));
+        out.extend(lib_game(&name, &d, "Ubisoft Connect").map(|g| SteamGame { exe, ..g }));
     }
     const PUBLISHERS: &[(&str, &str)] = &[("electronic arts", "EA"), ("blizzard", "Battle.net"), ("riot games", "Riot")];
     // The launchers themselves are no games.
     const NOT: &[&str] = &["ea app", "origin", "battle.net", "riot client", "ea desktop"];
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     for (root, path) in [(&hklm, "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall"),
-                         (&hklm, "SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall"),
+                         (&hklm, UNINSTALL),
                          (&hkcu, "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall")] {
         for k in subkeys(root, path) {
             let publisher = val(&k, "Publisher").to_lowercase();
@@ -1109,9 +1113,12 @@ pub fn exe_icons(skip: &std::collections::HashSet<String>) -> Vec<(String, Vec<u
         if skip.contains(&g.name) {
             continue;
         }
-        let exe = g.exe.clone().or_else(|| steam_game_exe(std::path::Path::new(g.dir.trim_end_matches('/'))));
-        if let Some(png) = exe.and_then(|p| exe_icon_png(&p)) {
+        // What the store names first; without a picture in it, the game's own exe.
+        let own = || steam_game_exe(std::path::Path::new(g.dir.trim_end_matches('/')));
+        if let Some(png) = g.exe.as_deref().and_then(exe_icon_png).or_else(|| own().and_then(|p| exe_icon_png(&p))) {
             out.push((g.name, png));
+        } else if cfg!(windows) {
+            crate::log::once(&format!("icon {}", g.name), &format!("no icon for {} ({}): store says {:?}, exe {:?}", g.name, g.store, g.exe, own()));
         }
     }
     out
