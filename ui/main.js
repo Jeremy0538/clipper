@@ -936,12 +936,16 @@ function slideIn(el, dir) {
 }
 
 // ---------- screenshot viewer ----------
-// A screenshot opens big over the app; ← → go through the screenshots shown.
+// A screenshot opens big over the app; ← → go through the screenshots shown. The files of a
+// problem report (`list`) open in it too, videos with their own controls.
 let viewing = null;
-function viewList() { return shownClips.filter((c) => c.kind === "image"); }
+function viewList() { return viewing?.list || shownClips.filter((c) => c.kind === "image"); }
 function openViewer(c) {
   viewing = c;
-  $("viewer-img").src = convertFileSrc(c.path);
+  const v = $("viewer-video");
+  v.classList.toggle("hidden", !c.video); $("viewer-img").classList.toggle("hidden", !!c.video);
+  if (c.video) { v.src = videoSrc(c.path); $("viewer-img").removeAttribute("src"); }
+  else { v.removeAttribute("src"); v.load(); $("viewer-img").src = convertFileSrc(c.path); }
   $("viewer-name").textContent = shortName(c.name);
   $("viewer-name").title = c.name;
   const list = viewList(), i = list.findIndex((x) => x.path === c.path);
@@ -953,11 +957,12 @@ function closeViewer() {
   viewing = null;
   $("viewer").classList.add("hidden");
   $("viewer-img").removeAttribute("src");
+  $("viewer-video").removeAttribute("src"); $("viewer-video").load();
 }
 function stepViewer(d) {
   const list = viewList(), i = list.findIndex((x) => x.path === viewing?.path);
   const next = list[i + d];
-  if (next) { openViewer(next); slideIn($("viewer-img"), d); }
+  if (next) { openViewer({ ...next, list: viewing.list }); slideIn($(next.video ? "viewer-video" : "viewer-img"), d); }
 }
 $("viewer-prev").onclick = (e) => { e.stopPropagation(); stepViewer(-1); };
 $("viewer-next").onclick = (e) => { e.stopPropagation(); stepViewer(1); };
@@ -1220,47 +1225,51 @@ for (const name of ["sound", "toast", "autostart", "autostart_tray", "close_to_t
 $("logs").onclick = () => invoke("open_log_folder").catch(say);
 
 // ---------- report a problem ----------
-// Pictures for the report (paths; shown as name chips with a remove button).
-let reportPics = [];
-function renderReportPics() {
-  const box = $("report-pics");
-  box.replaceChildren(...reportPics.map((p, i) => {
-    const c = document.createElement("span");
+// Pictures and videos for the report (paths; shown as name chips with a remove button).
+let reportFiles = [];   // {path, video, pic, name}
+function renderReportFiles() {
+  $("report-files").replaceChildren(...reportFiles.map((f, i) => {
+    const c = document.createElement("div"), see = document.createElement("button"), n = document.createElement("span"), x = document.createElement("button");
     c.className = "report-pic";
-    const n = document.createElement("span");
-    n.textContent = p.split(/[\\/]/).pop();
-    n.title = p;
-    const x = document.createElement("button");
-    x.className = "iconbtn"; x.title = T("Remove"); x.setAttribute("aria-label", T("Remove picture"));
+    see.className = "report-see"; see.title = T("View"); see.setAttribute("aria-label", TF("View {name}", { name: f.name }));
+    const pic = f.video ? f.pic : f.path;
+    if (pic) { const im = document.createElement("img"); im.alt = ""; im.src = convertFileSrc(pic); see.append(im); }
+    if (f.video) see.insertAdjacentHTML("beforeend", '<svg class="ico" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>');
+    see.onclick = () => openViewer({ ...f, list: reportFiles });
+    n.textContent = f.name;
+    n.title = f.path;
+    x.className = "iconbtn"; x.title = T("Remove"); x.setAttribute("aria-label", T("Remove file"));
     x.innerHTML = '<svg class="ico" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>';
-    x.onclick = () => { reportPics.splice(i, 1); renderReportPics(); };
-    c.append(n, x);
+    x.onclick = () => { reportFiles.splice(i, 1); renderReportFiles(); };
+    c.append(see, n, x);
     return c;
   }));
-  $("report-add-pics").disabled = reportPics.length >= 6;
+  $("report-add").disabled = reportFiles.length >= 6;
 }
-$("report-add-pics").onclick = async () => {
+$("report-add").onclick = async () => {
   try {
-    const picked = await invoke("pick_pictures");
-    for (const p of picked) if (!reportPics.includes(p)) reportPics.push(p);
-    if (reportPics.length > 6) { reportPics = reportPics.slice(0, 6); say(T("At most 6 pictures.")); }
-    renderReportPics();
+    const picked = await invoke("pick_report_files", { start: localStorage.getItem("report-dir") });
+    if (picked.length) localStorage.setItem("report-dir", picked[0].path.replace(/[^\\/]+$/, ""));
+    for (const p of picked) if (!reportFiles.some((f) => f.path === p.path)) reportFiles.push({ ...p, name: p.path.split(/[\\/]/).pop() });
+    if (reportFiles.length > 6) { reportFiles = reportFiles.slice(0, 6); say(T("At most 6 files.")); }
+    renderReportFiles();
   } catch (err) { say(err); }
 };
 $("report-send").onclick = async () => {
   const text = $("report-text").value.trim();
   if (!text) return say(T("Describe the problem first."));
-  const btn = $("report-send");
-  btn.disabled = true;
+  // Nothing changes on the way: all of it is gone once it was sent.
+  const busy = (on) => { for (const id of ["report-text", "report-add", "report-send"]) $(id).disabled = on; $("report-files").inert = on; };
+  busy(true);
+  const un = await listen("report-progress", (e) => { $("report-status").textContent = e.payload < 100 ? TF("Preparing {pct}%", { pct: e.payload }) : T("Sending…"); });
   try {
     $("report-status").textContent = T("Sending…");
-    await invoke("send_report", { text, pictures: reportPics });
+    await invoke("send_report", { text, files: reportFiles.map((f) => f.path) });
     $("report-status").textContent = T("Sent, thank you!");
     $("report-text").value = "";
-    reportPics = [];
-    renderReportPics();
+    reportFiles = [];
   } catch (err) { $("report-status").textContent = TF("Not sent: {error}", { error: err }); }
-  btn.disabled = false;
+  un(); busy(false); renderReportFiles();
 };
 
 // ---------- window frame ----------

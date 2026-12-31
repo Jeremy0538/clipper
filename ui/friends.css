@@ -29,4 +29,11 @@
 .fr-x svg { width:15px; height:15px; }
 .fr-more { grid-column:1 / -1; justify-self:start; }
 #fr-code { flex:none; }
-@media (max-width:760px) { #fr-asking .set, #fr-me-in > .set { flex-wrap:wrap; } #fr-asking .set-text, #fr-me-in > .set > .set-text { flex-basis:100%; } }
+#fr-det { border-top:1px solid var(--line); }
+#fr-det summary { display:flex; align-items:center; gap:12px; min-height:44px; padding:0 16px; color:var(--dim); font-size:13px; cursor:pointer; list-style:none; }
+#fr-det summary:hover { color:var(--fg); }
+#fr-det summary:focus-visible { outline-offset:-2px; }
+#fr-det summary svg { width:16px; height:16px; transition:rotate .16s; }
+#fr-det[open] summary svg { rotate:90deg; }
+#fr-det .set { border-top:1px solid var(--line); }
+@media (max-width:760px) { #fr-asking .set, #fr-me-in .set { flex-wrap:wrap; } #fr-asking .set-text, #fr-me-in .set > .set-text { flex-basis:100%; } }

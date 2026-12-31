@@ -121,7 +121,7 @@ Clipper tells you when there is a new version and installs it when you say so. W
 <details>
 <summary><b>Something is wrong. What now?</b></summary>
 <br>
-Go to <b>Settings, Help, Report a problem</b>. Write what happened, add pictures if you like, and press <b>Send report</b>. The logs go along by themselves, without your user name, window titles and IP address.
+Go to <b>Settings, Help, Report a problem</b>. Write what happened, add pictures or clips if you like, and press <b>Send report</b>. The logs go along by themselves, without your user name, window titles and IP address.
 </details>
 
 <details>

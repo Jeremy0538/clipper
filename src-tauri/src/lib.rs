@@ -1530,15 +1530,40 @@ fn set_frame_color(app: AppHandle, color: String) -> bool {
     }
 }
 
-/// Report a problem: the text, the logs (personal details removed) and pictures go to Clipper's server.
+/// Videos of a report that are bigger than `mb` become smaller copies in `dir` (`report-progress`: pct).
+/// Gives what the originals were, for the status.
+async fn shrink_videos(app: &AppHandle, files: &mut [std::path::PathBuf], mb: f64, dir: &std::path::Path) -> Result<String, String> {
+    let mut were = String::new();
+    for (n, f) in files.iter_mut().enumerate().filter(|(_, f)| report::is_video(f) && needs_fit(f, mb)) {
+        let tools = tools_for(app).await?;
+        let info = editor::probe(&tools, f).await.map_err(|e| i18n::tf("Could not read the clip: {error}", &[("error", &format!("{e:#}"))]))?;
+        were += &format!("\nfile-{} was {:.0} MB: {}x{}, {:.0} fps, {:.1} s{}, sounds {:?}", n + 1, std::fs::metadata(&*f).map_or(0.0, |m| m.len() as f64 / 1e6),
+            info.width, info.height, info.fps, info.duration, if info.hdr { ", HDR" } else { "" }, info.sources.iter().map(|t| t.name.as_str()).collect::<Vec<_>>());
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        let req = editor::ExportRequest { path: info.path.clone(), end: info.duration, target_mb: Some(mb), ..Default::default() };
+        let h = app.clone();
+        *f = editor::export(&tools, dir, &info, &req, move |pc| { let _ = h.emit("report-progress", pc); }).await
+            .map_err(|e| { clog!("ERROR problem report: {e:#}"); i18n::tf("Could not make the copy: {error}", &[("error", &format!("{e:#}"))]) })?;
+    }
+    Ok(were)
+}
+
+/// Report a problem: the text, the logs (personal details removed), pictures and videos go to Clipper's server.
 #[tauri::command]
-async fn send_report(state: tauri::State<'_, AppState>, text: String, pictures: Vec<String>) -> Result<(), String> {
+async fn send_report(app: AppHandle, state: tauri::State<'_, AppState>, text: String, files: Vec<String>) -> Result<(), String> {
     clog!("problem report: {}", text.chars().take(300).collect::<String>().replace('\n', " / "));
-    let pics = report::check_pictures(&pictures).map_err(|e| format!("{e:#}"))?;
+    let (mut files, mb) = report::check_files(&files).map_err(|e| format!("{e:#}"))?;
     let summary = report_summary(&state).await;
     let (data_dir, t) = (state.obs.data_dir.clone(), text.clone());
-    let zip = tauri::async_runtime::spawn_blocking(move || report::report_zip(&data_dir, &t, &summary, &pics))
-        .await.map_err(|e| e.to_string())?.map_err(|e| format!("{e:#}"))?;
+    let copies = data_dir.join("report-files");
+    let made = shrink_videos(&app, &mut files, mb, &copies).await;
+    let zip = match made {
+        Ok(were) => tauri::async_runtime::spawn_blocking(move || report::report_zip(&data_dir, &t, &(summary + &were), &files))
+            .await.map_err(|e| e.to_string()).and_then(|r| r.map_err(|e| format!("{e:#}"))),
+        Err(e) => Err(e),
+    };
+    let _ = std::fs::remove_dir_all(&copies);
+    let zip = zip?;
     let size = zip.len();
     report::send(&text, zip).await.map_err(|e| format!("{e:#}"))?;
     clog!("problem report sent ({} KB)", size / 1024);
@@ -2073,17 +2098,36 @@ async fn pick_folder(app: AppHandle, start: Option<String>) -> Result<Option<Str
     Ok(picked.and_then(|p| p.into_path().ok()).map(|p| p.to_string_lossy().into_owned()))
 }
 
-/// Pictures for a problem report; starts in the Screenshots folder.
+/// A file for a problem report; `pic` is a video's still (none without ffmpeg).
+#[derive(Serialize)]
+struct ReportFile {
+    path: String,
+    video: bool,
+    pic: Option<String>,
+}
+
+/// Pictures and videos for a problem report; opens in the folder of the last time. The page may
+/// show what was picked, wherever it is.
 #[tauri::command]
-async fn pick_pictures(app: AppHandle) -> Result<Vec<String>, String> {
+async fn pick_report_files(app: AppHandle, start: Option<String>) -> Result<Vec<ReportFile>, String> {
     use tauri_plugin_dialog::DialogExt;
-    let st = app.state::<AppState>();
-    let shots = st.clips_dir().join(clips::SCREENSHOTS);
-    let start = if shots.is_dir() { shots } else { st.clips_dir() };
-    let d = app.dialog().file().set_title(i18n::t("Add pictures to the report"))
-        .add_filter(i18n::t("Pictures"), &["png", "jpg", "jpeg", "gif", "webp"]).set_directory(start);
+    let mut d = app.dialog().file().set_title(i18n::t("Add files to the report"))
+        .add_filter(i18n::t("Pictures and videos"), &["png", "jpg", "jpeg", "gif", "webp", "mp4", "mkv", "mov"]);
+    if let Some(s) = start.filter(|s| std::path::Path::new(s).is_dir()) { d = d.set_directory(s) }
     let picked = tauri::async_runtime::spawn_blocking(move || d.blocking_pick_files()).await.map_err(|e| e.to_string())?;
-    Ok(picked.unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()).map(|p| p.to_string_lossy().into_owned()).collect())
+    let data = app.state::<AppState>().obs.data_dir.clone();
+    let mut files = vec![];
+    // The report takes six; the page says so when there are more.
+    for p in picked.unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()).take(report::FILES_MAX + 1) {
+        let _ = app.asset_protocol_scope().allow_file(&p);
+        let video = report::is_video(&p);
+        let pic = match tools::installed(&data).filter(|_| video) {
+            Some(t) => thumbs::thumb(&t, &data.join("thumbs"), &p).await.ok().map(|t| t.0),
+            None => None,
+        };
+        files.push(ReportFile { path: p.to_string_lossy().into_owned(), video, pic });
+    }
+    Ok(files)
 }
 
 #[derive(Serialize)]
@@ -2660,6 +2704,7 @@ async fn watch_events(app: AppHandle) {
             Event::Buffer { active, state } => {
                 hotkey::set_armed(active);
                 clog!("buffer {}", state.name());
+                modes::STOPPING.store(state == Output::Stopping, Ordering::SeqCst);
                 // Skipped right after "Clipper on/off" or "Game detected": they said it already.
                 if state == Output::Started {
                     notify::session_start();
@@ -2704,6 +2749,14 @@ async fn watch_events(app: AppHandle) {
                     }
                 }
                 clog!("OBS wrote {}", src.display());
+                #[cfg(windows)]
+                {
+                    let (h, asked) = (app.clone(), CLIP_LEN.lock().unwrap().map(|(t, _)| t.elapsed().as_secs_f64()));
+                    tauri::async_runtime::spawn(async move {
+                        let up = recorder::keeping_up(&h.state::<AppState>().obs).await.unwrap_or_default();
+                        clog!("{}recorder: {} s after the key, {up}", if asked.is_some_and(|s| s > 5.0) { "WARN " } else { "" }, asked.map_or("?".into(), |s| format!("{s:.1}")));
+                    });
+                }
                 store_clip(&app, src.to_string_lossy().into_owned()).await;
             }
             Event::Record { active, state, path } => {
@@ -2816,6 +2869,7 @@ async fn watch_events(app: AppHandle) {
             Event::Disconnected => {
                 clog!("OBS websocket disconnected");
                 hotkey::set_armed(false);
+                modes::STOPPING.store(false, Ordering::SeqCst);
                 {
                     let st = app.state::<AppState>();
                     st.rec_busy.store(false, Ordering::SeqCst);
@@ -3117,7 +3171,7 @@ pub fn run() {
             remove_custom_game, set_meters,
             delete_clip, hold_delete, reveal_clip, open_clips_folder, game_icons,
             check_update, install_update, set_theme, set_accent, set_clip_len, set_game_override,
-            pick_pictures, editor_open, editor_export, editor_close, editor_track, editor_peaks, editor_thumbs, editor_thumbs_dense, editor_frame, ui_log, set_frame_color,
+            pick_report_files, editor_open, editor_export, editor_close, editor_track, editor_peaks, editor_thumbs, editor_thumbs_dense, editor_frame, ui_log, set_frame_color,
             screenshot, rename_clip, set_favorite, set_storage_limit, combine_clips, finish_setup,
             send_report, share_clip, pick_folder, set_clips_dir, whats_new, changelog_all,
             set_clipping_enabled, set_clip_mode, set_hdr, toast_action, set_toast_kind, page_ready, set_ui_scale, set_share_mb, shared_sizes, set_language, prepare_share, start_clip_drag, clip_drag_let_go, set_simple_settings, setting_defaults,

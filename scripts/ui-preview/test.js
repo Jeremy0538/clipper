@@ -210,19 +210,26 @@
 
   // ---------- report a problem ----------
   async function reporting() {
-    const calls = [], text = $("report-text"), status = () => $("report-status").textContent, chips = () => $("report-pics").children.length;
+    const calls = [], text = $("report-text"), status = () => $("report-status").textContent, chips = () => $("report-files").children.length;
     let answer = () => null;
     MOCK.send_report = (a) => { calls.push(copy(a)); return answer(); };
-    MOCK.pick_pictures = () => ["/a.png", "/b.png"];
+    const starts = []; localStorage.removeItem("report-dir");
+    MOCK.pick_report_files = (a) => { starts.push(a.start); return [{ path: "C:\\Down loads\\a.png", video: false, pic: null }, { path: "C:\\Down loads\\b.mp4", video: true, pic: "/t.jpg" }]; };
     text.value = "  "; await $("report-send").onclick();
     eq("a report without text isn't sent", calls.length, 0);
-    text.value = " No sound "; await $("report-add-pics").onclick(); await $("report-add-pics").onclick();
-    eq("the same picture goes along once", chips(), 2);
-    answer = () => { eq("the button waits while sending", [$("report-send").disabled, status()], [true, "Sending…"]); throw "no connection"; };
+    text.value = " No sound "; await $("report-add").onclick(); await $("report-add").onclick();
+    eq("the same file goes along once", chips(), 2);
+    const see = $("report-files").querySelectorAll(".report-see"), shown = (id) => !$(id).classList.contains("hidden");
+    eq("every file has its picture", [...see].map((b) => b.querySelector("img").getAttribute("src")), ["C:\\Down loads\\a.png", "/t.jpg"]);
+    see[0].click(); eq("a picture opens big", [shown("viewer"), shown("viewer-img"), shown("viewer-video"), $("viewer-name").textContent], [true, true, false, "a.png"]);
+    $("viewer-next").click(); eq("the next one is the video", [shown("viewer-img"), shown("viewer-video"), $("viewer-video").getAttribute("src"), $("viewer-next").disabled], [false, true, "C:\\Down loads\\b.mp4", true]);
+    closeViewer(); eq("closed: nothing plays on", [shown("viewer"), $("viewer-video").hasAttribute("src")], [false, false]);
+    eq("the picker opens where the last file came from", starts, [null, "C:\\Down loads\\"]);
+    answer = () => { eq("nothing changes while sending", [$("report-send").disabled, text.disabled, $("report-add").disabled, $("report-files").inert, status()], [true, true, true, true, "Sending…"]); throw "no connection"; };
     await $("report-send").onclick();
-    eq("a report that failed is still there", [text.value, chips(), status(), $("report-send").disabled], [" No sound ", 2, "Not sent: no connection", false]);
+    eq("a report that failed is still there", [text.value, chips(), status(), $("report-send").disabled, text.disabled], [" No sound ", 2, "Not sent: no connection", false, false]);
     answer = () => null; await $("report-send").onclick();
-    eq("the report", calls[1], { text: "No sound", pictures: ["/a.png", "/b.png"] });
+    eq("the report", calls[1], { text: "No sound", files: ["C:\\Down loads\\a.png", "C:\\Down loads\\b.mp4"] });
     const logged = []; MOCK.ui_log = (a) => logged.push(a.msg); MOCK.list_clips_x = () => { throw "it broke"; };
     for (let i = 0; i < 3; i++) await invoke("list_clips_x").catch(() => {});
     eq("a command that fails is in the log, once", logged, ["list_clips_x failed: it broke"]); delete MOCK.ui_log;

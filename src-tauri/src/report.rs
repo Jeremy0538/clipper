@@ -2,7 +2,7 @@
 //! a Cloudflare Worker that keeps it for 90 days). Nothing to do for the user: no browser, no account
 //! (until 0.10.0-test.23 it was a GitHub issue to finish by hand).
 //! In the zip: what the user wrote, a status summary with an "Audio check" (per audio source: active,
-//! muted, target, loudest level), clipper.log, the newest OBS logs and crash reports, and pictures.
+//! muted, target, loudest level), clipper.log, the newest OBS logs and crash reports, and pictures and videos (made smaller to fit).
 //! Personal details are taken out of the texts first (`redact`).
 //! (0.9.0: the owner's Todoist route was removed, owner 2026-12-21; `forget_todoist`
 //!   deletes a token left by older versions.)
@@ -136,28 +136,36 @@ fn newest(dir: &Path, ext: &str, n: usize) -> Vec<PathBuf> {
     v.into_iter().take(n).map(|x| x.1).collect()
 }
 
-/// Pictures a report may carry. The server takes 25 MB, logs included.
-pub const PICTURES_MAX: usize = 6;
-pub const PICTURE_BYTES_MAX: u64 = 20 * 1024 * 1024;
+/// Pictures and videos a report may carry. The server takes 25 MB, logs included.
+pub const FILES_MAX: usize = 6;
+const FILES_MB: f64 = 20.0;
 
-/// Checks the picked pictures: existing image files, not too many or too big.
-pub fn check_pictures(paths: &[String]) -> Result<Vec<PathBuf>> {
-    if paths.len() > PICTURES_MAX {
-        bail!("{}", crate::i18n::tf("At most {n} pictures", &[("n", &PICTURES_MAX)]));
+pub fn is_video(p: &Path) -> bool {
+    p.extension().is_some_and(|e| ["mp4", "mkv", "mov"].iter().any(|x| e.eq_ignore_ascii_case(x)))
+}
+
+/// Checks the picked files: existing pictures and videos, not too many, the pictures not too big.
+/// Also gives the MB that each video may take: what the pictures leave, shared equally.
+pub fn check_files(paths: &[String]) -> Result<(Vec<PathBuf>, f64)> {
+    if paths.len() > FILES_MAX {
+        bail!("{}", crate::i18n::tf("At most {n} files", &[("n", &FILES_MAX)]));
     }
-    let mut total = 0;
-    paths.iter().map(|p| {
+    let (mut pictures, mut videos) = (0.0, 0.0);
+    let files = paths.iter().map(|p| {
         let p = PathBuf::from(p);
         let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-        anyhow::ensure!(["png", "jpg", "jpeg", "gif", "webp"].contains(&ext.as_str()), "{}", crate::i18n::tf("{name} is not a picture", &[("name", &p.display())]));
-        total += std::fs::metadata(&p).with_context(|| crate::i18n::tf("{name} is gone", &[("name", &p.display())]))?.len();
-        anyhow::ensure!(total <= PICTURE_BYTES_MAX, "{}", crate::i18n::t("The pictures are bigger than 20 MB together"));
+        anyhow::ensure!(is_video(&p) || ["png", "jpg", "jpeg", "gif", "webp"].contains(&ext.as_str()), "{}", crate::i18n::tf("{name} is not a picture or a video", &[("name", &p.display())]));
+        let size = std::fs::metadata(&p).with_context(|| crate::i18n::tf("{name} is gone", &[("name", &p.display())]))?.len() as f64 / 1e6;
+        if is_video(&p) { videos += 1.0 } else { pictures += size }
         Ok(p)
-    }).collect()
+    }).collect::<Result<Vec<_>>>()?;
+    let left = ((FILES_MB - pictures) / f64::max(videos, 1.0)).floor();
+    anyhow::ensure!(pictures <= FILES_MB && (videos == 0.0 || left >= 1.0), "{}", crate::i18n::t("The pictures are bigger than 20 MB together"));
+    Ok((files, left))
 }
 
 /// Everything of a report in one zip, texts redacted.
-pub fn report_zip(data_dir: &Path, text: &str, summary: &str, pictures: &[PathBuf]) -> Result<Vec<u8>> {
+pub fn report_zip(data_dir: &Path, text: &str, summary: &str, files: &[PathBuf]) -> Result<Vec<u8>> {
     use std::io::Write;
     let obs = crate::obs::config::ObsPaths::resolve(data_dir).config;
     let mut parts: Vec<(String, String)> = vec![("report.txt".into(), redact(text)), ("status.txt".into(), redact(summary))];
@@ -177,16 +185,18 @@ pub fn report_zip(data_dir: &Path, text: &str, summary: &str, pictures: &[PathBu
         zip.start_file(name.as_str(), opts)?;
         zip.write_all(text.as_bytes())?;
     }
-    for (n, p) in pictures.iter().enumerate() {
-        // Not the picture's own name: that can be personal too.
-        zip.start_file(format!("picture-{}.{}", n + 1, p.extension().unwrap_or_default().to_string_lossy().to_lowercase()), opts)?;
+    for (n, p) in files.iter().enumerate() {
+        // Not the file's own name: that can be personal too.
+        zip.start_file(format!("file-{}.{}", n + 1, p.extension().unwrap_or_default().to_string_lossy().to_lowercase()), opts)?;
         zip.write_all(&std::fs::read(p).with_context(|| crate::i18n::tf("{name} is gone", &[("name", &p.display())]))?)?;
     }
     Ok(zip.finish()?.into_inner())
 }
 
 pub async fn send(text: &str, zip: Vec<u8>) -> Result<()> {
-    send_to(SERVER, text, zip).await
+    // The test with the real app (scripts/linux-test.py) has a server of its own.
+    let own = if cfg!(debug_assertions) { std::env::var("CLIPPER_DEV_REPORTS").ok() } else { None };
+    send_to(own.as_deref().unwrap_or(SERVER), text, zip).await
 }
 
 async fn send_to(url: &str, text: &str, zip: Vec<u8>) -> Result<()> {
@@ -194,7 +204,7 @@ async fn send_to(url: &str, text: &str, zip: Vec<u8>) -> Result<()> {
     let r = reqwest::Client::builder()
         .user_agent(concat!("Clipper/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(std::time::Duration::from_secs(15))
-        .timeout(std::time::Duration::from_secs(300)) // 20 MB of pictures on a slow line
+        .timeout(std::time::Duration::from_secs(300)) // 20 MB of files on a slow line
         .build()?
         .post(url)
         .header("x-clipper-version", format!("{}%20{}", env!("CARGO_PKG_VERSION"), std::env::consts::OS))
@@ -256,7 +266,7 @@ mod tests {
     }
 
     #[test]
-    fn pictures_are_checked() {
+    fn files_are_checked() {
         let dir = std::env::temp_dir().join(format!("clipper-pics-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let png = dir.join("a.PNG");
@@ -264,17 +274,24 @@ mod tests {
         let exe = dir.join("b.exe");
         std::fs::write(&exe, b"x").unwrap();
         let s = |p: &std::path::Path| p.to_string_lossy().into_owned();
-        assert_eq!(super::check_pictures(&[s(&png)]).unwrap().len(), 1);
-        assert!(super::check_pictures(&[s(&exe)]).is_err());
-        assert!(super::check_pictures(&[s(&dir.join("gone.png"))]).is_err());
-        assert!(super::check_pictures(&vec![s(&png); super::PICTURES_MAX + 1]).is_err());
+        let sized = |name: &str, mb: u64| { let p = dir.join(name); std::fs::File::create(&p).unwrap().set_len(mb * 1_000_000).unwrap(); s(&p) };
+        let (clip, half, full) = (sized("c.mp4", 300), sized("half.png", 10), sized("full.jpg", 20));
+        assert_eq!(super::check_files(&[s(&png)]).unwrap().0.len(), 1);
+        assert!(super::check_files(&[s(&exe)]).is_err());
+        assert!(super::check_files(&[s(&dir.join("gone.png"))]).is_err());
+        assert!(super::check_files(&vec![s(&png); super::FILES_MAX + 1]).is_err());
+        assert_eq!(super::check_files(&[clip.clone()]).unwrap().1, 20.0);
+        assert_eq!(super::check_files(&[clip.clone(), clip.clone(), half]).unwrap().1, 5.0);
+        assert!(super::check_files(&[full.clone()]).is_ok());
+        assert!(super::check_files(&[full.clone(), clip]).is_err());
+        assert!(super::check_files(&[full.clone(), full]).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     use super::*;
 
     #[test]
-    fn report_zip_holds_redacted_texts_and_pictures() {
+    fn report_zip_holds_redacted_texts_and_files() {
         let d = crate::testutil::TempDir::new("report-zip");
         let pic = d.join("stann.PNG");
         std::fs::write(&pic, b"pixels").unwrap();
@@ -283,7 +300,7 @@ mod tests {
         let mut read = |n: &str| { let mut s = String::new(); std::io::Read::read_to_string(&mut a.by_name(n).unwrap(), &mut s).unwrap(); s };
         assert_eq!(read("report.txt"), r"it broke in C:\Users\<user>\x");
         assert_eq!(read("status.txt"), r"clips in C:\Users\<user>\Videos");
-        assert_eq!(read("picture-1.png"), "pixels");
+        assert_eq!(read("file-1.png"), "pixels");
     }
 
     /// A server that gives one answer; returns what it was sent.

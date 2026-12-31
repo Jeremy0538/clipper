@@ -4,7 +4,7 @@ folder and a D-Bus of its own, and made-up programs for what Clipper asks (gpu-s
 No screen, sound, microphone or key of the owner is used.
   (cd src-tauri && cargo build) && scripts/linux-test.py
 Its window: Xvfb when that is installed (CI), otherwise a hidden Hyprland workspace. About a minute."""
-import atexit, json, os, pathlib, re, shutil, signal, socket, subprocess, sys, tempfile, threading, time
+import atexit, http.server, io, json, os, pathlib, re, shutil, signal, socket, subprocess, sys, tempfile, threading, time, zipfile
 ME = pathlib.Path(__file__).resolve()
 APP = ME.parent.parent / "src-tauri/target/debug/clipper"
 
@@ -68,6 +68,7 @@ setInterval(async () => { try {
   // The test can't click: a picture with this name in the library is its click.
   for (const [, on] of c.map((x) => x.path.match(/click-editor-(on|off)/)).filter(Boolean)) if (!did.has(on)) { did.add(on); await setEditorMode(on === "on", on === "on"); }
   if (c.some((x) => x.path.includes("click-close")) && !did.has("close")) { did.add("close"); $("win-close").click(); }
+  if (c.some((x) => x.path.includes("click-report")) && !did.has("report")) { did.add("report"); invoke("send_report", { text: "it broke", files: [c.find((x) => x.path.includes("click-report")).path, "BIG"] }).then(() => say("sent", 1), (e) => say("not sent", String(e))); }
   say("state", { obs: s.obs, game: s.game, buffer: s.buffer, rec: s.recording, on: s.clipping_enabled, editor: u.editor_mode, receive: u.receive_clips, clips: c.reduce((n, x) => { const k = x.folder + "/" + x.kind; n[k] = (n[k] || 0) + 1; return n; }, {}) });   // a line holds 500 characters
 } catch (e) { say("error", String(e)); } }, 400);
 """
@@ -101,7 +102,13 @@ def test(T, procs, socks):
     (apps / "appmanifest_1.acf").write_text('"AppState"\n{\n\t"appid"\t\t"1"\n\t"name"\t\t"Test Game"\n\t"installdir"\t\t"Test Game"\n}\n')
     game = apps / "common/Test Game/game"; shutil.copy(shutil.which("sleep"), game); game.chmod(0o755)
     (data / "settings.json").write_text(json.dumps({"setup_done": True, "language": "en", "buffer_secs": 10, "clip_mode": "games", "last_version": "0.0.1"}))
-    (T / "page.js").write_text(PAGE)
+    # Problem reports come here, not at Clipper's own server.
+    got_reports = []
+    class Reports(http.server.BaseHTTPRequestHandler):
+        def do_POST(self): got_reports.append(self.rfile.read(int(self.headers["content-length"]))); self.send_response(201); self.end_headers()
+        def log_message(self, *a): pass
+    web = http.server.HTTPServer(("127.0.0.1", 0), Reports); threading.Thread(target=web.serve_forever, daemon=True).start()
+    (T / "page.js").write_text(PAGE.replace("BIG", str(T / "big.mp4")))
     # Hyprland's own socket, where the keys come from.
     keys = socket.socket(socket.AF_UNIX); keys.bind(str(run / "hypr/test/.socket2.sock")); keys.listen(); socks.append(keys)
     heard = []
@@ -112,7 +119,7 @@ def test(T, procs, socks):
             except OSError: pass
     way = os.environ.get("WAYLAND_DISPLAY", "")
     env = {**{k: v for k, v in os.environ.items() if not k.startswith(("XDG_", "PULSE", "PIPEWIRE", "CLIPPER"))}, "LT": str(T), "HOME": str(home), "XDG_RUNTIME_DIR": str(run), "PATH": f"{bin_}:{os.environ['PATH']}",
-           "HYPRLAND_INSTANCE_SIGNATURE": "test", "CLIPPER_DATA_DIR": str(data), "CLIPPER_CLIPS_DIR": str(clips), "CLIPPER_DEV_JS_FILE": str(T / "page.js"), "CLIPPER_DEV_KEYS": "1", "LANG": "C.UTF-8"}
+           "HYPRLAND_INSTANCE_SIGNATURE": "test", "CLIPPER_DATA_DIR": str(data), "CLIPPER_CLIPS_DIR": str(clips), "CLIPPER_DEV_JS_FILE": str(T / "page.js"), "CLIPPER_DEV_KEYS": "1", "CLIPPER_DEV_REPORTS": f"http://127.0.0.1:{web.server_port}/report", "LANG": "C.UTF-8"}
     if way: env["WAYLAND_DISPLAY"] = way if way.startswith("/") else f"{os.environ['XDG_RUNTIME_DIR']}/{way}"
     log, t0 = data / "logs/clipper.log", time.time()
     def app():
@@ -171,6 +178,13 @@ def test(T, procs, socks):
     until("the recorder crashes: the buffer comes back", lambda s: s["buffer"] and len(recorders()) > n and len(running()) == 1, 30)
 
     def click(what): (clips / "Screenshots").mkdir(exist_ok=True); shutil.copy(next((clips / "Test Game").glob("*.png")), clips / f"Screenshots/click-{what}.png")
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=s=1280x720:r=30,noise=alls=80:allf=t", "-f", "lavfi", "-i", "sine", "-t", "6", "-c:v", "libx264", "-preset", "ultrafast", "-b:v", "50M", "-pix_fmt", "yuv420p", T / "big.mp4"], check=True)
+    big = (T / "big.mp4").stat().st_size / 1e6; assert big > 25, big
+    click("report")
+    until("a problem report is sent", lambda s: got_reports and "problem report sent" in text(), 60)
+    z = zipfile.ZipFile(io.BytesIO(got_reports[0])); (T / "small.mp4").write_bytes(z.read("file-2.mp4"))
+    until(f"with a picture and a video of {big:.0f} MB that was made to fit", lambda s: {"report.txt", "status.txt", "clipper.log", "file-1.png"} <= set(z.namelist()) and len(got_reports[0]) < 21e6
+          and tracks(T / "small.mp4")[0] == 6 and "1280x720" in z.read("status.txt").decode() and not (data / "report-files").exists())
     click("editor-on")
     until("editor mode: receiving, the buffer stops, no recorder is left", lambda s: s["editor"] and s["receive"] and not s["buffer"] and not running())
     n = state()["clips"]; time.sleep(2.2); tool("--save"); tool("--screenshot"); tool("--record")

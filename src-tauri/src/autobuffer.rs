@@ -242,6 +242,12 @@ pub async fn run(app: AppHandle) {
             }
         }
 
+        // With a game that takes the whole graphics card OBS needed two minutes to stop: a start
+        // meanwhile says "ok" and does nothing, again every 2 s. The next tick after it starts it.
+        // Asked too: the message that it stopped can be missed, and then nothing would start again.
+        if crate::modes::STOPPING.load(Ordering::SeqCst) && crate::recorder::buffer_active(&st.obs).await.unwrap_or(false) {
+            continue;
+        }
         // The modes that clip the screen by themselves: start it when nothing runs.
         let wants_screen = enabled && (mode == ClipMode::Screen || (mode == ClipMode::GamesScreen && current.is_none()));
         if wants_screen && !st.user_stopped.load(Ordering::SeqCst) && !st.buffer_changing.load(Ordering::SeqCst) {

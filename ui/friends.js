@@ -1,18 +1,20 @@
 // Settings → Editor (5a): clips with friends in two groups that fold in and out. What needs an
 // answer (a friend who asks, Windows that stops the clips) shows while a group is folded, too.
-const frOpen = { me: true, them: true, ...JSON.parse(localStorage.getItem("fr-open") || "{}") };
+// Until you fold one yourself: "Others are the editor" is closed for who is the editor and sends nothing.
+const frOpen = JSON.parse(localStorage.getItem("fr-fold") || "{}");
+const frIs = (k) => frOpen[k] ?? (k === "me" || !!out.editor || !settings?.receive_clips);
 const FR_MANY = 8;
 let frAll = false, frAsk = "", frCode = false;
 const frFace = (name) => { const e = mk("i", "fr-face", ([...name.trim()][0] || "?").toUpperCase()); e.title = name; return e; };
 function frHead(k, sub, names) {
-  const b = $("fr-" + k), open = frOpen[k], who = b.querySelector(".fr-who");
+  const b = $("fr-" + k), open = frIs(k), who = b.querySelector(".fr-who");
   b.setAttribute("aria-expanded", String(open));
   $("fr-" + k + "-in").classList.toggle("hidden", !open);
   b.querySelector("small").textContent = sub;
   who.replaceChildren(...(open ? [] : names.slice(0, 5).map(frFace)));
   if (!open && names.length > 5) who.append(mk("i", "fr-face more", "+" + (names.length - 5)));
 }
-for (const k of ["me", "them"]) $("fr-" + k).onclick = () => { frOpen[k] = !frOpen[k]; localStorage.setItem("fr-open", JSON.stringify(frOpen)); frHeads(); };
+for (const k of ["me", "them"]) $("fr-" + k).onclick = () => { frOpen[k] = !frIs(k); localStorage.setItem("fr-fold", JSON.stringify(frOpen)); frHeads(); };
 function frHeads() {
   const ok = (mo.data?.friends || []).filter((f) => f.state === "allowed"), ed = out.editor;
   frHead("me", ok.length ? TP(ok.length, "{n} friend sends you clips", "{n} friends send you clips") : T("Nobody sends you clips yet"), ok.map((f) => f.name));

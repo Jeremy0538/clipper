@@ -35,7 +35,7 @@ def checked(rid):
 
 
 def errors(log, n=25):
-    return "\n".join([l[:300] for l in log.splitlines() if re.search(r"ERROR|WARN|ui: (error|unhandled)| failed: ", l)][-n:]) or "(none)"
+    return "\n".join([l[:300] for l in log.splitlines() if re.search(r"ERROR|WARN|ui: (error|unhandled)| failed: ", l) and "ResizeObserver" not in l][-n:]) or "(none)"
 
 
 def unpack(data, folder):
