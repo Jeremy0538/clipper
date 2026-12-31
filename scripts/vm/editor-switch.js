@@ -9,7 +9,7 @@ const pick=async(n,save=true)=>{await openEditorSettings();await W(250);const s=
 const quickReady=()=>vis("view-editor")&&ed.info&&ed.from;
 try{
 for(const p of await invoke("project_list")) await invoke("project_delete",{id:p.id});
-localStorage.removeItem("clipper-editor"); LV.now=1; await loadClips(); await W(500);
+localStorage.setItem("clipper-editor",1); LV.now=1; await loadClips(); await W(500);
 const long=lastAll.filter(c=>c.kind==="video"&&c.duration>=16); let q; for(const c of long){const p=await invoke("project_probe",{path:c.path}).catch(()=>null); if(p?.own_cam&&p.tracks.length>1){q=c;break}} L(!!q,"a clip with a camera",q?.name);
 L(!document.querySelector(".lv-pick,.lv-one"),"no buttons in the editors");
 await openClip(q); await until(()=>ed.info&&ed.tracks.length&&ec.cam); L(vis("view-editor"),"Simple opens quick");

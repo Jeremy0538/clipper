@@ -19,6 +19,7 @@ lang=${UI_LANG:-en}
 # What Rust injects before the page loads (i18n::init_script), and the language get_settings reports.
 { printf 'window.CLIPPER_I18N={lang:"%s",nl:' "$lang"; cat "$root/ui/lang/nl.json"; echo '};'; } > "$tmp/i18n-boot.js"
 echo "MOCK.get_settings.language=\"$lang\";MOCK.get_settings.language_now=\"$lang\";" >> "$tmp/mock.js"
+echo 'localStorage.setItem("clipper-editor", 1);' >> "$tmp/mock.js"   # no question about the editor; MOCK="localStorage.clear()" shows it
 [ -n "${MOCK:-}" ] && echo "$MOCK;" >> "$tmp/mock.js"
 sed -i 's#<link rel="stylesheet" href="style.css">#<link rel="stylesheet" href="style.css"><script src="../i18n-boot.js"></script><script src="../mock.js"></script>#' "$tmp/ui/index.html"
 [ -n "$js" ] && echo "setTimeout(async () => { $js }, 2500);" >> "$tmp/ui/main.js"

@@ -9,3 +9,4 @@ Object.assign(MOCK, {
 });
 window.onerror = (m, f, l) => { (window.ERRORS ||= []).push(`${m} (${f?.split("/").pop()}:${l})`); };
 window.addEventListener("unhandledrejection", (e) => { (window.ERRORS ||= []).push("promise: " + (e.reason?.stack || e.reason)); });
+localStorage.setItem("clipper-editor", 1);   // no question about the editor, except where it is tested

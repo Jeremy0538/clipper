@@ -24,6 +24,7 @@
   };
   window.demoEditor = async () => {
     const m = (k) => { const c = list[k]; return { path: c.path, kind: "video", dur: 40, w: 1920, h: 1080, tracks: ["Mix", "Game", "Discord", "Mic"], own: true, name: c.folder, made: c.recorded }; };
+    localStorage.setItem("clipper-editor", 2);   // no question about the editor
     await studioOpen("demo", "", async () => ({ ...blank("Best of December", ""), w: 1920, h: 1080, media: { a: m(5), b: m(1), c: m(3), d: m(2), mu: { path: "/music.mp3", kind: "audio", dur: 90, tracks: ["Music"], w: 0, h: 0, name: "Night Ride" } },
       items: [{ id: "a", m: "a", in: 4, len: 520, zooms: [{ at: 180, len: 160, ease: 20, s: 1.4, x: .5, y: .7 }] }, { id: "b", m: "b", in: 2, len: 420, trans: { kind: "fade", len: 40 } }, { id: "c", m: "c", in: 6, len: 380 }, { id: "d", m: "d", in: 1, len: 460, trans: { kind: "slide", len: 30 } }],
       layers: [{ id: "t", text: "WHAT A SAVE!", font: "Bebas Neue", size: .14, color: "#ffffff", x: .5, y: .17, at: 60, len: 260, lane: 0, fin: 10, fout: 10 }, { id: "t2", text: "BOOM", font: "Bangers", size: .13, color: "#ffd66b", x: .5, y: .2, at: 600, len: 220, lane: 0, fin: 10, fout: 10 }, { id: "u", m: "mu", in: 0, at: 0, len: 1720, lane: 1, vol: .5 }] }));

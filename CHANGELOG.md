@@ -24,6 +24,7 @@ them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 
 - Report a problem (Settings → Help) sends your report right from Clipper, with your pictures and the logs. No browser, no GitHub account, nothing to drag.
 - Two editors instead of three: Simple and Advanced, the same names as in Settings. Did you use Normal? You are in Advanced now, with everything you had.
+- The first time you open a clip or a video, Clipper asks which of the two you want. You can change it later in Settings → Editor.
 - Linux: when your PC goes off, Clipper quits along with it, without the pop-up that it runs in the tray.
 - Reports and the log say more about what went wrong, and less about what went fine.
 

@@ -132,8 +132,27 @@ addEventListener("DOMContentLoaded", () => {
     if (await ownToQuick()) stays();
   };
   // The group's editor had every tool before this choice was there.
-  window.lvFirst = () => { if (editorOn() && !localStorage.getItem("clipper-editor") && !localStorage.getItem("clipper-editor-level")) lvSet(2); };
+  const chosen = () => localStorage.getItem("clipper-editor") || localStorage.getItem("clipper-editor-level");
+  window.lvFirst = () => { if (editorOn() && !chosen()) lvSet(2); };
+  /** The first time a clip or a video opens: which editor? Escape is Simple, as it was. */
+  function first() {
+    lvFirst();
+    if (editorOn() || chosen()) return;
+    const box = $("lv-ask"), buttons = [...box.querySelectorAll("button")];
+    return new Promise((done) => {
+      const pick = (n) => { box.classList.add("hidden"); lvSet(n); localStorage.setItem("clipper-editor", n); done(); };
+      for (const b of buttons) b.onclick = () => pick(+b.dataset.lv);
+      box.onkeydown = (e) => {   // the library's keys stay out of it
+        e.stopPropagation();
+        if (e.key === "Escape") pick(1);
+        if (e.key === "Tab") { e.preventDefault(); buttons.find((b) => b !== document.activeElement).focus(); }
+      };
+      box.classList.remove("hidden"); buttons[0].focus({ preventScroll: true });
+    });
+  }
+  const clip = openClip;
+  window.openClip = async (c) => { await first(); return clip(c); };
   const open = studioOpen;
-  window.studioOpen = async (...a) => { lvFirst(); const r = await open(...a); if (st.doc && lvHides(LV.tabs, st.tab)) stTab("clips", true); return r; };
+  window.studioOpen = async (...a) => { await first(); const r = await open(...a); if (st.doc && lvHides(LV.tabs, st.tab)) stTab("clips", true); return r; };
   I18N.onLang(show); show();
 });

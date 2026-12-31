@@ -112,7 +112,18 @@
     MOCK.project_probe = ((was) => (a) => ({ ...was(a), ...(a.path === "/b.mp4" ? { own_cam: { path: "/bcam.mp4", dur: 18, w: 640, h: 360, tracks: [], offset: 0 } } : {}) }))(MOCK.project_probe);
     await tmReplace(st.doc.items[0], { own: true, path: "/b.mp4", id: "", made: 1, game: "B", duration: 20 });
     eq("another clip brings its own camera", st.doc.layers.map((l) => stMedia(l).path), ["/bcam.mp4"]);
-    lvSet(2); await open({ media: M, items: [one] }); st.sel = new Set([st.doc.items[0].id]); inspect(); await sleep(60);
+    // The first time there is a question; the video opens in what was chosen, and it never comes back.
+    const asked = () => !$("lv-ask").classList.contains("hidden"), one1 = { media: M, items: [one] };
+    for (const [n, answer] of [[1, () => $("lv-ask").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))], [2, () => $("lv-ask").querySelector('[data-lv="2"]').click()]]) {
+      if (st.doc) await studioClose(async () => {});
+      lvSet(1); localStorage.removeItem("clipper-editor");
+      const wait = open(one1); await sleep(60);
+      eq("the first video asks which editor", [asked(), !!st.doc], [true, false]);
+      answer(); await wait;
+      eq("and opens in it", [asked(), !!st.doc, LV.now, localStorage.getItem("clipper-editor")], [false, true, n, String(n)]);
+    }
+    const again = open(one1); await sleep(60); eq("only once", asked(), false); await again;
+    st.sel = new Set([st.doc.items[0].id]); inspect(); await sleep(60);
     const seen = () => ({ tabs: [...$("st-tabs").children].filter((b) => !b.classList.contains("lv-off")).map((b) => b.dataset.tab), hidden: document.querySelectorAll("#st-inspect .lv-off").length > 0, more: !!document.querySelector("#st-inspect .lv-more"), keys: lvHides(LV.keys, "ctrl+c") });
     const all = seen(); lvSet(1); await sleep(60); const few = seen(); lvSet(2); await sleep(60);
     eq("Advanced shows everything", [all.hidden, all.more, all.keys, ["text", "photos", "camera", "effects"].every((t) => all.tabs.includes(t))], [false, false, false, true]);
