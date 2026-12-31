@@ -116,7 +116,6 @@ button.primary { background:linear-gradient(180deg, var(--accent), var(--accent2
 button.primary:hover:not(:disabled) { background:color-mix(in srgb, var(--accent) 86%, var(--fg)); }
 button.danger { color:var(--danger); }
 button.danger:hover:not(:disabled) { background:color-mix(in srgb, var(--danger) 12%, var(--ctl)); }
-button.danger.armed, button.danger.armed:hover:not(:disabled) { background:var(--danger); border-color:var(--danger); color:var(--on-danger); --bc:var(--danger); }
 button.small { height:var(--h-sm); padding:0 10px; font-size:12.5px; }
 button.link { background:transparent; border-color:transparent; color:var(--dim); text-decoration:underline; padding-left:0; --bc:transparent; }
 button.link:hover:not(:disabled) { background:transparent; color:var(--fg); }
@@ -535,6 +534,7 @@ body.moving-clips #clips, body.moving-clips #lib { opacity:.35; pointer-events:n
 .set > select, .set > .select-btn, .set > input[type=text] { flex:0 1 300px; }
 .set > .meter { flex:0 1 300px; }
 .set-ctl { display:flex; gap:8px; flex:none; }
+.settings .set > button:not([class]) { min-width:168px; }   /* under each other: the same size */
 .slider { flex:0 1 300px; display:flex; align-items:center; gap:10px; }
 .slider input { flex:1; min-width:0; }
 .slider output { width:52px; text-align:right; color:var(--dim); font-variant-numeric:tabular-nums; }
@@ -719,7 +719,7 @@ body.in-setup #tab-settings, body.in-setup .dock .mid, body.in-setup .dock .mid 
 .ed-right { justify-self:end; display:flex; align-items:center; gap:12px; min-width:0; }
 @media (max-width:700px) { .ed-name { width:120px; } .ed-right { gap:4px; } }
 #ed-delete { flex:none; }
-#ed-delete:not(.armed) { border-color:var(--ctl-border); --bc:var(--ctl-border); }   /* like the trash button on a card */
+#ed-delete { border-color:var(--ctl-border); --bc:var(--ctl-border); }   /* like the trash button on a card */
 #ed-status { justify-self:end; color:var(--dim); font-size:13px; text-align:right; }
 .icon-btn { width:var(--h); padding:0; }
 .ed-body { flex:1; min-height:0; display:flex; }
@@ -740,8 +740,8 @@ button.pk.play { color:var(--accent); }
 .pk.held svg.ico { color:var(--accent); }
 /* Too little room: the two for the cuts go first. */
 .st-transport, .ed-transport { container-type:inline-size; }
-@container (width < 410px) { .st-transport .pk-cut { display:none; } }
-@container (width < 330px) { .st-transport > :is(#st-time, .spacer) { display:none; } .st-transport > .pk:not(.pk-cut) { flex:1 1 0; } .st-transport > button#st-full { margin-left:0; } }
+@container (width < 430px) { .st-transport .pk-cut { display:none; } }
+@container (width < 330px) { .st-transport > :is(#st-time, .spacer) { display:none; } .st-transport > .pk:not(.pk-cut) { flex:1 1 0; } .st-transport > button#st-shot { margin-left:0; } }
 @container (width < 620px) { .ed-transport .pk-cut { display:none; } }
 .pk svg.ico { width:24px; height:24px; fill:currentColor; stroke-width:1.6; }
 .pk .bar { stroke-width:2.6; }
@@ -964,7 +964,7 @@ details[open]::details-content { height:auto; opacity:1; }
 /* Not inherited: a change only touches the scrolling box, not everything in it. */
 @property --ft { syntax:"<length>"; inherits:false; initial-value:0px; }
 @property --fb { syntax:"<length>"; inherits:false; initial-value:0px; }
-.view:not(#view-settings), .set-body, .ed-scroll, .picker-scroll { --ft:0px; --fb:0px;
+.view:not(#view-settings), .set-body, .ed-scroll, .picker-scroll, #st-inspect { --ft:0px; --fb:0px;
   -webkit-mask-image:linear-gradient(to bottom, transparent, rgb(0 0 0 / .3) calc(var(--ft) * .35), rgb(0 0 0 / .75) calc(var(--ft) * .7), #000 var(--ft), #000 calc(100% - var(--fb)), rgb(0 0 0 / .75) calc(100% - var(--fb) * .7), rgb(0 0 0 / .3) calc(100% - var(--fb) * .35), transparent);
   mask-image:linear-gradient(to bottom, transparent, rgb(0 0 0 / .3) calc(var(--ft) * .35), rgb(0 0 0 / .75) calc(var(--ft) * .7), #000 var(--ft), #000 calc(100% - var(--fb)), rgb(0 0 0 / .75) calc(100% - var(--fb) * .7), rgb(0 0 0 / .3) calc(100% - var(--fb) * .35), transparent); }
 
@@ -1031,13 +1031,13 @@ details[open]::details-content { height:auto; opacity:1; }
 #tab-settings, #tab-settings.active { width:var(--h-md); height:var(--h-md); background:transparent; border-color:transparent; color:var(--dim); --bc:transparent; }
 #tab-settings:hover:not(:disabled) { background:var(--ctl-hover); color:var(--fg); }
 #tab-settings svg { width:20px; height:20px; }
-/* Trash buttons: red outline icon; armed (first click) it fills red and says "Sure?". */
-button.trash { gap:5px; }
-button.trash.armed, button.trash.armed:hover:not(:disabled) { width:auto; aspect-ratio:auto; padding:0 9px !important; background:var(--danger); border-color:var(--danger); color:var(--on-danger); --bc:var(--danger); }
-button.trash .sure { font-size:12.5px; font-weight:600; white-space:nowrap; animation:sure-in .18s ease-out; }
-button.trash.armed, button.danger.armed { animation:arm .18s ease-out; }
-@keyframes arm { from { opacity:.6; } }
-@keyframes sure-in { from { opacity:0; transform:translateX(-6px); } }
+/* Hold to delete: the edge fills all the way round. */
+@property --hold { syntax:"<percentage>"; inherits:false; initial-value:0%; }
+.hold { position:relative; }
+.hold::after { content:""; position:absolute; inset:-1px; padding:2px; border-radius:inherit; pointer-events:none; opacity:0;
+  background:conic-gradient(var(--danger) var(--hold), transparent 0); -webkit-mask:linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); mask:linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); transition:--hold .15s, opacity .15s; }
+.hold.holding::after { --hold:100%; opacity:1; transition:--hold .8s linear; }
+.hold-tip { position:fixed; z-index:70; padding:5px 10px; border-radius:var(--r); background:var(--surface); border:1px solid var(--ctl-border); --bc:var(--ctl-border); box-shadow:var(--shadow-pop); font-size:12.5px; font-weight:600; pointer-events:none; animation:fade-in .12s; }
 /* Starring pops the star; "Copied" flashes green. */
 .clip .star.pop svg.ico { animation:star-pop .25s ease-out; }
 @keyframes star-pop { 40% { transform:scale(1.15); } }

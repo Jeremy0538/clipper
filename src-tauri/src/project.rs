@@ -660,6 +660,26 @@ pub async fn project_export(app: AppHandle, state: State<'_, AppState>, id: Stri
     }
 }
 
+/// The frame at `time` as a picture, with texts, effects and camera. `data` as for `project_export`.
+#[tauri::command]
+pub async fn project_frame(app: AppHandle, state: State<'_, AppState>, data: Value, time: i64) -> Result<String, String> {
+    let p = render::parse(&data).map_err(|e| format!("{e:#}"))?;
+    // A clip that is gone elsewhere in the video doesn't matter for this picture.
+    for m in p.media_used().filter(|m| Path::new(m).exists()) { checked(&state, m)?; }
+    let base = if crate::editor_mode::on() { state.sharing.inbox.dir() } else { state.clips_dir() };
+    let dir = base.join(crate::clips::SCREENSHOTS);
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let name = crate::clips::sanitize(data["name"].as_str().unwrap_or(""));
+    let stamp = chrono::Local::now().format("%Y-%m-%d %H-%M-%S");
+    let out = crate::clips::free_name(&dir, &format!("{} {stamp}", if name.trim().is_empty() { "Video" } else { name.trim() }), Some("png"));
+    let tools = tools_of(&state).await?;
+    render::still(&tools, &p, time, &state.obs.data_dir.join("project-still"), &out).await
+        .map_err(|e| { crate::clog!("ERROR project frame: {e:#}"); format!("{e:#}") })?;
+    crate::clog!("project: saved frame {}", out.display());
+    let _ = app.emit("clip-saved", out.to_string_lossy());
+    Ok(out.to_string_lossy().into_owned())
+}
+
 #[tauri::command(async)]
 pub fn project_export_stop() {
     if let Some(h) = EXPORT.lock().unwrap().take() { h.abort() }

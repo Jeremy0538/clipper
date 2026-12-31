@@ -482,9 +482,9 @@ function renderTimeline() {
   $("ed-zoom-in").disabled = span() <= minSpan() + 1e-6;
   $("ed-zoom-out").disabled = $("ed-zoom-fit").disabled = span() >= d - 1e-6;
   $("ed-remove").textContent = cur && !cur.keep ? T("Restore part") : T("Remove part");
-  $("ed-remove").disabled = ed.segs.length < 2;
-  $("ed-undo").disabled = !ed.undo.length;
-  $("ed-redo").disabled = !ed.redo.length;
+  stCan("ed-remove", ed.segs.length > 1, T("Cut out the part under the playhead, or bring it back (Delete)"), T("Split the clip first"));
+  stCan("ed-undo", ed.undo.length, T("Undo (Ctrl+Z)"), T("Nothing to undo"));
+  stCan("ed-redo", ed.redo.length, T("Redo (Ctrl+Y)"), T("Nothing to redo"));
 }
 
 // Canvas layers (ruler, filmstrip, sound wave): redrawn only when the view, the size,
@@ -637,14 +637,16 @@ function stepFrame(n) {
   edv.pause();
   seekTo(snap(edNow() + n / fps()));
 }
-// The picture flashes, and a small copy of it flies into the camera button.
-function snapShow() {
-  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  const stage = $("ed-stage"), src = scrubOn() ? $("ed-scrub") : edv, w = edv.videoWidth, h = edv.videoHeight;
+// Saving a picture, in both editors: it flashes, and a small copy of it flies into the camera button.
+const snapStill = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+function snapFlash(stage) {
+  if (snapStill()) return;
   const flash = document.createElement("i"); flash.className = "ed-flash"; stage.append(flash);
   flash.animate([{ opacity: .9 }, { opacity: 0 }], { duration: 380, easing: "ease-out" }).onfinish = () => flash.remove();
-  if (!w || !h) return;
-  const s = stage.getBoundingClientRect(), b = $("ed-snap").getBoundingClientRect(), k = Math.min(s.width / w, s.height / h);
+}
+function snapFly(stage, btn, src, w, h) {
+  if (!w || !h || snapStill()) return;
+  const s = stage.getBoundingClientRect(), b = btn.getBoundingClientRect(), k = Math.min(s.width / w, s.height / h);
   const c = document.createElement("canvas"); c.className = "ed-ghost";
   c.width = Math.min(640, w); c.height = Math.round(c.width * h / w);
   c.getContext("2d").drawImage(src, 0, 0, c.width, c.height);
@@ -655,12 +657,12 @@ function snapShow() {
   c.animate([{ transform: "none", easing: "ease-out" }, { transform: "scale(.4)", offset: .3 }, { transform: "scale(.4)", offset: .55, easing: "ease-in" }, { transform: `translate(${dx}px,${dy}px) scale(.03)` }],
     { duration: 1000 }).onfinish = () => {
     c.remove();
-    $("ed-snap").animate([{ scale: 1 }, { scale: 1.25 }, { scale: 1 }], { duration: 260, easing: "ease-out" });
+    btn.animate([{ scale: 1 }, { scale: 1.25 }, { scale: 1 }], { duration: 260, easing: "ease-out" });
   };
 }
 async function saveFrame() {
   if (!ed.info) return;
-  snapShow();
+  snapFlash($("ed-stage")); snapFly($("ed-stage"), $("ed-snap"), scrubOn() ? $("ed-scrub") : edv, edv.videoWidth, edv.videoHeight);
   try { await invoke("editor_frame", { time: edNow() }); }   // "clip-saved" shows the message
   catch (err) { $("ed-status").textContent = TF("Could not save the frame: {error}", { error: err }); }
 }
@@ -876,8 +878,8 @@ function neighbour(dir) {
 }
 function syncNav() {
   const { list, i } = neighbour(0);
-  $("ed-prev").disabled = i <= 0;
-  $("ed-next").disabled = i < 0 || i >= list.length - 1;
+  stCan("ed-prev", i > 0, T("Previous (older) clip (Ctrl+←)"), T("This is the oldest clip"));
+  stCan("ed-next", i >= 0 && i < list.length - 1, T("Next (newer) clip (Ctrl+→)"), T("This is the newest clip"));
   // When it was recorded (an edit keeps the original's time), then where it is in the list.
   const c = ed.clip;
   const when = c ? fmtWhen(c.recorded ?? c.modified) : "";
@@ -907,12 +909,9 @@ $("ed-next").onclick = () => switchClip(1);
 
 // Delete the whole clip from the editor, then go on with the next one (older
 // first, like going through a pile), so clearing out clips needs no trips back
-// to the library. First click arms ("Sure?"), the second deletes; with Shift
-// held one click deletes.
-$("ed-delete").onclick = async (e) => {
+// to the library. Hold the button; with Shift one click is enough.
+async function deleteOpen() {
   if (ed.busy || !ed.clip) return;
-  if (!e.shiftKey && !armTrash($("ed-delete"))) return;   // first click arms, second deletes
-  disarmTrash($("ed-delete"));
   const gone = ed.clip;
   const { list, i } = neighbour(0);
   const next = list[i - 1] || list[i + 1] || null;   // the older one, else the newer one
@@ -929,7 +928,9 @@ $("ed-delete").onclick = async (e) => {
   const still = next && shownClips.find((c) => c.path === next.path);
   if (still) { ed.slideDir = next === list[i - 1] ? -1 : 1; openEditor(still); }
   else showView("clips");
-};
+}
+holdTo($("ed-delete"), deleteOpen);
+$("ed-delete").addEventListener("click", (e) => { if (e.shiftKey) { e.stopImmediatePropagation(); deleteOpen(); } }, true);
 
 // "Delete the original" is remembered on this PC.
 try { $("ed-replace").checked = localStorage.getItem("ed-replace") === "1"; } catch {}

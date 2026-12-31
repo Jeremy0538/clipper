@@ -17,7 +17,7 @@ const LV = {
       "Give settings to other clips", "Choose another moment", "Switch off, but keep it", "Switch on", "Play around the playhead", "Back, stop, forward; again is faster", "Magnet on / off", "Switch off / on"],
   keys: "ctrl+a ctrl+c ctrl+x ctrl+v ctrl+d i o m arrowup arrowdown shift+arrowup shift+arrowdown j k l / n d alt+v alt+arrowleft alt+arrowright alt+shift+arrowleft alt+shift+arrowright".split(" "),
   trans: ["fade", "black", "blur", "cover", "wipe"],   // in Simple
-  help: "versions copy panels rightclick regain dup many speed range swap zoom zoomset bars size crop photo photopiece photolong place see stickers text textlook font subs musicpart soundfade apart duck voice sounds translen fade transblock look hide camera camplace camoff camwrong check chapters gif textgone jkl overview magnet pastelook slip slowhere clipoff zoommove soundline fadegrip meter kinds loosen transdir transkey shake mirror freeze backwards moving track part".split(" "),
+  help: "versions copy panels rightclick regain dup many speed range swap zoom zoomset bars size crop photo photopiece photolong place see stickers text textlook font subs musicpart soundfade apart duck voice sounds translen fade transblock look hide camera camplace camoff camwrong check chapters gif textgone jkl overview magnet pastelook slip slowhere clipoff zoommove soundline fadegrip meter kinds loosen transdir transkey shake mirror freeze backwards moving track rows part".split(" "),
 };
 const lvHides = (list, x) => LV.now === 1 && list.includes(x);
 
@@ -81,7 +81,7 @@ addEventListener("DOMContentLoaded", () => {
   const fits = (o) => !o || o.any || LV.now === 2 || !only(o.label);
   const trim = (v) => v.filter(fits).filter((o, n, a) => o || (n && a[n - 1] && a.slice(n).some(Boolean)));
   if (typeof tmMenu === "function") { const was = tmMenu; window.tmMenu = (x, y, rows, title) => (LV.now > 1 ? was(x, y, trim(rows), title) : closeShare()); }
-  const menu = stMenu; window.stMenu = (a, opts) => menu(a, opts.filter(fits));
+  const menu = stMenu; window.stMenu = (a, opts, title) => menu(a, opts.filter(fits), title);
 
   // ---------- the timeline ----------
   if (typeof TM === "object") {

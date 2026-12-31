@@ -49,8 +49,9 @@
 
 /* The meter */
 /* Out of the row's own sums: the play buttons stay in the middle. */
-.st-transport .spacer:has(#au-meter) { position:relative; align-self:stretch; }
-#au-meter { position:absolute; right:calc(var(--h) + 16px); top:calc(50% - 5px); width:min(120px, 100% - var(--h) - 16px); height:10px; background:var(--track); overflow:hidden; -webkit-mask:repeating-linear-gradient(90deg, #000 0 8px, transparent 8px 10px); mask:repeating-linear-gradient(90deg, #000 0 8px, transparent 8px 10px); }   /* in blocks */
+/* The empty space is under the buttons beside it, which must get the clicks. */
+.st-transport .spacer:has(#au-meter) { position:relative; align-self:stretch; pointer-events:none; }
+#au-meter { pointer-events:auto; position:absolute; right:calc(var(--h) * 2 + 24px); top:calc(50% - 5px); width:min(120px, 100% - var(--h) * 2 - 24px); height:10px; background:var(--track); overflow:hidden; -webkit-mask:repeating-linear-gradient(90deg, #000 0 8px, transparent 8px 10px); mask:repeating-linear-gradient(90deg, #000 0 8px, transparent 8px 10px); }   /* in blocks */
 #au-meter u { position:absolute; top:0; bottom:0; background:color-mix(in srgb, var(--ok) 34%, transparent); }
 #au-meter i { position:absolute; left:0; top:0; bottom:0; width:0; background:var(--boost); transition:background-color .12s; }
 #au-meter.good i { background:var(--ok); }

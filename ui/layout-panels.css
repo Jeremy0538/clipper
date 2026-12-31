@@ -30,10 +30,13 @@
 
 /* Closed. Only where it gives the picture more room. */
 .pn-no-l:not(.la-c, .la-u) { --pn-l:0px !important; }
-.pn-no-l:not(.la-c, .la-u) .st-panel { display:none; }
-#view-studio.la-b.pn-no-l .st-right { display:none; }
+.pn-no-l:not(.la-c, .la-u, .pn-move-l) .st-panel { display:none; }
+#view-studio.la-b.pn-no-l:not(.pn-move-l) .st-right { display:none; }
 .pn-no-r:not(.la-b, .la-c, .la-u) { --pn-r:10px !important; }
-.pn-no-r:not(.la-b, .la-c, .la-u) #st-inspect { display:none; }
+.pn-no-r:not(.la-b, .la-c, .la-u, .pn-move-r) #st-inspect { display:none; }
+/* On its way: behind the picture, as wide as when it is open. */
+.pn-move .st-mid { z-index:2; background:var(--bg); }
+.pn-move-l .st-panel, .pn-move-l.la-b .st-right, .pn-move-r .st-right { width:var(--pn-w); }
 /* Something is selected while the settings are closed: here they are. */
 body.st-has-sel .pn-no-r .pn-grip.r .pn-fold { color:var(--on-accent); background:var(--accent); border-color:transparent; }
 @media (max-width:900px) { body.st-has-sel #view-studio.pn-no-l:not(.la) .st-right { display:none; } }

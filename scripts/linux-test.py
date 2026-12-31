@@ -231,7 +231,7 @@ if __name__ == "__main__":
         sys.exit(subprocess.run(["xvfb-run", "-a", "-s", "-screen 0 1280x800x24", *inside], env={**env, "GDK_BACKEND": "x11"}).returncode)
     out = pathlib.Path(tempfile.mkdtemp(prefix="clt-out-"))
     sh = out / "run.sh"; sh.write_text("#!/bin/sh\n" + " ".join(f"'{x}'" for x in inside) + f" > {out}/log 2>&1; echo $? > {out}/code\n"); sh.chmod(0o755); (out / "log").touch()
-    subprocess.run(["hyprctl", "dispatch", f"hl.dsp.exec_cmd('{sh}', {{workspace='special:claude silent'}})"], check=True, stdout=subprocess.DEVNULL)
+    subprocess.run(["hyprctl", "dispatch", f"hl.dsp.exec_cmd('{sh}', {{workspace='special:claude silent', no_initial_focus=true}})"], check=True, stdout=subprocess.DEVNULL)
     at, end = 0, time.time() + 240
     while time.time() < end:
         done, s = (out / "code").exists(), (out / "log").read_text(); print(s[at:], end="", flush=True); at = len(s)

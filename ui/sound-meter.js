@@ -1,11 +1,11 @@
-// How loud it is while it plays, next to Full screen: in the green part is right. The last 0.4
+// How loud it is while it plays, next to the camera button: in the green part is right. The last 0.4
 // seconds, measured like the clips themselves (BS.1770), after the limiter: what you hear.
 document.addEventListener("DOMContentLoaded", () => {
-  const LOW = -40, HIGH = -4, full = $("st-full"), box = mk("div", ""), bar = mk("i"), good = mk("u"), pos = (l) => clamp((l - LOW) / (HIGH - LOW), 0, 1);
+  const LOW = -40, HIGH = -4, shot = $("st-shot"), box = mk("div", ""), bar = mk("i"), good = mk("u"), pos = (l) => clamp((l - LOW) / (HIGH - LOW), 0, 1);
   let ears = null, shown = 0, red = 0, raf = 0, next = 0;
   box.id = "au-meter"; box.setAttribute("role", "meter"); box.setAttribute("aria-valuemin", LOW); box.setAttribute("aria-valuemax", HIGH);
   box.append(good, bar);
-  full.previousElementSibling.append(box);
+  shot.previousElementSibling.append(box);
   const zone = () => {
     const to = AU_LUFS[auNow().level] ?? AU_LUFS.normal;
     good.style.left = pos(to - 9) * 100 + "%"; good.style.width = (pos(to + 4) - pos(to - 9)) * 100 + "%";

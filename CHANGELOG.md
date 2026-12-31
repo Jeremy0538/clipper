@@ -20,6 +20,28 @@ them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 - Windows: removing Clipper leaves the videos you made and your camera recordings alone.
 - Linux: all of this works on Linux too, also editor mode.
 
+## 0.10.0-test.27
+
+- Advanced editor: a camera button under the picture (or the P key) saves what you see as a screenshot, with texts, effects and camera.
+- Advanced editor: search in the clips from friends too, and the panel keeps its width when you switch. The name of the video is always in a box.
+- Report a problem: Clipper says it when a file doesn't fit, and "Sent" goes away by itself.
+- Settings: you can hide your editor code again.
+- Windows: when the page stops, Clipper loads it again instead of staying black.
+- Your camera has a button in the bar at the bottom, next to the microphone.
+- Advanced editor: the panels slide open and closed, the play buttons have a bar of their own, and Settings is on the far right.
+- Zooming in: drag the picture to move it, scroll to go closer, and choose how it goes, such as Bounce or Slowly closer.
+- Effects: ready-made edits, such as Cinema with film bars that slide in and out.
+- Advanced editor: the settings on the right are clear groups that fold open and closed.
+- Deleting something for good: hold the button until its edge is full, instead of answering a question.
+- Take a clip out of a video: what lay on it goes too, and Clipper asks which transition stays when they were different.
+- Advanced editor: layers of your own. Add or delete a row, and choose its name, color and height.
+- Advanced editor: drag a clip onto a sound row to put only its sound there.
+- More grey buttons say why you can't use them.
+- Advanced editor: a nicer menu on the names of the rows, and bigger photos when there are only a few.
+- Advanced editor: Delete has its name on it, and Videos (to open another one) is at the top right.
+- Fixed: the full screen button of the advanced editor did nothing.
+- Fixed: the help for swapping a clip got stuck after the right mouse button.
+
 ## 0.10.0-test.26
 
 - Saving a picture from a clip in the editor shows it: the picture flashes and flies into the camera button.

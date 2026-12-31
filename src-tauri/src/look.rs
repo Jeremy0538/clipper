@@ -17,6 +17,9 @@ pub struct Fx {
     vig: f64,
     /// Film bars: each this part of the height.
     pub bars: f64,
+    /// They slide in and out in this many frames; 0 = they are always there.
+    #[serde(rename = "barsGo")]
+    pub bars_go: i64,
     shakes: Vec<Shake>,
 }
 

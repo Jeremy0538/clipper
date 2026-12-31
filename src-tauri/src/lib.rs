@@ -1972,6 +1972,32 @@ fn allow_camera(w: &tauri::WebviewWindow) {
     });
 }
 
+/// The page runs in a process of its own. When that stops, the window stays black until Clipper is
+/// started again: load the page again, and say it in the log. (Its other processes come back by themselves.)
+#[cfg(windows)]
+fn revive_page(w: &tauri::WebviewWindow) {
+    use webview2_com::{Microsoft::Web::WebView2::Win32::*, ProcessFailedEventHandler};
+    let label = w.label().to_string();
+    let _ = w.with_webview(move |v| unsafe {
+        let Ok(core) = v.controller().CoreWebView2() else { return };
+        let last = std::sync::Mutex::new(None::<std::time::Instant>);
+        let failed = ProcessFailedEventHandler::create(Box::new(move |core, args| {
+            let (Some(core), Some(args)) = (core, args) else { return Ok(()) };
+            let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
+            args.ProcessFailedKind(&mut kind)?;
+            clog!("ERROR page process failed ({label}): kind {}", kind.0);
+            if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED {
+                // A page that stops again right away isn't loaded over and over.
+                let mut last = last.lock().unwrap();
+                if last.is_none_or(|t| t.elapsed().as_secs() > 20) { core.Reload()? }
+                *last = Some(std::time::Instant::now());
+            }
+            Ok(())
+        }));
+        let _ = core.add_ProcessFailed(&failed, &mut 0);
+    });
+}
+
 /// File name of the copy of `clip` for `mb` (None = no limit): readable (it is what Discord
 /// shows) plus a short hash of path, size, modified time, limit and the camera with its place.
 fn share_name(clip: &std::path::Path, mb: Option<f64>, cam: Option<&(camera::Place, camera::Cam)>) -> String {
@@ -2105,6 +2131,7 @@ struct ReportFile {
     path: String,
     video: bool,
     pic: Option<String>,
+    mb: f64,
 }
 
 /// Pictures and videos for a problem report; opens in the folder of the last time. The page may
@@ -2148,7 +2175,7 @@ async fn report_files(app: &AppHandle, all: impl Iterator<Item = std::path::Path
             Some(t) => thumbs::thumb(&t, &data.join("thumbs"), &p).await.ok().map(|t| t.0),
             None => None,
         };
-        files.push(ReportFile { path: p.to_string_lossy().into_owned(), video, pic });
+        files.push(ReportFile { mb: std::fs::metadata(&p).map_or(0.0, |m| m.len() as f64 / 1e6), path: p.to_string_lossy().into_owned(), video, pic });
     }
     files
 }
@@ -3201,7 +3228,7 @@ pub fn run() {
             editor_mode::set_editor_mode, editor_mode::editor_firewall, editor_mode::inbox_state, editor_mode::inbox_friend, editor_mode::inbox_seen,
             editor_mode::inbox_open, editor_mode::outbox_state, project::project_list, project::project_load, project::project_save, project::project_delete, project::project_copy, project::project_rename, project::project_pack, project::project_unpack, project::project_fonts,
             project::project_versions, project::project_version, project::project_import, project::project_cam, project::project_cam_done, project::project_cam_left, project::project_probe, project::project_strip,
-            project::project_wave, project::project_loud, project::project_track, project::project_text, project::project_export, project::project_export_stop, project::project_reveal,
+            project::project_wave, project::project_loud, project::project_track, project::project_text, project::project_export, project::project_frame, project::project_export_stop, project::project_reveal,
             editor_mode::editor_pair, editor_mode::editor_name, editor_mode::editor_unpair,
             editor_mode::send_to_editor, editor_mode::outbox_cancel, editor_mode::outbox_retry,
             editor_mode::videos_state, editor_mode::video_send, editor_mode::video_cancel, editor_mode::video_upload, editor_mode::video_uploaded
@@ -3248,6 +3275,8 @@ pub fn run() {
             let _main = main.build()?;
             #[cfg(windows)]
             allow_camera(&_main);
+            #[cfg(windows)]
+            revive_page(&_main);
             #[cfg(not(windows))]
             {
                 webkit::follow_screen_rate(&_main);

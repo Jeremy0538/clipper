@@ -153,6 +153,9 @@ stream tag `name`.
 
 ## Gotchas learned the hard way
 
+- What Undo can't bring back is done with `holdTo(button, run)` (main.js): hold until the edge is full, no "Sure?".
+- A button that can't be used says why: `stCan(id, can, title, why)` (main.js), not only `disabled`.
+- Rows of the timeline: `doc.rows = { v: [], s: [], c: {} }` (over the video, sound, the clips), each `{ name, kind, color, h, keep }`. Heights differ per row, so use `tlTop`, `tlOff`, `tlNear`, never `n * step`.
 - OBS's websocket opens **before** OBS is ready (error 207 "not ready"). Scene setup retries for up
   to 60 s, then restarts OBS. Two OBS processes game-capturing the same game give **black clips**.
   Leftover OBS processes from our own exe are killed before each start.

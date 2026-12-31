@@ -10,7 +10,23 @@ const pnKeep = (k, v) => (v ? localStorage.setItem("panel-" + k, v) : localStora
 const pnOf = (side) => (side === "l" && pnView().classList.contains("la-u") ? "u" : side);
 const pnWidth = (k) => (k === "u" ? pnBox(".st-mid") : k === "r" ? pnBox(".st-right") : [pnBox(".st-panel"), pnBox(".st-right")].find((e) => e.offsetWidth) || pnBox(".st-panel")).offsetWidth;
 const pnShut = (k) => k !== "u" && pnView().classList.contains("pn-no-" + k);
-function pnShow(k, open) { pnView().classList.toggle("pn-no-" + k, !open); pnKeep(k + "-shut", open ? "" : "1"); pnPut(); }
+function pnSwap(k, open) { pnView().classList.toggle("pn-no-" + k, !open); pnKeep(k + "-shut", open ? "" : "1"); pnPut(); }
+// Closing and opening slides: the columns move, the panel keeps its width and goes behind the picture.
+let pnMove = null;
+// "finish" comes later by itself, and would clear away what began after it.
+function pnStop() { const m = pnMove; pnMove = null; m?.cancel(); pnView().classList.remove("pn-move", "pn-move-l", "pn-move-r"); }
+function pnShow(k, open) {
+  pnStop();
+  const v = pnView(), grid = v.classList.contains("la") ? v : pnBox(".st-body"), cols = () => getComputedStyle(grid).gridTemplateColumns;
+  if (open !== pnShut(k) || !v.offsetWidth || calm()) return pnSwap(k, open);
+  const from = cols(), was = pnWidth(k);
+  pnSwap(k, open);
+  const to = cols(), wide = open ? pnWidth(k) : was;
+  if (from === to) return;
+  v.style.setProperty("--pn-w", wide + "px"); v.classList.add("pn-move", "pn-move-" + k);
+  const m = pnMove = grid.animate([{ gridTemplateColumns: from }, { gridTemplateColumns: to }], { duration: 220, easing: "cubic-bezier(.2,.8,.2,1)" });
+  m.onfinish = () => { pnStop(); pnPut(); };
+}
 
 function pnPut() {
   const v = pnView(), W = v.clientWidth;
@@ -30,7 +46,8 @@ function pnPut() {
 }
 function pnSet(k, px) {
   if (k !== "u" && px < PN[k].min - 60) { if (!pnShut(k)) pnShow(k, false); return; }
-  if (pnShut(k)) pnShow(k, true);
+  if (pnShut(k)) pnSwap(k, true);
+  pnStop();
   pnKeep(k, Math.round(Math.max(px, PN[k].min))); pnPut();
 }
 

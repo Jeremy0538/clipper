@@ -123,7 +123,7 @@ const HP_TOPICS = [
     a: K("Only the timeline goes. Your clips stay."),
     do: [
       [K("Click the three dots at the top."), "#st-more"],
-      [K("Click {Delete this video}. Clipper asks once if you are sure."), "#st-more > =Delete this video", "next"],
+      [K("Hold {Delete this video} until the edge is full."), "#st-more > =Delete this video", "next"],
     ],
     also: ["copy", "remove"] },
   { id: "panels", in: "start", q: K("Make a panel wider, or close it"),
@@ -173,7 +173,7 @@ const HP_TOPICS = [
     w: "right click menu context rechtermuisknop rechtermuis menu rechts klikken opties",
     has: ["What you can do here"],
     do: [
-      [K("Click a clip with the right mouse button."), "@clip", "next"],
+      [K("Click a clip with the right mouse button."), "@clip", "menu"],
       [K("Choose what you want. The key is behind it.")],
     ],
     also: ["many"] },
@@ -359,15 +359,15 @@ const HP_TOPICS = [
     w: "replace swap other clip vervangen ruilen wisselen andere clip omruilen",
     has: ["Replace with another clip…"],
     do: [
-      [K("Click the clip with the right mouse button."), "@clip", "next"],
-      [K("Choose {Replace with another clip…} and pick one. Text and effects stay.")],
+      [K("Click the clip with the right mouse button."), "@clip", "menu"],
+      [K("Choose {Replace with another clip…} and pick one. Text and effects stay."), "=Replace with another clip…"],
     ],
     also: ["pastelook"] },
   { id: "slip", in: "cut", q: K("Show another moment of the same clip"),
     w: "slip slide roll cut shift content moment verschuiven inhoud ander stuk schuiven knip verplaatsen",
     has: ["Choose another moment"],
     do: [
-      [K("Hold [Alt] and drag the clip to the left or right."), "@clip", "next"],
+      [K("Hold [Alt] and drag the clip to the left or right."), "@clip", "edit"],
     ],
     tip: [K("Drag the round button between two clips to move only the cut.")],
     no: K("Doesn't it go further? Then there is no more recording on that side."),
@@ -407,7 +407,7 @@ const HP_TOPICS = [
     do: [
       [K("Click the block with the magnifying glass at the bottom of the clip."), "@clip > @zoom", "zoomed"],
       [K("On the right you change {How close} and {How long}."), "@clip > @zoom > =How close", "next"],
-      [K("{Zoom in and out time} is how smoothly it goes."), "@clip > @zoom > =Moving in and out", "next"],
+      [K("{Zoom in and out time} is how smoothly it goes."), "@clip > @zoom > =Zoom in and out time", "next"],
       [K("{Remove this zoom} takes it away."), "@clip > @zoom > =Remove this zoom", "next"],
     ],
     tip: [K("You can drag the block on the clip too. Drag its end to make the zoom longer.")],
@@ -436,7 +436,7 @@ const HP_TOPICS = [
     do: [
       [K("Click the clip or the photo."), "@clip", "sel"],
       [K("Open {More: size, place, crop} on the right."), "=More: size, place, crop"],
-      [K("Drag {Crop left}, or one of the other three sides."), "=More: size, place, crop > =Cut off left", "edit"],
+      [K("Drag {Crop left}, or one of the other three sides."), "=More: size, place, crop > =Crop left", "edit"],
     ],
     also: ["bars", "size"] },
   { id: "photo", in: "view", q: K("Add a photo"),
@@ -478,7 +478,7 @@ const HP_TOPICS = [
     w: "transparent opacity logo watermark doorzichtig transparant doorschijnend watermerk",
     do: [
       [K("Click the photo or video on the timeline."), "@over"],
-      [K("Drag {Transparency} under {Place}."), "@over > =See-through", "edit"],
+      [K("Drag {Transparency} under {Place}."), "@over > =Transparency", "edit"],
     ],
     also: ["place"] },
   { id: "full", in: "view", q: K("Watch in full screen"),
@@ -488,6 +488,14 @@ const HP_TOPICS = [
     ],
     tip: [K("[Esc] goes back.")],
     also: ["play"] },
+  { id: "shot", in: "view", q: K("Save a picture of the video"),
+    w: "screenshot picture frame save photo thumbnail camera schermafbeelding beeld opslaan foto plaatje",
+    do: [
+      [K("Put the playhead on the right moment."), "#st-tl", "next"],
+      [K("Click the camera button, at the right under the picture."), "#st-shot", "next"],
+    ],
+    a: K("It is in the folder Screenshots, with your clips."), keys: ["P"],
+    also: ["full"] },
   { id: "zoommove", in: "view", q: K("Let the zoom follow somebody"),
     w: "zoom follow move pan keyframe track volgen meebewegen beweegt mee inzoomen persoon",
     has: ["Move along"],
@@ -736,7 +744,7 @@ const HP_TOPICS = [
     w: "transition all every same clips overgang alle overal allemaal dezelfde clips tegelijk",
     do: [
       [K("Click {Transitions} on the left."), "tab:trans"],
-      [K("Click {Crossfade between all clips}."), "tab:trans > =Fade between all clips", "edit"],
+      [K("Click {Crossfade between all clips}."), "tab:trans > =Crossfade between all clips", "edit"],
     ],
     tip: [K("Do you want another one? Choose it at one place and click {Use this one everywhere} on the right.")],
     also: ["trans", "transoff"] },
@@ -815,7 +823,7 @@ const HP_TOPICS = [
     has: ["Add a censor box"],
     do: [
       [K("Put the playhead where the name comes into view."), "#st-ruler", "moved"],
-      [K("Click {Effects} on the left, and {Add a censor box}."), "tab:effects > =Hide a spot", "more"],
+      [K("Click {Effects} on the left, and {Add a censor box}."), "tab:effects > =Add a censor box", "more"],
       [K("Drag the box over the name. The corner makes it bigger."), "#st-frame", "next"],
     ],
     no: K("Look at the whole clip once more. The name can be in another place too."),
@@ -826,7 +834,7 @@ const HP_TOPICS = [
     do: [
       [K("Put the playhead on the moment."), "#st-ruler", "moved"],
       [K("Click the clip under the playhead."), "@clip"],
-      [K("Click {Freeze frame here} on the right."), "@clip > =Freeze the picture at the line", "more"],
+      [K("Click {Freeze frame here} on the right."), "@clip > =Freeze frame here", "more"],
     ],
     tip: [K("It is a piece of its own. Drag its edge to make it longer.")],
     also: ["zoom", "slowhere"] },
@@ -847,6 +855,15 @@ const HP_TOPICS = [
       [K("Choose on the right how it comes in, what it does {During} and how it goes."), "=During", "next"],
     ],
     pic: "text", also: ["text", "fade"] },
+  { id: "rows", in: "fx", q: K("Change a layer: name, color, height"),
+    w: "layer row track name color height add size laag rij naam kleur hoogte grootte toevoegen hernoemen",
+    do: [
+      [K("Click a name left of the timeline with the right mouse button."), "#st-tracks .tl-head", "menu"],
+      [K("Choose what you want to change."), ".tm-menu", "next"],
+      [K("Need one more? Click {Layer} at the top."), "#tk-add", "next"],
+    ],
+    no: K("You can also drag the bottom edge of a name to make the row higher."),
+    also: ["loosen", "moving"] },
   { id: "track", in: "fx", q: K("The same effect on everything in a row"),
     w: "track row whole same effect all track rij hele laag zelfde effect overal",
     has: ["Use on the whole track"],
@@ -1464,6 +1481,7 @@ function hpNamed(en) {
   const s = T(en);
   for (const e of document.querySelectorAll(".share-menu .share-opt b, #st-ex :is(button, .st-choice b), #view-studio :is(button, summary, h3, .st-row > span)")) {
     const own = e.querySelector(".hp-w")?.textContent ?? (e.firstChild?.nodeType === 3 ? e.firstChild.data : e.textContent);
+    const shut = own.trim() === s && hpC && e.closest(".st-fold.shut"); if (shut) foldPut(shut, true);   // the tour opens the group it is in
     if (own.trim() === s && hpSeen(e)) return e.closest(".share-opt, .st-choice") || (e.tagName === "H3" || e.tagName === "SPAN" ? e.parentElement : e);
   }
   return null;
@@ -1496,8 +1514,10 @@ function hpPlace(chain) {
 // Everything in the video, so also what a later version keeps next to the clips.
 const hpDoc = () => JSON.stringify({ ...st.doc, media: 0 });
 const hpSnap = () => ({ t: st.t, n: st.doc.items.length + st.doc.layers.length, doc: hpDoc(), name: st.doc.name, sel: only()?.id });
+const hpMenu = () => document.querySelector(".share-menu:not(.closing)");
 const HP_DONE = {
   next: () => false,
+  menu: () => !!hpMenu(),
   moved: (a) => Math.abs(st.t - a.t) > 3 && !st.playing,
   edit: (a) => hpDoc() !== a.doc,
   more: (a) => st.doc.items.length + st.doc.layers.length > a.n,
@@ -1585,7 +1605,8 @@ function hpFrame() {
   if (!c) return;
   if (!st.doc || st.id !== c.id || $("view-studio").classList.contains("hidden")) return hpStop();
   c.raf = requestAnimationFrame(hpFrame);
-  c.ring.classList.toggle("held", hpDown);   // while you drag nothing is dark
+  const menu = hpMenu();
+  c.ring.classList.toggle("held", hpDown || !!menu && !menu.contains(c.e));   // while you drag nothing is dark, and a menu that opened isn't either
   const s = c.steps[c.k];
   if (s && !c.wait && !hpDown && performance.now() > (c.next || 0)) {
     c.next = performance.now() + HP_PACE.look;

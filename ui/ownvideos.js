@@ -17,16 +17,12 @@ function ownPanel(card) {
   const friends = friendClips(), both = friends.length > 0 || !!st.doc.month, own = !both || OV.from === "own", out = [];
   if (both) { out.push(chips("", [["friends", T("From friends")], ["own", T("My clips")]], own ? "own" : "friends", (v) => { OV.from = v; OV.max = 60; stTab("clips", true); })); out[0].classList.add("au-chips", "own-from"); }
   const grid = mk("div", "st-grid");
-  if (!own) {
-    if (!friends.length) return [...out, hint(T("No clips yet. They come in by themselves."))];
-    grid.append(...friends.map(card));
-    return [...out, grid];
-  }
-  if (!lastAll) { loadClips().then(() => { if (st.doc && st.tab === "clips" && lastAll) stTab("clips", true); }); return out; }
+  if (!own && !friends.length) return [...out, hint(T("No clips yet. They come in by themselves."))];
+  if (own && !lastAll) { loadClips().then(() => { if (st.doc && st.tab === "clips" && lastAll) stTab("clips", true); }); return out; }
   const find = mk("input"), none = hint(T("No clips found.")), more = mk("button", "wide", T("Show more"));
   find.type = "text"; find.value = OV.find; find.placeholder = T("Search clips"); find.setAttribute("aria-label", T("Search clips")); find.autocomplete = "off"; find.spellcheck = false;
   const fill = () => {
-    const words = lbNorm(OV.find).split(/\s+/).filter(Boolean), all = ownClips().filter((c) => { const t = lbNorm(`${c.game} ${c.folder}`); return words.every((w) => t.includes(w)); });
+    const words = lbNorm(OV.find).split(/\s+/).filter(Boolean), all = (own ? ownClips() : friends).filter((c) => { const t = lbNorm(`${c.game} ${c.folder || ""} ${c.who || ""}`); return words.every((w) => t.includes(w)); });
     grid.replaceChildren(...all.slice(0, OV.max).map(card));
     none.classList.toggle("hidden", all.length > 0); more.classList.toggle("hidden", all.length <= OV.max);
   };

@@ -47,6 +47,8 @@ pub fn setup(app: &AppHandle, webview_dir: Option<&std::path::Path>) -> tauri::R
         }
         .build()?;
         #[cfg(windows)]
+        crate::revive_page(&w);
+        #[cfg(windows)]
         let _ = w.set_ignore_cursor_events(true);
         #[cfg(windows)]
         if let Ok(hwnd) = w.hwnd() {

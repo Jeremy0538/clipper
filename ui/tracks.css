@@ -16,3 +16,14 @@
 #st-rows > i { position:absolute; left:0; right:0; background:color-mix(in srgb, var(--tkc) 7%, transparent); }
 .tl-c:not(.main):is(.text, .audio) { background:color-mix(in srgb, var(--tkc) 40%, var(--surface)); }
 .tl-c:not(.main)::before { content:""; position:absolute; left:0; right:0; bottom:0; height:2px; background:var(--tkc); z-index:1; pointer-events:none; }
+.tl-head.one span { -webkit-line-clamp:1; }
+.tk-h { position:absolute; left:0; right:0; bottom:0; height:6px; cursor:ns-resize; touch-action:none; }
+.tk-h:hover { background:var(--tkc); }
+body.row-sizing, body.row-sizing * { cursor:ns-resize !important; user-select:none; }
+/* Over the ruler's corner, so it stays when the rows scroll. */
+#tk-add { position:absolute; left:0; right:0; top:0; height:24px; min-height:0; width:100%; display:flex; align-items:center; justify-content:flex-start; gap:7px; padding:0 9px 0 11px; border:0; border-radius:0; background:var(--surface-2); color:var(--dim); font-size:12px; --bc:transparent; }
+#tk-add:hover { background:var(--ctl-hover); color:var(--fg); }
+#tk-add svg { flex:none; width:15px; height:15px; }
+@container (width < 74px) { #tk-add { justify-content:center; padding:0; } #tk-add span { display:none; } }
+#st-tl.to-sound .tl-c.main.drag { opacity:.75; }
+.lv-1 #tk-add { display:none; }
