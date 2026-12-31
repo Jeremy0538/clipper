@@ -625,7 +625,7 @@ dependencies = [
 
 [[package]]
 name = "clipper"
-version = "0.10.0-test.26"
+version = "0.10.0-test.27"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
