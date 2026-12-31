@@ -94,7 +94,8 @@
   <main id="view-studio" class="view hidden">
     <div class="st-head">
       <button id="st-back" data-no-t><svg class="ico" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg><span>Months</span></button>
-      <input type="text" id="st-name" maxlength="80" aria-label="Name of the video" autocomplete="off" spellcheck="false">
+      <label class="st-named" title="Name of the video"><input type="text" id="st-name" maxlength="80" aria-label="Name of the video" autocomplete="off" spellcheck="false"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.500 19.500l1-4L16 5l3 3L8.500 18.500z"/></svg></label>
+      <button id="st-switch" class="icon-btn" aria-haspopup="menu" title="Open another video" aria-label="Open another video"><svg class="ico" viewBox="0 0 24 24"><path d="m6 9.500 6 6 6-6"/></svg></button>
       <span id="st-saved" role="status"></span><span class="spacer"></span>
       <button id="st-undo" class="icon-btn" title="Undo (Ctrl+Z)" aria-label="Undo"><svg class="ico" viewBox="0 0 24 24"><path d="M9 5 4.5 9.5 9 14"/><path d="M5 9.5h9a5 5 0 0 1 0 10h-3"/></svg></button>
       <button id="st-redo" class="icon-btn" title="Redo (Ctrl+Y)" aria-label="Redo"><svg class="ico" viewBox="0 0 24 24"><path d="m15 5 4.5 4.5L15 14"/><path d="M19 9.5h-9a5 5 0 0 0 0 10h3"/></svg></button>
@@ -683,15 +684,14 @@
       <p id="fr-off" class="hidden">Turn on Editor mode above to receive clips.</p>
       <div id="ed-receive" class="hidden">
         <div class="group fr-grp">
-        <button class="fr-head" id="fr-me" aria-expanded="true" aria-controls="fr-me-in"><svg class="ico" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg><span><b>You are the editor</b><small></small></span><span class="fr-who"></span></button>
+        <div class="fr-top"><button class="fr-head" id="fr-me" aria-expanded="true" aria-controls="fr-me-in"><svg class="ico" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg><span><b>Clips from friends</b><small></small></span><span class="fr-who"></span></button><button id="in-copy">Invite a friend</button></div>
         <div data-find="firewall antivirus" class="set hidden" id="fr-wall"><svg class="ico" viewBox="0 0 24 24"><path d="M12 4 2.8 19.5h18.4zM12 10v4.5M12 17.2v.1"/></svg><div class="set-text"><b>Windows is stopping your friends' clips</b><small>One click, and Windows asks if it is all right.</small></div><button id="in-wall" class="primary">Allow…</button></div>
         <div id="fr-asking"></div>
         <div id="fr-me-in">
           <div class="set" id="friends-none"><div class="set-text"><small>Nobody has used your code yet.</small></div></div><div id="friends"></div>
-          <div class="set"><div class="set-text"><b>Your code</b><small>Friends paste this in their Clipper: Settings → Editor.</small></div><button id="in-copy">Copy the code</button></div>
           <details id="fr-det">
           <summary><svg class="ico" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg><span>More</span></summary>
-          <div class="set"><div class="set-text"><code id="in-code" class="path" data-no-t></code></div><button id="fr-code">Show the whole code</button></div>
+          <div class="set"><div class="set-text"><b>Your code</b><code id="in-code" class="path" data-no-t></code></div><button id="fr-code">Show the whole code</button></div>
           <div class="set"><div class="set-text"><b>Folder</b><code id="in-dir" class="path" data-no-t></code></div><button id="in-open">Open the folder</button></div>
           <div data-find="firewall antivirus" class="set" id="in-wall-row"><div class="set-text"><b>Windows Firewall</b><small>Has to let friends' clips in, also in another virus scanner.</small></div></div>
           <div class="set hidden" id="in-stop-row"><div class="set-text"><b>Stop being the editor</b><small>Friends can't send you clips any more. The clips you have stay.</small></div><button id="in-stop">Stop</button></div>
@@ -700,10 +700,10 @@
         </div>
       </div>
       <div id="ed-send-part" class="group fr-grp">
-        <button class="fr-head" id="fr-them" aria-expanded="true" aria-controls="fr-them-in"><svg class="ico" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg><span><b>Others are the editor</b><small></small></span><span class="fr-who"></span></button>
+        <button class="fr-head" id="fr-them" aria-expanded="true" aria-controls="fr-them-in"><svg class="ico" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg><span><b>Clips you send</b><small></small></span><span class="fr-who"></span></button>
         <div id="fr-them-in">
         <div class="group" id="pair-ask">
-          <div data-find="code send sturen versturen vriend" class="set"><div class="set-text"><b>Do you have an editor?</b><small>Someone in your group who makes the videos. With their code you send clips straight to their PC.</small></div><button id="pair-open" aria-expanded="false">Enter the code</button></div>
+          <div data-find="code send sturen versturen vriend" class="set"><div class="set-text"><b>Send clips to an editor</b><small>Someone in your group who makes the videos. With their code you send clips straight to their PC.</small></div><button id="pair-open" aria-expanded="false">Enter the code</button></div>
           <div class="pair hidden" id="pair-form">
           <label>The editor's code<input type="text" id="pair-code" autocomplete="off" spellcheck="false" placeholder="Paste the code here"></label>
           <label>Your name<input type="text" id="pair-me" maxlength="40" autocomplete="off" spellcheck="false" placeholder="So the editor knows who you are"></label>
@@ -755,7 +755,7 @@
         <textarea id="report-text" rows="4" placeholder="What happened, and when?"></textarea>
         <div class="report-pics" id="report-files"></div>
         <div class="set-tools"><button id="report-add"><svg class="ico" viewBox="0 0 24 24"><path d="m20 11.5-8 8a5 5 0 0 1-7-7l8.5-8.5a3.4 3.4 0 0 1 4.8 4.8L10 17a1.7 1.7 0 0 1-2.4-2.4l7.4-7.4"/></svg>Add files</button><span id="report-status" role="status"></span><span class="spacer"></span><button id="report-send" class="primary">Send report</button></div>
-        <p class="hint">Goes to the maker of Clipper together with the logs. Your user name, window titles and IP address are left out.</p>
+        <p class="hint">You can paste files here too (Ctrl+V). Goes to the maker of Clipper together with the logs. Your user name, window titles and IP address are left out.</p>
       </div>
       <h3>Other</h3>
       <div class="group">

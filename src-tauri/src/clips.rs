@@ -662,6 +662,26 @@ fn file_uri(p: &Path) -> String {
     })
 }
 
+/// The files that were copied in Explorer or another file manager; none when the clipboard holds something else.
+pub fn copied_files() -> Vec<PathBuf> {
+    #[cfg(windows)]
+    let out = {
+        use std::os::windows::process::CommandExt;
+        std::process::Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-Command", "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-Clipboard -Format FileDropList | ForEach-Object { $_.FullName }"])
+            .creation_flags(crate::NO_WINDOW).output()
+    };
+    #[cfg(not(windows))]
+    let out = std::process::Command::new("wl-paste").args(["--no-newline", "--type", "text/uri-list"]).output();
+    let Ok(out) = out.map_err(|e| crate::clog!("ERROR paste: {e}")) else { return vec![] };
+    String::from_utf8_lossy(&out.stdout).trim_start_matches('\u{feff}').lines().map(str::trim).filter_map(copied_path).collect()
+}
+
+#[cfg(windows)]
+fn copied_path(line: &str) -> Option<PathBuf> { (!line.is_empty()).then(|| PathBuf::from(line)) }
+#[cfg(not(windows))]
+fn copied_path(line: &str) -> Option<PathBuf> { crate::media::decode(line.strip_prefix("file://")?) }
+
 /// Put the file itself on the clipboard (paste into Discord / Explorer).
 pub fn copy_file(p: &Path) -> Result<(), String> {
     #[cfg(windows)]

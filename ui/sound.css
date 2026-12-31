@@ -58,7 +58,7 @@
 
 /* Volume per kind */
 .au-row { display:grid; grid-template-columns:minmax(0, 1fr) auto auto; align-items:end; gap:4px; }
-.au-row .st-row { padding-right:4px; transition:opacity .15s; }
+.au-row .st-row { grid-template-columns:minmax(0, 1fr); min-width:0; padding-right:4px; transition:opacity .15s; }
 .au-row.off .st-row { opacity:.45; }
 .au-row button { width:var(--h-sm); height:var(--h-sm); padding:0; }
 .au-row button.on { background:color-mix(in srgb, var(--accent) 16%, var(--surface)); border-color:var(--accent); --bc:var(--accent); }

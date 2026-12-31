@@ -544,6 +544,7 @@ body.moving-clips #clips, body.moving-clips #lib { opacity:.35; pointer-events:n
 .len-picks button.on { background:var(--accent); border-color:var(--accent); color:var(--on-accent); --bc:var(--accent); }
 #audio-apps .set { border-top:0; border-bottom:1px solid var(--line); }
 #audio-apps .set .meter { flex:0 0 90px; min-width:0; }
+.sec[data-sec=games] h3 { margin-top:24px; padding-top:20px; border-top:1px solid var(--line); }
 .set-tools { display:flex; align-items:center; gap:8px; margin:10px 0; }
 .set-tools input { flex:1; }
 .set-tools button .ico { width:16px; height:16px; margin-right:6px; vertical-align:-3px; }
@@ -727,6 +728,8 @@ body.in-setup #tab-settings, body.in-setup .dock .mid, body.in-setup .dock .mid 
 #ed-video, #ed-scrub { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; background:#000; display:block; }
 #ed-scrub { display:none; pointer-events:none; }
 #ed-scrub.on { display:block; }
+.ed-flash { position:absolute; inset:0; z-index:6; background:#fff; opacity:0; pointer-events:none; }
+.ed-ghost { position:fixed; z-index:20; border-radius:var(--r-lg); box-shadow:0 0 0 2px #fff, 0 12px 40px rgb(0 0 0 / .5); pointer-events:none; }
 .ed-transport { flex:none; display:flex; align-items:center; gap:8px; }
 /* The play keys (both editors): one size, and solid pictures that are all equally high. */
 /* The play keys: grey blocks of one size without an edge. Only the play picture has the colour. */
@@ -894,10 +897,13 @@ details[open]::details-content { height:auto; opacity:1; }
 @media (max-width: 740px) { .game-panel { padding-left:16px; } .game-panel > .set > .select-btn { flex:1 1 200px; } .game-head .set-text small { display:none; } }
 
 /* ---------- extra clip keys (0.9.0, part 3) ---------- */
-.clip-key .set-ctl { align-items:center; gap:8px; }
+/* As wide as the other keys, with the same cross inside. */
+.clip-key .set-ctl { position:relative; flex:0 1 300px; align-items:center; gap:8px; }
 .clip-key .set-ctl > .select-btn, .clip-key .set-ctl > select { width:84px; flex:none; }
-.clip-key .set-ctl > .keybtn { width:132px; min-width:0; flex:none; display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:center; }
-.clip-key .set-ctl > .icon { width:32px; height:32px; padding:0; flex:none; }
+.clip-key .set-ctl > .keybtn { padding-inline:32px; min-width:0; flex:1; display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:center; }
+.clip-key .set-ctl > .icon { position:absolute; right:5px; width:24px; height:24px; min-height:0; padding:0; border-color:transparent; background:transparent; color:var(--dim); --bc:transparent; }
+.clip-key .set-ctl > .icon svg { width:14px; height:14px; }
+.clip-key .set-ctl > .keybtn.listening + .icon { display:none; }
 .dock .mid { grid-template-columns:36px auto auto 36px; }
 .dock .mid:not(:has(#save-more:not(.hidden))) { grid-template-columns:36px auto 36px; }
 .dock .more { width:30px; height:36px; padding:0; border-radius:var(--r); }

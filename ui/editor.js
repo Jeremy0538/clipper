@@ -637,8 +637,30 @@ function stepFrame(n) {
   edv.pause();
   seekTo(snap(edNow() + n / fps()));
 }
+// The picture flashes, and a small copy of it flies into the camera button.
+function snapShow() {
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const stage = $("ed-stage"), src = scrubOn() ? $("ed-scrub") : edv, w = edv.videoWidth, h = edv.videoHeight;
+  const flash = document.createElement("i"); flash.className = "ed-flash"; stage.append(flash);
+  flash.animate([{ opacity: .9 }, { opacity: 0 }], { duration: 380, easing: "ease-out" }).onfinish = () => flash.remove();
+  if (!w || !h) return;
+  const s = stage.getBoundingClientRect(), b = $("ed-snap").getBoundingClientRect(), k = Math.min(s.width / w, s.height / h);
+  const c = document.createElement("canvas"); c.className = "ed-ghost";
+  c.width = Math.min(640, w); c.height = Math.round(c.width * h / w);
+  c.getContext("2d").drawImage(src, 0, 0, c.width, c.height);
+  Object.assign(c.style, { width: w * k + "px", height: h * k + "px", left: s.left + (s.width - w * k) / 2 + "px", top: s.top + (s.height - h * k) / 2 + "px" });
+  document.body.append(c);
+  const dx = b.left + b.width / 2 - (s.left + s.width / 2), dy = b.top + b.height / 2 - (s.top + s.height / 2);
+  // Shrinks, stays a moment to be seen, then flies.
+  c.animate([{ transform: "none", easing: "ease-out" }, { transform: "scale(.4)", offset: .3 }, { transform: "scale(.4)", offset: .55, easing: "ease-in" }, { transform: `translate(${dx}px,${dy}px) scale(.03)` }],
+    { duration: 1000 }).onfinish = () => {
+    c.remove();
+    $("ed-snap").animate([{ scale: 1 }, { scale: 1.25 }, { scale: 1 }], { duration: 260, easing: "ease-out" });
+  };
+}
 async function saveFrame() {
   if (!ed.info) return;
+  snapShow();
   try { await invoke("editor_frame", { time: edNow() }); }   // "clip-saved" shows the message
   catch (err) { $("ed-status").textContent = TF("Could not save the frame: {error}", { error: err }); }
 }

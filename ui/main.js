@@ -1225,7 +1225,7 @@ for (const name of ["sound", "toast", "autostart", "autostart_tray", "close_to_t
 $("logs").onclick = () => invoke("open_log_folder").catch(say);
 
 // ---------- report a problem ----------
-// Pictures and videos for the report (paths; shown as name chips with a remove button).
+// Pictures and videos for the report.
 let reportFiles = [];   // {path, video, pic, name}
 function renderReportFiles() {
   $("report-files").replaceChildren(...reportFiles.map((f, i) => {
@@ -1250,11 +1250,30 @@ $("report-add").onclick = async () => {
   try {
     const picked = await invoke("pick_report_files", { start: localStorage.getItem("report-dir") });
     if (picked.length) localStorage.setItem("report-dir", picked[0].path.replace(/[^\\/]+$/, ""));
-    for (const p of picked) if (!reportFiles.some((f) => f.path === p.path)) reportFiles.push({ ...p, name: p.path.split(/[\\/]/).pop() });
-    if (reportFiles.length > 6) { reportFiles = reportFiles.slice(0, 6); say(T("At most 6 files.")); }
-    renderReportFiles();
+    addReportFiles(picked);
   } catch (err) { say(err); }
 };
+function addReportFiles(files, name) {
+  for (const p of files) if (!reportFiles.some((f) => f.path === p.path)) reportFiles.push({ ...p, name: name || p.path.split(/[\\/]/).pop() });
+  if (reportFiles.length > 6) { reportFiles = reportFiles.slice(0, 6); say(T("At most 6 files.")); }
+  renderReportFiles();
+}
+// Ctrl+V on the Help page: files copied in Explorer (the page doesn't get their place on the disk,
+// so Clipper asks Windows), or a picture that is on the clipboard itself.
+async function reportPaste(e) {
+  const d = e.clipboardData, types = [...(d?.types || [])];
+  if (!$("report-text").offsetParent || viewing || $("report-send").disabled) return;
+  if (types.includes("text/plain") && !types.includes("text/uri-list") || !d.files.length && !types.includes("text/uri-list")) return;
+  e.preventDefault();
+  const pics = [...d.files].filter((f) => /^image\/(png|jpeg|gif|webp)$/.test(f.type));   // before the first await: gone after it
+  try {
+    const files = await invoke("paste_report_files");
+    if (files.length) return addReportFiles(files);
+    for (const f of pics) addReportFiles(await invoke("paste_report_picture", new Uint8Array(await f.arrayBuffer()), { headers: { "x-ext": f.type.slice(6) } }), T("Pasted picture"));
+    if (!pics.length) say(T("Only pictures and videos can go along."));
+  } catch (err) { say(err); }
+}
+document.addEventListener("paste", reportPaste);
 $("report-send").onclick = async () => {
   const text = $("report-text").value.trim();
   if (!text) return say(T("Describe the problem first."));

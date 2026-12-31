@@ -15,7 +15,7 @@ const friendClips = () => (mo.data ? moClips() : []).filter((c) => !st.doc.month
 // ---------- the Clips tab ----------
 function ownPanel(card) {
   const friends = friendClips(), both = friends.length > 0 || !!st.doc.month, own = !both || OV.from === "own", out = [];
-  if (both) out.push(chips("", [["friends", T("From friends")], ["own", T("My clips")]], own ? "own" : "friends", (v) => { OV.from = v; OV.max = 60; stTab("clips", true); }));
+  if (both) { out.push(chips("", [["friends", T("From friends")], ["own", T("My clips")]], own ? "own" : "friends", (v) => { OV.from = v; OV.max = 60; stTab("clips", true); })); out[0].classList.add("au-chips", "own-from"); }
   const grid = mk("div", "st-grid");
   if (!own) {
     if (!friends.length) return [...out, hint(T("No clips yet. They come in by themselves."))];
@@ -235,13 +235,15 @@ const shapeOpts = (pick, now) => SHAPES.map(([label, sub, w, h]) => ({ label: no
 async function ownMenu(a) {
   if (document.querySelector(".share-menu:not(.closing)")) return closeShare();
   const v = await invoke("project_list").catch(() => []) || [];
+  // From inside a video: that one is saved and closed first. It stays open when it can't be saved.
+  const to = (f) => () => (st.doc ? studioClose(f) : f());
   stMenu(a, [
-    { label: T("New video"), sub: T("Put your clips together"), any: true, click: () => stMenu(a, shapeOpts((w, h) => ownStart(ownName(), w, h))) },
-    ...v.map((x) => ({ label: x.name, sub: `${stTime(x.len)} · ${TF("Last changed {when}", { when: fmtWhen(x.modified) })}`, any: true, click: () => studioOpen(x.id, x.month) })),
-    { label: T("Open a project file"), any: true, click: async () => { try { const id = await invoke("project_unpack"); if (id) await studioOpen(id, ""); } catch (err) { say(err); } } },
+    { label: T("New video"), sub: T("Put your clips together"), any: true, click: () => stMenu(a, shapeOpts((w, h) => to(() => ownStart(ownName(), w, h))())) },
+    ...v.filter((x) => x.id !== st.id).map((x) => ({ label: x.name, sub: `${stTime(x.len)} · ${TF("Last changed {when}", { when: fmtWhen(x.modified) })}`, any: true, click: to(() => studioOpen(x.id, x.month)) })),
+    { label: T("Open a project file"), any: true, click: async () => { try { const id = await invoke("project_unpack"); if (id) await to(() => studioOpen(id, ""))(); } catch (err) { say(err); } } },
   ]);
 }
-$("my-videos").onclick = (e) => { e.stopPropagation(); ownMenu(e.currentTarget); };
+$("my-videos").onclick = $("st-switch").onclick = (e) => { e.stopPropagation(); ownMenu(e.currentTarget); };
 
 $("ed-add").onclick = ownFromQuick;
 

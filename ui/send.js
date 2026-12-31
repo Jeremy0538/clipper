@@ -170,7 +170,7 @@ function friendsDraw() {
     return row;
   }));
 }
-$("in-copy").onclick = () => copyCode($("in-copy"));
+$("in-copy").onclick = () => copyCode();
 $("in-open").onclick = () => invoke("inbox_open", { month: null }).catch(say);
 $("in-stop").onclick = () => setEditorMode(false, false);
 let wallKnown = null, wallLater = false;   // null: not looked yet

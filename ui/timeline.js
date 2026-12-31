@@ -155,7 +155,7 @@ function stTick() {
     const x = tlX(st.t) - tlBox.scrollLeft;
     if (x > tlBox.clientWidth - 60 || x < 0) tlBox.scrollLeft = tlX(st.t) - 80;
     if (st.stopAt && st.t >= st.stopAt) { st.stopAt = null; stPause(); }
-  } else $("st-split").disabled = !splitAt().length;
+  } else stCanSplit();
   tmRun("tick"); pickBox();
 }
 tlBox.addEventListener("scroll", () => { tlPictures(); tlRuler(); $("st-ruler").style.transform = `translate(${tlBox.scrollLeft}px,${tlBox.scrollTop}px)`; });

@@ -1567,6 +1567,7 @@ async fn send_report(app: AppHandle, state: tauri::State<'_, AppState>, text: St
     let size = zip.len();
     report::send(&text, zip).await.map_err(|e| format!("{e:#}"))?;
     clog!("problem report sent ({} KB)", size / 1024);
+    let _ = std::fs::remove_dir_all(state.obs.data_dir.join(report::PASTED));
     Ok(())
 }
 
@@ -2115,10 +2116,32 @@ async fn pick_report_files(app: AppHandle, start: Option<String>) -> Result<Vec<
         .add_filter(i18n::t("Pictures and videos"), &["png", "jpg", "jpeg", "gif", "webp", "mp4", "mkv", "mov"]);
     if let Some(s) = start.filter(|s| std::path::Path::new(s).is_dir()) { d = d.set_directory(s) }
     let picked = tauri::async_runtime::spawn_blocking(move || d.blocking_pick_files()).await.map_err(|e| e.to_string())?;
+    Ok(report_files(&app, picked.unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok())).await)
+}
+
+/// The files that were copied in Explorer, for a paste in the problem report.
+#[tauri::command]
+async fn paste_report_files(app: AppHandle) -> Result<Vec<ReportFile>, String> {
+    let all = tauri::async_runtime::spawn_blocking(clips::copied_files).await.map_err(|e| e.to_string())?;
+    Ok(report_files(&app, all.into_iter().filter(|p| p.is_file() && report::takes(p))).await)
+}
+
+/// A picture on the clipboard (a screenshot) for the problem report, as the page got it.
+#[tauri::command]
+async fn paste_report_picture(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<Vec<ReportFile>, String> {
+    let ext = request.headers().get("x-ext").and_then(|v| v.to_str().ok()).filter(|e| ["png", "jpeg", "gif", "webp"].contains(e)).ok_or("not a picture")?;
+    let tauri::ipc::InvokeBody::Raw(b) = request.body() else { return Err("no data".into()) };
+    let dir = app.state::<AppState>().obs.data_dir.join(report::PASTED);
+    let p = dir.join(format!("{}.{ext}", now_ms()));
+    std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&p, b)).map_err(|e| e.to_string())?;
+    Ok(report_files(&app, std::iter::once(p)).await)
+}
+
+/// The report takes six; the page says so when there are more.
+async fn report_files(app: &AppHandle, all: impl Iterator<Item = std::path::PathBuf>) -> Vec<ReportFile> {
     let data = app.state::<AppState>().obs.data_dir.clone();
     let mut files = vec![];
-    // The report takes six; the page says so when there are more.
-    for p in picked.unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()).take(report::FILES_MAX + 1) {
+    for p in all.take(report::FILES_MAX + 1) {
         let _ = app.asset_protocol_scope().allow_file(&p);
         let video = report::is_video(&p);
         let pic = match tools::installed(&data).filter(|_| video) {
@@ -2127,7 +2150,7 @@ async fn pick_report_files(app: AppHandle, start: Option<String>) -> Result<Vec<
         };
         files.push(ReportFile { path: p.to_string_lossy().into_owned(), video, pic });
     }
-    Ok(files)
+    files
 }
 
 #[derive(Serialize)]
@@ -3171,7 +3194,7 @@ pub fn run() {
             remove_custom_game, set_meters,
             delete_clip, hold_delete, reveal_clip, open_clips_folder, game_icons,
             check_update, install_update, set_theme, set_accent, set_clip_len, set_game_override,
-            pick_report_files, editor_open, editor_export, editor_close, editor_track, editor_peaks, editor_thumbs, editor_thumbs_dense, editor_frame, ui_log, set_frame_color,
+            pick_report_files, paste_report_files, paste_report_picture, editor_open, editor_export, editor_close, editor_track, editor_peaks, editor_thumbs, editor_thumbs_dense, editor_frame, ui_log, set_frame_color,
             screenshot, rename_clip, set_favorite, set_storage_limit, combine_clips, finish_setup,
             send_report, share_clip, pick_folder, set_clips_dir, whats_new, changelog_all,
             set_clipping_enabled, set_clip_mode, set_hdr, toast_action, set_toast_kind, page_ready, set_ui_scale, set_share_mb, shared_sizes, set_language, prepare_share, start_clip_drag, clip_drag_let_go, set_simple_settings, setting_defaults,
@@ -3477,6 +3500,7 @@ pub fn run() {
             tauri::async_runtime::spawn(recover_leftovers(handle.clone(), std::time::SystemTime::now()));
             {
                 let dir = handle.state::<AppState>().obs.data_dir.join("thumbs");
+                let _ = std::fs::remove_dir_all(dir.with_file_name(report::PASTED));   // pasted, but never sent
                 tauri::async_runtime::spawn_blocking(move || thumbs::prune(&dir, 3000));
             }
             tauri::async_runtime::spawn(autobuffer::run(handle.clone()));

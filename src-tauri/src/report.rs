@@ -144,6 +144,13 @@ pub fn is_video(p: &Path) -> bool {
     p.extension().is_some_and(|e| ["mp4", "mkv", "mov"].iter().any(|x| e.eq_ignore_ascii_case(x)))
 }
 
+/// Pictures pasted in a report, in the data folder until it is sent.
+pub const PASTED: &str = "report-pasted";
+
+pub fn takes(p: &Path) -> bool {
+    is_video(p) || p.extension().is_some_and(|e| ["png", "jpg", "jpeg", "gif", "webp"].iter().any(|x| e.eq_ignore_ascii_case(x)))
+}
+
 /// Checks the picked files: existing pictures and videos, not too many, the pictures not too big.
 /// Also gives the MB that each video may take: what the pictures leave, shared equally.
 pub fn check_files(paths: &[String]) -> Result<(Vec<PathBuf>, f64)> {
@@ -153,8 +160,7 @@ pub fn check_files(paths: &[String]) -> Result<(Vec<PathBuf>, f64)> {
     let (mut pictures, mut videos) = (0.0, 0.0);
     let files = paths.iter().map(|p| {
         let p = PathBuf::from(p);
-        let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-        anyhow::ensure!(is_video(&p) || ["png", "jpg", "jpeg", "gif", "webp"].contains(&ext.as_str()), "{}", crate::i18n::tf("{name} is not a picture or a video", &[("name", &p.display())]));
+        anyhow::ensure!(takes(&p), "{}", crate::i18n::tf("{name} is not a picture or a video", &[("name", &p.display())]));
         let size = std::fs::metadata(&p).with_context(|| crate::i18n::tf("{name} is gone", &[("name", &p.display())]))?.len() as f64 / 1e6;
         if is_video(&p) { videos += 1.0 } else { pictures += size }
         Ok(p)

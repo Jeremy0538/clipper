@@ -209,12 +209,38 @@
   }
 
   // ---------- report a problem ----------
+  // Another video from inside one: this one is saved first. And a button that is off says why.
+  async function switching() {
+    await open({ media: { a: clip("/a.mp4") }, items: [{ id: "a", m: "a", in: 0, len: 600 }], layers: [] }); select(null);
+    eq("nothing picked: Delete says why", [$("st-del").disabled, $("st-del").title], [true, T("Click something on the timeline first")]);
+    select("a"); eq("picked: Delete says what it does", [$("st-del").disabled, $("st-del").title], [false, T("Delete what is selected (Delete)")]);
+    const was = st.id, list = MOCK.project_list, load = MOCK.project_load, save = MOCK.project_save, saved = [];
+    MOCK.project_list = [{ id: was, name: "This one", len: 1, modified: 1 }, { id: "other", name: "Other one", len: 1, modified: 1 }];
+    MOCK.project_load = (x) => (x.id === "other" ? { ...blank("Other one", ""), w: 1920, h: 1080 } : null); MOCK.project_save = (x) => { saved.push([x.id, x.data.name]); };
+    st.doc.name = "Changed"; stSave();
+    await ownMenu($("st-switch"));
+    const names = [...document.querySelectorAll(".share-menu:not(.closing) b")].map((b) => b.textContent);
+    eq("the open video isn't in the list", [names.includes("This one"), names.includes("Other one")], [false, true]);
+    [...document.querySelectorAll(".share-menu:not(.closing) .share-opt")].find((b) => b.textContent.includes("Other one")).click();
+    for (let k = 0; k < 40 && st.id !== "other"; k++) await sleep(50);
+    eq("the other video is open, this one saved", [st.id, st.doc?.name, saved[0]], ["other", "Other one", [was, "Changed"]]);
+    await studioClose(async () => {}); Object.assign(MOCK, { project_list: list, project_load: load, project_save: save });
+  }
   async function reporting() {
     const calls = [], text = $("report-text"), status = () => $("report-status").textContent, chips = () => $("report-files").children.length;
     let answer = () => null;
     MOCK.send_report = (a) => { calls.push(copy(a)); return answer(); };
     const starts = []; localStorage.removeItem("report-dir");
     MOCK.pick_report_files = (a) => { starts.push(a.start); return [{ path: "C:\\Down loads\\a.png", video: false, pic: null }, { path: "C:\\Down loads\\b.mp4", video: true, pic: "/t.jpg" }]; };
+    const held = $("report-text").offsetParent; if (!held) { showView("settings"); showSection("help"); }
+    const paste = (types, files) => reportPaste({ clipboardData: { types, files }, preventDefault() {} }), shot = new File(["x"], "image.png", { type: "image/png" });
+    let copied = []; const pasted = []; MOCK.paste_report_files = () => copied;
+    MOCK.paste_report_picture = (a) => { pasted.push(a.length); return [{ path: "/p/1.png", video: false, pic: null }]; };
+    await paste(["text/plain"], []); eq("text is pasted as text", chips(), 0);
+    await paste(["Files"], [shot]); eq("a screenshot is pasted", [pasted, $("report-files").textContent], [[1], "Pasted picture"]);
+    copied = [{ path: "C:\\x\\c.mp4", video: true, pic: null }]; await paste(["Files"], [shot]);
+    eq("copied files come with their place, not as a picture", [pasted.length, chips(), $("report-files").lastChild.textContent], [1, 2, "c.mp4"]);
+    reportFiles = []; renderReportFiles();
     text.value = "  "; await $("report-send").onclick();
     eq("a report without text isn't sent", calls.length, 0);
     text.value = " No sound "; await $("report-add").onclick(); await $("report-add").onclick();
@@ -237,6 +263,7 @@
   }
 
   setTimeout(async () => {
+    try { await switching(); } catch (e) { fail("switching: broke", e.stack); }
     try { await reporting(); } catch (e) { fail("reporting: broke", e.stack); }
     try { await known(); } catch (e) { fail("known: broke", e.stack); }
     try { await pages(); } catch (e) { fail("pages: broke", e.stack); }

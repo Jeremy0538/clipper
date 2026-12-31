@@ -3,7 +3,7 @@
 // Where the arrow is that closes a panel. "edge": on the edge, only seen while the mouse is on the
 // picture. "panel": always seen, at the top of the panel itself.
 const PN_FOLD = "edge";
-const PN = { l: { min: 170, size: 0 }, r: { min: 200, size: 0 }, u: { min: 500, size: 0 } };
+const PN = { l: { min: 220, size: 0 }, r: { min: 200, size: 0 }, u: { min: 500, size: 0 } };
 const pnView = () => $("view-studio"), pnBox = (q) => pnView().querySelector(q);
 const pnKeep = (k, v) => (v ? localStorage.setItem("panel-" + k, v) : localStorage.removeItem("panel-" + k));
 // The left edge moves the picture itself where that stands on the right (very wide windows).

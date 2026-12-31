@@ -17,6 +17,11 @@
 
 .st-head { flex:none; display:flex; align-items:center; gap:8px; padding:8px 12px; border-bottom:1px solid var(--line); }
 .st-head #st-name { width:min(300px, 34vw); background:transparent; border-color:transparent; font-weight:600; --bc:transparent; -webkit-user-select:text; user-select:text; }
+.st-named { position:relative; display:flex; min-width:0; }
+.st-named svg { position:absolute; right:9px; top:0; bottom:0; margin:auto; width:15px; height:15px; color:var(--dim); pointer-events:none; }
+.st-named:focus-within svg { display:none; }
+.st-head #st-name { padding-right:32px; }
+#st-switch { margin-left:-4px; }
 .st-head #st-name:is(:hover, :focus) { background:var(--ctl); border-color:var(--ctl-border); --bc:var(--ctl-border); }
 @supports (field-sizing:content) { .st-head #st-name { field-sizing:content; width:auto; min-width:120px; max-width:34vw; } }
 #st-saved { width:84px; color:var(--dim); font-size:12.5px; }
@@ -31,10 +36,11 @@
 .st-tabs button svg { flex:none; width:19px; height:19px; }
 .st-tabs button.on, .st-tabs button.on:hover:not(:disabled) { color:var(--fg); background:color-mix(in srgb, var(--accent) 14%, var(--surface)); }
 .st-tabs button.on svg { color:var(--accent); }
-.st-panel { grid-area:panel; min-height:0; overflow:hidden auto; padding:12px; }
+.st-panel { grid-area:panel; min-height:0; overflow:hidden auto; padding:12px; border-right:1px solid var(--line); background:var(--surface-2); }
+.st-panel > .own-from { margin-bottom:12px; padding-bottom:12px; border-bottom:1px solid var(--line); }
 .st-panel > :first-child { margin-top:0; }
 .st-panel > input { width:100%; margin-bottom:10px; -webkit-user-select:text; user-select:text; }
-.st-panel .wide { height:var(--h); }
+.st-panel .wide { height:auto; min-height:var(--h); padding:6px 8px; white-space:normal; line-height:1.25; }
 .st-right { grid-area:right; min-height:0; overflow:hidden; border-left:1px solid var(--line); background:var(--surface-2); }
 #st-inspect { height:100%; overflow:hidden auto; padding:14px; display:flex; flex-direction:column; gap:14px; }
 #st-inspect > * { flex:none; }
@@ -46,7 +52,7 @@
 /* Cards in the panel */
 .st-grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
 .st-panel > .hint { margin:8px 0 12px; }
-.st-panel > .st-grid + .wide { margin-top:12px; }
+.st-panel > :is(.st-grid, .fx-list) + .wide { margin-top:12px; }
 .st-clip { min-width:0; cursor:grab; border-radius:var(--r); touch-action:none; }
 .st-clip .thumb { border-radius:var(--r); overflow:hidden; aspect-ratio:16/9; }
 .st-clip .thumb:hover::after { content:none; }

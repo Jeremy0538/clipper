@@ -1,8 +1,7 @@
 // Settings → Editor (5a): clips with friends in two groups that fold in and out. What needs an
 // answer (a friend who asks, Windows that stops the clips) shows while a group is folded, too.
-// Until you fold one yourself: "Others are the editor" is closed for who is the editor and sends nothing.
 const frOpen = JSON.parse(localStorage.getItem("fr-fold") || "{}");
-const frIs = (k) => frOpen[k] ?? (k === "me" || !!out.editor || !settings?.receive_clips);
+const frIs = (k) => frOpen[k] ?? true;
 const FR_MANY = 8;
 let frAll = false, frAsk = "", frCode = false;
 const frFace = (name) => { const e = mk("i", "fr-face", ([...name.trim()][0] || "?").toUpperCase()); e.title = name; return e; };
@@ -18,7 +17,10 @@ for (const k of ["me", "them"]) $("fr-" + k).onclick = () => { frOpen[k] = !frIs
 function frHeads() {
   const ok = (mo.data?.friends || []).filter((f) => f.state === "allowed"), ed = out.editor;
   frHead("me", ok.length ? TP(ok.length, "{n} friend sends you clips", "{n} friends send you clips") : T("Nobody sends you clips yet"), ok.map((f) => f.name));
-  frHead("them", ed ? ed.gate === "allowed" ? T("You send clips to your editor") : sendLine() : T("You don't send clips to anybody yet"), []);
+  // Without an editor there is one row, to add one: nothing to fold.
+  $("fr-them").classList.toggle("hidden", !ed);
+  if (ed) frHead("them", ed.gate === "allowed" ? T("You send clips to your editor") : sendLine(), []);
+  else $("fr-them-in").classList.remove("hidden");
 }
 friendsDraw = function () {
   if (!mo.data) return;

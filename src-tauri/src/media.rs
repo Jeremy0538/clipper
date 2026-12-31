@@ -85,7 +85,7 @@ fn parse_range(s: &str, len: u64) -> Option<(u64, u64)> {
     (start <= end).then_some((start, end))
 }
 
-fn decode(s: &str) -> Option<PathBuf> {
+pub fn decode(s: &str) -> Option<PathBuf> {
     let b = s.as_bytes();
     let (mut out, mut i) = (Vec::with_capacity(b.len()), 0);
     while i < b.len() {

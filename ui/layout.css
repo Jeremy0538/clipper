@@ -16,7 +16,8 @@
 .la-u .st-mid { border-left:1px solid var(--line); }
 
 /* One place for the panel and the settings: what is selected comes first. */
-.la-b .st-right { grid-area:panel; border-left:0; display:none; }
+.la-b .st-right { grid-area:panel; border-left:0; border-right:1px solid var(--line); display:none; }
+.la:is(.la-c, .la-u) .st-panel { border-right:0; }   /* the settings beside it have the line */
 body.st-has-sel .la-b .st-right { display:block; }
 body.st-has-sel .la-b .st-panel { display:none; }
 #la-adjust { display:none; }

@@ -20,6 +20,17 @@ them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 - Windows: removing Clipper leaves the videos you made and your camera recordings alone.
 - Linux: all of this works on Linux too, also editor mode.
 
+## 0.10.0-test.26
+
+- Saving a picture from a clip in the editor shows it: the picture flashes and flies into the camera button.
+- Report a problem: paste a screenshot or copied files with Ctrl+V.
+- Windows: games from Ubisoft Connect show their own picture.
+- Your camera is in the video from the very first frame. The first one was without it, also in the picture that a chat app shows.
+- Editor: open another video right from the one you are in, with the arrow next to its name. A pencil shows that you can change the name.
+- Editor: a button you can't use now says why when you point at it, and texts fit in the panel on the left again.
+- Settings: friends and clips in clearer words, and "Invite a friend" copies your code.
+- Editor: the panel on the left has its own box again, and more room between "From friends" / "My clips" and the clips.
+
 ## 0.10.0-test.25
 
 - Report a problem: you can add clips too, not only pictures. Clipper makes a big clip smaller by itself.

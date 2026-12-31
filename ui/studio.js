@@ -229,12 +229,18 @@ function stRefresh(anim) {
   tlDraw(anim); stDraw(); stButtons(); inspect();
   if (st.tab === "clips") panelMarks();
 }
+/** A button that can't be used now says why. */
+function stCan(id, can, does, why) { const b = $(id), t = can ? does : why; b.disabled = !can; if (b.title !== t) b.title = t; }
+const stCanSplit = () => stCan("st-split", splitAt().length, T("Split the clip at the playhead (S)"), T("Put the playhead on a clip to split it"));
 function stButtons() {
-  $("st-undo").disabled = !st.undo.length; $("st-redo").disabled = !st.redo.length;
-  $("st-del").disabled = $("st-copy").disabled = !st.sel.size && !st.cut;
-  $("st-split").disabled = !splitAt().length;
-  $("st-export").disabled = !total();
-  $("st-sort").disabled = inOrder();
+  const some = st.sel.size > 0 || !!st.cut, pick = T("Click something on the timeline first");
+  stCan("st-undo", st.undo.length, T("Undo (Ctrl+Z)"), T("Nothing to undo"));
+  stCan("st-redo", st.redo.length, T("Redo (Ctrl+Y)"), T("Nothing to redo"));
+  stCan("st-del", some, T("Delete what is selected (Delete)"), pick);
+  stCan("st-copy", some, T("Put a copy next to it (Ctrl+C, Ctrl+V)"), pick);
+  stCanSplit();
+  stCan("st-export", total(), "", T("Put a clip on the timeline first"));
+  stCan("st-sort", !inOrder(), T("Put all clips in the order they were made"), T("The clips are in order already"));
   $("st-empty").classList.toggle("hidden", total() > 0);
 }
 function select(id, more = false) {
