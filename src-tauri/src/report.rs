@@ -1,18 +1,16 @@
-//! "Report a problem".
-//! - Everyone: a GitHub issue on the Clipper repo, opened in the browser with the
-//!   description and a status summary filled in. The logs (clipper.log, the
-//!   newest OBS logs, OBS crash reports) go into a zip in `<data>/logs/reports`, shown in
-//!   Explorer to drag into the issue; the end of clipper.log is also on the clipboard. The
-//!   status summary carries an "Audio check" (per audio source: active, muted,
-//!   target, loudest level), because the log is often not attached. Issues
-//!   are public, so personal details are removed first (`redact`).
-//!   (0.9.0: the owner's Todoist route was removed, owner 2026-12-21; `forget_todoist`
+//! "Report a problem": one zip, sent from the app to Clipper's own address (`server/reports`,
+//! a Cloudflare Worker that keeps it for 90 days). Nothing to do for the user: no browser, no account
+//! (until 0.10.0-test.23 it was a GitHub issue to finish by hand).
+//! In the zip: what the user wrote, a status summary with an "Audio check" (per audio source: active,
+//! muted, target, loudest level), clipper.log, the newest OBS logs and crash reports, and pictures.
+//! Personal details are taken out of the texts first (`redact`).
+//! (0.9.0: the owner's Todoist route was removed, owner 2026-12-21; `forget_todoist`
 //!   deletes a token left by older versions.)
 
 use anyhow::{bail, Context, Result};
 use std::path::{Path, PathBuf};
 
-/// Older versions kept the owner's Todoist token here; reports only go to GitHub now.
+/// Older versions kept the owner's Todoist token here.
 pub fn forget_todoist(data_dir: &Path) {
     let _ = std::fs::remove_file(data_dir.join("todoist-token"));
 }
@@ -30,6 +28,13 @@ fn tail(path: &Path, max: usize) -> Option<String> {
     }
     let cut = &text[start..];
     Some(cut.split_once('\n').map(|(_, rest)| rest).unwrap_or(cut).to_string())
+}
+
+/// The end of clipper.log. It starts empty again at 2 MB: then the one before it goes along too.
+fn clipper_log(path: &Path, max: usize) -> Option<String> {
+    let new = tail(path, max)?;
+    let old = if new.len() < max / 2 { tail(&path.with_extension("old.log"), max - new.len()) } else { None };
+    Some(old.unwrap_or_default() + &new)
 }
 
 /// What OBS's audio capture (win-wasapi) wrote in its newest log: the last lines about it,
@@ -74,15 +79,10 @@ fn newest_obs_log(data_dir: &Path) -> Option<PathBuf> {
         .map(|e| e.path())
 }
 
-const ISSUES: &str = "https://github.com/Jeremy0538/clipper/issues/new";
-/// Windows hands long URLs to the browser cut off (about 2 KB), and a URL cut
-/// in the middle of a %-code made GitHub answer with an error page. The log
-/// is therefore not put in the URL but on the clipboard.
-const URL_MAX: usize = 1_900;
-/// GitHub's limit for an issue body is 65 536 characters.
-const LOG_MAX: usize = 50_000;
+/// Released versions keep sending here: this address must stay.
+const SERVER: &str = "https://clipper.jeremyklootwijk.nl/report";
 
-/// Remove what must not end up in a public issue: the Windows user name in
+/// Remove what must not end up in a report: the Windows user name in
 /// paths, window titles (Discord servers and DMs, browser tabs…) and IP
 /// addresses. What stays is enough to debug: exe names, classes, times, errors.
 pub fn redact(text: &str) -> String {
@@ -95,6 +95,8 @@ pub fn redact(text: &str) -> String {
             // ("John Smith"), so up to the next separator, not the next space.
             (Regex::new(r#"(?i)([A-Z]:[\\/]+Users[\\/]+)[^\\/"\r\n]+"#).unwrap(), "${1}<user>"),
             (Regex::new(r#"(/home/)[^/"\r\n]+"#).unwrap(), "${1}<user>"),
+            // The same in Clipper's own lines (`window "…")`, `Game Capture → …`): any title, also with quotes, and an exe with spaces.
+            (Regex::new(r#"(?m)(window "|→ )[^\n]*:([^:\n]+):([^:\n]+\.(?i:exe))("\)|$)"#).unwrap(), "${1}<window>:${2}:${3}${4}"),
             // OBS window strings "title:class:exe" (OBS writes ":" in a title as "#3A")
             (Regex::new(r#"[^\s":→][^":→\n]*:([A-Za-z0-9_.\- ]+):([^:\s"]+\.(?i:exe))"#).unwrap(), "<window>:${1}:${2}"),
             // OBS log "\ttitle: …" lines
@@ -121,74 +123,6 @@ fn url_encode(s: &str) -> String {
     out
 }
 
-/// The last error lines of a log (newest last), each kept short: they go in
-/// the issue itself, because the full log on the clipboard is often not pasted.
-fn error_lines(log: &str, max_lines: usize) -> String {
-    let errs: Vec<String> = log
-        .lines()
-        .filter(|l| l.contains("ERROR"))
-        .map(|l| if l.chars().count() > 240 { format!("{}…", l.chars().take(240).collect::<String>()) } else { l.to_string() })
-        .collect();
-    errs[errs.len().saturating_sub(max_lines)..].join("\n")
-}
-
-/// The "new issue" URL (description, recent errors and status, redacted,
-/// short enough for every browser) and the end of clipper.log (redacted) to
-/// paste into it.
-/// `pictures`: how many pictures are in the report folder next to the zip.
-pub fn github_issue(text: &str, summary: &str, zip_name: Option<&str>, pictures: usize) -> (String, String) {
-    let log = crate::log::path().and_then(|p| tail(p, LOG_MAX)).map(|t| redact(&t));
-    github_issue_with(text, summary, log, zip_name, pictures)
-}
-
-fn github_issue_with(text: &str, summary: &str, log: Option<String>, zip_name: Option<&str>, pictures: usize) -> (String, String) {
-    let text = redact(text.trim());
-    let errors = log.as_deref().map(|l| error_lines(l, 8)).unwrap_or_default();
-    let first = text.lines().next().unwrap_or("").chars().take(80).collect::<String>();
-    let title = url_encode(&format!("{}: {}", env!("CARGO_PKG_VERSION"), if first.is_empty() { "problem report" } else { &first }));
-    let summary = redact(summary);
-    // Above the details: a file dropped between their ``` marks can't be opened (issue 56).
-    // The step people skip: say it plainly, and give the file as the easy way.
-    let paste = match zip_name {
-        Some(_) if pictures > 0 => format!("**Logs and pictures: please attach**\nClipper opened a folder with the logs and your {}. Select everything in it (Ctrl+A) and drag it into this box, then press Create.\n", if pictures == 1 { "picture".to_string() } else { format!("{pictures} pictures") }),
-        Some(z) => format!("**Logs: please attach**\nDrag `{z}` (Clipper opened its log folder with it selected) into this box, then press Create.\nNo file? Click on this line and press Ctrl+V to paste the end of the log.\n"),
-        None => "**End of clipper.log: please paste**\nClipper copied it to your clipboard: click on this line and press Ctrl+V.\n".to_string(),
-    };
-    // Never more than fits anyway (each char is at least 3 URL bytes when
-    // encoded, often more), then shorten in big steps.
-    let (mut text_len, mut summary_len) = (text.chars().count().min(URL_MAX / 2), summary.chars().count().min(URL_MAX / 2));
-    // Errors are cut from the oldest end: the newest one matters most.
-    let mut errors_len = errors.chars().count().min(URL_MAX / 2);
-    let url = loop {
-        let cut = |s: &str, n: usize| -> String {
-            if s.chars().count() <= n { s.to_string() } else { format!("{}…", s.chars().take(n).collect::<String>()) }
-        };
-        let errs = if errors_len == 0 {
-            String::new()
-        } else {
-            let n = errors.chars().count();
-            let kept: String = errors.chars().skip(n - errors_len.min(n)).collect();
-            format!("**Recent errors**\n```\n{}{kept}\n```\n\n", if errors_len < n { "…" } else { "" })
-        };
-        let body = format!("**What happened**\n{}\n\n{paste}\n{errs}**Details**\n```\n{}\n```\n", cut(&text, text_len), cut(&summary, summary_len));
-        let url = format!("{ISSUES}?title={title}&body={}", url_encode(&body));
-        if url.len() <= URL_MAX || (text_len == 0 && summary_len == 0 && errors_len == 0) {
-            break url;
-        }
-        // Shorten the status first, then the errors, then the description.
-        if summary_len > 0 {
-            summary_len = (summary_len * 4 / 5).saturating_sub(20)
-        } else if errors_len > 0 {
-            errors_len = (errors_len * 4 / 5).saturating_sub(20)
-        } else {
-            text_len = (text_len * 4 / 5).saturating_sub(10)
-        }
-    };
-    let log = log.unwrap_or_else(|| "(clipper.log could not be read)".into());
-    let clip = format!("```\n{}\n```\n(names, paths and window titles removed)\n", log.trim_end());
-    (url, clip)
-}
-
 /// The newest `n` files with extension `ext` in `dir`.
 fn newest(dir: &Path, ext: &str, n: usize) -> Vec<PathBuf> {
     let mut v: Vec<_> = std::fs::read_dir(dir)
@@ -202,124 +136,106 @@ fn newest(dir: &Path, ext: &str, n: usize) -> Vec<PathBuf> {
     v.into_iter().take(n).map(|x| x.1).collect()
 }
 
-/// Everything a GitHub report needs in one zip, redacted like the issue:
-/// the status, clipper.log, the 3 newest OBS logs and OBS crash reports.
-/// Written to Clipper's own log folder (`logs/reports`), which Explorer then shows to drag from.
-pub fn report_zip(data_dir: &Path, summary: &str) -> Result<PathBuf> {
-    report_zip_in(&reports_dir(data_dir), data_dir, summary)
-}
-
-/// `<data>/logs/reports`; keeps the 10 newest reports (zips and picture folders).
-fn reports_dir(data_dir: &Path) -> PathBuf {
-    let dir = crate::log::dir(data_dir).join("reports");
-    let _ = std::fs::create_dir_all(&dir);
-    let mut old: Vec<_> = std::fs::read_dir(&dir).into_iter().flatten().flatten()
-        .filter(|e| e.file_name().to_string_lossy().starts_with("Clipper report"))
-        .collect();
-    old.sort_by_key(|e| std::cmp::Reverse(e.metadata().and_then(|m| m.modified()).ok()));
-    for e in old.into_iter().skip(9) {   // room for the one about to be written
-        let p = e.path();
-        let _ = if p.is_dir() { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) };
-    }
-    dir
-}
-
-/// Pictures a report may carry: what GitHub takes in an issue (10 MB each).
+/// Pictures a report may carry. The server takes 25 MB, logs included.
 pub const PICTURES_MAX: usize = 6;
-pub const PICTURE_BYTES_MAX: u64 = 10 * 1024 * 1024;
+pub const PICTURE_BYTES_MAX: u64 = 20 * 1024 * 1024;
 
 /// Checks the picked pictures: existing image files, not too many or too big.
 pub fn check_pictures(paths: &[String]) -> Result<Vec<PathBuf>> {
     if paths.len() > PICTURES_MAX {
         bail!("{}", crate::i18n::tf("At most {n} pictures", &[("n", &PICTURES_MAX)]));
     }
+    let mut total = 0;
     paths.iter().map(|p| {
         let p = PathBuf::from(p);
         let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
         anyhow::ensure!(["png", "jpg", "jpeg", "gif", "webp"].contains(&ext.as_str()), "{}", crate::i18n::tf("{name} is not a picture", &[("name", &p.display())]));
-        let size = std::fs::metadata(&p).with_context(|| crate::i18n::tf("{name} is gone", &[("name", &p.display())]))?.len();
-        anyhow::ensure!(size <= PICTURE_BYTES_MAX, "{}", crate::i18n::tf("{name} is bigger than 10 MB", &[("name", &p.file_name().unwrap_or_default().to_string_lossy())]));
+        total += std::fs::metadata(&p).with_context(|| crate::i18n::tf("{name} is gone", &[("name", &p.display())]))?.len();
+        anyhow::ensure!(total <= PICTURE_BYTES_MAX, "{}", crate::i18n::t("The pictures are bigger than 20 MB together"));
         Ok(p)
     }).collect()
 }
 
-/// With pictures: a folder "Clipper report <date>" in the reports folder with the zip
-/// and copies of the pictures, to drag into the issue in one go. Returns
-/// (folder, zip).
-pub fn report_folder(data_dir: &Path, summary: &str, pictures: &[PathBuf]) -> Result<(PathBuf, PathBuf)> {
-    let dir = crate::clips::free_name(&reports_dir(data_dir), &format!("Clipper report {}", chrono::Local::now().format("%Y-%m-%d %H-%M-%S")), None);
-    std::fs::create_dir_all(&dir)?;
-    let zip = report_zip_in(&dir, data_dir, summary)?;
-    for p in pictures {
-        let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "picture.png".into());
-        let (stem, ext) = name.rsplit_once('.').unwrap_or((&name, "png"));
-        std::fs::copy(p, crate::clips::free_name(&dir, stem, Some(ext))).with_context(|| format!("could not copy {name}"))?;
-    }
-    Ok((dir, zip))
-}
-
-fn report_zip_in(dir: &Path, data_dir: &Path, summary: &str) -> Result<PathBuf> {
+/// Everything of a report in one zip, texts redacted.
+pub fn report_zip(data_dir: &Path, text: &str, summary: &str, pictures: &[PathBuf]) -> Result<Vec<u8>> {
     use std::io::Write;
-    std::fs::create_dir_all(dir)?;
-    let file = dir.join(format!("Clipper report {}.zip", chrono::Local::now().format("%Y-%m-%d %H-%M-%S")));
     let obs = crate::obs::config::ObsPaths::resolve(data_dir).config;
-    let mut parts: Vec<(String, String)> = vec![("status.txt".into(), redact(summary))];
-    if let Some(log) = crate::log::path().and_then(|p| tail(p, 2_000_000)) {
+    let mut parts: Vec<(String, String)> = vec![("report.txt".into(), redact(text)), ("status.txt".into(), redact(summary))];
+    if let Some(log) = crate::log::path().and_then(|p| clipper_log(p, 2_000_000)) {
         parts.push(("clipper.log".into(), redact(&log)));
     }
-    for p in newest(&obs.join("logs"), "txt", 3) {
-        if let Some(t) = tail(&p, 1_000_000) {
-            parts.push((format!("obs-logs/{}", p.file_name().unwrap_or_default().to_string_lossy()), redact(&t)));
+    for (folder, name) in [("logs", "obs-logs"), ("crashes", "obs-crashes")] {
+        for p in newest(&obs.join(folder), "txt", 3) {
+            if let Some(t) = tail(&p, 1_000_000) {
+                parts.push((format!("{name}/{}", p.file_name().unwrap_or_default().to_string_lossy()), redact(&t)));
+            }
         }
     }
-    for p in newest(&obs.join("crashes"), "txt", 3) {
-        if let Some(t) = tail(&p, 1_000_000) {
-            parts.push((format!("obs-crashes/{}", p.file_name().unwrap_or_default().to_string_lossy()), redact(&t)));
-        }
-    }
-    let mut zip = zip::ZipWriter::new(std::fs::File::create(&file).with_context(|| format!("could not write {}", file.display()))?);
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(vec![]));
     let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
     for (name, text) in &parts {
         zip.start_file(name.as_str(), opts)?;
         zip.write_all(text.as_bytes())?;
     }
-    zip.finish()?;
-    crate::clog!("report zip: {} files", parts.len());
-    Ok(file)
+    for (n, p) in pictures.iter().enumerate() {
+        // Not the picture's own name: that can be personal too.
+        zip.start_file(format!("picture-{}.{}", n + 1, p.extension().unwrap_or_default().to_string_lossy().to_lowercase()), opts)?;
+        zip.write_all(&std::fs::read(p).with_context(|| crate::i18n::tf("{name} is gone", &[("name", &p.display())]))?)?;
+    }
+    Ok(zip.finish()?.into_inner())
 }
 
-/// Open a URL in the default browser (no shell, so "&" in the URL is safe).
-pub fn open_in_browser(url: &str) -> std::io::Result<()> {
-    // ShellExecute may hand the URL to COM shell extensions: it wants its own
-    // thread with COM set up (STA), not an async worker.
-    #[cfg(windows)]
-    {
-        let url = url.to_string();
-        let code = std::thread::spawn(move || unsafe {
-            use windows::core::{w, HSTRING};
-            use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE};
-            use windows::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
-            let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-            let r = ShellExecuteW(None, w!("open"), &HSTRING::from(url), None, None, SW_SHOWNORMAL);
-            if com.is_ok() {
-                CoUninitialize();
-            }
-            r.0 as isize
-        })
-        .join()
-        .unwrap_or(0);
-        // Values above 32 mean success.
-        if code <= 32 {
-            return Err(std::io::Error::other(format!("ShellExecute failed ({code})")));
-        }
+pub async fn send(text: &str, zip: Vec<u8>) -> Result<()> {
+    send_to(SERVER, text, zip).await
+}
+
+async fn send_to(url: &str, text: &str, zip: Vec<u8>) -> Result<()> {
+    let start: String = redact(text).chars().take(200).collect();
+    let r = reqwest::Client::builder()
+        .user_agent(concat!("Clipper/", env!("CARGO_PKG_VERSION")))
+        .connect_timeout(std::time::Duration::from_secs(15))
+        .timeout(std::time::Duration::from_secs(300)) // 20 MB of pictures on a slow line
+        .build()?
+        .post(url)
+        .header("x-clipper-version", format!("{}%20{}", env!("CARGO_PKG_VERSION"), std::env::consts::OS))
+        .header("x-clipper-text", url_encode(&start))
+        .body(zip)
+        .send()
+        .await
+        .map_err(|e| {
+            crate::clog!("ERROR problem report: {e:?}");
+            anyhow::anyhow!(crate::i18n::t("no connection"))
+        })?;
+    if r.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
+        bail!("{}", crate::i18n::t("Too many reports at once. Try again in a minute."));
     }
-    #[cfg(not(windows))]
-    std::process::Command::new("xdg-open").arg(url).spawn()?;
+    r.error_for_status().map_err(|e| {
+        crate::clog!("ERROR problem report: {e}");
+        anyhow::anyhow!(crate::i18n::t("try again later"))
+    })?;
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_log_that_just_started_again_brings_the_old_one() {
+        let d = crate::testutil::TempDir::new("report-log");
+        let log = d.join("clipper.log");
+        assert_eq!(super::clipper_log(&log, 100), None);
+        std::fs::write(&log, "new\n").unwrap();
+        assert_eq!(super::clipper_log(&log, 100).unwrap(), "new\n");
+        std::fs::write(d.join("clipper.old.log"), "first\nold\n").unwrap();
+        assert_eq!(super::clipper_log(&log, 100).unwrap(), "first\nold\nnew\n");
+        assert_eq!(super::clipper_log(&log, 10).unwrap(), "old\nnew\n");
+    }
+
+    #[test]
+    fn redacts_awkward_titles() {
+        let log = "a game detected: X (pid 1, window \"Chat with \"Bob\" now:Some[Class;1]:My App.exe\")\nb Game Capture → Bob: hi:Class:My App.exe\nc renamed a → b.mp4\n";
+        assert_eq!(super::redact(log), "a game detected: X (pid 1, window \"<window>:Some[Class;1]:My App.exe\")\nb Game Capture → <window>:Class:My App.exe\nc renamed a → b.mp4\n");
+    }
+
     #[test]
     fn redacts_personal_details() {
         let log = "2026-11-02 12:14:00.127 game detected: Discord (pid 18452, window \"〔🪴〕Het Grote Wiet Schuurtje | Alwyn's funzige hoekje - Discord:Chrome_WidgetWin_1:Discord.exe\")\n\
@@ -355,49 +271,48 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[test]
-    fn issue_url_fits() {
-        for (text, summary) in [("x".repeat(20_000), "Version 1".to_string()), ("é".repeat(3000), "s".repeat(5000)), ("short".into(), "Version 1".into())] {
-            let (u, _) = super::github_issue(&text, &summary, Some("Clipper report 2026-12-13 15-30-54.zip"), 3);
-            assert!(u.len() <= super::URL_MAX, "{}", u.len());
-            assert!(u.starts_with("https://github.com/Jeremy0538/clipper/issues/new?title="));
-            assert!(u.contains("3%20pictures"), "the issue says to drag the pictures too");
-        }
-        let (u, _) = super::github_issue("short", "Version 1", None, 0);
-        assert!(u.contains("short") && u.contains("Version%201"));
-    }
-
-    #[test]
-    fn issue_has_recent_errors() {
-        let log = "a ok\nb ERROR old one\nc fine\nd ERROR could not move x to the recycle bin\n".to_string();
-        let (u, _) = super::github_issue_with("it won't delete", "Version 1", Some(log), Some("Clipper report 2026-12-13 15-30-54.zip"), 0);
-        assert!(u.contains(&super::url_encode("Recent errors")));
-        assert!(u.contains(&super::url_encode("could not move x to the recycle bin")));
-        assert!(!u.contains(&super::url_encode("a ok")));
-        // A huge error list still fits, keeping the newest error.
-        let many = (0..200).map(|i| format!("{i} ERROR {}", "y".repeat(200))).collect::<Vec<_>>().join("\n") + "\nZ ERROR newest";
-        let (u, _) = super::github_issue_with("x", &"s".repeat(3000), Some(many), None, 0);
-        assert!(u.len() <= super::URL_MAX, "{}", u.len());
-        assert!(u.contains(&super::url_encode("newest")), "newest error dropped");
-    }
-
     use super::*;
 
     #[test]
-    fn report_zip_holds_redacted_status() {
+    fn report_zip_holds_redacted_texts_and_pictures() {
         let d = crate::testutil::TempDir::new("report-zip");
-        let z = super::report_zip_in(&d.join("out"), &d.join("data"), r"clips in C:\Users\stann\Videos").unwrap();
-        let mut a = zip::ZipArchive::new(std::fs::File::open(&z).unwrap()).unwrap();
-        let mut status = String::new();
-        std::io::Read::read_to_string(&mut a.by_name("status.txt").unwrap(), &mut status).unwrap();
-        assert!(status.contains(r"C:\Users\<user>\Videos") && !status.contains("stann"), "{status}");
+        let pic = d.join("stann.PNG");
+        std::fs::write(&pic, b"pixels").unwrap();
+        let z = report_zip(&d.join("data"), r"it broke in C:\Users\stann\x", r"clips in C:\Users\stann\Videos", &[pic]).unwrap();
+        let mut a = zip::ZipArchive::new(std::io::Cursor::new(z)).unwrap();
+        let mut read = |n: &str| { let mut s = String::new(); std::io::Read::read_to_string(&mut a.by_name(n).unwrap(), &mut s).unwrap(); s };
+        assert_eq!(read("report.txt"), r"it broke in C:\Users\<user>\x");
+        assert_eq!(read("status.txt"), r"clips in C:\Users\<user>\Videos");
+        assert_eq!(read("picture-1.png"), "pixels");
     }
 
-    #[test]
-    fn issue_asks_for_the_zip() {
-        let (u, _) = super::github_issue_with("x", "Version 1", None, Some("Clipper report 1.zip"), 0);
-        assert!(u.contains("Clipper%20report%201.zip"));
-        assert!(u.len() <= super::URL_MAX);
+    /// A server that gives one answer; returns what it was sent.
+    async fn sent(answer: &'static str) -> (Result<()>, String) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/report", l.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (mut c, _) = l.accept().await.unwrap();
+            let mut got = vec![];
+            while !got.ends_with(b"THE-ZIP") {
+                let mut b = [0; 4096];
+                let n = c.read(&mut b).await.unwrap();
+                assert!(n > 0, "closed too early");
+                got.extend_from_slice(&b[..n]);
+            }
+            c.write_all(format!("HTTP/1.1 {answer}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n").as_bytes()).await.unwrap();
+            String::from_utf8_lossy(&got).into_owned()
+        });
+        (send_to(&url, "Één\nprobleem", b"THE-ZIP".to_vec()).await, server.await.unwrap())
+    }
+
+    #[tokio::test]
+    async fn report_is_sent() {
+        let (r, got) = sent("201 Created").await;
+        r.unwrap();
+        assert!(got.contains("content-length: 7") && got.contains("x-clipper-text: %C3%89%C3%A9n%0Aprobleem"), "{got}");
+        assert!(sent("429 Too Many Requests").await.0.unwrap_err().to_string().contains("minute"));
+        assert!(sent("500 Oops").await.0.is_err());
     }
 
     #[test]

@@ -23,6 +23,7 @@ def fake(name, a):
         elif "sources" in a: print("\n".join(f"{i}\t{m}\tPipeWire" for i, m in enumerate(mics)))
         else: print("[]")
     elif name == "pw-dump": print("[]")
+    elif name == "busctl": print("b true" if (T / "off").exists() else "b false")
     elif name == "parec":
         while True: sys.stdout.buffer.write(bytes(3200)); sys.stdout.flush(); time.sleep(.1)
     elif name == "gpu-screen-recorder": recorder(T, note, a)
@@ -61,11 +62,12 @@ def recorder(T, note, a):
 # ---------- the test ----------
 # What the page does: `state` in the log twice a second, and what the test asks of it.
 PAGE = r"""
-const did = new Set(), say = (k, v) => uiLog(`LT ${k} ` + JSON.stringify(v));
+const did = new Set(), say = (k, v) => invoke("ui_log", { msg: `LT ${k} ` + JSON.stringify(v) });   // uiLog writes the same line once a minute
 setInterval(async () => { try {
   const s = await invoke("get_status"), u = await invoke("get_settings"), c = await invoke("list_clips");
   // The test can't click: a picture with this name in the library is its click.
   for (const [, on] of c.map((x) => x.path.match(/click-editor-(on|off)/)).filter(Boolean)) if (!did.has(on)) { did.add(on); await setEditorMode(on === "on", on === "on"); }
+  if (c.some((x) => x.path.includes("click-close")) && !did.has("close")) { did.add("close"); $("win-close").click(); }
   say("state", { obs: s.obs, game: s.game, buffer: s.buffer, rec: s.recording, on: s.clipping_enabled, editor: u.editor_mode, receive: u.receive_clips, clips: c.reduce((n, x) => { const k = x.folder + "/" + x.kind; n[k] = (n[k] || 0) + 1; return n; }, {}) });   // a line holds 500 characters
 } catch (e) { say("error", String(e)); } }, 400);
 """
@@ -88,7 +90,7 @@ def test(T, procs, socks):
     home, run, data, clips, bin_ = (T / n for n in ("home", "run", "data", "clips", "bin"))
     for d in (home, run / "hypr/test", data, clips, bin_): d.mkdir(parents=True)
     run.chmod(0o700)
-    for n in ("gpu-screen-recorder", "hyprctl", "pactl", "pw-dump", "parec", "notify-send", "pw-play", "xdg-open", "wl-copy"):
+    for n in ("gpu-screen-recorder", "hyprctl", "pactl", "pw-dump", "parec", "notify-send", "pw-play", "busctl", "xdg-open", "wl-copy"):
         # Clipper knows its recorder by the first word of the command line, so python gets that name.
         (bin_ / n).write_text(f"#!/bin/bash\nexec -a '{bin_ / n}' '{sys.executable}' '{ME}' --fake {n} \"$@\"\n"); (bin_ / n).chmod(0o755)
     (T / "mics").write_text("mic-a mic-b"); (T / "calls").touch(); (T / "windows").write_text("[]")
@@ -182,7 +184,21 @@ def test(T, procs, socks):
     # Clipper itself crashes with a buffer running; the next one ends the recorder that was left.
     left = running(); p.kill(); p.wait(); mark[0] = len(text()); app()
     until("Clipper crashes: the next one goes on, with one recorder", lambda s: s["buffer"] and len(running()) == 1 and running() != left, 40)
+    until("and the log says so", lambda s: "didn't quit normally" in text()[mark[0]:])
     until("and every clip is still there", lambda s: kinds(s, "Test Game", "video") == 2 and kinds(s, "Recordings", "video"))
+    # The PC goes off: it asks every program to stop, or first closes every window.
+    def off(what, how):
+        p = [x for x in procs if x.poll() is None and x is not g][-1]; mark[0] = len(text()); how(p)
+        try: p.wait(15)
+        except subprocess.TimeoutExpired: pass
+        assert p.poll() == 0 and "---- Clipper quit" in text()[mark[0]:] and not running(), what + "\n" + text()[-1500:]
+        print(f"ok   {time.time() - t0:5.1f} s  {what}", flush=True)
+        mark[0] = len(text()); [f.unlink() for f in (clips / "Screenshots").glob("*")]; app()
+        until("  and the next one starts as always", lambda s: s["buffer"] and "didn't quit normally" not in text()[mark[0]:], 40)
+    off("asked to stop: Clipper quits as it should", lambda p: p.terminate())
+    def shut(_): (T / "off").touch(); click("close")
+    off("every window is closed because the PC goes off: Clipper quits", shut)
+    assert "runs in the tray" not in (T / "calls").read_text(), "a pop-up about the tray while the PC goes off"
     g.terminate(); g.wait()
     until("the game closes: the buffer stops, no recorder is left", lambda s: not s["buffer"] and not s["game"] and not running())
     return True

@@ -236,7 +236,6 @@ async function openEditor(c) {
     renderTracks();
     renderTimeline();
     if (edv.paused) stopAudio(); else if (edv.readyState >= 3) startAudio();   // already playing: the sound joins in
-    uiLog(`editor ready: ${ed.tracks.length} tracks ${long ? "from their files" : "decoded"} (${ed.tracks.map((t) => `${t.s.name} ${(t.buf || info).duration.toFixed(1)}s`).join(", ")})`);
     await camera;
     if (stale()) return;
     ed.was = { ...quickNow(), parts };   // ownvideos.js: what was changed here goes along to the big editor
@@ -261,7 +260,7 @@ function loadStrip(info) {
       info.thumbs = dense;
       ed.drawKey = null; edDraw();
     });
-  }).catch((e) => uiLog("scrub images: " + e));
+  }).catch((e) => { if (e !== "stopped") uiLog("scrub images: " + e); });
 }
 
 // Clips from 0.5.7–0.6.4 named the "Everything except my music" track like this; it didn't fit.

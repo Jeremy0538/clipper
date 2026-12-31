@@ -7,7 +7,9 @@ them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 ## 0.10.0
 
 - The big editor: put your clips together in one video, with transitions, zooms, slow motion, freeze frames, text, photos, effects and music. Click Videos above your clips. Clipping goes on while you edit.
-- Basic, Normal and Advanced (Settings → Editor): choose how much of the editor you see.
+- Simple or Advanced (Settings → Editor): choose how much of the editor you see.
+- Report a problem sends your report, logs and pictures right from Clipper. No browser and no account needed.
+- Linux: Clipper quits along when the PC goes off, without a pop-up about the tray.
 - Hide a name or a chat with a spot that moves along with it.
 - Your camera comes along with your clips, as a video of its own that you can place, shrink or leave out.
 - One of you makes the videos? Friends send their clips straight to that PC, encrypted and without a website in between, and get the finished video back.
@@ -17,6 +19,13 @@ them, not how. Newest version on top; one `## X.Y.Z` heading per version.
 - Dates follow the date setting of your PC, and Minecraft clips have their logo with every launcher.
 - Windows: removing Clipper leaves the videos you made and your camera recordings alone.
 - Linux: all of this works on Linux too, also editor mode.
+
+## 0.10.0-test.24
+
+- Report a problem (Settings → Help) sends your report right from Clipper, with your pictures and the logs. No browser, no GitHub account, nothing to drag.
+- Two editors instead of three: Simple and Advanced, the same names as in Settings. Did you use Normal? You are in Advanced now, with everything you had.
+- Linux: when your PC goes off, Clipper quits along with it, without the pop-up that it runs in the tray.
+- Reports and the log say more about what went wrong, and less about what went fine.
 
 ## 0.10.0-test.23
 

@@ -93,8 +93,8 @@
 
   // ---------- what went wrong once ----------
   async function known() {
-    // Basic and Normal hide by the text on a button: a text that was changed must change there too.
-    eq("texts in levels.js that are on nothing", [2, 3].flatMap((n) => LV.text[n]).map((x) => x.replace(/^(cut|2):/, "")).filter((x) => !(x in CLIPPER_I18N.nl)), []);
+    // Simple hides by the text on a button: a text that was changed must change there too.
+    eq("texts in levels.js that are on nothing", LV.text.map((x) => x.replace(/^(cut|2):/, "")).filter((x) => !(x in CLIPPER_I18N.nl)), []);
     const M = { m: clip("/a.mp4") }, one = { id: "i", m: "m", in: 0, len: 1200 };
     await open({ media: M, items: [one], layers: [{ id: "h", hide: "black", text: "", x: .1, y: .1, w: .2, h: .1, amount: .05, at: 0, len: 1200, lane: 0, path: [{ t: 0, x: .1, y: .1 }, { t: 600, x: .9, y: .9 }] }] });
     st.range = { a: 600, b: 900 };
@@ -112,7 +112,12 @@
     MOCK.project_probe = ((was) => (a) => ({ ...was(a), ...(a.path === "/b.mp4" ? { own_cam: { path: "/bcam.mp4", dur: 18, w: 640, h: 360, tracks: [], offset: 0 } } : {}) }))(MOCK.project_probe);
     await tmReplace(st.doc.items[0], { own: true, path: "/b.mp4", id: "", made: 1, game: "B", duration: 20 });
     eq("another clip brings its own camera", st.doc.layers.map((l) => stMedia(l).path), ["/bcam.mp4"]);
-    lvSet(3);
+    lvSet(2); await open({ media: M, items: [one] }); st.sel = new Set([st.doc.items[0].id]); inspect(); await sleep(60);
+    const seen = () => ({ tabs: [...$("st-tabs").children].filter((b) => !b.classList.contains("lv-off")).map((b) => b.dataset.tab), hidden: document.querySelectorAll("#st-inspect .lv-off").length > 0, more: !!document.querySelector("#st-inspect .lv-more"), keys: lvHides(LV.keys, "ctrl+c") });
+    const all = seen(); lvSet(1); await sleep(60); const few = seen(); lvSet(2); await sleep(60);
+    eq("Advanced shows everything", [all.hidden, all.more, all.keys, ["text", "photos", "camera", "effects"].every((t) => all.tabs.includes(t))], [false, false, false, true]);
+    eq("Simple hides its part and says so", [few.hidden, few.more, few.keys, few.tabs], [true, true, true, all.tabs.filter((t) => !["text", "photos", "camera", "effects"].includes(t))]);
+    eq("and Advanced brings it back", seen(), all);
     for (const [way, ...picks] of [["delete", "Delete this video", "Yes, delete"], ["copy", "Make a copy"]]) {
       await open({ media: M, items: [one] });
       let off = 0; const track = { kind: "video", stop() { off++; }, getSettings: () => ({}) };
@@ -192,7 +197,29 @@
     if (bad.size > k) [...bad.values()].slice(k).forEach((b) => { b[1] = `seed ${seed} [${did}] ${b[1]}`; });
   }
 
+  // ---------- report a problem ----------
+  async function reporting() {
+    const calls = [], text = $("report-text"), status = () => $("report-status").textContent, chips = () => $("report-pics").children.length;
+    let answer = () => null;
+    MOCK.send_report = (a) => { calls.push(copy(a)); return answer(); };
+    MOCK.pick_pictures = () => ["/a.png", "/b.png"];
+    text.value = "  "; await $("report-send").onclick();
+    eq("a report without text isn't sent", calls.length, 0);
+    text.value = " No sound "; await $("report-add-pics").onclick(); await $("report-add-pics").onclick();
+    eq("the same picture goes along once", chips(), 2);
+    answer = () => { eq("the button waits while sending", [$("report-send").disabled, status()], [true, "Sending…"]); throw "no connection"; };
+    await $("report-send").onclick();
+    eq("a report that failed is still there", [text.value, chips(), status(), $("report-send").disabled], [" No sound ", 2, "Not sent: no connection", false]);
+    answer = () => null; await $("report-send").onclick();
+    eq("the report", calls[1], { text: "No sound", pictures: ["/a.png", "/b.png"] });
+    const logged = []; MOCK.ui_log = (a) => logged.push(a.msg); MOCK.list_clips_x = () => { throw "it broke"; };
+    for (let i = 0; i < 3; i++) await invoke("list_clips_x").catch(() => {});
+    eq("a command that fails is in the log, once", logged, ["list_clips_x failed: it broke"]); delete MOCK.ui_log;
+    eq("a report that was sent is gone", [text.value, chips(), status()], ["", 0, "Sent, thank you!"]);
+  }
+
   setTimeout(async () => {
+    try { await reporting(); } catch (e) { fail("reporting: broke", e.stack); }
     try { await known(); } catch (e) { fail("known: broke", e.stack); }
     try { await pages(); } catch (e) { fail("pages: broke", e.stack); }
     for (let n = 0; n < ROUNDS; n++) try { await random(SEED + n); } catch (e) { fail("a round broke", `seed ${SEED + n}: ${e.stack}`); }

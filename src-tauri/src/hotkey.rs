@@ -551,10 +551,11 @@ mod linux {
             Ok(()) => {
                 *last = code;
                 BOUND.store(true, Ordering::SeqCst);
-                crate::clog!("keys: {} in Hyprland", keys.len());
+                crate::log::once("keys", &format!("keys: {} in Hyprland", keys.len())); // again after every reload of its config
             }
             Err(e) => {
                 BOUND.store(false, Ordering::SeqCst);
+                crate::log::clear("keys");
                 crate::clog!("ERROR keys: Hyprland does not take them: {e}");
             }
         }

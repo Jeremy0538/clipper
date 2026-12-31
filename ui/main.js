@@ -14,6 +14,7 @@ const touchedGames = new Set();   // games switched in Settings since it opened
 async function invoke(cmd, args, options) {
   if (cmd === "set_game_enabled" && args?.name) touchedGames.add(args.name);
   try { return await tauriInvoke(cmd, args, options); }
+  catch (e) { if (cmd !== "ui_log" && e && e !== "stopped") uiLog(`${cmd} failed: ${e}`); throw e; }   // what the user got to see, also in a report
   finally { if (SETTING_CMD.test(cmd)) settingsDirtyCheck(); }
 }
 const { listen } = window.__TAURI__.event;
@@ -48,9 +49,18 @@ function say(t) {
   // Long enough to read: about 2 s plus a little per word, at most 6 s.
   dk.msgTimer = setTimeout(back, Math.min(6000, 1800 + 45 * t.length));
 }
-const uiLog = (m) => invoke("ui_log", { msg: String(m) }).catch(() => {});
-window.addEventListener("error", (e) => uiLog(`error: ${e.message} @ ${e.filename}:${e.lineno}`));
-window.addEventListener("unhandledrejection", (e) => uiLog(`unhandled: ${e.reason}`));
+const uiLogged = new Map();   // the same line at most once a minute: an error in every frame would push the rest out of the log
+function uiLog(m) {
+  m = String(m); const now = performance.now();
+  if (now - uiLogged.get(m) < 60000) return;
+  if (uiLogged.size > 200) uiLogged.clear();
+  uiLogged.set(m, now);
+  tauriInvoke("ui_log", { msg: m }).catch(() => {});
+}
+const where = (e) => (e?.stack ? " | " + e.stack.split("\n").slice(0, 5).map((l) => l.trim()).join(" < ") : "");
+// "ResizeObserver loop" is the browser's own remark: nothing is wrong.
+window.addEventListener("error", (e) => { if (!e.message.startsWith("ResizeObserver loop")) uiLog(`error: ${e.message} @ ${e.filename}:${e.lineno}${where(e.error)}`); });
+window.addEventListener("unhandledrejection", (e) => uiLog(`unhandled: ${e.reason}${where(e.reason)}`));
 
 // Everything clickable answers a click the same way: a short, small dip
 // (restarted on each click), no bounce. Buttons to 96 %; clip thumbnails and
@@ -967,7 +977,6 @@ let listening = false;
 async function loadSettings() {
   settings = await invoke("get_settings");
   syncKeyLabels();
-  reportSync();
   const sl = $("storage-limit");
   if (![...sl.options].some((o) => +o.value === settings.storage_limit_gb)) sl.add(new Option(settings.storage_limit_gb + " GB", settings.storage_limit_gb));
   sl.value = String(settings.storage_limit_gb);
@@ -1211,9 +1220,6 @@ for (const name of ["sound", "toast", "autostart", "autostart_tray", "close_to_t
 $("logs").onclick = () => invoke("open_log_folder").catch(say);
 
 // ---------- report a problem ----------
-function reportSync() {
-  $("report-send").textContent = T("Report on GitHub");
-}
 // Pictures for the report (paths; shown as name chips with a remove button).
 let reportPics = [];
 function renderReportPics() {
@@ -1247,10 +1253,9 @@ $("report-send").onclick = async () => {
   const btn = $("report-send");
   btn.disabled = true;
   try {
-    await invoke("report_github", { text, pictures: reportPics });
-    $("report-status").textContent = reportPics.length
-      ? T("Opened in your browser. Select everything in the \"Clipper report\" folder that opened and drag it into the report, then press Create.")
-      : T("Opened in your browser. Drag the selected \"Clipper report\" file from the window that opened into the report, then press Create.");
+    $("report-status").textContent = T("Sending…");
+    await invoke("send_report", { text, pictures: reportPics });
+    $("report-status").textContent = T("Sent, thank you!");
     $("report-text").value = "";
     reportPics = [];
     renderReportPics();
@@ -1299,7 +1304,7 @@ async function setLanguage(lang) {
 // texts are done by I18N itself).
 I18N.onLang(() => {
   if (settings) {
-    syncKeyLabels(); reportSync(); syncHdr(); syncStartup(); renderAudioApps(settings.audio); loadMonitors();
+    syncKeyLabels(); syncHdr(); syncStartup(); renderAudioApps(settings.audio); loadMonitors();
     syncClipping();   // also the dock (render) and the quick buttons
   } else render();
   renderGames();

@@ -49,7 +49,7 @@ Cut a clip in a few seconds in the quick editor, or put many clips together in t
 - music that goes down by itself when somebody talks
 - a spot that hides a name and moves along with it
 
-You choose how much you see: **Basic**, **Normal** or **Advanced**.
+You choose how much you see: **Simple** or **Advanced**.
 
 ### Get the sound right
 
@@ -121,7 +121,7 @@ Clipper tells you when there is a new version and installs it when you say so. W
 <details>
 <summary><b>Something is wrong. What now?</b></summary>
 <br>
-Go to <b>Settings, Help, Report a problem</b>. Clipper fills in the details and makes a file with its logs. Your user name, window titles and IP address are left out.
+Go to <b>Settings, Help, Report a problem</b>. Write what happened, add pictures if you like, and press <b>Send report</b>. The logs go along by themselves, without your user name, window titles and IP address.
 </details>
 
 <details>

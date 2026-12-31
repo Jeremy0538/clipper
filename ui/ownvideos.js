@@ -90,7 +90,7 @@ const quickParts = () => keptParts().map(([a, b]) => [Math.max(a, ed.start), Mat
 const quickNow = () => ({ parts: quickParts(), vols: ed.tracks.map((t) => [t.s.index, t.gain.gain.value]), fade: $("ed-fade").checked, cam: clipCamPlace() && { ...clipCamPlace() } });
 const ownCamsOf = () => { const p = stMedia(moving()[0])?.own_cam?.path; return st.doc.layers.filter((l) => p && isCam(l) && stMedia(l).path === p); };
 
-/** Basic: the video closes, kept as it is, and its clip opens in the quick editor with the same cuts. */
+/** Simple: the video closes, kept as it is, and its clip opens in the quick editor with the same cuts. */
 async function ownToQuick() {
   const parts = ownQuickParts(), v = moving(), m = stMedia(v[0]), id = st.id;
   if (!lastAll) await loadClips();
@@ -167,7 +167,7 @@ function ownTake(was, now) {
       if (now.cam && !cams.length) for (const i of v) { const o = stMedia(i).own_cam; if (o) putCamera({ own: true, path: stMedia(i).path, camera_path: o.path, camera: { ...o, at: now.cam } }, i, o); }
     }
   });
-  moSay(T("What you changed in Basic is in your video now. Ctrl+Z goes back."));
+  moSay(T("What you changed in Simple is in your video now. Ctrl+Z goes back."));
 }
 // Without a mix every sound is named, or only the first would be heard. `vols`: [track, volume].
 function ownVols(i, tracks, vols) {

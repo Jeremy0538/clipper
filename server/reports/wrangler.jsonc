@@ -1,0 +1,11 @@
+{
+	// Where Clipper's "Report a problem" goes. See README.md. Deploy: npx wrangler deploy
+	"name": "clipper-reports",
+	"main": "index.js",
+	"compatibility_date": "2026-12-01",
+	"workers_dev": false,
+	"preview_urls": false,
+	"routes": [{ "pattern": "clipper.jeremyklootwijk.nl", "custom_domain": true }],
+	"kv_namespaces": [{ "binding": "REPORTS" }],
+	"ratelimits": [{ "name": "LIMIT", "namespace_id": "4466", "simple": { "limit": 5, "period": 60 } }]
+}
